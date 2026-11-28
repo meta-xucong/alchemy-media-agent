@@ -4508,7 +4508,8 @@ def codex_workbench_page():
     })
     response.headers["Referrer-Policy"] = "no-referrer"
     response.headers["Content-Security-Policy"] = (
-        "default-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
+        "default-src 'self'; img-src 'self' blob:; frame-ancestors 'none'; "
+        "base-uri 'self'; form-action 'self'"
     )
     return response
 

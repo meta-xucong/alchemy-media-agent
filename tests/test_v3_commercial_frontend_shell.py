@@ -41,6 +41,14 @@ def test_codex_workbench_and_installer_point_at_current_assets():
     client = TestClient(app)
     workbench = client.get("/codex-workbench")
     assert workbench.status_code == 200
+    policy = {
+        name: sources
+        for directive in workbench.headers["content-security-policy"].split(";")
+        if directive.strip()
+        for name, *sources in [directive.split()]
+    }
+    assert policy["img-src"] == ["'self'", "blob:"]
+    assert policy.get("script-src", policy["default-src"]) == ["'self'"]
     css_version = _shell_asset_version(app_main.STATIC_DIR / "codex-workbench.css")
     assert f"/static/codex-workbench.css?v={css_version}" in workbench.text
     assert "/static/codex-workbench.mjs" in workbench.text
