@@ -23,9 +23,11 @@
 
 ## Codex 选图工作台
 
-在 Codex 的内置浏览器打开已部署的 Alchemy 服务的 `/codex-workbench`，并使用同一个 Alchemy 账号登录网页和 MCP。选 V2 案例或 LAB 风格后，可在会话里请 Codex 读取或修改当前草稿。打开页面的 Site tools 可查看此页提供的操作。用工作台的「生成图片」提交，页面会自动跟踪并显示原任务结果。
+在 Codex 会话里说「打开 Alchemy 选图工作台」。`alchemy_open_workbench` 用已配置的 API Key 返回一次性链接，打开后只显示该 Key 有权查看的目录。工作台使用短时目录权限，打开链接后直接查看，无需另行登录。
 
-要在会话中交付，开始时告诉 Codex「跟踪这次生成，完成后显示预览并附原图」。Codex 可读取页面的 `alchemy_read_result` 得到输出 ID，再调用独立 MCP 的 `alchemy_read_workbench_image`。`preview` 返回图片块，`original` 返回原始文件资源。若在 MCP 中设置 `ALCHEMY_WORKBENCH_OUTPUT_DIR` 为一个已存在且可写的本机绝对目录，原图会原样保存并返回本地路径，Codex 可把该文件附在回复里。工作台的「下载原图」也使用同一输出 ID。
+选好 V2 案例或 LAB 风格，设定画幅和张数后点「带到 Codex」。会话通过页面工具 `alchemy_read_selection` 读取这次选型。在普通浏览器里可以把复制出的选型粘贴到会话。选型完成后，你可以直接说「用刚选的模板生成一张五谷杂粮粥商品海报」。只有明确提出生成时，Codex 才会通过 `alchemy_generate_workbench` 提交；同一个选型 ID 重试找回原任务。
+
+Codex 使用 `alchemy_get_workbench_run` 查询同一任务，完成后用 `alchemy_read_workbench_image` 的 `both` 一次取得预览和原图附件。若在 MCP 中把 `ALCHEMY_WORKBENCH_OUTPUT_DIR` 配为已存在且可写的本机绝对目录，原图会原样保存并附入会话。
 
 ## 费用与密钥
 

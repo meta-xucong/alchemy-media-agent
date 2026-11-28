@@ -114,11 +114,7 @@ class ApiKeyStore:
             row = db.execute("SELECT * FROM access_keys WHERE id=?", (key_id,)).fetchone()
         return {"key": self._public(row), "secret": token}
 
-    def resolve(self, token: str):
-        if not isinstance(token, str) or not _TOKEN.fullmatch(token):
-            raise KeyAccessError("api_key_invalid")
-        with self._db() as db:
-            row = db.execute("SELECT * FROM access_keys WHERE digest=?", (hashlib.sha256(token.encode()).hexdigest(),)).fetchone()
+    def _identity(self, row):
         if row is None or row["revoked_at"] is not None or (
             row["expires_at"] != NEVER_EXPIRES and row["expires_at"] <= self.clock()
         ):
@@ -128,6 +124,59 @@ class ApiKeyStore:
         except (TypeError, ValueError, json.JSONDecodeError):
             surfaces = ["v3"]
         return {"id": row["id"], "owner_id": row["owner_id"], "surfaces": [item for item in surfaces if item in ALL_SURFACES]}
+
+    def resolve(self, token: str):
+        if not isinstance(token, str) or not _TOKEN.fullmatch(token):
+            raise KeyAccessError("api_key_invalid")
+        with self._db() as db:
+            row = db.execute("SELECT * FROM access_keys WHERE digest=?", (hashlib.sha256(token.encode()).hexdigest(),)).fetchone()
+        return self._identity(row)
+
+    @staticmethod
+    def _workbench_grants(db):
+        db.execute("""CREATE TABLE IF NOT EXISTS workbench_grants (
+            digest TEXT PRIMARY KEY, key_id TEXT NOT NULL, expires_at REAL NOT NULL, redeemed INTEGER NOT NULL DEFAULT 0)""")
+        db.execute("CREATE INDEX IF NOT EXISTS workbench_grants_expiry ON workbench_grants(expires_at)")
+
+    def issue_workbench_ticket(self, key_id: str) -> str:
+        token = "awt_" + secrets.token_urlsafe(32)
+        now = self.clock()
+        with self._db() as db:
+            self._workbench_grants(db)
+            db.execute("DELETE FROM workbench_grants WHERE expires_at <= ?", (now,))
+            db.execute("INSERT INTO workbench_grants(digest,key_id,expires_at) VALUES(?,?,?)",
+                       (hashlib.sha256(token.encode()).hexdigest(), key_id, now + 120))
+        return token
+
+    def exchange_workbench_ticket(self, ticket: str):
+        if not re.fullmatch(r"awt_[A-Za-z0-9_-]{43}", ticket):
+            raise KeyAccessError("workbench_access_invalid")
+        token = "awb_" + secrets.token_urlsafe(32)
+        now = self.clock()
+        with self._db() as db:
+            self._workbench_grants(db)
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("""SELECT access_keys.* FROM access_keys
+                JOIN workbench_grants ON workbench_grants.key_id=access_keys.id
+                WHERE workbench_grants.digest=? AND workbench_grants.redeemed=0
+                    AND workbench_grants.expires_at>?""", (hashlib.sha256(ticket.encode()).hexdigest(), now)).fetchone()
+            identity = self._identity(row)
+            db.execute("""UPDATE workbench_grants SET digest=?, expires_at=?, redeemed=1
+                WHERE digest=?""", (hashlib.sha256(token.encode()).hexdigest(), now + 1800,
+                                    hashlib.sha256(ticket.encode()).hexdigest()))
+        return token, identity
+
+    def resolve_workbench_access(self, token: str):
+        if not re.fullmatch(r"awb_[A-Za-z0-9_-]{43}", token):
+            raise KeyAccessError("workbench_access_invalid")
+        with self._db() as db:
+            self._workbench_grants(db)
+            row = db.execute("""SELECT access_keys.* FROM access_keys
+                JOIN workbench_grants ON workbench_grants.key_id=access_keys.id
+                WHERE workbench_grants.digest=? AND workbench_grants.redeemed=1
+                    AND workbench_grants.expires_at>?""",
+                             (hashlib.sha256(token.encode()).hexdigest(), self.clock())).fetchone()
+        return self._identity(row)
 
     def record_use(self, key_id: str):
         # Check again after the account service call; concurrent revocation wins.

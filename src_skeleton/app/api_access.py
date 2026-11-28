@@ -41,11 +41,17 @@ class CreateAccessKey(BaseModel):
         return value
 
 
+class ExchangeWorkbenchTicket(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    ticket: str = Field(min_length=47, max_length=47)
+
+
 def key_store():
     return ApiKeyStore(media_store.root / "api_access" / "keys.sqlite3")
 
 
 _ID = r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}"
+_WORKBENCH_SURFACES = {"v2", "lab"}
 # Only the already documented product surface. No administration or handoff.
 _PRODUCT_PATHS = {
     "GET": [r"projects", rf"projects/{_ID}", "project-outputs", "templates",
@@ -59,7 +65,7 @@ _PRODUCT_PATHS = {
 
 def _surface_for_path(method: str, path: str) -> str | None:
     prefix = "/api/v3/creative-agent/"
-    if path == "/api/access/capabilities":
+    if path in {"/api/access/capabilities", "/api/access/workbench/open"}:
         return "capabilities"
     if path.startswith("/v1/"):
         if path.startswith(("/v1/admin/", "/v1/runtime/")):
@@ -73,6 +79,18 @@ def _surface_for_path(method: str, path: str) -> str | None:
         return "lab"
     if path.startswith(prefix) and any(re.fullmatch(pattern, path[len(prefix):]) for pattern in _PRODUCT_PATHS.get(method, ())):
         return "v3"
+    return None
+
+
+def _workbench_catalog_surface(method, path):
+    v2_thumb = r"/api/v2/case-thumbnails/(?:grid|preview)/images/[A-Za-z0-9_-]+/[A-Za-z0-9_.-]+"
+    if (method == "GET" and (
+        path == "/api/v2/templates/page" or re.fullmatch(rf"/api/v2/prompt-cases/{_ID}", path)
+        or re.fullmatch(v2_thumb, path)
+    )) or (method == "POST" and path == "/api/v2/prompt-cases/search"):
+        return "v2"
+    if method == "GET" and path == "/api/lab/rare-style-explorer/styles":
+        return "lab"
     return None
 
 
@@ -127,17 +145,24 @@ def install_api_access(app, *, session_user, account_loader, admin_resolver):
         authorization = request.headers.get("authorization", "")
         scheme, _, token = authorization.partition(" ")
         token = token.strip()
-        if scheme.lower() == "bearer" and token.startswith((PREFIX, LIVE_PREFIX)):
+        workbench_access = token.startswith("awb_")
+        if scheme.lower() == "bearer" and token.startswith((PREFIX, LIVE_PREFIX, "awb_")):
             if not settings.veyra_auth_enabled:
                 return _error("account_login_not_configured", 503)
             try:
                 store = key_store()
-                identity = store.resolve(token)
+                identity = store.resolve_workbench_access(token) if workbench_access else store.resolve(token)
             except KeyAccessError as exc:
                 return _error(exc.code, exc.status)
             except (sqlite3.Error, OSError):
                 return _error("key_service_unavailable", 503)
-            if not key_allows(request.method, request.url.path, identity.get("surfaces")):
+            surfaces = identity["surfaces"]
+            if workbench_access:
+                surface = _workbench_catalog_surface(request.method, request.url.path)
+                if surface not in surfaces:
+                    return _error("workbench_catalog_route_not_allowed", 403)
+                surfaces = [surface]
+            elif not key_allows(request.method, request.url.path, surfaces):
                 return _error("api_key_route_not_allowed", 403)
             try:
                 account = await account_loader(identity["owner_id"])
@@ -145,10 +170,11 @@ def install_api_access(app, *, session_user, account_loader, admin_resolver):
                     return _error("account_inactive", 403)
                 store.record_use(identity["id"])
                 request.state.alchemy_api_user_id = identity["owner_id"]
-                request.state.alchemy_api_user_is_admin = str(account.role or "").lower() == "admin"
-                request.state.alchemy_api_key_id = identity["id"]
-                request.state.alchemy_api_key_surfaces = list(identity.get("surfaces") or ())
-                request.state.alchemy_api_key_token = token
+                request.state.alchemy_api_user_is_admin = not workbench_access and str(account.role or "").lower() == "admin"
+                request.state.alchemy_api_key_surfaces = surfaces
+                if not workbench_access:
+                    request.state.alchemy_api_key_id = identity["id"]
+                    request.state.alchemy_api_key_token = token
             except KeyAccessError as exc:
                 return _error(exc.code, exc.status)
             except HTTPException as exc:
@@ -163,7 +189,10 @@ def install_api_access(app, *, session_user, account_loader, admin_resolver):
             response.headers["Cache-Control"] = "no-store"
             response.headers["Vary"] = "Authorization, Cookie"
             return response
-        return await call_next(request)
+        response = await call_next(request)
+        if workbench_access:
+            response.headers["Cache-Control"] = "private, no-store"
+        return response
 
     router = APIRouter(prefix="/api/access", include_in_schema=False)
 
@@ -200,6 +229,28 @@ def install_api_access(app, *, session_user, account_loader, admin_resolver):
                 "lab": ["alchemy_lab_list_modules", "alchemy_lab_list_styles", "alchemy_lab_search_styles", "alchemy_lab_upload_reference", "alchemy_lab_create_session", "alchemy_lab_get_session", "alchemy_lab_list_history", "alchemy_lab_update_favorites"],
             },
         }
+
+    @router.post("/workbench/open")
+    async def open_workbench(request: Request):
+        key_id = getattr(request.state, "alchemy_api_key_id", None)
+        if key_id is None:
+            return _error("workbench_api_key_required", 401)
+        scopes = _WORKBENCH_SURFACES.intersection(request.state.alchemy_api_key_surfaces)
+        if not scopes:
+            return _error("workbench_scope_required", 403)
+        ticket = key_store().issue_workbench_ticket(key_id)
+        return {"open_path": f"/codex-workbench#ticket={ticket}"}
+
+    @router.post("/workbench/exchange")
+    async def exchange_workbench(body: ExchangeWorkbenchTicket):
+        try:
+            token, identity = key_store().exchange_workbench_ticket(body.ticket)
+        except KeyAccessError as exc:
+            return _error(exc.code, exc.status)
+        scopes = _WORKBENCH_SURFACES.intersection(identity["surfaces"])
+        if not scopes:
+            return _error("workbench_scope_required", 403)
+        return {"access": token, "surfaces": sorted(scopes)}
 
     @router.get("/keys")
     async def keys(request: Request, offset: int = Query(0, ge=0, le=100000)):

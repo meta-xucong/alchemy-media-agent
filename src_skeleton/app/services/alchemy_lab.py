@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import asyncio
+from contextlib import closing
+from hashlib import sha256
 import json
 import logging
 import os
@@ -328,6 +330,16 @@ class AlchemyLabStore:
         self.sessions[session.id] = session
         return session
 
+    def admit_submission(self, session: ExplorationSession) -> tuple[ExplorationSession, bool]:
+        with closing(connect(self.database_path)) as connection, connection:
+            connection.execute("BEGIN IMMEDIATE")
+            saved = self.sessions.get_record_json_on(connection, session.id)
+            if saved is not None:
+                return _same_lab_submission(ExplorationSession.model_validate_json(saved), session.request,
+                                            session.veyra_user_id), False
+            self.sessions.put_on(connection, session.id, session)
+            return session, True
+
     def save_runner_state(self, session: ExplorationSession) -> ExplorationSession:
         connection = connect(self.database_path)
         try:
@@ -625,10 +637,29 @@ def limits() -> dict[str, int]:
     }
 
 
-async def create_exploration_session(request: ExplorationRequest, *, veyra_user_id: int | None = None) -> ExplorationSession:
+class LabSubmissionConflict(ValueError):
+    pass
+
+
+def _same_lab_submission(session: ExplorationSession, request: ExplorationRequest, owner: int | None):
+    if session.veyra_user_id != owner or session.request != request:
+        raise LabSubmissionConflict("LAB submission key already belongs to a different request.")
+    return session
+
+
+async def create_exploration_session(
+    request: ExplorationRequest, *, veyra_user_id: int | None = None, submission_id: str | None = None,
+) -> ExplorationSession:
+    session_id = None
+    if submission_id:
+        request = _normalize_request(request)
+        session_id = "lab_" + sha256(f"{veyra_user_id}:{submission_id}".encode()).hexdigest()[:32]
+        existing = await _run_lab_sqlite_call(lab_store.get, session_id)
+        if existing is not None:
+            return _same_lab_submission(existing, request, veyra_user_id)
     if not _LAB_SESSION_CAPACITY.acquire(blocking=False):
         raise SQLiteStorageBusy("Lab session capacity is busy; retry shortly.")
-    operation = _create_admitted_exploration_session(request, veyra_user_id=veyra_user_id)
+    operation = _create_admitted_exploration_session(request, veyra_user_id=veyra_user_id, session_id=session_id)
     try:
         task = asyncio.create_task(operation)
     except BaseException:
@@ -662,10 +693,17 @@ async def _create_admitted_exploration_session(
     request: ExplorationRequest,
     *,
     veyra_user_id: int | None = None,
+    session_id: str | None = None,
 ) -> ExplorationSession:
     transferred_to_runner = False
     try:
-        session = await prepare_exploration_session(request, veyra_user_id=veyra_user_id)
+        if session_id is None:
+            session = await prepare_exploration_session(request, veyra_user_id=veyra_user_id)
+        else:
+            candidate = await _build_exploration_session(request, veyra_user_id=veyra_user_id, session_id=session_id)
+            session, admitted = await _run_lab_sqlite_call(lab_store.admit_submission, candidate)
+            if not admitted:
+                return session
         if _should_run_inline(session.request):
             return await run_exploration_session(session.id, veyra_user_id=veyra_user_id)
         _schedule_exploration_session(session.id, veyra_user_id=veyra_user_id)
@@ -677,6 +715,13 @@ async def _create_admitted_exploration_session(
 
 
 async def prepare_exploration_session(request: ExplorationRequest, *, veyra_user_id: int | None = None) -> ExplorationSession:
+    session = await _build_exploration_session(request, veyra_user_id=veyra_user_id)
+    return await _run_lab_sqlite_call(lab_store.save, session)
+
+
+async def _build_exploration_session(
+    request: ExplorationRequest, *, veyra_user_id: int | None = None, session_id: str | None = None,
+) -> ExplorationSession:
     request = _normalize_request(request)
     _validate_requested_style_count(request)
     intent_plan = await plan_lab_intent(request=request, veyra_user_id=veyra_user_id)
@@ -687,7 +732,7 @@ async def prepare_exploration_session(request: ExplorationRequest, *, veyra_user
     variant_counts = _variant_counts_by_style(request, selected)
     total_variants = sum(variant_counts.values())
     session = ExplorationSession(
-        id=make_id("lab"),
+        id=session_id or make_id("lab"),
         veyra_user_id=veyra_user_id,
         status="queued",
         created_at=timestamp,
@@ -715,7 +760,7 @@ async def prepare_exploration_session(request: ExplorationRequest, *, veyra_user
     ]
     session.updated_at = now_iso()
     session.progress = _progress_payload(total=len(session.variants), status="queued", message="已建立任务，将逐张生成。")
-    return await _run_lab_sqlite_call(lab_store.save, session)
+    return session
 
 
 _primary_lab_locks = WeakValueDictionary()

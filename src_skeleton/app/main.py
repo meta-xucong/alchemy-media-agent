@@ -20,7 +20,7 @@ import threading
 import textwrap
 from typing import Literal
 from urllib.parse import parse_qs, quote, unquote, urlencode, urlsplit
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from fastapi import BackgroundTasks, FastAPI, Header, HTTPException, Query, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
@@ -91,6 +91,7 @@ from app.services.alchemy_lab import (
     lab_store,
     ExplorationRequest,
     FavoriteSelection,
+    LabSubmissionConflict,
     comparison_board,
     create_exploration_session,
     get_exploration_session,
@@ -2671,8 +2672,21 @@ async def create_rare_style_explorer_session(
     authorization: str = Header(default=""),
 ):
     user_id = _veyra_user_id_from_request(request, authorization)
+    key = request.headers.get("Idempotency-Key")
+    if key is not None:
+        try:
+            submission_id = UUID(key)
+            if submission_id.version != 4 or str(submission_id) != key.lower():
+                raise ValueError
+        except ValueError:
+            raise HTTPException(422, detail={"code": "invalid_submission_id"}) from None
     try:
-        session = await create_exploration_session(body, veyra_user_id=user_id)
+        if key is None:
+            session = await create_exploration_session(body, veyra_user_id=user_id)
+        else:
+            session = await create_exploration_session(body, veyra_user_id=user_id, submission_id=str(submission_id))
+    except LabSubmissionConflict as exc:
+        raise HTTPException(409, detail={"code": "lab_submission_conflict"}) from exc
     except ValueError as exc:
         raise HTTPException(status_code=400, detail={"code": "invalid_exploration_request", "message": str(exc)}) from exc
     except SQLiteStorageBusy as exc:
