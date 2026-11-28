@@ -20,11 +20,11 @@ button:disabled { opacity: .6; cursor: default; }
 input, select, textarea { padding: .65rem; width: 100%; min-width: 0; }
 textarea { resize: vertical; }
 .workspace { display: grid; grid-template-columns: minmax(0, 2fr) minmax(16rem, 1fr); gap: 1rem; align-items: start; }
-.library, .draft, #login, #result-panel { border: 1px solid var(--line); background: #fff; border-radius: .95rem; padding: 1rem; min-width: 0; }
-#login, #result-panel { margin: 1rem 0; }
+.library, .draft, #connect { border: 1px solid var(--line); background: #fff; border-radius: .95rem; padding: 1rem; min-width: 0; }
+#connect { margin: 1rem 0; }
 #search { display: flex; gap: .45rem; margin: 0 0 .75rem; }
 #search button { flex: none; }
-#catalog-notice, #run-notice, #result-state, #selected { margin: .55rem 0; }
+#catalog-notice, #run-notice, #selected { margin: .55rem 0; }
 .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 11rem), 1fr)); gap: .75rem; }
 .card { text-align: left; overflow: hidden; padding: 0; display: block; }
 .card img, .placeholder { width: 100%; aspect-ratio: 4 / 3; object-fit: cover; display: grid; place-content: center; background: #eceee7; color: var(--muted); font-weight: 500; }
@@ -36,8 +36,5 @@ textarea { resize: vertical; }
 #total { margin: .6rem 0; }
 .primary { width: 100%; }
 #more { margin-top: .7rem; }
-.result { border: 1px solid var(--line); border-radius: .7rem; padding: .65rem; min-width: 0; }
-.result img { width: 100%; max-height: 20rem; object-fit: contain; background: #f1f3ed; }
-.result a, #login a, #lab-history { color: #294832; display: inline-block; margin: .35rem .5rem .35rem 0; }
 .sr-only { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); overflow: hidden; }
 @media (max-width: 720px) { .workspace { grid-template-columns: 1fr; } }

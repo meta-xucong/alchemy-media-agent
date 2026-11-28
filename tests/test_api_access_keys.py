@@ -59,6 +59,89 @@ def headers(token="session-a", *, write=False):
     return {"Authorization": "Bearer " + token, **({"X-Alchemy-UI": "api-access", "Origin": "https://ui.test"} if write else {})}
 
 
+def test_workbench_grant_is_single_use_scoped_and_revocable(native, monkeypatch):
+    async def v2_catalog(path, request):
+        assert path in {"templates/page", "case-thumbnails/grid/images/a/b.jpg"}
+        assert request.state.alchemy_api_user_id == 101
+        assert request.state.alchemy_api_key_surfaces == ["v2"]
+        assert not request.state.alchemy_api_user_is_admin
+        return JSONResponse({"items": []})
+
+    monkeypatch.setattr(native.main, "_proxy_v2_request", v2_catalog)
+    key = native.store.create(101, "v2-workbench", ["v2"])
+    root = "/api/access/workbench"
+    assert native.client.post(root + "/open", headers=headers()).status_code == 401
+    no_scope = native.store.create(101, "v3-only", ["v3"])["secret"]
+    assert native.client.post(root + "/open", headers=headers(no_scope)).status_code == 403
+    opened = native.client.post(root + "/open", headers=headers(key["secret"]))
+    assert opened.status_code == 200 and opened.headers["cache-control"] == "no-store"
+    start = opened.json()["open_path"]
+    assert start.startswith("/codex-workbench#ticket=awt_") and key["secret"] not in start
+    ticket = start.partition("#ticket=")[2]
+    exchanged = native.client.post(root + "/exchange", json={"ticket": ticket})
+    assert exchanged.status_code == 200 and exchanged.json()["surfaces"] == ["v2"]
+    assert native.client.post(root + "/exchange", json={"ticket": ticket}).status_code == 401
+    lease_headers = headers(exchanged.json()["access"])
+    assert native.client.get("/api/v2/templates/page", headers=lease_headers).status_code == 200
+    assert native.client.get("/api/v2/case-thumbnails/grid/images/a/b.jpg", headers=lease_headers).status_code == 200
+    assert native.client.get("/api/lab/rare-style-explorer/styles", headers=lease_headers).status_code == 403
+    assert native.client.post("/api/v2/creative/runs/async", headers=lease_headers, json={}).status_code == 403
+    assert native.client.post("/api/lab/rare-style-explorer/sessions", headers=lease_headers, json={}).status_code == 403
+    assert native.client.get("/api/v2/image/history", headers=lease_headers).status_code == 403
+    native.store.revoke(key["key"]["id"], owner_id=101, actor_id=101)
+    assert native.client.get("/api/v2/templates/page", headers=lease_headers).status_code == 401
+
+
+def test_expired_or_concurrently_exchanged_workbench_ticket(tmp_path):
+    clock = [0.]
+    store = ApiKeyStore(tmp_path / "keys.sqlite3", clock=lambda: clock[0])
+    key = store.create(101, surfaces=["lab"], name="workbench")["key"]["id"]
+    stale = store.issue_workbench_ticket(key)
+    clock[0] += 120
+    with pytest.raises(KeyAccessError):
+        store.exchange_workbench_ticket(stale)
+    ticket = store.issue_workbench_ticket(key)
+
+    def exchange(_):
+        try:
+            return store.exchange_workbench_ticket(ticket)[0]
+        except KeyAccessError:
+            return None
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        tokens = [token for token in pool.map(exchange, range(2)) if token]
+    assert len(tokens) == 1
+    assert store.resolve_workbench_access(tokens[0])["owner_id"] == 101
+    clock[0] += 1800
+    with pytest.raises(KeyAccessError):
+        store.resolve_workbench_access(tokens[0])
+
+
+def test_lab_submission_header_is_optional_for_old_callers_and_injected_for_mcp(native, monkeypatch):
+    calls = []
+
+    async def submit(_, **kwargs):
+        calls.append(kwargs)
+        return SimpleNamespace(status="queued")
+
+    async def projection(_):
+        return {"id": "lab_test"}
+
+    monkeypatch.setattr(native.main, "create_exploration_session", submit)
+    monkeypatch.setattr(native.main, "public_exploration_session_with_bridge_status", projection)
+    monkeypatch.setattr(native.main, "comparison_board", lambda _: {})
+    key = native.store.create(101, "lab", ["lab"])["secret"]
+    auth = headers(key)
+    api = "/api/lab/rare-style-explorer/sessions"
+    body = {"idea": "A cup"}
+    assert native.client.post(api, headers=auth, json=body).status_code == 200
+    invalid = {**auth, "Idempotency-Key": "not-a-uuid"}
+    assert native.client.post(api, headers=invalid, json=body).status_code == 422
+    valid = "12345678-1234-4123-a123-1234567890ab"
+    assert native.client.post(api, headers={**auth, "Idempotency-Key": valid}, json=body).status_code == 200
+    assert calls == [{"veyra_user_id": 101}, {"veyra_user_id": 101, "submission_id": valid}]
+
+
 @pytest.mark.parametrize("cancel_read", [False, True])
 def test_slow_v3_full_detail_keeps_h5_v2_and_health_responsive(native, monkeypatch, cancel_read):
     main = native.main

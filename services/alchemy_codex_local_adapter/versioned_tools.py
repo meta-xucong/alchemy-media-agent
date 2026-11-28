@@ -28,6 +28,15 @@ def _tool(name: str, description: str, required: list[str], **properties: Any) -
 
 _TEXT = {"type": "string", "minLength": 1}
 _ID_SCHEMA = {"type": "string", "pattern": _ID}
+_RATIO = {"type": "string", "enum": ["1:1", "4:5", "3:2", "9:16", "16:9"]}
+_WORKBENCH_PRODUCT = {"type": "string", "enum": ["v2", "lab"]}
+_SUBMISSION_ID = {"type": "string", "pattern": r"^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+_SELECTION_PARAMETERS = _tool("", "", ["product"], product=_WORKBENCH_PRODUCT, aspect_ratio=_RATIO,
+    template_case_id=_ID_SCHEMA, count={"type": "integer", "minimum": 1, "maximum": 8},
+    selected_style_ids={"type": "array", "minItems": 1, "items": _ID_SCHEMA},
+    images_per_style={"type": "integer", "minimum": 1, "maximum": 4})["inputSchema"]
+_SELECTION = _tool("", "", ["selection_id", "parameters"], selection_id=_SUBMISSION_ID,
+                   parameters=_SELECTION_PARAMETERS)["inputSchema"]
 _SURFACES = {
     "v1": [
         _tool("alchemy_v1_create_session", "Create one V1 orchestration session.", ["project_id"], project_id=_ID_SCHEMA, title=_TEXT),
@@ -61,15 +70,32 @@ _SURFACES = {
 VERSIONED_TOOL_SCHEMAS = [item for group in _SURFACES.values() for item in group]
 VERSIONED_TOOL_SCHEMAS.insert(0, _tool("alchemy_list_capabilities", "List the API and MCP surfaces available to the authenticated account.", []))
 WORKBENCH_IMAGE_TOOL = "alchemy_read_workbench_image"
+VERSIONED_TOOL_SCHEMAS.extend([
+    _tool("alchemy_open_workbench",
+          "Open the returned one-time URL now in the Codex browser. Uses the installed API key to open the visual "
+          "catalog and grants read-only access. Does not submit work. Treat the URL as a private short-lived link.", []),
+    _tool("alchemy_generate_workbench",
+          "Only call after the user explicitly asks to generate in chat. Read the confirmed selection using the page "
+          "tool alchemy_read_selection, or use the pasted selection. Pass it unchanged with the user's brief and "
+          "user_confirmed=true. Reuse the same selection_id on receipt loss. After submission, keep checking "
+          "alchemy_get_workbench_run for the original run, then use alchemy_read_workbench_image with rendition=both "
+          "for each returned output and attach the native media in chat.", ["selection", "prompt", "user_confirmed"],
+          selection=_SELECTION, prompt=_TEXT, user_confirmed={"type": "boolean"}),
+    _tool("alchemy_get_workbench_run",
+          "Read the original workbench run. If not terminal, continue polling this same ID without resubmitting. "
+          "For each terminal output, call alchemy_read_workbench_image with rendition=both and return the preview "
+          "and original attachment to the user, including when the result needs review.",
+          ["product", "run_id"], product=_WORKBENCH_PRODUCT, run_id=_ID_SCHEMA),
+])
 VERSIONED_TOOL_SCHEMAS.append(_tool(
     WORKBENCH_IMAGE_TOOL,
-    "Read a generated V2 or LAB image after the workbench reports its output ID. "
-    "Preview returns an image. Original saves the unchanged file in the configured local output directory "
+    "Read a generated V2 or LAB output. Use both for native preview plus original attachment in one result. "
+    "Original saves the unchanged file in the configured local output directory "
     "and returns its path for the user; without that directory it returns an embedded resource.",
     ["product", "output_id"],
-    product={"type": "string", "enum": ["v2", "lab"]},
+    product=_WORKBENCH_PRODUCT,
     output_id=_ID_SCHEMA,
-    rendition={"type": "string", "enum": ["preview", "original"]},
+    rendition={"type": "string", "enum": ["preview", "original", "both"]},
 ))
 VERSIONED_TOOL_NAMES = frozenset(item["name"] for item in VERSIONED_TOOL_SCHEMAS)
 
@@ -87,7 +113,9 @@ class VersionedToolError(ValueError):
         if self.http_status is not None:
             result["http_status"] = self.http_status
         if self.outcome_unknown:
-            result.update({"outcome_unknown": True, "instruction": "Do not repeat the write; query the existing resource first."})
+            instruction = ("Recover the acknowledgement using the same selection ID and identical prompt only."
+                           if "selection_id" in self.context else "Do not repeat the write; query the existing resource first.")
+            result.update({"outcome_unknown": True, "instruction": instruction})
         elif self.http_status == 401:
             result["instruction"] = "Use a valid Alchemy API key or existing account session."
         return result
@@ -162,9 +190,12 @@ class VersionedTools:
         return cls(os.environ.get("ALCHEMY_PRODUCT_API_BASE_URL", ""), os.environ.get("ALCHEMY_PRODUCT_SESSION_TOKEN", ""),
                    output_directory=os.environ.get("ALCHEMY_WORKBENCH_OUTPUT_DIR", ""))
 
-    def _request(self, method: str, path: str, payload: dict[str, Any] | None = None) -> dict[str, Any]:
+    def _request(self, method: str, path: str, payload: dict[str, Any] | None = None, *,
+                 submission_id: str | None = None) -> dict[str, Any]:
         data = json.dumps(payload, ensure_ascii=False).encode("utf-8") if payload is not None else None
         request = Request(self.base_url + path, data=data, method=method, headers={"Accept": "application/json", "Content-Type": "application/json", "Authorization": "Bearer " + self._token})
+        if submission_id is not None:
+            request.add_header("Idempotency-Key", submission_id)
         try:
             with self._opener.open(request, timeout=60) as response:
                 raw = response.read(MAX_RESPONSE_BYTES + 1)
@@ -191,6 +222,10 @@ class VersionedTools:
             raise VersionedToolError("product_api_unavailable", outcome_unknown=method != "GET") from None
 
     def _read_workbench_image(self, args: dict[str, Any]) -> dict[str, Any]:
+        if args.get("rendition") == "both":
+            preview = self._read_workbench_image({**args, "rendition": "preview"})["content"]
+            original = self._read_workbench_image({**args, "rendition": "original"})["content"]
+            return {"content": [original[0], preview[1], original[1]]}
         product, output_id = args["product"], args["output_id"]
         original = args.get("rendition", "preview") == "original"
         if product == "v2":
@@ -307,6 +342,70 @@ class VersionedTools:
             exc.context["asset_id"] = asset_id
             raise
 
+    def _generate_workbench(self, args):
+        if not args["user_confirmed"]:
+            raise VersionedToolError("workbench_generation_requires_instruction")
+        selection = args["selection"]
+        key, params = selection["selection_id"], selection["parameters"]
+        product = params["product"]
+        ratio = {"aspect_ratio": params["aspect_ratio"]} if "aspect_ratio" in params else {}
+        if product == "v2":
+            if set(params) - {"product", "template_case_id", "count", "aspect_ratio"} or not {"template_case_id", "count"} <= params.keys():
+                raise VersionedToolError("workbench_v2_selection_invalid")
+            case_id = params["template_case_id"]
+            payload = {"user_prompt": args["prompt"], "template_case_id": case_id, "mode_hint": "template_customize",
+                       "output": {"count": params["count"], **ratio}}
+            path = "/api/v2/creative/runs/async"
+        else:
+            styles, per_style = params.get("selected_style_ids", []), params.get("images_per_style", 0)
+            count = len(styles) * per_style
+            if (set(params) - {"product", "selected_style_ids", "images_per_style", "aspect_ratio"}
+                    or not 1 <= len(styles) <= 8 or len(set(styles)) != len(styles) or not 1 <= count <= 24):
+                raise VersionedToolError("workbench_lab_selection_invalid")
+            payload = {"idea": args["prompt"], "selected_style_ids": styles,
+                       "images_per_style": per_style, "target_count": count, **ratio}
+            path = "/api/lab/rare-style-explorer/sessions"
+        try:
+            receipt = self._request("POST", path, payload, submission_id=key)
+            result = self._workbench_run(product, receipt)
+        except VersionedToolError as exc:
+            exc.context["selection_id"] = key
+            raise
+        return {**result, "selection_id": key,
+                "follow_up": "Poll alchemy_get_workbench_run with this product and run_id. When terminal, "
+                             "send each output with alchemy_read_workbench_image, rendition=both."}
+
+    @staticmethod
+    def _workbench_run(product, payload, expected_id=None):
+        if product == "v2":
+            run_id, status = payload.get("run_id"), payload.get("status")
+            terminal = {"completed", "failed", "cancelled", "blocked_by_policy", "waiting_for_user"}
+            delivered = [image for job in payload.get("generation_jobs", []) for image in job.get("outputs", [])]
+            selected = [item.get("case_id") for item in payload.get("selected_cases", [])]
+            outputs = [{"output_id": image.get("output_id"), "review": image.get("review")} for image in delivered]
+        else:
+            session, board = payload.get("session") or {}, payload.get("board") or {}
+            run_id, status = session.get("id"), board.get("status") or session.get("status")
+            terminal = {"completed", "partial_success", "failed", "cancelled"}
+            selected = [item.get("id") for item in session.get("style_presets", [])]
+            variants = {item["id"]: item for item in session.get("variants", [])}
+            outputs = []
+            for group in board.get("groups", []):
+                for card in group.get("cards", []):
+                    if not card.get("image_url"):
+                        continue
+                    asset = variants.get(card.get("variant_id"), {}).get("asset") or {}
+                    output_id = asset.get("output_id")
+                    if not output_id:
+                        match = re.fullmatch(rf"/v1/outputs/({_ID[1:-1]})/(?:download|preview|thumbnail)", card["image_url"])
+                        output_id = match.group(1) if match else None
+                    outputs.append({"output_id": output_id, "review": asset.get("review")})
+        if not isinstance(run_id, str) or not re.fullmatch(_ID, run_id) or expected_id is not None and expected_id != run_id:
+            raise VersionedToolError("workbench_run_id_mismatch", outcome_unknown=expected_id is None)
+        return {"product": product, "run_id": run_id, "status": status, "terminal": status in terminal,
+                "selected_ids": [value for value in selected if value],
+                "outputs": [item for item in outputs if re.fullmatch(_ID, item.get("output_id") or "")]}
+
     def call(self, name: str, arguments: Any) -> dict[str, Any]:
         schema = next((item["inputSchema"] for item in VERSIONED_TOOL_SCHEMAS if item["name"] == name), None)
         if schema is None:
@@ -316,7 +415,18 @@ class VersionedTools:
         try:
             if name == WORKBENCH_IMAGE_TOOL:
                 return self._read_workbench_image(args)
-            if name == "alchemy_list_capabilities":
+            if name == "alchemy_open_workbench":
+                result = self._request("POST", "/api/access/workbench/open")
+                path = result.get("open_path", "")
+                if not re.fullmatch(r"/codex-workbench#ticket=awt_[A-Za-z0-9_-]{43}", path):
+                    raise VersionedToolError("workbench_open_path_invalid")
+                return {"open_url": self.base_url + path}
+            elif name == "alchemy_generate_workbench":
+                result = self._generate_workbench(args)
+            elif name == "alchemy_get_workbench_run":
+                prefix = "/api/v2/creative/runs/" if args["product"] == "v2" else "/api/lab/rare-style-explorer/sessions/"
+                result = self._workbench_run(args["product"], self._request("GET", prefix + args["run_id"]), args["run_id"])
+            elif name == "alchemy_list_capabilities":
                 result = self._request("GET", "/api/access/capabilities")
             elif name == "alchemy_v1_create_session":
                 result = self._request("POST", "/v1/sessions", {key: args[key] for key in ("project_id", "title") if key in args})

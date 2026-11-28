@@ -18,8 +18,11 @@ const styles = [
   { id: "M003", display_name: "黑漆莳绘" },
 ];
 const byRun = new Map();
+const submissions = new Map();
 let v2Receipt, labReceipt;
 const labPrefix = "/api/lab/rare-style-explorer";
+const ticket = "awt_" + "a".repeat(43);
+const grant = "awb_" + "b".repeat(43);
 
 function insert(product, payload) {
   const id = (product === "v2" ? "run_example_" : "lab_example_") + (byRun.size + 1);
@@ -41,6 +44,15 @@ const routes = async (req, res) => {
     const file = path === "/codex-workbench" ? "codex-workbench.html" : path.split("/").at(-1);
     return res.writeHead(200, { "Content-Type": staticMime[extname(file)] }).end(await readFile(join(assets, file)));
   }
+  if (req.method === "POST" && path === "/api/access/workbench/exchange") {
+    return (await payload()).ticket === ticket ? json({ access: grant, surfaces: ["v2", "lab"] })
+      : json({ error: "invalid_fixture_ticket" }, 401);
+  }
+  const key = req.headers["idempotency-key"];
+  const catalog = path.startsWith("/api/v2/templates/") || path.startsWith("/api/v2/prompt-cases/")
+    || path.startsWith("/api/v2/case-thumbnails/") || path === labPrefix + "/styles";
+  if (catalog && req.headers.authorization !== "Bearer " + grant) return json({ error: "catalog_grant_required" }, 401);
+  if (!catalog && req.headers.authorization === "Bearer " + grant) return json({ error: "read_only" }, 403);
   if (path === "/api/v2/templates/page") return json({ items: [example], next_cursor: null });
   if (path === "/api/v2/prompt-cases/search") return json({ cases: [example] });
   if (path === "/api/v2/prompt-cases/" + caseId) return json(example);
@@ -48,8 +60,9 @@ const routes = async (req, res) => {
   if (path === labPrefix + "/styles") return json({ styles });
   if (req.method === "POST" && path === "/api/v2/creative/runs/async") {
     const body = await payload();
-    if (!req.headers["idempotency-key"] || body.template_case_id !== caseId) return json({ error: "wrong case" }, 400);
-    v2Receipt = insert("v2", body);
+    if (!key || body.template_case_id !== caseId) return json({ error: "wrong case" }, 400);
+    v2Receipt = submissions.get("v2:" + key) || insert("v2", body);
+    submissions.set("v2:" + key, v2Receipt);
     return json({ run_id: v2Receipt, status: "planning" }, 202);
   }
   if (path === "/api/v2/creative/runs/" + v2Receipt) return json({
@@ -58,8 +71,9 @@ const routes = async (req, res) => {
   });
   if (req.method === "POST" && path === labPrefix + "/sessions") {
     const body = await payload();
-    if (body.selected_style_ids[0] !== "M002") return json({ error: "wrong style" }, 400);
-    labReceipt = insert("lab", body);
+    if (!key || body.selected_style_ids[0] !== "M002") return json({ error: "wrong style" }, 400);
+    labReceipt = submissions.get("lab:" + key) || insert("lab", body);
+    submissions.set("lab:" + key, labReceipt);
     return json({ session: { id: labReceipt, status: "queued" } }, 202);
   }
   if (path === labPrefix + "/sessions/" + labReceipt) return json({
@@ -75,4 +89,4 @@ const routes = async (req, res) => {
 };
 
 createServer((req, res) => { routes(req, res).catch(() => res.writeHead(500).end()); })
-  .listen(18776, "127.0.0.1", () => console.log("http://127.0.0.1:18776/codex-workbench"));
+  .listen(18776, "127.0.0.1", () => console.log("http://127.0.0.1:18776/codex-workbench#ticket=" + ticket));

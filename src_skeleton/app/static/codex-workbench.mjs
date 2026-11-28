@@ -1,4 +1,4 @@
-import { caseThumbnail, createPayload, initialDraft, labPath, projectRun, ratios, runPath, updateDraft, v2CreatePath } from "./codex-workbench-state.mjs";
+import { caseThumbnail, initialDraft, labPath, ratios, selectionParameters, updateDraft } from "./codex-workbench-state.mjs";
 
 const el = (id) => document.getElementById(id);
 const modeButtons = [...document.querySelectorAll("[data-product]")];
@@ -12,37 +12,67 @@ let labCatalog = null;
 let catalogSequence = 0;
 let nextCursor = null;
 let nextLocalPage = [];
-let busy = false;
-let run = null;
-let uncertain = null;
-let authEpoch = 0;
-const resultCards = new Map();
+let access = null;
+let surfaces = [];
+let selection = null;
 const pageSize = 12;
 
-function fromApiError(status) {
-  const message = status === 401 ? "请登录 Alchemy。" : status === 403 ? "当前账号没有访问权限。"
-    : status === 429 || status === 503 ? "服务繁忙，请稍后再试。" : "Alchemy 请求失败（" + status + "）。";
-  return Object.assign(new Error(message), { status });
-}
-
-async function api(path, { body, headers = {} } = {}) {
+async function request(path, { body, authorize = true } = {}) {
+  const headers = body ? { "Content-Type": "application/json" } : {};
+  if (authorize) {
+    if (!access) throw new Error("请从 Codex 重新连接工作台。");
+    headers.Authorization = "Bearer " + access;
+  }
   const response = await fetch(path, {
-    credentials: "same-origin",
+    credentials: "omit",
     method: body ? "POST" : "GET",
-    headers: body ? { "Content-Type": "application/json", ...headers } : headers,
+    headers,
     body: body ? JSON.stringify(body) : undefined,
     signal: AbortSignal.timeout(18000),
   });
   if (!response.ok) {
-    if (response.status === 401) el("login").hidden = false;
-    throw fromApiError(response.status);
+    if (response.status === 401) {
+      access = null;
+      selection = null;
+      el("workspace").hidden = true;
+      el("connect").hidden = false;
+      throw new Error("工作台连接已失效，请从 Codex 重新打开。");
+    }
+    throw new Error(response.status === 403 ? "当前 API Key 没有此目录权限。" : "Alchemy 请求失败（" + response.status + "）。");
   }
-  return response.json();
+  return response;
+}
+
+async function api(path, options) {
+  return (await request(path, options)).json();
+}
+
+async function connect() {
+  const ticket = new URLSearchParams(location.hash.slice(1)).get("ticket");
+  if (location.hash) history.replaceState(null, "", location.pathname + location.search);
+  if (!ticket) {
+    el("connect").hidden = false;
+    return;
+  }
+  try {
+    const result = await api("/api/access/workbench/exchange", { body: { ticket }, authorize: false });
+    access = result.access;
+    surfaces = result.surfaces;
+    draft = { ...initialDraft(), product: surfaces.includes("v2") ? "v2" : "lab" };
+    for (const button of modeButtons) button.hidden = !surfaces.includes(button.dataset.product);
+    el("connect").hidden = true;
+    el("workspace").hidden = false;
+    renderDraft();
+    reload();
+  } catch {
+    el("connect").hidden = false;
+  }
 }
 
 function setDraft(patch) {
   const input = {};
   for (const key of Object.keys(initialDraft())) if (Object.hasOwn(patch, key)) input[key] = patch[key];
+  if (!access || !surfaces.includes(input.product || draft.product)) throw new Error("当前 API Key 没有此目录权限。");
   const changedProduct = input.product && input.product !== draft.product;
   draft = updateDraft(draft, input, styles, limits);
   renderDraft();
@@ -65,13 +95,12 @@ function renderDraft() {
   el("library-title").textContent = lab ? "风格目录" : "案例库";
   const selectedNames = lab ? snapshot().style_names : [caseNames.get(draft.case_id)].filter(Boolean);
   el("selected").textContent = selectedNames.length ? "已选 · " + selectedNames.join("、") : lab ? "请从风格目录点选。" : "自动选案例，或从左侧手动指定。";
-  if (el("prompt").value !== draft.prompt) el("prompt").value = draft.prompt;
   el("ratio").value = draft.ratio;
   el("count").max = lab ? limits.maxImagesPerStyle : 8;
   el("count").value = lab ? draft.per_style : draft.count;
   el("count-label").textContent = lab ? "每种张数" : "张数";
   el("total").textContent = "共 " + snapshot().quantity + " 张";
-  el("generate").disabled = busy || Boolean(uncertain);
+  el("import").disabled = lab ? !draft.style_ids.length : !draft.case_id;
   for (const button of el("catalog").querySelectorAll("[data-id]")) {
     button.setAttribute("aria-pressed", String(lab ? draft.style_ids.includes(button.dataset.id) : button.dataset.id === draft.case_id));
   }
@@ -124,7 +153,6 @@ async function loadCatalog({ append = false } = {}) {
     })];
     nextCursor = cursor;
     nextLocalPage = remaining;
-    el("login").hidden = true;
     el("catalog-notice").textContent = catalog.length ? "" : "未找到匹配结果。";
     renderCatalog();
     return catalog.slice(0, 24);
@@ -143,20 +171,55 @@ function make(tag, text = "") {
   return node;
 }
 
-function addImageOrPlaceholder(parent, item) {
+async function loadCaseThumbnail(image) {
+  try {
+    const response = await request(image.dataset.thumbnail);
+    const blob = await response.blob();
+    if (!blob.type.startsWith("image/")) throw new Error("Unexpected thumbnail type");
+    if (image.isConnected) {
+      image.dataset.objectUrl = URL.createObjectURL(blob);
+      image.src = image.dataset.objectUrl;
+    }
+  } catch {
+    if (image.isConnected) image.replaceWith(makePlaceholder());
+  }
+}
+
+const thumbnailObserver = typeof IntersectionObserver === "function" ? new IntersectionObserver((entries, observer) => {
+  for (const { target, isIntersecting } of entries) {
+    if (!isIntersecting) continue;
+    observer.unobserve(target);
+    void loadCaseThumbnail(target);
+  }
+}, { rootMargin: "200px" }) : null;
+
+function makePlaceholder() {
   const placeholder = make("span", "暂无样张");
   placeholder.className = "placeholder";
+  return placeholder;
+}
+
+function addImageOrPlaceholder(parent, item) {
+  const placeholder = makePlaceholder();
   if (!item.image) { parent.append(placeholder); return; }
   const img = make("img");
   img.alt = item.title;
   img.loading = "lazy";
   if (item.sample) img.classList.add("lab-sample", item.sample);
   img.addEventListener("error", () => img.replaceWith(placeholder), { once: true });
-  img.src = item.image;
   parent.append(img);
+  if (item.sample) {
+    img.src = item.image;
+  } else {
+    img.dataset.thumbnail = item.image;
+  }
 }
 
 function renderCatalog() {
+  thumbnailObserver?.disconnect();
+  for (const image of el("catalog").querySelectorAll("img[data-object-url]")) {
+    URL.revokeObjectURL(image.dataset.objectUrl);
+  }
   el("catalog").replaceChildren(...catalog.map((item) => {
     const card = make("button");
     card.type = "button";
@@ -172,99 +235,33 @@ function renderCatalog() {
     });
     return card;
   }));
+  for (const image of el("catalog").querySelectorAll("img[data-thumbnail]")) {
+    if (thumbnailObserver) thumbnailObserver.observe(image);
+    else void loadCaseThumbnail(image);
+  }
   el("more").hidden = nextCursor == null && !nextLocalPage.length;
   renderDraft();
 }
 
-function renderRun() {
-  const resultStrings = { completed: "已完成", partial_success: "部分完成", failed: "任务失败", cancelled: "已取消", waiting_for_user: "需要处理", blocked_by_policy: "无法继续生成" };
-  el("result-panel").hidden = !run;
-  if (!run) return;
-  el("result-state").textContent = (resultStrings[run.status] || "正在处理") + " · " + run.id + (run.selected.length ? " · " + run.selected.map((item) => item.title).join("、") : "");
-  for (const output of run.outputs) {
-    let card = resultCards.get(output.id);
-    if (!card) {
-      const box = make("article");
-      box.className = "result";
-      const preview = make("img");
-      preview.alt = output.title || "生成结果";
-      const retry = make("button", "重新加载预览");
-      retry.type = "button";
-      retry.hidden = true;
-      preview.addEventListener("error", () => { preview.hidden = false; retry.hidden = false; });
-      preview.addEventListener("load", () => { retry.hidden = true; });
-      retry.addEventListener("click", () => { preview.src = output.preview + "?reload=" + Date.now(); });
-      preview.src = output.preview;
-      const original = make("a", "下载原图");
-      original.href = output.original;
-      original.download = output.id;
-      const review = make("p");
-      box.append(preview, retry, original, review);
-      el("results").append(box);
-      card = { review };
-      resultCards.set(output.id, card);
-    }
-    const label = { pass: "审核通过", needs_review: "需人工复核", fail: "审核未通过" }[output.review] || output.review;
-    card.review.textContent = label ? [label, ...output.reasons.filter(Boolean)].join(" · ") : "";
+async function importSelection(newSelection = false) {
+  if (!access) return;
+  const params = selectionParameters(draft);
+  if (newSelection || !selection || JSON.stringify(selection.parameters) !== JSON.stringify(params)) {
+    selection = { selection_id: crypto.randomUUID(), parameters: params };
   }
-}
-
-async function trackOriginal(epoch) {
-  while (epoch === authEpoch && run && !run.terminal) {
-    await new Promise((resolve) => setTimeout(resolve, 2500));
-    if (epoch !== authEpoch || !run) return;
-    try {
-      const next = projectRun(run.product, await api(runPath(run)));
-      if (epoch !== authEpoch) return;
-      if (next.id !== run.id) throw new Error("返回了不同的任务 ID。");
-      run = next;
-      el("run-notice").textContent = "";
-      renderRun();
-    } catch (error) {
-      if (epoch !== authEpoch) return;
-      el("run-notice").textContent = "正在继续查询原任务。 " + error.message;
-      if ([401, 403].includes(error.status)) await new Promise((resolve) => setTimeout(resolve, 7500));
-    }
+  const text = "Alchemy 选型（未提交） " + JSON.stringify(selection);
+  el("new-selection").hidden = false;
+  el("copy-text").value = text;
+  el("copy-label").hidden = false;
+  if (typeof context?.registerTool === "function") {
+    el("run-notice").textContent = "选型已就绪。请回到 Codex 会话描述需求，再明确说生成。";
+    return;
   }
-}
-
-async function submit(previous = null) {
-  if (busy || (uncertain && previous !== uncertain)) return;
-  const submission = previous || { product: draft.product, payload: createPayload(draft), key: crypto.randomUUID() };
-  const v2 = submission.product === "v2";
-  const epoch = authEpoch;
-  busy = true;
-  uncertain = null;
-  run = null;
-  resultCards.clear();
-  el("results").replaceChildren();
-  renderRun();
-  renderDraft();
-  el("recover").hidden = true;
-  el("lab-history").hidden = true;
-  el("run-notice").textContent = "正在提交…";
   try {
-    const receipt = await api(v2 ? v2CreatePath : labPath + "/sessions", {
-      body: submission.payload, headers: v2 ? { "Idempotency-Key": submission.key } : {},
-    });
-    if (epoch !== authEpoch) return;
-    run = projectRun(submission.product, receipt);
-    el("run-notice").textContent = "";
-    renderRun();
-    await trackOriginal(epoch);
-  } catch (error) {
-    if (epoch !== authEpoch) return;
-    if (!run && (!error.status || error.status === 408 || error.status >= 500)) {
-      uncertain = submission;
-      el("recover").hidden = !v2;
-      el("lab-history").hidden = v2;
-      el("run-notice").textContent = v2 ? "提交回执未收到。可以用原请求找回任务。" : "提交回执未收到。请先在 LAB 历史核对原任务。";
-    } else el("run-notice").textContent = error.message;
-  } finally {
-    if (epoch === authEpoch) {
-      busy = false;
-      renderDraft();
-    }
+    await navigator.clipboard.writeText(text);
+    el("run-notice").textContent = "选型已复制。粘贴到 Codex 会话后即可描述需求。";
+  } catch {
+    el("run-notice").textContent = "请复制下方选型到 Codex 会话。";
   }
 }
 
@@ -282,10 +279,11 @@ if (typeof context?.registerTool === "function") {
     return { product: draft.product, cards: await loadCatalog() };
   }, false);
   register("alchemy_update_draft", "Set user-requested settings in this page only. Read the draft and find catalog IDs first. Never submits an image task.", schema({
-    product: { type: "string", enum: ["v2", "lab"] }, prompt: textSchema, ratio: { type: "string", enum: ratios },
+    product: { type: "string", enum: ["v2", "lab"] }, ratio: { type: "string", enum: ratios },
     count: { type: "integer", minimum: 1, maximum: 8 }, case_id: { anyOf: [idSchema, { type: "null" }] },
     style_ids: { type: "array", items: idSchema }, per_style: { type: "integer", minimum: 1, maximum: 4 },
   }), async (patch) => {
+    if (!access || !surfaces.includes(patch.product || draft.product)) throw new Error("当前 API Key 没有此目录权限。");
     if (patch.style_ids?.length) await loadLabCatalog();
     if (patch.case_id && !caseNames.has(patch.case_id)) {
       const item = await api("/api/v2/prompt-cases/" + encodeURIComponent(patch.case_id));
@@ -294,7 +292,8 @@ if (typeof context?.registerTool === "function") {
     }
     return setDraft(patch);
   }, false);
-  register("alchemy_read_result", "Read current run ID, actual choices, and output identities. For the original, use alchemy_read_workbench_image with this product and output ID.", schema(), async () => run, true);
+  register("alchemy_read_selection", "Read the frozen selection after the user clicks Bring to Codex. Pass it unchanged to the Alchemy MCP. Never generate until the user clearly asks in chat.", schema(),
+    async () => access ? selection : null, true);
 }
 
 function handleDraft(patch) {
@@ -304,31 +303,13 @@ const reload = (options) => { void loadCatalog(options).catch(() => {}); };
 for (const button of modeButtons) button.addEventListener("click", () => handleDraft({ product: button.dataset.product }));
 el("search").addEventListener("submit", (event) => { event.preventDefault(); reload(); });
 el("more").addEventListener("click", () => reload({ append: true }));
-el("reload").addEventListener("click", () => reload());
-el("prompt").addEventListener("input", () => handleDraft({ prompt: el("prompt").value }));
 el("ratio").addEventListener("change", () => handleDraft({ ratio: el("ratio").value }));
 el("count").addEventListener("change", () => handleDraft({ [draft.product === "lab" ? "per_style" : "count"]: Number(el("count").value) }));
 el("generation").addEventListener("submit", (event) => {
   event.preventDefault();
-  void submit().catch((error) => { el("run-notice").textContent = error.message; });
+  void importSelection().catch((error) => { el("run-notice").textContent = error.message; });
 });
-el("recover").addEventListener("click", () => { if (uncertain?.product === "v2") void submit(uncertain); });
-window.addEventListener("storage", (event) => {
-  if (event.key !== null && event.key !== "alchemy_veyra_access_token") return;
-  if (event.key && event.oldValue === event.newValue) return;
-  authEpoch++;
-  draft = initialDraft();
-  caseNames.clear();
-  labCatalog = null;
-  styles = new Map();
-  run = uncertain = null;
-  busy = false;
-  resultCards.clear();
-  el("results").replaceChildren();
-  el("recover").hidden = el("lab-history").hidden = true;
-  el("query").value = el("run-notice").textContent = "";
-  renderRun();
-  reload();
+el("new-selection").addEventListener("click", () => {
+  void importSelection(true).catch((error) => { el("run-notice").textContent = error.message; });
 });
-renderDraft();
-reload();
+void connect();

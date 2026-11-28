@@ -45,6 +45,69 @@ class WorkbenchMediaTests(unittest.TestCase):
         self.opener = Opener()
         self.tools = VersionedTools("https://alchemy.example", "test-key", opener=self.opener)
 
+    def test_open_uses_the_configured_key_and_only_the_expected_workbench_link(self):
+        path = "/codex-workbench#ticket=awt_" + "A" * 43
+        for returned in (path, "https://another.example/codex-workbench"):
+            with self.subTest(returned=returned), patch.object(
+                self.opener, "open", return_value=MediaResponse(
+                    ('{"open_path":"' + returned + '"}').encode(), "application/json"),
+            ) as fetch:
+                if returned == path:
+                    result = self.tools.call("alchemy_open_workbench", {})
+                    self.assertEqual(result, {"open_url": "https://alchemy.example" + path})
+                else:
+                    with self.assertRaisesRegex(VersionedToolError, "workbench_open_path_invalid"):
+                        self.tools.call("alchemy_open_workbench", {})
+                request = fetch.call_args.args[0]
+                self.assertEqual(request.full_url, "https://alchemy.example/api/access/workbench/open")
+                self.assertEqual(request.get_header("Authorization"), "Bearer test-key")
+
+    def test_generation_requires_confirmed_chat_and_maps_the_frozen_parameters(self):
+        import json
+
+        key = "12345678-1234-4123-a123-1234567890ab"
+        for product, parameters, path, response, expected in (
+            ("v2", {"template_case_id": "case_selected", "count": 2}, "/api/v2/creative/runs/async",
+             {"run_id": "run_original", "status": "queued"},
+             {"user_prompt": "Matcha poster", "template_case_id": "case_selected", "mode_hint": "template_customize",
+              "output": {"count": 2, "aspect_ratio": "4:5"}}),
+            ("lab", {"selected_style_ids": ["M002"], "images_per_style": 2}, "/api/lab/rare-style-explorer/sessions",
+             {"session": {"id": "run_original", "status": "queued"}},
+             {"idea": "Matcha poster", "selected_style_ids": ["M002"], "target_count": 2,
+              "images_per_style": 2, "aspect_ratio": "4:5"}),
+        ):
+            args = {"selection": {"selection_id": key,
+                "parameters": {"product": product, "aspect_ratio": "4:5", **parameters}},
+                "prompt": "Matcha poster", "user_confirmed": False}
+            with self.subTest(product=product), patch.object(self.opener, "open") as fetch:
+                with self.assertRaisesRegex(VersionedToolError, "workbench_generation_requires_instruction"):
+                    self.tools.call("alchemy_generate_workbench", args)
+                fetch.assert_not_called()
+                fetch.side_effect = [MediaResponse(json.dumps(response).encode(), "application/json") for _ in range(2)]
+                args["user_confirmed"] = True
+                first = self.tools.call("alchemy_generate_workbench", args)
+                again = self.tools.call("alchemy_generate_workbench", args)
+                self.assertEqual(first, again)
+                self.assertEqual(first["run_id"], "run_original")
+                for call in fetch.call_args_list:
+                    req = call.args[0]
+                    self.assertEqual(req.full_url, "https://alchemy.example" + path)
+                    self.assertEqual(req.get_header("Idempotency-key"), key)
+                    self.assertEqual(json.loads(req.data), expected)
+
+    def test_result_continues_same_task_without_writing_and_pairs_native_media(self):
+        import json
+
+        run = {"run_id": "run_original", "status": "completed", "selected_cases": [{"case_id": "original_case"}],
+               "generation_jobs": [{"outputs": [{"output_id": "out_x", "review": {"decision": "needs_review"}}]}]}
+        with patch.object(self.opener, "open", return_value=MediaResponse(json.dumps(run).encode(), "application/json")) as fetch:
+            summary = self.tools.call("alchemy_get_workbench_run", {"product": "v2", "run_id": "run_original"})
+            self.assertEqual(fetch.call_args.args[0].get_method(), "GET")
+            self.assertEqual(summary["outputs"], [{"output_id": "out_x", "review": {"decision": "needs_review"}}])
+        both = self.tools.call(WORKBENCH_IMAGE_TOOL, {"product": "v2", "output_id": "out_x", "rendition": "both"})
+        self.assertEqual([value["type"] for value in both["content"]], ["text", "image", "resource"])
+        self.assertEqual(base64.b64decode(both["content"][2]["resource"]["blob"]), PNG)
+
     def test_preview_mcp_result_remains_native_image(self):
         message = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {
             "name": WORKBENCH_IMAGE_TOOL, "arguments": {"product": "v2", "output_id": "out_x"},
