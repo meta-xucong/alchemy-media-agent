@@ -117,6 +117,31 @@ def test_expired_or_concurrently_exchanged_workbench_ticket(tmp_path):
         store.resolve_workbench_access(tokens[0])
 
 
+def test_lab_submission_header_is_optional_for_old_callers_and_injected_for_mcp(native, monkeypatch):
+    calls = []
+
+    async def submit(_, **kwargs):
+        calls.append(kwargs)
+        return SimpleNamespace(status="queued")
+
+    async def projection(_):
+        return {"id": "lab_test"}
+
+    monkeypatch.setattr(native.main, "create_exploration_session", submit)
+    monkeypatch.setattr(native.main, "public_exploration_session_with_bridge_status", projection)
+    monkeypatch.setattr(native.main, "comparison_board", lambda _: {})
+    key = native.store.create(101, "lab", ["lab"])["secret"]
+    auth = headers(key)
+    api = "/api/lab/rare-style-explorer/sessions"
+    body = {"idea": "A cup"}
+    assert native.client.post(api, headers=auth, json=body).status_code == 200
+    invalid = {**auth, "Idempotency-Key": "not-a-uuid"}
+    assert native.client.post(api, headers=invalid, json=body).status_code == 422
+    valid = "12345678-1234-4123-a123-1234567890ab"
+    assert native.client.post(api, headers={**auth, "Idempotency-Key": valid}, json=body).status_code == 200
+    assert calls == [{"veyra_user_id": 101}, {"veyra_user_id": 101, "submission_id": valid}]
+
+
 @pytest.mark.parametrize("cancel_read", [False, True])
 def test_slow_v3_full_detail_keeps_h5_v2_and_health_responsive(native, monkeypatch, cancel_read):
     main = native.main

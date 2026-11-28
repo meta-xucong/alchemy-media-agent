@@ -18,7 +18,7 @@ from html import escape
 from pathlib import Path
 import threading
 import textwrap
-from typing import Literal
+from typing import Annotated, Literal
 from urllib.parse import parse_qs, quote, unquote, urlencode, urlsplit
 from uuid import UUID, uuid4
 
@@ -2670,9 +2670,10 @@ async def create_rare_style_explorer_session(
     body: ExplorationRequest,
     request: Request,
     authorization: str = Header(default=""),
+    idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key")] = None,
 ):
     user_id = _veyra_user_id_from_request(request, authorization)
-    key = request.headers.get("Idempotency-Key")
+    key = idempotency_key
     if key is not None:
         try:
             submission_id = UUID(key)
