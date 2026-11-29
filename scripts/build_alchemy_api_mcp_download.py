@@ -19,8 +19,16 @@ def main() -> None:
         f"{PACKAGE}/server.py": (ADAPTER / "standalone_api_mcp.py").read_bytes(),
         f"{PACKAGE}/product_tools.py": (ADAPTER / "product_tools.py").read_bytes(),
         f"{PACKAGE}/versioned_tools.py": (ADAPTER / "versioned_tools.py").read_bytes(),
+        f"{PACKAGE}/workbench_panel.py": (ADAPTER / "workbench_panel.py").read_bytes(),
+        f"{PACKAGE}/workbench_panel_host.js": (ADAPTER / "workbench_panel_host.js").read_bytes(),
         "README.md": (ROOT / "docs" / "ALCHEMY_MCP_INSTALL.md").read_bytes(),
     }
+    static = ROOT / "src_skeleton" / "app" / "static"
+    for filename in (
+        "codex-workbench.html", "codex-workbench.css", "codex-workbench.mjs", "codex-workbench-state.mjs",
+        "codex-lab-chrome-v1.jpg", "codex-lab-copper-v1.jpg", "codex-lab-lacquer-v1.jpg",
+    ):
+        files[f"{PACKAGE}/workbench_assets/{filename}"] = (static / filename).read_bytes()
     guide = files["README.md"]
     PUBLIC_GUIDE.write_bytes(guide)
     with zipfile.ZipFile(OUTPUT, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as archive:

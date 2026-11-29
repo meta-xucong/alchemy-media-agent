@@ -1,0 +1,101 @@
+"""Connect the existing workbench to the desktop MCP Apps host."""
+from __future__ import annotations
+
+import base64
+from importlib.resources import files
+import json
+import re
+from pathlib import Path
+from urllib.error import HTTPError, URLError
+from urllib.request import Request
+
+from .versioned_tools import VersionedToolError, VersionedTools
+
+
+WORKBENCH_URI = "ui://alchemy/workbench.html"
+WORKBENCH_MIME = "text/html;profile=mcp-app"
+CATALOG_TOOL_NAME = "alchemy_workbench_catalog"
+CATALOG_TOOL = {
+    "name": CATALOG_TOOL_NAME,
+    "description": "Read the V2 case or LAB style catalog for the workbench panel.",
+    "inputSchema": {
+        "type": "object",
+        "properties": {"path": {"type": "string", "maxLength": 2048}, "body": {"type": "object"}},
+        "required": ["path"],
+        "additionalProperties": False,
+    },
+    "annotations": {"readOnlyHint": True},
+    "_meta": {"ui": {"visibility": ["app"]}},
+}
+_THUMB_PATH = re.compile(r"/api/v2/case-thumbnails/grid/images/[A-Za-z0-9_-]+/[A-Za-z0-9_.-]+")
+_PAGE_PATH = re.compile(r"/api/v2/templates/page\?limit=12(?:&cursor=[A-Za-z0-9_%+.-]{1,1024})?")
+_CASE_PATH = re.compile(r"/api/v2/prompt-cases/[A-Za-z0-9][A-Za-z0-9_-]{0,127}")
+_STYLE_PATH = "/api/lab/rare-style-explorer/styles"
+_SEARCH_PATH = "/api/v2/prompt-cases/search"
+_MAX_THUMB_BYTES = 2 * 1024 * 1024
+
+
+def read_panel_catalog(client: VersionedTools, args: dict):
+    path = args.get("path")
+    body = args.get("body")
+    if not isinstance(path, str) or len(path) > 2048:
+        raise VersionedToolError("workbench_catalog_route_not_allowed", http_status=403)
+    if body is not None:
+        query = body.get("query_text") if isinstance(body, dict) else None
+        if path == _SEARCH_PATH and isinstance(query, str) and len(query) <= 500:
+            return client._request("POST", path, {"query_text": query, "limit": 24})
+    elif path == "/api/access/capabilities":
+        payload = client._request("GET", path)
+        return {"surfaces": [mode for mode in ("v2", "lab") if mode in payload.get("surfaces", [])]}
+    elif path == _STYLE_PATH or _PAGE_PATH.fullmatch(path) or _CASE_PATH.fullmatch(path):
+        return client._request("GET", path)
+    elif _THUMB_PATH.fullmatch(path) and path.rsplit("/", 1)[1] not in {".", ".."}:
+        return _read_thumbnail(client, path)
+    raise VersionedToolError("workbench_catalog_route_not_allowed", http_status=403)
+
+
+def _read_thumbnail(client: VersionedTools, path: str) -> dict[str, str]:
+    request = Request(client.base_url + path, headers={
+        "Accept": "image/webp, image/png, image/jpeg",
+        "Authorization": "Bearer " + client._token,
+    })
+    try:
+        with client._opener.open(request, timeout=18) as response:
+            kind = response.headers.get_content_type()
+            image = response.read(_MAX_THUMB_BYTES + 1)
+    except HTTPError as error:
+        error.close()
+        raise VersionedToolError("workbench_thumbnail_unavailable", http_status=error.code) from None
+    except (URLError, OSError):
+        raise VersionedToolError("workbench_thumbnail_unavailable") from None
+    if kind not in {"image/webp", "image/png", "image/jpeg"} or not 0 < len(image) <= _MAX_THUMB_BYTES:
+        raise VersionedToolError("workbench_thumbnail_invalid")
+    return {"mime_type": kind, "image_base64": base64.b64encode(image).decode("ascii")}
+
+
+def workbench_resource() -> dict[str, str]:
+    return {"uri": WORKBENCH_URI, "name": "Alchemy workbench", "mimeType": WORKBENCH_MIME}
+
+
+def workbench_panel_html() -> str:
+    module = files(__package__)
+    assets = module.joinpath("workbench_assets")
+    if not assets.is_dir():
+        assets = Path(__file__).resolve().parents[2] / "src_skeleton" / "app" / "static"
+    page = (assets / "codex-workbench.html").read_text(encoding="utf-8")
+    style = (assets / "codex-workbench.css").read_text(encoding="utf-8")
+    state = (assets / "codex-workbench-state.mjs").read_text(encoding="utf-8").replace("export ", "")
+    app = (assets / "codex-workbench.mjs").read_text(encoding="utf-8").split("\n", 1)[1]
+    bridge = module.joinpath("workbench_panel_host.js").read_text(encoding="utf-8")
+    samples = {
+        name: "data:image/jpeg;base64," + base64.b64encode((assets / name).read_bytes()).decode("ascii")
+        for name in ("codex-lab-chrome-v1.jpg", "codex-lab-copper-v1.jpg", "codex-lab-lacquer-v1.jpg")
+    }
+    loader = f"globalThis.alchemyWorkbenchPanel = connectWorkbenchPanel({json.dumps(samples)});"
+    return (page.replace(
+        '<link rel="stylesheet" href="/static/codex-workbench.css?v=__CODEX_WORKBENCH_CSS_VERSION__">',
+        f"<style>{style}</style>",
+    ).replace(
+        '<script type="module" src="/static/codex-workbench.mjs"></script>',
+        f'<script type="module">{bridge}\n{loader}\n{state}\n{app}</script>',
+    ).replace('<a href="/" class="brand">Alchemy</a>', '<span class="brand">Alchemy</span>'))

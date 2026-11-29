@@ -13,6 +13,7 @@ sys.path.insert(0, str(BUNDLE))
 try:
     from alchemy_api_mcp import server as standalone_api_mcp
     from alchemy_api_mcp.versioned_tools import VersionedToolError, VersionedTools, WORKBENCH_IMAGE_TOOL
+    from alchemy_api_mcp.workbench_panel import CATALOG_TOOL_NAME, WORKBENCH_URI, read_panel_catalog
 finally:
     sys.path.remove(str(BUNDLE))
 
@@ -44,6 +45,34 @@ class WorkbenchMediaTests(unittest.TestCase):
     def setUp(self):
         self.opener = Opener()
         self.tools = VersionedTools("https://alchemy.example", "test-key", opener=self.opener)
+
+    def test_installer_returns_the_shared_workbench_as_a_panel(self):
+        tools = standalone_api_mcp.dispatch({"id": 1, "method": "tools/list"})["result"]["tools"]
+        by_name = {tool["name"]: tool for tool in tools}
+        self.assertEqual(by_name["alchemy_open_workbench"]["_meta"]["ui"]["resourceUri"], WORKBENCH_URI)
+        self.assertEqual(by_name["alchemy_open_workbench"]["_meta"]["openai/ui"], {
+            "entrypoints": [{"type": "thread"}], "preferredModelDisplayMode": "fullscreen",
+        })
+        self.assertEqual(by_name[CATALOG_TOOL_NAME]["_meta"]["ui"]["visibility"], ["app"])
+        resource = standalone_api_mcp.dispatch({
+            "id": 2, "method": "resources/read", "params": {"uri": WORKBENCH_URI},
+        })["result"]["contents"][0]
+        self.assertEqual(resource["mimeType"], "text/html;profile=mcp-app")
+        self.assertEqual(resource["_meta"]["openai/ui"]["preferredDisplayMode"], "fullscreen")
+        self.assertIn('id="import"', resource["text"])
+        self.assertIn('target: "active", send: false', resource["text"])
+
+    def test_workbench_panel_route_allowlist_cannot_submit_or_read_account_data(self):
+        with patch.object(self.tools, "_request", return_value={"surfaces": ["v1", "v2", "lab"], "user_id": "private"}) as fetch:
+            self.assertEqual(read_panel_catalog(self.tools, {"path": "/api/access/capabilities"}), {"surfaces": ["v2", "lab"]})
+            fetch.reset_mock()
+            for path in (
+                "/api/v2/creative/runs/async", "/api/lab/rare-style-explorer/sessions",
+                "/api/access/keys", "/api/v2/case-thumbnails/grid/images/a/..",
+            ):
+                with self.subTest(path=path), self.assertRaises(VersionedToolError):
+                    read_panel_catalog(self.tools, {"path": path})
+            fetch.assert_not_called()
 
     def test_open_uses_the_configured_key_and_only_the_expected_workbench_link(self):
         path = "/codex-workbench#ticket=awt_" + "A" * 43

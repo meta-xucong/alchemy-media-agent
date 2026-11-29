@@ -1,9 +1,58 @@
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import test from "node:test";
+import { runInNewContext } from "node:vm";
 import { caseThumbnail, initialDraft, selectionParameters, updateDraft } from "../src_skeleton/app/static/codex-workbench-state.mjs";
 
 const styles = new Map([["M001", {}], ["M002", {}]]);
 const limits = { maxSelectedStyles: 8, maxImagesPerStyle: 4, maxTotalImages: 3 };
+const hostCode = await readFile(new URL("../services/alchemy_codex_local_adapter/workbench_panel_host.js", import.meta.url), "utf8");
+
+function panelHost(capabilities, messageError) {
+  const requests = [];
+  let receive;
+  const parent = { postMessage(request) {
+    requests.push(JSON.parse(JSON.stringify(request)));
+    if (request.id == null) return;
+    const result = request.method === "ui/initialize" ? { hostCapabilities: capabilities } : {};
+    const reply = request.method === "ui/message" && messageError
+      ? { error: { code: -32603, message: messageError } } : { result };
+    queueMicrotask(() => receive({ source: parent, data: { jsonrpc: "2.0", id: request.id, ...reply } }));
+  } };
+  const panel = runInNewContext(hostCode + "\nconnectWorkbenchPanel({})", {
+    window: { parent, addEventListener(_event, listener) { receive = listener; } },
+    setTimeout, clearTimeout, Response,
+  });
+  return { panel, requests };
+}
+
+test("the desktop bridge stages editable text in the active draft", async () => {
+  const { panel, requests } = panelHost({ message: { text: {} }, experimental: { "openai/message": {} } });
+  await panel.stageDraft("selected case, 4:5, 2");
+  assert.deepEqual(requests.map(({ method }) => method), ["ui/initialize", "ui/notifications/initialized", "ui/message"]);
+  assert.deepEqual(requests[2].params, {
+    role: "user",
+    content: [{ type: "text", text: "selected case, 4:5, 2" }],
+    _meta: { "openai/message": { target: "active", send: false } },
+  });
+});
+
+test("a host without draft capability never receives a message request", async () => {
+  const { panel, requests } = panelHost({ message: { text: {} } });
+  await assert.rejects(panel.stageDraft("unsent text"));
+  assert.equal(requests.some(({ method }) => method === "ui/message"), false);
+});
+
+test("an unavailable composer prompts the user to exit fullscreen without sending", async () => {
+  const { panel, requests } = panelHost(
+    { message: { text: {} }, experimental: { "openai/message": {} } },
+    "The composer is unavailable",
+  );
+  await assert.rejects(panel.stageDraft("unsent text"), /退出全屏视图.*并排.*带到 Codex/);
+  const attempts = requests.filter(({ method }) => method === "ui/message");
+  assert.equal(attempts.length, 1);
+  assert.equal(attempts[0].params._meta["openai/message"].send, false);
+});
 
 test("V2 preserves the chosen case, count and ratio", () => {
   assert.throws(() => selectionParameters(initialDraft()));
@@ -25,14 +74,15 @@ test("case cards use only the known thumbnail route", () => {
   assert.equal(caseThumbnail("https://unrelated.example/" + image), "");
 });
 
-for (const product of ["v2", "lab"]) {
-  test(product + " uses a catalog grant and click imports without submission", async (t) => {
+for (const [product, desktop] of [["v2", false], ["lab", false], ["v2", true], ["lab", true]]) {
+  test(product + " imports the selected parameters " + (desktop ? "as a desktop draft" : "from the browser"), async (t) => {
     class Node {
-      constructor() { this.listeners = {}; this.children = []; this.dataset = {}; this.value = ""; this.hidden = false; this.classList = { add() {} }; }
+      constructor() { this.listeners = {}; this.children = []; this.dataset = {}; this.value = ""; this.hidden = false; this.isConnected = true; this.classList = { add() {} }; }
       addEventListener(name, callback) { this.listeners[name] = callback; }
       setAttribute() {}
       append(...children) { this.children.push(...children); }
       replaceChildren(...children) { this.children = children; }
+      querySelector() { return this.children[0] ?? this; }
       querySelectorAll(selector) {
         if (selector === "[data-id]") return this.children.filter((node) => node.dataset.id);
         const images = this.children.flatMap((node) => node.children);
@@ -43,56 +93,80 @@ for (const product of ["v2", "lab"]) {
     const buttons = ["v2", "lab"].map((tag) => Object.assign(new Node(), { dataset: { product: tag } }));
     const elements = new Map(), tools = new Map(), requests = [];
     const element = (id) => {
-      if (!elements.has(id)) elements.set(id, new Node());
+      if (!elements.has(id)) elements.set(id, Object.assign(new Node(), { hidden: id === "copy-label" }));
       return elements.get(id);
     };
     const document = { getElementById: element, createElement: () => new Node(), querySelectorAll: () => buttons,
       modelContext: { registerTool: (tool) => tools.set(tool.name, tool.execute) } };
     let scrubbed = false;
-    const original = Object.fromEntries(["document", "location", "history"].map((field) => [field, globalThis[field]]));
-    Object.assign(globalThis, { document, location: { hash: "#ticket=one", pathname: "/codex-workbench", search: "" },
+    const original = Object.fromEntries(["document", "location", "history", "alchemyWorkbenchPanel"].map((field) => [field, globalThis[field]]));
+    Object.assign(globalThis, { document, location: { hash: desktop ? "" : "#ticket=one", pathname: "/codex-workbench", search: "" },
       history: { replaceState: (_, __, path) => { assert.equal(path, "/codex-workbench"); scrubbed = true; } } });
-    t.mock.method(globalThis, "fetch", async (url, options) => {
-      requests.push([options.method, url]);
-      assert.equal(options.credentials, "omit");
-      assert.ok(scrubbed);
+    const catalog = async (url) => {
       const json = (value) => Response.json(value);
-      if (url === "/api/access/workbench/exchange") {
-        assert.equal(options.headers.Authorization, undefined);
-        assert.deepEqual(JSON.parse(options.body), { ticket: "one" });
-        return json({ access: "short-catalog-access", surfaces: [product] });
-      }
-      assert.equal(options.headers.Authorization, "Bearer short-catalog-access");
+      if (url === "/api/access/capabilities") return json({ surfaces: [product] });
       if (url.startsWith("/api/v2/templates/page?")) {
         return json({ items: [{ case_id: "case_selected", title: "Poster", preview_url: "/api/v2/case-thumbnails/grid/images/a/B.jpg" }] });
       }
       if (url === "/api/v2/case-thumbnails/grid/images/a/B.jpg") {
+        if (desktop) return json({ mime_type: "image/webp", image_base64: "AQ==" });
         return new Response(new Uint8Array([1]), { headers: { "Content-Type": "image/webp" } });
       }
       if (url.endsWith("/styles")) return json({ styles: [{ id: "M002", display_name: "Copper" }] });
       throw new Error("Unexpected browser request " + url);
+    };
+    const staged = [];
+    if (desktop) {
+      globalThis.alchemyWorkbenchPanel = {
+        request: catalog, sample: () => "data:image/jpeg;base64,AA==",
+        stageDraft: async (text) => { staged.push(JSON.parse(text.slice(text.indexOf("{")))); },
+      };
+    }
+    t.mock.method(globalThis, "fetch", async (url, options) => {
+      assert.equal(desktop, false);
+      requests.push([options.method, url]);
+      assert.equal(options.credentials, "omit");
+      assert.ok(scrubbed);
+      if (url === "/api/access/workbench/exchange") {
+        assert.equal(options.headers.Authorization, undefined);
+        assert.deepEqual(JSON.parse(options.body), { ticket: "one" });
+        return Response.json({ access: "short-catalog-access", surfaces: [product] });
+      }
+      assert.equal(options.headers.Authorization, "Bearer short-catalog-access");
+      return catalog(url);
     });
     try {
-      await import("../src_skeleton/app/static/codex-workbench.mjs?test=" + product);
+      await import("../src_skeleton/app/static/codex-workbench.mjs?test=" + product + desktop);
       await new Promise(setImmediate);
       assert.ok(!element("workspace").hidden);
       assert.ok(buttons.find((button) => button.dataset.product !== product).hidden);
+      if (desktop && product === "v2") {
+        assert.equal(element("catalog").children[0].children[0].src, "data:image/webp;base64,AQ==");
+      }
       assert.equal(await tools.get("alchemy_read_selection")(), null);
       element("catalog").children[0].click();
-      await tools.get("alchemy_update_draft")({ ratio: "4:5", [product === "lab" ? "per_style" : "count"]: 2 });
+      await tools.get("alchemy_update_draft")({ ratio: "4:5" });
+      element("count").value = "2";
       const click = () => element("generation").listeners.submit({ preventDefault() {} });
       click();
+      await new Promise(setImmediate);
       const imported = await tools.get("alchemy_read_selection")();
       click();
+      await new Promise(setImmediate);
       assert.deepEqual(await tools.get("alchemy_read_selection")(), imported);
-      element("new-selection").click();
-      assert.notEqual((await tools.get("alchemy_read_selection")()).selection_id, imported.selection_id);
-      if (product === "v2") assert.ok(requests.some(([, url]) => url.endsWith("/images/a/B.jpg")));
+      if (desktop) {
+        assert.deepEqual(staged, [imported]);
+        assert.equal(element("copy-label").hidden, true);
+      } else {
+        element("new-selection").click();
+        assert.notEqual((await tools.get("alchemy_read_selection")()).selection_id, imported.selection_id);
+        if (product === "v2") assert.ok(requests.some(([, url]) => url.endsWith("/images/a/B.jpg")));
+      }
       assert.match(imported.selection_id, /^[a-f0-9-]{36}$/);
       assert.deepEqual(imported.parameters, product === "v2" ?
         { product, template_case_id: "case_selected", count: 2, aspect_ratio: "4:5" } :
         { product, selected_style_ids: ["M002"], images_per_style: 2, aspect_ratio: "4:5" });
-      assert.deepEqual(requests.filter(([method]) => method === "POST"), [["POST", "/api/access/workbench/exchange"]]);
+      assert.deepEqual(requests.filter(([method]) => method === "POST"), desktop ? [] : [["POST", "/api/access/workbench/exchange"]]);
     } finally {
       for (const [field, value] of Object.entries(original)) {
         if (value === undefined) delete globalThis[field]; else globalThis[field] = value;

@@ -11,9 +11,23 @@ from typing import Any
 
 from .product_tools import PRODUCT_TOOL_NAMES, PRODUCT_TOOL_SCHEMAS, ProductToolError, ProductTools
 from .versioned_tools import VERSIONED_TOOL_NAMES, VERSIONED_TOOL_SCHEMAS, WORKBENCH_IMAGE_TOOL, VersionedToolError, VersionedTools
+from .workbench_panel import CATALOG_TOOL, CATALOG_TOOL_NAME, WORKBENCH_URI, read_panel_catalog, workbench_panel_html, workbench_resource
 
 
-TOOL_SCHEMAS = [*PRODUCT_TOOL_SCHEMAS, *VERSIONED_TOOL_SCHEMAS]
+TOOL_SCHEMAS = [
+    {
+        **tool,
+        "title": "Alchemy 选图工作台",
+        "description": "Open the Alchemy V2/LAB workbench panel in the current Codex chat. "
+                       "It stages selections in the unsent composer. The private URL is a browser fallback.",
+        "_meta": {
+            "ui": {"resourceUri": WORKBENCH_URI},
+            "openai/ui": {"entrypoints": [{"type": "thread"}], "preferredModelDisplayMode": "fullscreen"},
+        },
+    } if tool["name"] == "alchemy_open_workbench" else tool
+    for tool in [*PRODUCT_TOOL_SCHEMAS, *VERSIONED_TOOL_SCHEMAS, CATALOG_TOOL]
+]
+SERVER_CAPABILITIES = {"tools": {"listChanged": False}, "resources": {"listChanged": False}}
 SUPPORTED_HANDSHAKE_VERSIONS = frozenset({"2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25"})
 LATEST_HANDSHAKE_VERSION = "2025-11-25"
 MODERN_PROTOCOL_VERSION = "2026-07-28"
@@ -77,7 +91,7 @@ def dispatch(request: dict[str, Any]) -> dict[str, Any] | None:
     elif method == "server/discover":
         result = {
             "supportedVersions": [MODERN_PROTOCOL_VERSION],
-            "capabilities": {"tools": {"listChanged": False}},
+            "capabilities": SERVER_CAPABILITIES,
             "ttlMs": 0,
             "cacheScope": "public",
         }
@@ -86,11 +100,26 @@ def dispatch(request: dict[str, Any]) -> dict[str, Any] | None:
         negotiated_version = requested_version if requested_version in SUPPORTED_HANDSHAKE_VERSIONS else LATEST_HANDSHAKE_VERSION
         result = {
             "protocolVersion": negotiated_version,
-            "capabilities": {"tools": {"listChanged": False}},
+            "capabilities": SERVER_CAPABILITIES,
             "serverInfo": {"name": "alchemy-api-mcp", "version": "1.0.0"},
         }
     elif method == "tools/list":
         result = {"tools": TOOL_SCHEMAS}
+    elif method == "resources/list":
+        result = {"resources": [workbench_resource()]}
+    elif method == "resources/read":
+        if (request.get("params") or {}).get("uri") != WORKBENCH_URI:
+            return {"jsonrpc": "2.0", "id": request_id, "error": {"code": -32002, "message": "Unknown resource"}}
+        resource = workbench_resource()
+        result = {"contents": [{
+            "uri": resource["uri"],
+            "mimeType": resource["mimeType"],
+            "text": workbench_panel_html(),
+            "_meta": {"openai/ui": {
+                "availableDisplayModes": ["inline", "fullscreen"],
+                "preferredDisplayMode": "fullscreen",
+            }},
+        }]}
     elif method == "tools/call":
         params = request.get("params") or {}
         name = str(params.get("name") or "")
@@ -98,6 +127,8 @@ def dispatch(request: dict[str, Any]) -> dict[str, Any] | None:
         try:
             if name in PRODUCT_TOOL_NAMES:
                 payload = ProductTools.from_environment().call(name, arguments)
+            elif name == CATALOG_TOOL_NAME:
+                payload = read_panel_catalog(VersionedTools.from_environment(), arguments)
             elif name in VERSIONED_TOOL_NAMES:
                 payload = VersionedTools.from_environment().call(name, arguments)
             else:
