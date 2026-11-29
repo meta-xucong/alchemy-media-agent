@@ -1,6 +1,7 @@
 import { caseThumbnail, initialDraft, labPath, ratios, selectionParameters, updateDraft } from "./codex-workbench-state.mjs";
 
 const el = (id) => document.getElementById(id);
+const workbenchPanel = globalThis.alchemyWorkbenchPanel;
 const modeButtons = [...document.querySelectorAll("[data-product]")];
 const labSamples = new Map([["M001", "chrome"], ["M002", "copper"], ["M003", "lacquer"]]);
 const caseNames = new Map();
@@ -15,9 +16,12 @@ let nextLocalPage = [];
 let access = null;
 let surfaces = [];
 let selection = null;
+let stagedSelectionId = null;
+let staging = false;
 const pageSize = 12;
 
 async function request(path, { body, authorize = true } = {}) {
+  if (workbenchPanel) return workbenchPanel.request(path, body);
   const headers = body ? { "Content-Type": "application/json" } : {};
   if (authorize) {
     if (!access) throw new Error("请从 Codex 重新连接工作台。");
@@ -50,21 +54,25 @@ async function api(path, options) {
 async function connect() {
   const ticket = new URLSearchParams(location.hash.slice(1)).get("ticket");
   if (location.hash) history.replaceState(null, "", location.pathname + location.search);
-  if (!ticket) {
+  if (!ticket && !workbenchPanel) {
     el("connect").hidden = false;
     return;
   }
   try {
-    const result = await api("/api/access/workbench/exchange", { body: { ticket }, authorize: false });
-    access = result.access;
+    const result = workbenchPanel
+      ? await api("/api/access/capabilities")
+      : await api("/api/access/workbench/exchange", { body: { ticket }, authorize: false });
+    access = workbenchPanel ? true : result.access;
     surfaces = result.surfaces;
+    if (!surfaces.length) throw new Error("当前 API Key 没有 V2 或 LAB 目录权限。");
     draft = { ...initialDraft(), product: surfaces.includes("v2") ? "v2" : "lab" };
     for (const button of modeButtons) button.hidden = !surfaces.includes(button.dataset.product);
     el("connect").hidden = true;
     el("workspace").hidden = false;
     renderDraft();
     reload();
-  } catch {
+  } catch (error) {
+    if (workbenchPanel) el("connect").querySelector("p").textContent = error.message;
     el("connect").hidden = false;
   }
 }
@@ -100,7 +108,7 @@ function renderDraft() {
   el("count").value = lab ? draft.per_style : draft.count;
   el("count-label").textContent = lab ? "每种张数" : "张数";
   el("total").textContent = "共 " + snapshot().quantity + " 张";
-  el("import").disabled = lab ? !draft.style_ids.length : !draft.case_id;
+  el("import").disabled = staging || (lab ? !draft.style_ids.length : !draft.case_id);
   for (const button of el("catalog").querySelectorAll("[data-id]")) {
     button.setAttribute("aria-pressed", String(lab ? draft.style_ids.includes(button.dataset.id) : button.dataset.id === draft.case_id));
   }
@@ -145,8 +153,9 @@ async function loadCatalog({ append = false } = {}) {
     catalog = [...catalog, ...items.map((item) => {
       if (product === "lab") {
         const sample = labSamples.get(item.id);
+        const asset = `codex-lab-${sample}-v1.jpg`;
         return { id: item.id, title: item.display_name, description: item.short_description || "", sample,
-          image: sample ? "/static/codex-lab-" + sample + "-v1.jpg" : "" };
+          image: sample ? (workbenchPanel ? workbenchPanel.sample(asset) : "/static/" + asset) : "" };
       }
       caseNames.set(item.case_id, item.title);
       return { id: item.case_id, title: item.title, description: item.category, image: caseThumbnail(item.preview_url) };
@@ -244,12 +253,31 @@ function renderCatalog() {
 }
 
 async function importSelection(newSelection = false) {
-  if (!access) return;
+  if (!access || staging) return;
+  const countField = Number(el("count").value);
+  setDraft({ [draft.product === "lab" ? "per_style" : "count"]: countField });
   const params = selectionParameters(draft);
   if (newSelection || !selection || JSON.stringify(selection.parameters) !== JSON.stringify(params)) {
     selection = { selection_id: crypto.randomUUID(), parameters: params };
   }
   const text = "Alchemy 选型（未提交） " + JSON.stringify(selection);
+  if (workbenchPanel) {
+    if (selection.selection_id === stagedSelectionId) {
+      el("run-notice").textContent = "这份选型已带到当前会话草稿。";
+      return;
+    }
+    staging = true;
+    renderDraft();
+    try {
+      await workbenchPanel.stageDraft(text);
+      stagedSelectionId = selection.selection_id;
+      el("run-notice").textContent = "已带到当前会话草稿，等待你编辑或发送。";
+    } finally {
+      staging = false;
+      renderDraft();
+    }
+    return;
+  }
   el("new-selection").hidden = false;
   el("copy-text").value = text;
   el("copy-label").hidden = false;

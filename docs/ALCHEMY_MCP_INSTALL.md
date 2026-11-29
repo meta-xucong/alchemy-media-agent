@@ -23,9 +23,9 @@
 
 ## Codex 选图工作台
 
-在 Codex 会话里说「打开 Alchemy 选图工作台」。`alchemy_open_workbench` 用已配置的 API Key 返回一次性链接，打开后只显示该 Key 有权查看的目录。工作台使用短时目录权限，打开链接后直接查看，无需另行登录。
+在 Codex 会话里说「打开 Alchemy 选图工作台」。支持写入草稿的桌面客户端会显示工作台面板。面板用已配置的 API Key 读取 V2 和 LAB 目录，无需再登录。普通浏览器可用 `alchemy_open_workbench` 返回的一次性链接查看同一目录。
 
-选好 V2 案例或 LAB 风格，设定画幅和张数后点「带到 Codex」。会话通过页面工具 `alchemy_read_selection` 读取这次选型。在普通浏览器里可以把复制出的选型粘贴到会话。选型完成后，你可以直接说「用刚选的模板生成一张五谷杂粮粥商品海报」。只有明确提出生成时，Codex 才会通过 `alchemy_generate_workbench` 提交；同一个选型 ID 重试找回原任务。
+选好 V2 案例或 LAB 风格，设定画幅和张数后点「带到 Codex」。桌面面板把选型追加到当前会话的未发送草稿。你可以在输入框里补写需求，再决定是否发送。在普通浏览器里可以复制选型到 Codex。只有明确提出生成时，Codex 才会通过 `alchemy_generate_workbench` 提交。同一个选型 ID 重试找回原任务。
 
 Codex 使用 `alchemy_get_workbench_run` 查询同一任务，完成后用 `alchemy_read_workbench_image` 的 `both` 一次取得预览和原图附件。若在 MCP 中把 `ALCHEMY_WORKBENCH_OUTPUT_DIR` 配为已存在且可写的本机绝对目录，原图会原样保存并附入会话。
 
