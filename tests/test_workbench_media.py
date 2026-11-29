@@ -69,10 +69,21 @@ class WorkbenchMediaTests(unittest.TestCase):
             for path in (
                 "/api/v2/creative/runs/async", "/api/lab/rare-style-explorer/sessions",
                 "/api/access/keys", "/api/v2/case-thumbnails/grid/images/a/..",
+                "/static/lab-style-samples/M004-0123456789ab.png", "/static/lab-style-samples/../app.js",
             ):
                 with self.subTest(path=path), self.assertRaises(VersionedToolError):
                     read_panel_catalog(self.tools, {"path": path})
             fetch.assert_not_called()
+
+    def test_workbench_panel_reads_published_lab_sample_without_authorization(self):
+        path = "/static/lab-style-samples/M004-0123456789ab.webp"
+        with patch.object(self.opener, "open", return_value=MediaResponse(WEBP, "image/webp")) as request:
+            result = read_panel_catalog(self.tools, {"path": path})
+        self.assertEqual(base64.b64decode(result["image_base64"]), WEBP)
+        self.assertEqual(result["mime_type"], "image/webp")
+        fetched = request.call_args.args[0]
+        self.assertEqual(fetched.full_url, "https://alchemy.example" + path)
+        self.assertIsNone(fetched.get_header("Authorization"))
 
     def test_open_uses_the_configured_key_and_only_the_expected_workbench_link(self):
         path = "/codex-workbench#ticket=awt_" + "A" * 43

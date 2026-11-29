@@ -102,6 +102,7 @@ for (const [product, desktop] of [["v2", false], ["lab", false], ["v2", true], [
     const original = Object.fromEntries(["document", "location", "history", "alchemyWorkbenchPanel"].map((field) => [field, globalThis[field]]));
     Object.assign(globalThis, { document, location: { hash: desktop ? "" : "#ticket=one", pathname: "/codex-workbench", search: "" },
       history: { replaceState: (_, __, path) => { assert.equal(path, "/codex-workbench"); scrubbed = true; } } });
+    const labSample = "/static/lab-style-samples/M004-0123456789ab.webp";
     const catalog = async (url) => {
       const json = (value) => Response.json(value);
       if (url === "/api/access/capabilities") return json({ surfaces: [product] });
@@ -112,7 +113,12 @@ for (const [product, desktop] of [["v2", false], ["lab", false], ["v2", true], [
         if (desktop) return json({ mime_type: "image/webp", image_base64: "AQ==" });
         return new Response(new Uint8Array([1]), { headers: { "Content-Type": "image/webp" } });
       }
-      if (url.endsWith("/styles")) return json({ styles: [{ id: "M002", display_name: "Copper" }] });
+      if (url === labSample && desktop) return json({ mime_type: "image/webp", image_base64: "Ag==" });
+      if (url.endsWith("/styles")) return json({ styles: [
+        { id: "M002", display_name: "Copper" },
+        { id: "M004", display_name: "Nacre", sample_preview_url: labSample },
+        { id: "M005", display_name: "Enamel" },
+      ] });
       throw new Error("Unexpected browser request " + url);
     };
     const staged = [];
@@ -142,6 +148,14 @@ for (const [product, desktop] of [["v2", false], ["lab", false], ["v2", true], [
       assert.ok(buttons.find((button) => button.dataset.product !== product).hidden);
       if (desktop && product === "v2") {
         assert.equal(element("catalog").children[0].children[0].src, "data:image/webp;base64,AQ==");
+      }
+      if (product === "lab") {
+        const [bundled, published, missing] = element("catalog").children.map((card) => card.children[0]);
+        assert.equal(bundled.src, desktop ? "data:image/jpeg;base64,AA==" : "/static/codex-lab-copper-v1.jpg");
+        assert.equal(published.src, desktop ? "data:image/webp;base64,Ag==" : labSample);
+        assert.equal(published.loading, "lazy");
+        assert.equal(missing.src, undefined);
+        assert.ok(!requests.some(([, url]) => url === labSample));
       }
       assert.equal(await tools.get("alchemy_read_selection")(), null);
       element("catalog").children[0].click();

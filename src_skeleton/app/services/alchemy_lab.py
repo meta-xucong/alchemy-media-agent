@@ -61,6 +61,8 @@ DEFAULT_GENERATION_INTERVAL_SECONDS = 8
 MAX_RATE_LIMIT_BACKOFF_SECONDS = 180
 TERMINAL_SESSION_STATUSES = {"completed", "partial_success", "failed"}
 LAB_PROJECT_ID = "alchemy_lab_rare_style_explorer"
+LAB_STYLE_SAMPLE_DIRECTORY = Path(__file__).resolve().parents[1] / "static" / "lab-style-samples"
+_LAB_STYLE_SAMPLE_FILENAME = re.compile(r"([A-Z][0-9]{3})-[0-9a-f]{12}\.webp")
 LAB_SOURCE_PREFIX = "alchemy_lab"
 RARE_STYLE_FEATURE_ID = "rare-style-explorer"
 
@@ -614,9 +616,21 @@ def list_lab_modules() -> dict[str, list[dict[str, str]]]:
 
 
 def list_style_presets() -> dict[str, Any]:
-    styles = _style_presets()
+    sample_urls = {}
+    if LAB_STYLE_SAMPLE_DIRECTORY.is_dir():
+        for path in LAB_STYLE_SAMPLE_DIRECTORY.iterdir():
+            match = _LAB_STYLE_SAMPLE_FILENAME.fullmatch(path.name)
+            if match and path.is_file():
+                sample_urls[match[1]] = f"/static/lab-style-samples/{path.name}"
+    styles = []
+    for style in _style_presets():
+        if style.is_enabled:
+            record = style.model_dump()
+            if style.id in sample_urls:
+                record["sample_preview_url"] = sample_urls[style.id]
+            styles.append(record)
     return {
-        "styles": [style.model_dump() for style in styles if style.is_enabled],
+        "styles": styles,
         "limits": limits(),
         "families": _family_options(),
         "modes": _mode_options(),

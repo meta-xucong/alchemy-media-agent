@@ -9,6 +9,7 @@ import hashlib
 import httpx
 import json
 import logging
+import mimetypes
 import os
 import sqlite3
 import sys
@@ -453,6 +454,7 @@ def _asset_versioned_shell_response(path: Path, *, extra_assets: dict[str, Path]
 
 
 v3_output_store = V3GeneratedOutputStore()
+mimetypes.add_type("image/webp", ".webp")
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 app.mount("/mobile-static", StaticFiles(directory=MOBILE_STATIC_DIR), name="mobile_static")
 

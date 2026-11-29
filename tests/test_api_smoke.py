@@ -269,7 +269,11 @@ def test_v1_image_job_rejects_blank_prompt():
     assert response.status_code == 422
 
 
-def test_alchemy_lab_lists_rare_style_presets():
+def test_alchemy_lab_lists_rare_style_presets(monkeypatch, tmp_path):
+    monkeypatch.setattr(alchemy_lab_module, "LAB_STYLE_SAMPLE_DIRECTORY", tmp_path)
+    (tmp_path / "M004-0123456789ab.webp").write_bytes(b"published-sample")
+    (tmp_path / "M005-0123456789ab.webp").mkdir()
+    (tmp_path / "M006-unpublished.webp").write_bytes(b"not-a-published-filename")
     client = TestClient(app)
 
     response = client.get("/api/lab/rare-style-explorer/styles")
@@ -282,9 +286,24 @@ def test_alchemy_lab_lists_rare_style_presets():
     assert body["limits"]["styleLibrarySize"] >= 620
     assert len(body["styles"]) >= 620
     assert any(style["id"] == "M001" for style in body["styles"])
+    sample_urls = {style["id"]: style["sample_preview_url"] for style in body["styles"] if "sample_preview_url" in style}
+    assert sample_urls == {"M004": "/static/lab-style-samples/M004-0123456789ab.webp"}
     assert {family["id"] for family in body["families"]} >= {"film", "fashion", "material"}
     assert {mode["id"] for mode in body["modes"]} >= {"minimal", "product", "character", "poster"}
     assert all(style["prompt_directives"] for style in body["styles"])
+
+
+def test_alchemy_lab_serves_published_sample_as_webp():
+    client = TestClient(app)
+    styles = client.get("/api/lab/rare-style-explorer/styles").json()["styles"]
+    preview_url = next(style["sample_preview_url"] for style in styles if style["id"] == "M004")
+
+    response = client.get(preview_url)
+
+    assert response.status_code == 200
+    assert response.headers["content-type"] == "image/webp"
+    assert response.content.startswith(b"RIFF")
+    assert response.content[8:12] == b"WEBP"
 
 
 def test_alchemy_lab_semantic_style_search_ranks_and_scores():

@@ -4,6 +4,7 @@ const el = (id) => document.getElementById(id);
 const workbenchPanel = globalThis.alchemyWorkbenchPanel;
 const modeButtons = [...document.querySelectorAll("[data-product]")];
 const labSamples = new Map([["M001", "chrome"], ["M002", "copper"], ["M003", "lacquer"]]);
+const labSamplePath = /^\/static\/lab-style-samples\/[A-Z][0-9]{3}-[0-9a-f]{12}\.webp$/;
 const caseNames = new Map();
 let styles = new Map();
 let limits = { maxSelectedStyles: 8, maxImagesPerStyle: 4, maxTotalImages: 24 };
@@ -152,10 +153,13 @@ async function loadCatalog({ append = false } = {}) {
     if (sequence !== catalogSequence) return [];
     catalog = [...catalog, ...items.map((item) => {
       if (product === "lab") {
-        const sample = labSamples.get(item.id);
-        const asset = `codex-lab-${sample}-v1.jpg`;
-        return { id: item.id, title: item.display_name, description: item.short_description || "", sample,
-          image: sample ? (workbenchPanel ? workbenchPanel.sample(asset) : "/static/" + asset) : "" };
+        const bundledSample = labSamples.get(item.id);
+        const asset = `codex-lab-${bundledSample}-v1.jpg`;
+        const publishedSample = labSamplePath.test(item.sample_preview_url) ? item.sample_preview_url : "";
+        const bundledImage = bundledSample ? (workbenchPanel ? workbenchPanel.sample(asset) : "/static/" + asset) : "";
+        return { id: item.id, title: item.display_name, description: item.short_description || "",
+          sample: Boolean(publishedSample || bundledImage), panelThumbnail: Boolean(publishedSample && workbenchPanel),
+          image: publishedSample || bundledImage };
       }
       caseNames.set(item.case_id, item.title);
       return { id: item.case_id, title: item.title, description: item.category, image: caseThumbnail(item.preview_url) };
@@ -180,7 +184,7 @@ function make(tag, text = "") {
   return node;
 }
 
-async function loadCaseThumbnail(image) {
+async function loadCatalogThumbnail(image) {
   try {
     const response = await request(image.dataset.thumbnail);
     if (workbenchPanel) {
@@ -203,7 +207,7 @@ const thumbnailObserver = typeof IntersectionObserver === "function" ? new Inter
   for (const { target, isIntersecting } of entries) {
     if (!isIntersecting) continue;
     observer.unobserve(target);
-    void loadCaseThumbnail(target);
+    void loadCatalogThumbnail(target);
   }
 }, { rootMargin: "200px" }) : null;
 
@@ -219,10 +223,10 @@ function addImageOrPlaceholder(parent, item) {
   const img = make("img");
   img.alt = item.title;
   img.loading = "lazy";
-  if (item.sample) img.classList.add("lab-sample", item.sample);
+  if (item.sample) img.classList.add("lab-sample");
   img.addEventListener("error", () => img.replaceWith(placeholder), { once: true });
   parent.append(img);
-  if (item.sample) {
+  if (item.sample && !item.panelThumbnail) {
     img.src = item.image;
   } else {
     img.dataset.thumbnail = item.image;
@@ -251,7 +255,7 @@ function renderCatalog() {
   }));
   for (const image of el("catalog").querySelectorAll("img[data-thumbnail]")) {
     if (thumbnailObserver) thumbnailObserver.observe(image);
-    else void loadCaseThumbnail(image);
+    else void loadCatalogThumbnail(image);
   }
   el("more").hidden = nextCursor == null && !nextLocalPage.length;
   renderDraft();
