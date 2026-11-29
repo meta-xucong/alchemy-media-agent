@@ -4,11 +4,17 @@ function connectWorkbenchPanel(samples) {
 
   window.addEventListener("message", ({ source, data }) => {
     if (source !== window.parent || data?.jsonrpc !== "2.0" || !pending.has(data.id)) return;
-    const { resolve, reject, timeout } = pending.get(data.id);
+    const { method, resolve, reject, timeout } = pending.get(data.id);
     pending.delete(data.id);
     clearTimeout(timeout);
-    if (data.error) reject(new Error("Codex 未能完成操作。"));
-    else resolve(data.result);
+    if (data.error) {
+      const unavailable = method === "ui/message" && /^the composer is unavailable\.?$/i.test(data.error.message);
+      reject(new Error(unavailable
+        ? "当前无法写入草稿。请点击右上角「退出全屏视图」，切回会话和工作台并排显示，再点「带到 Codex」。"
+        : "Codex 未能完成操作。"));
+    } else {
+      resolve(data.result);
+    }
   });
 
   function call(method, params) {
@@ -18,7 +24,7 @@ function connectWorkbenchPanel(samples) {
         pending.delete(id);
         reject(new Error("Codex 桌面端响应超时。"));
       }, 25000);
-      pending.set(id, { resolve, reject, timeout });
+      pending.set(id, { method, resolve, reject, timeout });
       window.parent.postMessage({ jsonrpc: "2.0", id, method, params }, "*");
     });
   }
@@ -45,13 +51,7 @@ function connectWorkbenchPanel(samples) {
       const result = await call("tools/call", { name: "alchemy_workbench_catalog", arguments: args });
       const record = result?.content?.find((entry) => entry.type === "text");
       if (!record || result.isError) throw new Error("无法读取此目录，请检查 Alchemy API Key。");
-      const payload = JSON.parse(record.text);
-      if (payload.image_base64) {
-        return new Response(Uint8Array.from(atob(payload.image_base64), (char) => char.charCodeAt(0)), {
-          headers: { "Content-Type": payload.mime_type },
-        });
-      }
-      return Response.json(payload);
+      return Response.json(JSON.parse(record.text));
     },
     async stageDraft(text) {
       await ready;

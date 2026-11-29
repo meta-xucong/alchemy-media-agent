@@ -183,6 +183,11 @@ function make(tag, text = "") {
 async function loadCaseThumbnail(image) {
   try {
     const response = await request(image.dataset.thumbnail);
+    if (workbenchPanel) {
+      const { mime_type, image_base64 } = await response.json();
+      if (image.isConnected) image.src = `data:${mime_type};base64,${image_base64}`;
+      return;
+    }
     const blob = await response.blob();
     if (!blob.type.startsWith("image/")) throw new Error("Unexpected thumbnail type");
     if (image.isConnected) {

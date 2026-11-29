@@ -8,14 +8,16 @@ const styles = new Map([["M001", {}], ["M002", {}]]);
 const limits = { maxSelectedStyles: 8, maxImagesPerStyle: 4, maxTotalImages: 3 };
 const hostCode = await readFile(new URL("../services/alchemy_codex_local_adapter/workbench_panel_host.js", import.meta.url), "utf8");
 
-function panelHost(capabilities) {
+function panelHost(capabilities, messageError) {
   const requests = [];
   let receive;
   const parent = { postMessage(request) {
     requests.push(JSON.parse(JSON.stringify(request)));
     if (request.id == null) return;
     const result = request.method === "ui/initialize" ? { hostCapabilities: capabilities } : {};
-    queueMicrotask(() => receive({ source: parent, data: { jsonrpc: "2.0", id: request.id, result } }));
+    const reply = request.method === "ui/message" && messageError
+      ? { error: { code: -32603, message: messageError } } : { result };
+    queueMicrotask(() => receive({ source: parent, data: { jsonrpc: "2.0", id: request.id, ...reply } }));
   } };
   const panel = runInNewContext(hostCode + "\nconnectWorkbenchPanel({})", {
     window: { parent, addEventListener(_event, listener) { receive = listener; } },
@@ -41,6 +43,17 @@ test("a host without draft capability never receives a message request", async (
   assert.equal(requests.some(({ method }) => method === "ui/message"), false);
 });
 
+test("an unavailable composer prompts the user to exit fullscreen without sending", async () => {
+  const { panel, requests } = panelHost(
+    { message: { text: {} }, experimental: { "openai/message": {} } },
+    "The composer is unavailable",
+  );
+  await assert.rejects(panel.stageDraft("unsent text"), /退出全屏视图.*并排.*带到 Codex/);
+  const attempts = requests.filter(({ method }) => method === "ui/message");
+  assert.equal(attempts.length, 1);
+  assert.equal(attempts[0].params._meta["openai/message"].send, false);
+});
+
 test("V2 preserves the chosen case, count and ratio", () => {
   assert.throws(() => selectionParameters(initialDraft()));
   const draft = updateDraft(initialDraft(), { case_id: "case_selected", ratio: "4:5", count: 2 }, styles, limits);
@@ -64,7 +77,7 @@ test("case cards use only the known thumbnail route", () => {
 for (const [product, desktop] of [["v2", false], ["lab", false], ["v2", true], ["lab", true]]) {
   test(product + " imports the selected parameters " + (desktop ? "as a desktop draft" : "from the browser"), async (t) => {
     class Node {
-      constructor() { this.listeners = {}; this.children = []; this.dataset = {}; this.value = ""; this.hidden = false; this.classList = { add() {} }; }
+      constructor() { this.listeners = {}; this.children = []; this.dataset = {}; this.value = ""; this.hidden = false; this.isConnected = true; this.classList = { add() {} }; }
       addEventListener(name, callback) { this.listeners[name] = callback; }
       setAttribute() {}
       append(...children) { this.children.push(...children); }
@@ -96,6 +109,7 @@ for (const [product, desktop] of [["v2", false], ["lab", false], ["v2", true], [
         return json({ items: [{ case_id: "case_selected", title: "Poster", preview_url: "/api/v2/case-thumbnails/grid/images/a/B.jpg" }] });
       }
       if (url === "/api/v2/case-thumbnails/grid/images/a/B.jpg") {
+        if (desktop) return json({ mime_type: "image/webp", image_base64: "AQ==" });
         return new Response(new Uint8Array([1]), { headers: { "Content-Type": "image/webp" } });
       }
       if (url.endsWith("/styles")) return json({ styles: [{ id: "M002", display_name: "Copper" }] });
@@ -126,6 +140,9 @@ for (const [product, desktop] of [["v2", false], ["lab", false], ["v2", true], [
       await new Promise(setImmediate);
       assert.ok(!element("workspace").hidden);
       assert.ok(buttons.find((button) => button.dataset.product !== product).hidden);
+      if (desktop && product === "v2") {
+        assert.equal(element("catalog").children[0].children[0].src, "data:image/webp;base64,AQ==");
+      }
       assert.equal(await tools.get("alchemy_read_selection")(), null);
       element("catalog").children[0].click();
       await tools.get("alchemy_update_draft")({ ratio: "4:5" });

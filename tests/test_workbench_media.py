@@ -50,11 +50,15 @@ class WorkbenchMediaTests(unittest.TestCase):
         tools = standalone_api_mcp.dispatch({"id": 1, "method": "tools/list"})["result"]["tools"]
         by_name = {tool["name"]: tool for tool in tools}
         self.assertEqual(by_name["alchemy_open_workbench"]["_meta"]["ui"]["resourceUri"], WORKBENCH_URI)
+        self.assertEqual(by_name["alchemy_open_workbench"]["_meta"]["openai/ui"], {
+            "entrypoints": [{"type": "thread"}], "preferredModelDisplayMode": "fullscreen",
+        })
         self.assertEqual(by_name[CATALOG_TOOL_NAME]["_meta"]["ui"]["visibility"], ["app"])
         resource = standalone_api_mcp.dispatch({
             "id": 2, "method": "resources/read", "params": {"uri": WORKBENCH_URI},
         })["result"]["contents"][0]
         self.assertEqual(resource["mimeType"], "text/html;profile=mcp-app")
+        self.assertEqual(resource["_meta"]["openai/ui"]["preferredDisplayMode"], "fullscreen")
         self.assertIn('id="import"', resource["text"])
         self.assertIn('target: "active", send: false', resource["text"])
 

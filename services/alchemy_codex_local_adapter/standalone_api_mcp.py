@@ -17,9 +17,13 @@ from .workbench_panel import CATALOG_TOOL, CATALOG_TOOL_NAME, WORKBENCH_URI, rea
 TOOL_SCHEMAS = [
     {
         **tool,
+        "title": "Alchemy 选图工作台",
         "description": "Open the Alchemy V2/LAB workbench panel in the current Codex chat. "
                        "It stages selections in the unsent composer. The private URL is a browser fallback.",
-        "_meta": {"ui": {"resourceUri": WORKBENCH_URI}},
+        "_meta": {
+            "ui": {"resourceUri": WORKBENCH_URI},
+            "openai/ui": {"entrypoints": [{"type": "thread"}], "preferredModelDisplayMode": "fullscreen"},
+        },
     } if tool["name"] == "alchemy_open_workbench" else tool
     for tool in [*PRODUCT_TOOL_SCHEMAS, *VERSIONED_TOOL_SCHEMAS, CATALOG_TOOL]
 ]
@@ -107,7 +111,15 @@ def dispatch(request: dict[str, Any]) -> dict[str, Any] | None:
         if (request.get("params") or {}).get("uri") != WORKBENCH_URI:
             return {"jsonrpc": "2.0", "id": request_id, "error": {"code": -32002, "message": "Unknown resource"}}
         resource = workbench_resource()
-        result = {"contents": [{"uri": resource["uri"], "mimeType": resource["mimeType"], "text": workbench_panel_html()}]}
+        result = {"contents": [{
+            "uri": resource["uri"],
+            "mimeType": resource["mimeType"],
+            "text": workbench_panel_html(),
+            "_meta": {"openai/ui": {
+                "availableDisplayModes": ["inline", "fullscreen"],
+                "preferredDisplayMode": "fullscreen",
+            }},
+        }]}
     elif method == "tools/call":
         params = request.get("params") or {}
         name = str(params.get("name") or "")
