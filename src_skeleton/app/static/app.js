@@ -299,6 +299,9 @@ const labState = {
   history: [],
   historyLoaded: false,
   historyLoading: false,
+  historyNextOffset: null,
+  historyPageFailed: false,
+  historyRefreshPending: false,
   currentSession: null,
   currentBoard: null,
   pollTimer: null,
@@ -585,6 +588,7 @@ const els = {
   labComparisonGrid: document.querySelector("#labComparisonGrid"),
   labHistoryCount: document.querySelector("#labHistoryCount"),
   labRefreshHistoryBtn: document.querySelector("#labRefreshHistoryBtn"),
+  labLoadMoreHistoryBtn: document.querySelector("#labLoadMoreHistoryBtn"),
   labHistoryGrid: document.querySelector("#labHistoryGrid"),
   v3HomeView: document.querySelector("#v3HomeView"),
   v3StandardHomeSurface: document.querySelector("#v3StandardHomeSurface"),
@@ -1028,6 +1032,13 @@ function clearHistoryDemandCaches() {
     model[moduleName === "v2" ? "history" : "historyItems"] = [];
     model.historyTotal = 0;
   }
+  Object.assign(labState, {
+    history: [], historyLoaded: false, historyLoading: false, historyNextOffset: null,
+    historyPageFailed: false, historyRefreshPending: false,
+  });
+  if (els.labHistoryCount) els.labHistoryCount.textContent = "0";
+  if (els.labLoadMoreHistoryBtn) els.labLoadMoreHistoryBtn.hidden = true;
+  if (els.labRefreshHistoryBtn) els.labRefreshHistoryBtn.disabled = false;
   state.sessionId = null;
   state.v1ModuleReady = false;
   state.providerSettingsReady = false;
@@ -1043,7 +1054,7 @@ function clearHistoryDemandCaches() {
   veyraState.sectionObserver?.disconnect();
   if (veyraState.sectionScrollListener) document.removeEventListener("scroll", veyraState.sectionScrollListener, true);
   veyraState.sectionScrollListener = null;
-  for (const node of [els.historyGallery, els.v2HistoryGrid, els.heroHistoryCarousel,
+  for (const node of [els.historyGallery, els.v2HistoryGrid, els.labHistoryGrid, els.heroHistoryCarousel,
     els.favoritePickerGrid, els.v2FavoriteReferenceGrid, els.veyraAccountHistoryGrid,
     els.veyraTemplateHistoryList, els.veyraUsageList]) {
     clearHistoryMedia(node);
@@ -1365,6 +1376,8 @@ function handleHistoryStorageChange(event) {
     if (historyDemandVisible("v1")) return ensureV1Module();
     if (historyDemandVisible("v2")) return ensureHistoryDemand("v2");
     if (accountOverviewDemanded()) return loadVeyraAccountPanel({ silent: true });
+    const surface = document.body.dataset.mobileActiveSurface;
+    if (activePanelName() === "lab" && (!surface || surface === "lab-history")) return loadLabHistory();
   }).catch((error) => console.warn("Account changed; refresh unavailable", error));
 }
 
@@ -1641,7 +1654,9 @@ function bindControls() {
   if (els.labComparisonGrid) {
     els.labComparisonGrid.addEventListener("click", handleLabComparisonClick);
   }
-  if (els.labRefreshHistoryBtn) els.labRefreshHistoryBtn.addEventListener("click", () => loadLabHistory({ silent: false, force: true, limit: 160 }));
+  els.labRefreshHistoryBtn?.addEventListener("click", () => loadLabHistory({ silent: false, force: true }));
+  els.labLoadMoreHistoryBtn?.addEventListener("click", () => loadLabHistory({ more: true }));
+  els.labHistoryGrid?.addEventListener("scroll", handleLabHistoryScroll, { passive: true });
   if (els.labHistoryGrid) els.labHistoryGrid.addEventListener("click", handleLabHistoryClick);
   if (els.labGenerateBtn) els.labGenerateBtn.addEventListener("click", runLabExploration);
   if (els.labResetBtn) els.labResetBtn.addEventListener("click", resetLabExplorer);
@@ -1937,37 +1952,75 @@ async function loadLabStyles({ force = false } = {}) {
   }
 }
 
-async function loadLabHistory({ silent = true, force = false, limit = 72 } = {}) {
+async function loadLabHistory({ silent = true, force = false, more = false } = {}) {
   if (labState.historyLoading) {
-    renderLabHistoryLoading();
+    if (force) labState.historyRefreshPending = true;
     return;
   }
-  if (labState.historyLoaded && !force) {
-    renderLabHistory(labState.history);
-    return;
-  }
+  if (more ? labState.historyNextOffset === null : labState.historyLoaded && !force) return;
+  const offset = more ? labState.historyNextOffset : 0;
+  const epoch = state.historyAuthEpoch;
+  const token = getVeyraToken();
+  const current = () => epoch === state.historyAuthEpoch && token === getVeyraToken();
   labState.historyLoading = true;
   if (els.labRefreshHistoryBtn) els.labRefreshHistoryBtn.disabled = true;
+  updateLabHistoryMoreButton();
   if (!labState.history?.length) renderLabHistoryLoading();
   try {
-    const boundedLimit = Math.max(24, Math.min(Number(limit || 72), 200));
-    const payload = await readWithTimeout(request, `/api/lab/history?limit=${boundedLimit}`, { retry: true });
-    labState.history = Array.isArray(payload.items) ? payload.items : [];
+    const payload = await readWithTimeout(request, `/api/lab/history?limit=${historyPageSize}&offset=${offset}`, { retry: true });
+    if (!current()) return;
+    const previous = more ? labState.history : [];
+    const known = new Set(previous.map((item) => item.id));
+    const items = (Array.isArray(payload.items) ? payload.items : []).filter((item) => !known.has(item.id));
+    labState.history = previous.concat(items);
+    const total = Math.max(Number(payload.total) || 0, labState.history.length);
+    const nextOffset = offset + historyPageSize;
+    labState.historyNextOffset = nextOffset < total ? nextOffset : null;
+    labState.historyPageFailed = false;
     labState.historyLoaded = true;
-    renderLabHistory(labState.history);
-    if (activePanelName() === "lab") renderHeroHistory(labState.history, { source: "lab" });
+    renderLabHistory(items, { append: more, startIndex: previous.length });
+    if (els.labHistoryCount) {
+      els.labHistoryCount.textContent = labState.history.length < total ? `${labState.history.length} / ${total}` : String(total);
+    }
+    if (!more && activePanelName() === "lab") renderHeroHistory(labState.history, { source: "lab" });
     if (!silent) {
       updateLabNotice(`已加载 ${labState.history.length} 条 Lab 历史。`, "success");
       showGlobalToast("Alchemy Lab 历史已刷新。");
     }
   } catch (error) {
-    if (!labState.history?.length) renderLabHistoryError(error);
-    else renderLabHistory(labState.history);
-    updateLabNotice("Alchemy Lab 历史加载失败，请刷新重试。", "error");
-    if (!silent) showGlobalToast("Alchemy Lab 历史加载失败。", "error");
+    if (!current()) return;
+    if (more) {
+      labState.historyPageFailed = true;
+    } else {
+      if (!labState.history?.length) renderLabHistoryError(error);
+      updateLabNotice("Alchemy Lab 历史加载失败，请刷新重试。", "error");
+      if (!silent) showGlobalToast("Alchemy Lab 历史加载失败。", "error");
+    }
   } finally {
-    labState.historyLoading = false;
-    if (els.labRefreshHistoryBtn) els.labRefreshHistoryBtn.disabled = false;
+    if (current()) {
+      labState.historyLoading = false;
+      if (els.labRefreshHistoryBtn) els.labRefreshHistoryBtn.disabled = false;
+      updateLabHistoryMoreButton();
+      if (labState.historyRefreshPending) {
+        labState.historyRefreshPending = false;
+        await loadLabHistory({ force: true });
+      }
+    }
+  }
+}
+
+function updateLabHistoryMoreButton() {
+  const button = els.labLoadMoreHistoryBtn;
+  if (!button) return;
+  button.hidden = labState.historyNextOffset === null;
+  button.disabled = labState.historyLoading;
+  button.textContent = labState.historyLoading ? "加载中…" : labState.historyPageFailed ? "加载失败，点击重试" : "加载更多";
+}
+
+function handleLabHistoryScroll() {
+  const grid = els.labHistoryGrid;
+  if (grid.clientHeight && !labState.historyPageFailed && grid.scrollHeight - grid.scrollTop - grid.clientHeight <= 160) {
+    return loadLabHistory({ more: true });
   }
 }
 
@@ -1986,18 +2039,16 @@ function renderLabHistoryError(error) {
   if (els.labHistoryCount) els.labHistoryCount.textContent = "0";
 }
 
-function renderLabHistory(items) {
+function renderLabHistory(items, { append = false, startIndex = 0 } = {}) {
   if (!els.labHistoryGrid) return;
-  const sortedItems = [...(items || [])].sort(compareHistoryItems);
-  labState.history = sortedItems;
-  els.labHistoryGrid.innerHTML = "";
-  els.labHistoryGrid.classList.toggle("empty-v2-list", sortedItems.length === 0);
-  if (els.labHistoryCount) els.labHistoryCount.textContent = String(sortedItems.length);
-  if (!sortedItems.length) {
+  if (!append) clearHistoryMedia(els.labHistoryGrid);
+  els.labHistoryGrid.classList.toggle("empty-v2-list", labState.history.length === 0);
+  if (!labState.history.length) {
     els.labHistoryGrid.textContent = "暂无 Alchemy Lab 历史。";
     return;
   }
-  sortedItems.slice(0, historyPageSize).forEach((item, index) => {
+  items.forEach((item, position) => {
+    const index = startIndex + position;
     const article = document.createElement("article");
     article.className = "v2-history-card lab-history-card";
     article.dataset.labHistoryCard = String(index);

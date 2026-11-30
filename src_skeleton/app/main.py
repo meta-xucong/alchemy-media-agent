@@ -2603,6 +2603,7 @@ async def search_rare_style_explorer_styles(body: SearchLabStylesRequest, reques
 async def list_alchemy_lab_history(
     request: Request,
     limit: int = Query(default=50, ge=1, le=1000),
+    offset: Annotated[int, Query(ge=0)] = 0,
     include_mock: bool = Query(default=False),
     authorization: str = Header(default=""),
 ):
@@ -2611,6 +2612,7 @@ async def list_alchemy_lab_history(
     return await _run_sqlite_read_api_call(
         list_lab_history,
         limit=limit,
+        offset=offset,
         include_mock=include_mock,
         veyra_user_id=context.get("user_id"),
         is_admin=context.get("is_admin", False),
@@ -2670,10 +2672,11 @@ def get_lab_upload_content_endpoint(asset_id: str, request: Request, authorizati
 async def list_rare_style_explorer_history(
     request: Request,
     limit: int = Query(default=50, ge=1, le=1000),
+    offset: Annotated[int, Query(ge=0)] = 0,
     include_mock: bool = Query(default=False),
     authorization: str = Header(default=""),
 ):
-    return await list_alchemy_lab_history(request=request, limit=limit, include_mock=include_mock, authorization=authorization)
+    return await list_alchemy_lab_history(request=request, limit=limit, offset=offset, include_mock=include_mock, authorization=authorization)
 
 
 @app.post("/api/lab/rare-style-explorer/sessions")

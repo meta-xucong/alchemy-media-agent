@@ -39,6 +39,89 @@ function extractBootstrap(source) {
   return source.slice(start, end + 4);
 }
 
+for (const shell of shells) {
+  test(`${shell.name} LAB history appends on scroll and retries the same page when a read fails`, async () => {
+    const grid = node();
+    Object.assign(grid, { scrollHeight: 2000, clientHeight: 560, scrollTop: 0 });
+    const els = {
+      labHistoryGrid: grid, labRefreshHistoryBtn: node(), labHistoryCount: node(), labLoadMoreHistoryBtn: node(),
+    };
+    const labState = { history: [], historyLoaded: false, historyLoading: false, historyNextOffset: null };
+    const state = { historyAuthEpoch: 0 };
+    let token = "test-account";
+    const records = Array.from({ length: 53 }, (_, number) => ({ id: `out_${number}` }));
+    const offsets = [];
+    let failNextPage = false;
+    const noop = () => {};
+    const context = vm.createContext({
+      els, labState, state, getVeyraToken: () => token, historyPageSize: 24, request: noop,
+      clearHistoryMedia: (root) => { root.innerHTML = ""; },
+      document: { createElement: () => node() },
+      readWithTimeout: async (_, endpoint) => {
+        const params = new URL(endpoint, "https://lab.test").searchParams;
+        const offset = Number(params.get("offset"));
+        const limit = Number(params.get("limit"));
+        assert.equal(limit, 24);
+        offsets.push(offset);
+        if (failNextPage) {
+          failNextPage = false;
+          throw new Error("timeout");
+        }
+        return { items: records.slice(offset, offset + limit), total: records.length };
+      },
+      activePanelName: () => "lab", renderHeroHistory: noop, updateLabNotice: noop, showGlobalToast: noop,
+      labHistoryMetaText: noop, labReferenceSummaryText: noop, historyDetailText: noop,
+      escapeHtml: String, bindProgressiveGridImage: noop,
+    });
+    for (const name of ["loadLabHistory", "updateLabHistoryMoreButton", "handleLabHistoryScroll",
+      "renderLabHistoryLoading", "renderLabHistory", "renderLabHistoryError"]) {
+      vm.runInContext(extractFunction(shell.source, name), context);
+    }
+
+    await context.loadLabHistory();
+    assert.deepEqual(offsets, [0]);
+    assert.equal(grid.children.length, 24);
+    assert.equal(els.labHistoryCount.textContent, "24 / 53");
+    const firstCard = grid.children[0];
+    await context.handleLabHistoryScroll();
+    assert.deepEqual(offsets, [0]);
+
+    grid.scrollTop = 1330;
+    await Promise.all([context.handleLabHistoryScroll(), context.handleLabHistoryScroll()]);
+    assert.deepEqual(offsets, [0, 24]);
+    assert.equal(grid.children.length, 48);
+    assert.equal(grid.children[0], firstCard);
+    assert.equal(grid.children[24].dataset.labHistoryCard, "24");
+
+    failNextPage = true;
+    await context.handleLabHistoryScroll();
+    assert.equal(grid.children.length, 48);
+    assert.deepEqual(offsets, [0, 24, 48]);
+    assert.equal(els.labLoadMoreHistoryBtn.disabled, false);
+    assert.equal(els.labLoadMoreHistoryBtn.hidden, false);
+    await context.handleLabHistoryScroll();
+    assert.deepEqual(offsets, [0, 24, 48]);
+    await context.loadLabHistory({ more: true });
+    assert.deepEqual(offsets, [0, 24, 48, 48]);
+    assert.equal(grid.children.length, 53);
+    assert.equal(grid.children[52].dataset.labHistoryCard, "52");
+    assert.equal(els.labLoadMoreHistoryBtn.hidden, true);
+    await context.handleLabHistoryScroll();
+    assert.deepEqual(offsets, [0, 24, 48, 48]);
+
+    await context.loadLabHistory({ force: true });
+    assert.deepEqual(offsets, [0, 24, 48, 48, 0]);
+    assert.equal(grid.children.length, 24);
+    assert.equal(els.labLoadMoreHistoryBtn.hidden, false);
+
+    const stalePage = context.loadLabHistory({ more: true });
+    token = "other-account";
+    await stalePage;
+    assert.deepEqual(offsets, [0, 24, 48, 48, 0, 24]);
+    assert.equal(grid.children.length, 24);
+  });
+}
+
 function node(dataset = {}, hidden = false) {
   const classes = new Set();
   return {

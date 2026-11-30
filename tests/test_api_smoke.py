@@ -3043,6 +3043,38 @@ def test_alchemy_lab_history_hides_mock_outputs_by_default(tmp_path, monkeypatch
     assert "out_lab_mock" in {item["id"] for item in debug_history.json()["items"]}
 
 
+def test_alchemy_lab_history_paginates_past_the_first_grid(tmp_path, monkeypatch):
+    monkeypatch.setattr(media_store, "root", tmp_path)
+    repository.reset()
+    for number in range(29):
+        output_id = f"out_lab_page_{number}"
+        job_id = f"job_lab_page_{number}"
+        timestamp = f"2026-04-01T09:{number:02d}:00+00:00"
+        path = media_store.output_path(job_id=job_id, output_id=output_id, output_format="png")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"\x89PNG\r\n\x1a\n")
+        media_store.save_history_record({
+            "id": output_id,
+            "job_id": job_id,
+            "format": "png",
+            "provider": "openai_gpt_image",
+            "source_app": "alchemy_lab_rare_style_explorer",
+            "created_at": timestamp,
+            "updated_at": timestamp,
+        })
+
+    client = TestClient(app)
+    expected = [f"out_lab_page_{number}" for number in reversed(range(29))]
+    for endpoint in ("/api/lab/history", "/api/lab/rare-style-explorer/history"):
+        for offset in (0, 24, 48):
+            response = client.get(endpoint, params={"limit": 24, "offset": offset})
+            assert response.status_code == 200
+            page = response.json()
+            assert page["total"] == 29
+            assert [item["id"] for item in page["items"]] == expected[offset:offset + 24]
+        assert client.get(endpoint, params={"offset": -1}).status_code == 422
+
+
 def test_v2_local_proxy_target_uses_same_origin_shell():
     assert main_module._v2_proxy_target_url("health", "x=1").endswith("/api/v2/health?x=1")
     assert main_module._v2_proxy_target_url("/templates/page").endswith("/api/v2/templates/page")

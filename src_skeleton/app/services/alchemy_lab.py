@@ -1143,13 +1143,14 @@ def _public_reference_plan(reference_plan: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def list_lab_history(*, limit: int = 50, include_mock: bool = False, veyra_user_id: int | None = None, is_admin: bool = False, metrics=None) -> dict[str, Any]:
+def list_lab_history(*, limit: int = 50, offset: int = 0, include_mock: bool = False,
+                     veyra_user_id: int | None = None, is_admin: bool = False, metrics=None) -> dict[str, Any]:
     from app.repositories.history_index import read_history_page
 
     records, total = read_history_page(
         media_store, surface="lab", owner_id=veyra_user_id,
         all_owners=is_admin or veyra_user_id is None,
-        include_mock=include_mock, limit=limit, metrics=metrics,
+        include_mock=include_mock, limit=limit, offset=offset, metrics=metrics,
     )
     items = [_lab_history_item_from_record(record) for record in records]
     return {"items": [item.model_dump() for item in items if item is not None], "total": total}
