@@ -95,10 +95,15 @@ def workbench_panel_html() -> str:
         for name in ("codex-lab-chrome-v1.jpg", "codex-lab-copper-v1.jpg", "codex-lab-lacquer-v1.jpg")
     }
     loader = f"globalThis.alchemyWorkbenchPanel = connectWorkbenchPanel({json.dumps(samples)});"
-    return (page.replace(
-        '<link rel="stylesheet" href="/static/codex-workbench.css?v=__CODEX_WORKBENCH_CSS_VERSION__">',
-        f"<style>{style}</style>",
-    ).replace(
-        '<script type="module" src="/static/codex-workbench.mjs"></script>',
-        f'<script type="module">{bridge}\n{loader}\n{state}\n{app}</script>',
-    ).replace('<a href="/" class="brand">Alchemy</a>', '<span class="brand">Alchemy</span>'))
+    return (
+        page.replace(
+            '<link rel="stylesheet" href="/static/codex-workbench.css?v=__CODEX_WORKBENCH_CSS_VERSION__">',
+            f"<style>{style}</style>",
+        )
+        .replace(
+            '<script type="module" src="/static/codex-workbench.mjs"></script>',
+            f'<script type="module">{bridge}\n{loader}\n{state}\n{app}</script>',
+        )
+        .replace('<a href="/" class="brand">Alchemy</a>', '<span class="brand">Alchemy</span>')
+        .replace("<body>", '<body class="mcp-workbench">', 1)
+    )

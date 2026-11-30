@@ -298,8 +298,10 @@ function renderCatalog() {
     card.type = "button";
     card.className = "card";
     card.dataset.id = item.id;
+    if (workbenchPanel) card.title = [item.title, item.description].filter(Boolean).join("\n");
     addImageOrPlaceholder(card, item);
-    card.append(make("strong", item.title), make("small", [item.sample ? "固定风格示意" : "", item.description].filter(Boolean).join(" · ")));
+    const description = [!workbenchPanel && item.sample ? "固定风格示意" : "", item.description].filter(Boolean).join(" · ");
+    card.append(make("strong", item.title), make("small", description));
     card.addEventListener("click", () => {
       try {
         if (draft.product === "v2") setDraft({ case_id: draft.case_id === item.id ? null : item.id });

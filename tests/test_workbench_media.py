@@ -59,6 +59,7 @@ class WorkbenchMediaTests(unittest.TestCase):
         })["result"]["contents"][0]
         self.assertEqual(resource["mimeType"], "text/html;profile=mcp-app")
         self.assertEqual(resource["_meta"]["openai/ui"]["preferredDisplayMode"], "fullscreen")
+        self.assertIn('<body class="mcp-workbench">', resource["text"])
         self.assertIn('id="import"', resource["text"])
         self.assertIn('target: "active", send: false', resource["text"])
 

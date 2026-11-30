@@ -46,3 +46,38 @@ textarea { resize: vertical; }
 #more { margin-top: .7rem; }
 .sr-only { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); overflow: hidden; }
 @media (max-width: 720px) { .workspace { grid-template-columns: 1fr; } }
+
+.mcp-workbench .top, .mcp-workbench .intro p { display: none; }
+.mcp-workbench main { max-width: 84rem; padding: .75rem; }
+.mcp-workbench .intro { align-items: center; gap: .5rem; margin-bottom: .65rem; }
+.mcp-workbench h1 { font-size: 1.375rem; line-height: 1.2; margin: 0; }
+.mcp-workbench h2 { font-size: 1rem; margin-bottom: .45rem; }
+.mcp-workbench nav { display: flex; gap: .375rem; }
+.mcp-workbench .workspace { grid-template-columns: minmax(0, 1fr) minmax(12rem, 15rem); gap: .65rem; }
+.mcp-workbench .library, .mcp-workbench .draft { padding: .65rem; }
+.mcp-workbench #search, .mcp-workbench .options { gap: .4rem; margin-bottom: .5rem; }
+.mcp-workbench :is(input, select) { min-height: 2.125rem; padding: .3rem .5rem; font-size: .875rem; }
+.mcp-workbench button:not(.card, .lab-selection-preview) { min-height: 2.125rem; padding: .3rem .6rem; font-size: .875rem; }
+.mcp-workbench .cards { grid-template-columns: repeat(auto-fill, minmax(min(100%, 8rem), 1fr)); gap: .45rem; }
+.mcp-workbench .card { display: flex; flex-direction: column; }
+.mcp-workbench .card strong {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  font-size: .875rem;
+  line-height: 1.25;
+  padding: 0;
+  margin: .375rem .45rem .18rem;
+}
+.mcp-workbench .card small {
+  font-size: .8125rem;
+  padding: 0;
+  margin: 0 .45rem .4rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mcp-workbench :is(#catalog-notice, #run-notice, #selected, #total) { font-size: .875rem; }
+.mcp-workbench :is(#catalog-notice, #run-notice):empty { display: none; }
+@media (max-width: 760px) { .mcp-workbench .workspace { grid-template-columns: 1fr; } }
