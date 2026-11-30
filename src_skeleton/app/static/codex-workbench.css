@@ -28,7 +28,15 @@ textarea { resize: vertical; }
 .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 11rem), 1fr)); gap: .75rem; }
 .card { text-align: left; overflow: hidden; padding: 0; display: block; }
 .card img, .placeholder { width: 100%; aspect-ratio: 4 / 3; object-fit: cover; display: grid; place-content: center; background: #eceee7; color: var(--muted); font-weight: 500; }
-.card img.lab-sample { object-fit: cover; }
+.card img.lab-sample { object-fit: contain; }
+#lab-selection-previews { display: flex; flex-wrap: wrap; gap: .4rem; }
+.lab-selection-preview { width: 3.75rem; aspect-ratio: 1; padding: 0; overflow: hidden; cursor: zoom-in; }
+.lab-selection-preview img, .lab-selection-preview .placeholder { width: 100%; height: 100%; object-fit: contain; display: grid; }
+.lab-selection-preview .placeholder { font-size: .65rem; overflow-wrap: anywhere; }
+#lab-preview-dialog { width: min(92vw, 32rem); padding: 1rem; border: 1px solid var(--line); border-radius: .9rem; }
+#lab-preview-dialog::backdrop { background: #25292099; }
+#lab-preview-dialog form { float: right; }
+#lab-preview-image { width: 100%; max-height: 72vh; object-fit: contain; display: block; }
 .card strong, .card small { display: block; padding: .4rem .65rem; overflow-wrap: anywhere; }
 .card[aria-pressed="true"] small { color: #e3eee3; }
 .draft label { display: grid; gap: .4rem; font-weight: 620; }

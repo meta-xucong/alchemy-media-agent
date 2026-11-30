@@ -92,6 +92,7 @@ for (const [product, desktop] of [["v2", false], ["lab", false], ["v2", true], [
     }
     const buttons = ["v2", "lab"].map((tag) => Object.assign(new Node(), { dataset: { product: tag } }));
     const elements = new Map(), tools = new Map(), requests = [];
+    let sampleReads = 0;
     const element = (id) => {
       if (!elements.has(id)) elements.set(id, Object.assign(new Node(), { hidden: id === "copy-label" }));
       return elements.get(id);
@@ -113,7 +114,10 @@ for (const [product, desktop] of [["v2", false], ["lab", false], ["v2", true], [
         if (desktop) return json({ mime_type: "image/webp", image_base64: "AQ==" });
         return new Response(new Uint8Array([1]), { headers: { "Content-Type": "image/webp" } });
       }
-      if (url === labSample && desktop) return json({ mime_type: "image/webp", image_base64: "Ag==" });
+      if (url === labSample && desktop) {
+        sampleReads += 1;
+        return json({ mime_type: "image/webp", image_base64: "Ag==" });
+      }
       if (url.endsWith("/styles")) return json({ styles: [
         { id: "M002", display_name: "Copper" },
         { id: "M004", display_name: "Nacre", sample_preview_url: labSample },
@@ -180,6 +184,14 @@ for (const [product, desktop] of [["v2", false], ["lab", false], ["v2", true], [
       assert.deepEqual(imported.parameters, product === "v2" ?
         { product, template_case_id: "case_selected", count: 2, aspect_ratio: "4:5" } :
         { product, selected_style_ids: ["M002"], images_per_style: 2, aspect_ratio: "4:5" });
+      if (product === "lab") {
+        element("catalog").children[1].click();
+        await new Promise(setImmediate);
+        const selectedPreview = element("lab-selection-previews").children[1].children[0];
+        assert.equal(selectedPreview.src, desktop ? "data:image/webp;base64,Ag==" : labSample);
+        assert.equal(sampleReads, desktop ? 1 : 0);
+        assert.deepEqual((await tools.get("alchemy_read_selection")()).parameters.selected_style_ids, ["M002"]);
+      }
       assert.deepEqual(requests.filter(([method]) => method === "POST"), desktop ? [] : [["POST", "/api/access/workbench/exchange"]]);
     } finally {
       for (const [field, value] of Object.entries(original)) {

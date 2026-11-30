@@ -287,7 +287,12 @@ def test_alchemy_lab_lists_rare_style_presets(monkeypatch, tmp_path):
     assert len(body["styles"]) >= 620
     assert any(style["id"] == "M001" for style in body["styles"])
     sample_urls = {style["id"]: style["sample_preview_url"] for style in body["styles"] if "sample_preview_url" in style}
-    assert sample_urls == {"M004": "/static/lab-style-samples/M004-0123456789ab.webp"}
+    assert sample_urls == {
+        "M001": "/static/codex-lab-chrome-v1.jpg",
+        "M002": "/static/codex-lab-copper-v1.jpg",
+        "M003": "/static/codex-lab-lacquer-v1.jpg",
+        "M004": "/static/lab-style-samples/M004-0123456789ab.webp",
+    }
     assert {family["id"] for family in body["families"]} >= {"film", "fashion", "material"}
     assert {mode["id"] for mode in body["modes"]} >= {"minimal", "product", "character", "poster"}
     assert all(style["prompt_directives"] for style in body["styles"])
@@ -302,8 +307,10 @@ def test_alchemy_lab_serves_published_sample_as_webp():
 
     assert response.status_code == 200
     assert response.headers["content-type"] == "image/webp"
+    assert "immutable" in response.headers["cache-control"]
     assert response.content.startswith(b"RIFF")
     assert response.content[8:12] == b"WEBP"
+    assert client.get(preview_url, headers={"If-None-Match": response.headers["etag"]}).status_code == 304
 
 
 def test_alchemy_lab_semantic_style_search_ranks_and_scores():

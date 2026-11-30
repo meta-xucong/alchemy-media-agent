@@ -3833,6 +3833,60 @@ select:focus {
   background: rgba(255, 255, 255, 0.54);
 }
 
+.lab-style-tile {
+  display: grid;
+  min-width: 0;
+  grid-template-columns: minmax(5rem, 30%) minmax(0, 1fr);
+  align-items: start;
+  gap: 4px;
+}
+
+.lab-style-preview {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 100%;
+  aspect-ratio: 1;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #eeefe8;
+}
+
+button.lab-style-preview {
+  cursor: zoom-in;
+}
+
+.lab-style-preview img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.lab-style-placeholder {
+  width: 100%;
+  padding: 4px;
+  color: var(--muted);
+  font-size: 11px;
+  text-align: center;
+  overflow-wrap: anywhere;
+  background: linear-gradient(145deg, transparent 35%, #e4e8de);
+}
+
+.lab-style-selection:not([hidden]) {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+
+.lab-style-selection .lab-style-preview {
+  width: 54px;
+}
+
 .lab-style-card {
   min-height: 118px;
   display: grid;

@@ -209,6 +209,11 @@
           "type": "string",
           "minLength": 1
         },
+        "sample_preview_url": {
+          "type": "string",
+          "pattern": "^/static/",
+          "description": "Versioned, same-origin sample image. Omitted while the style has no sample."
+        },
         "family": {
           "type": "string",
           "enum": [
