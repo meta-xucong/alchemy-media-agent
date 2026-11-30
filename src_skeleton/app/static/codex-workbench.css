@@ -6,6 +6,7 @@
   --canvas: #e9f0f9;
   --wash: #f8fbff;
   --glow: #fff;
+  --sky: radial-gradient(ellipse 74% 70vh at 50% 38vh, var(--glow), var(--wash) 35%, transparent);
   --orbit-ink: #698cbd20;
   --orbit-planet: #698cbd62;
   --ink: #1d2938;
@@ -30,10 +31,12 @@
 :root[data-workbench-theme="dark"] {
   color-scheme: dark;
   --canvas: #0b0e13;
-  --wash: #1a2432;
-  --glow: #202832;
-  --orbit-ink: #b6d7ff26;
-  --orbit-planet: #b6d7ff64;
+  --wash: #211c33;
+  --glow: #1b304b;
+  --sky: radial-gradient(ellipse 65% 57vh at 74% 25vh, var(--glow), transparent),
+    radial-gradient(ellipse 52% 57vh at 10% 67vh, var(--wash), transparent);
+  --orbit-ink: #a7bef33b;
+  --orbit-planet: #d2c4f299;
   --ink: #f0f3f7;
   --muted: #b0bece;
   --edge: #bdcee24d;
@@ -60,12 +63,12 @@ body {
   min-height: 100vh;
   margin: 0;
   isolation: isolate;
-  background:
-    radial-gradient(ellipse 74% 70vh at 50% 38vh, var(--glow), var(--wash) 35%, transparent),
-    var(--canvas);
+  background: var(--sky), var(--canvas);
 }
 
 body::before {
+  --orbit-center-x: 50%;
+  --orbit-center-y: 50%;
   --orbit-x: clamp(12rem, 36vw, 38rem);
   --orbit-y: clamp(12rem, 44vh, 32rem);
   --orbit-stroke: transparent calc(100% - 1px), var(--orbit-ink) calc(100% - .8px) calc(100% - .2px), transparent 100%;
@@ -76,12 +79,18 @@ body::before {
   pointer-events: none;
   /* Each planet sits on one of the three concentric paths. */
   background:
-    radial-gradient(circle 3.5px at calc(50% + var(--orbit-x) * .8) calc(50% + var(--orbit-y) * .6), var(--orbit-planet) 75%, transparent),
-    radial-gradient(circle 2.5px at calc(50% - var(--orbit-x) * .36) calc(50% - var(--orbit-y) * .6235), var(--orbit-planet) 68%, transparent),
-    radial-gradient(circle 1.75px at calc(50% + var(--orbit-x) * .276) calc(50% - var(--orbit-y) * .368), var(--orbit-planet) 65%, transparent),
-    radial-gradient(ellipse var(--orbit-x) var(--orbit-y), var(--orbit-stroke)),
-    radial-gradient(ellipse calc(var(--orbit-x) * .72) calc(var(--orbit-y) * .72), var(--orbit-stroke)),
-    radial-gradient(ellipse calc(var(--orbit-x) * .46) calc(var(--orbit-y) * .46), var(--orbit-stroke));
+    radial-gradient(circle 3.5px at calc(var(--orbit-center-x) + var(--orbit-x) * .8) calc(var(--orbit-center-y) + var(--orbit-y) * .6), var(--orbit-planet) 75%, transparent),
+    radial-gradient(circle 2.5px at calc(var(--orbit-center-x) - var(--orbit-x) * .36) calc(var(--orbit-center-y) - var(--orbit-y) * .6235), var(--orbit-planet) 68%, transparent),
+    radial-gradient(circle 1.75px at calc(var(--orbit-center-x) + var(--orbit-x) * .276) calc(var(--orbit-center-y) - var(--orbit-y) * .368), var(--orbit-planet) 65%, transparent),
+    radial-gradient(ellipse var(--orbit-x) var(--orbit-y) at var(--orbit-center-x) var(--orbit-center-y), var(--orbit-stroke)),
+    radial-gradient(ellipse calc(var(--orbit-x) * .72) calc(var(--orbit-y) * .72) at var(--orbit-center-x) var(--orbit-center-y), var(--orbit-stroke)),
+    radial-gradient(ellipse calc(var(--orbit-x) * .46) calc(var(--orbit-y) * .46) at var(--orbit-center-x) var(--orbit-center-y), var(--orbit-stroke));
+}
+:root[data-workbench-theme="dark"] body::before {
+  --orbit-center-x: 56%;
+  --orbit-center-y: 44%;
+  --orbit-x: clamp(12rem, 38vw, 40rem);
+  --orbit-y: clamp(10rem, 37vh, 28rem);
 }
 
 main { max-width: 84rem; margin: auto; padding: clamp(.75rem, 2vw, 1.4rem); }
