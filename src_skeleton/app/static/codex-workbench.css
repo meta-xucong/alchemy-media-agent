@@ -1,16 +1,22 @@
 :root {
   color-scheme: light;
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  font-family: "PingFang SC", "PingFang HK", "苹方-简", "Noto Sans SC", "Microsoft YaHei UI", system-ui, sans-serif;
+  font-synthesis: none;
+  -webkit-font-smoothing: antialiased;
   --canvas: #edf2f7;
   --wash: #e1ebf9;
   --glow: #fcfdff;
+  --etch: #48648214;
+  --etch-highlight: #ffffff75;
   --ink: #1d2938;
   --muted: #4c5e75;
   --edge: #788da94d;
-  --rim: #ffffffd9;
-  --glass: #ffffffbd;
+  --rim: #ffffffde;
+  --glass: #ffffffa8;
+  --sheen: #ffffffab;
   --field: #ffffffd9;
-  --tile: #ffffffcc;
+  --tile: #ffffffe6;
+  --media-mat: #dee7f1;
   --quiet: #e5edf8;
   --shadow: #273b5d16;
   --accent: #285a9e;
@@ -26,13 +32,17 @@
   --canvas: #0b0e13;
   --wash: #1a2432;
   --glow: #202832;
+  --etch: #a6c1e315;
+  --etch-highlight: #00000019;
   --ink: #f0f3f7;
   --muted: #b0bece;
   --edge: #bdcee24d;
   --rim: #d8e6fc22;
-  --glass: #161c26d9;
+  --glass: #161c26bf;
+  --sheen: #e0ecff0d;
   --field: #0e131cd9;
   --tile: #1a222edb;
+  --media-mat: #202a38;
   --quiet: #222d3c;
   --shadow: #00000052;
   --accent: #d8b967;
@@ -50,6 +60,7 @@ body {
   min-height: 100vh;
   margin: 0;
   background:
+    repeating-linear-gradient(128deg, transparent 0 12px, var(--etch) 12px 13px, var(--etch-highlight) 13px 14px, transparent 14px 25px),
     radial-gradient(ellipse at 93% 0, var(--wash), transparent 55%),
     radial-gradient(ellipse at 2% 6%, var(--glow), transparent 45%),
     var(--canvas);
@@ -57,16 +68,16 @@ body {
 
 main { max-width: 84rem; margin: auto; padding: clamp(.75rem, 2vw, 1.4rem); }
 h1, h2, p { margin: 0; }
-h1 { min-width: 0; font-size: 1.3rem; line-height: 1.2; font-weight: 700; letter-spacing: -.035em; }
-h2 { font-size: 1rem; line-height: 1.35; margin-bottom: .5rem; }
+h1 { min-width: 0; font-size: 1.3rem; line-height: 1.24; font-weight: 630; letter-spacing: -.02em; }
+h2 { font-size: .9375rem; line-height: 1.35; font-weight: 620; margin-bottom: .5rem; }
 p, small { color: var(--muted); line-height: 1.4; }
 
 .intro, .library, .draft, #connect, #lab-preview-dialog {
   min-width: 0;
   border: 1px solid var(--rim);
   border-radius: .95rem;
-  background: var(--glass);
-  box-shadow: 0 8px 28px var(--shadow);
+  background: linear-gradient(145deg, var(--sheen), transparent 55%), var(--glass);
+  box-shadow: inset 0 1px 0 var(--sheen), 0 9px 28px var(--shadow);
   backdrop-filter: blur(20px) saturate(140%);
 }
 .intro {
@@ -80,11 +91,19 @@ p, small { color: var(--muted); line-height: 1.4; }
 }
 .workbench-heading, .workbench-controls { display: flex; flex-wrap: wrap; align-items: center; gap: .55rem; min-width: 0; }
 .workbench-controls { gap: .45rem; }
-.brand { color: var(--muted); font-size: .8125rem; font-weight: 670; text-decoration: none; }
+.brand {
+  padding-inline-end: .55rem;
+  border-inline-end: 1px solid var(--edge);
+  color: var(--muted);
+  font-size: .8125rem;
+  font-weight: 560;
+  letter-spacing: .02em;
+  text-decoration: none;
+}
 
 button, input, select, textarea { font: inherit; color: inherit; }
 button, input, select, textarea { border: 1px solid var(--edge); border-radius: .55rem; background: var(--field); }
-button { cursor: pointer; font-weight: 620; }
+button { cursor: pointer; font-weight: 560; }
 button:not(.card, .lab-selection-preview), input, select {
   min-height: 2.125rem;
   padding: .3rem .6rem;
@@ -103,8 +122,8 @@ textarea { padding: .5rem; resize: vertical; }
   gap: 2px;
   padding: 2px;
   border: 1px solid var(--edge);
-  border-radius: .65rem;
-  background: var(--quiet);
+  border-radius: .7rem;
+  background: linear-gradient(180deg, var(--sheen), transparent), var(--quiet);
 }
 .segmented button {
   min-height: 1.75rem;
@@ -119,7 +138,7 @@ textarea { padding: .5rem; resize: vertical; }
   border-color: var(--rim);
   background: var(--field);
   color: var(--ink);
-  box-shadow: 0 1px 4px var(--shadow), inset 0 -2px var(--accent);
+  box-shadow: 0 1px 4px var(--shadow), inset 0 -1px var(--accent);
 }
 .theme-switch button { font-size: .8125rem; }
 
@@ -139,9 +158,9 @@ textarea { padding: .5rem; resize: vertical; }
   padding: 0;
   text-align: start;
   background: var(--tile);
-  border-radius: .7rem;
+  border-radius: .75rem;
   border-color: var(--rim);
-  box-shadow: 0 2px 8px var(--shadow);
+  box-shadow: inset 0 1px 0 var(--sheen), 0 3px 9px var(--shadow);
 }
 .card[aria-pressed="true"] {
   border-color: var(--accent);
@@ -155,7 +174,7 @@ textarea { padding: .5rem; resize: vertical; }
   width: 100%;
   aspect-ratio: 4 / 3;
   object-fit: cover;
-  background: var(--quiet);
+  background: linear-gradient(145deg, var(--sheen), transparent), var(--media-mat);
   color: var(--muted);
   font-size: .8125rem;
 }
@@ -167,6 +186,7 @@ textarea { padding: .5rem; resize: vertical; }
   overflow: hidden;
   overflow-wrap: anywhere;
   font-size: .875rem;
+  font-weight: 620;
   line-height: 1.25;
   margin: .35rem .45rem .18rem;
 }
@@ -187,10 +207,17 @@ textarea { padding: .5rem; resize: vertical; }
 #lab-preview-dialog form { float: right; }
 #lab-preview-title { padding-right: 4rem; overflow-wrap: anywhere; }
 #lab-preview-image { width: 100%; max-height: 72vh; object-fit: contain; display: block; }
-.draft label { display: grid; gap: .3rem; font-size: .875rem; font-weight: 620; }
+.draft label { display: grid; gap: .3rem; font-size: .875rem; font-weight: 580; }
 .options { display: grid; grid-template-columns: 1fr 1fr; gap: .45rem; margin: .6rem 0; }
-.primary { width: 100%; color: var(--accent-ink); background: var(--accent); border-color: transparent; }
+.primary {
+  width: 100%;
+  color: var(--accent-ink);
+  background: var(--accent);
+  border-color: transparent;
+  box-shadow: inset 0 1px 0 #ffffff2b, 0 3px 9px var(--shadow);
+}
 .primary:hover:not(:disabled) { background: var(--accent-hover); }
+.primary:disabled { color: var(--muted); background: var(--quiet); opacity: 1; box-shadow: none; }
 #more { margin-top: .6rem; }
 .sr-only { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); overflow: hidden; }
 
@@ -200,6 +227,7 @@ textarea { padding: .5rem; resize: vertical; }
   .draft { position: static; }
 }
 @media (prefers-reduced-transparency: reduce) {
+  body { background: var(--canvas); }
   .intro, .library, .draft, #connect, #lab-preview-dialog {
     background: var(--canvas);
     backdrop-filter: none;
