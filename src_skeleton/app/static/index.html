@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="zh-CN" class="alchemy-web">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -28,6 +28,8 @@
     </script>
     <link rel="stylesheet" href="/static/styles.css?v=__STATIC_STYLES_VERSION__" />
     <link rel="stylesheet" href="/static/v3-bridge-trial.css?v=__STATIC_APP_VERSION__" />
+    <link rel="stylesheet" href="/static/alchemy-appearance.css?v=__ALCHEMY_APPEARANCE_CSS_VERSION__" />
+    <script src="/static/alchemy-appearance.js?v=__ALCHEMY_APPEARANCE_JS_VERSION__"></script>
   </head>
   <body data-active-module="image">
     <div class="app-shell">
@@ -56,6 +58,7 @@
         </nav>
 
         <div class="header-status">
+          <button class="alchemy-theme-toggle surface-switch-link" data-alchemy-appearance type="button" aria-label="切换到深色主题">深色</button>
           <a class="surface-switch-link" href="/h5" aria-label="打开手机版 H5">手机 H5</a>
           <button id="headerAccountBtn" class="surface-switch-link header-action-button" data-tab="account" type="button" aria-pressed="false">我的账户</button>
           <a id="headerAdminSettingsLink" class="surface-switch-link admin-settings-link" href="/admin/billing" hidden>管理员设置</a>

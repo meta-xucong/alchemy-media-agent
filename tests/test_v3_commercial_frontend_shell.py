@@ -64,6 +64,22 @@ def test_codex_workbench_and_installer_point_at_current_assets():
     assert 'href="/codex-workbench"' in installer.text
 
 
+@pytest.mark.parametrize("shell", ["/?desktop=1", "/h5", "/api-access", "/admin/billing", "/mcp-download"])
+def test_web_shells_use_shared_versioned_appearance(shell):
+    client = TestClient(app)
+    response = client.get(shell)
+    assert response.status_code == 200
+    assert 'class="alchemy-web"' in response.text
+    assert "data-alchemy-appearance" in response.text
+    for filename in ("alchemy-appearance.css", "alchemy-appearance.js"):
+        version = _shell_asset_version(app_main.STATIC_DIR / filename)
+        url = f"/static/{filename}?v={version}"
+        assert url in response.text
+        asset = client.get(url)
+        assert asset.status_code == 200
+        assert asset.content == (app_main.STATIC_DIR / filename).read_bytes()
+
+
 def _png_base64(width: int = 320, height: int = 280) -> str:
     from PIL import Image
 

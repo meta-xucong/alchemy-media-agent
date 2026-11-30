@@ -1,11 +1,13 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="zh-CN" class="alchemy-web">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Alchemy 管理员设置</title>
     <link rel="stylesheet" href="/static/styles.css?v=__STATIC_STYLES_VERSION__" />
     <link rel="stylesheet" href="/static/api-access.css?v=__API_ACCESS_CSS_VERSION__" />
+    <link rel="stylesheet" href="/static/alchemy-appearance.css?v=__ALCHEMY_APPEARANCE_CSS_VERSION__" />
+    <script src="/static/alchemy-appearance.js?v=__ALCHEMY_APPEARANCE_JS_VERSION__"></script>
   </head>
   <body>
     <div class="app-shell billing-admin-shell">
@@ -21,6 +23,7 @@
           <button class="tab active" type="button">Alchemy 配置</button>
         </div>
         <div class="header-status">
+          <button class="alchemy-theme-toggle surface-switch-link" data-alchemy-appearance type="button" aria-label="切换到深色主题">深色</button>
           <a class="surface-switch-link" href="/">返回 Alchemy</a>
           <span id="adminState" class="state-pill">检查中</span>
         </div>

@@ -1,17 +1,19 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="zh-CN" class="alchemy-web">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="referrer" content="no-referrer">
   <title>API 与 MCP · Alchemy</title>
   <link rel="stylesheet" href="/static/api-access.css?v=__API_ACCESS_CSS_VERSION__">
+    <link rel="stylesheet" href="/static/alchemy-appearance.css?v=__ALCHEMY_APPEARANCE_CSS_VERSION__" />
+    <script src="/static/alchemy-appearance.js?v=__ALCHEMY_APPEARANCE_JS_VERSION__"></script>
   <script src="/static/api-access.js?v=__API_ACCESS_JS_VERSION__" defer></script>
 </head>
 <body class="access-body">
   <header class="access-header">
     <a class="access-brand" href="/">A<span>ALCHEMY</span></a>
-    <nav aria-label="页面导航"><a href="/">返回创作</a><a id="adminLink" href="/admin/api-access" hidden>API 管理</a><span id="accountLabel">正在验证登录…</span></nav>
+    <nav aria-label="页面导航"><a href="/">返回创作</a><a id="adminLink" href="/admin/api-access" hidden>API 管理</a><button class="alchemy-theme-toggle surface-switch-link" data-alchemy-appearance type="button" aria-label="切换到深色主题">深色</button><span id="accountLabel">正在验证登录…</span></nav>
   </header>
   <main id="apiAccessApp" class="access-main">
     <div class="access-heading"><p class="access-eyebrow">连接 · 不改变创作方式</p><h1 id="pageTitle">连接你的工具</h1><p id="pageDescription">创建密钥，连接脚本或 Alchemy MCP。账户与计费规则保持不变。</p></div>
