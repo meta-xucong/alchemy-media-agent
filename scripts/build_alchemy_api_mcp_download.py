@@ -26,7 +26,6 @@ def main() -> None:
     static = ROOT / "src_skeleton" / "app" / "static"
     for filename in (
         "codex-workbench.html", "codex-workbench.css", "codex-workbench.mjs", "codex-workbench-state.mjs",
-        "alchemy-orbits-v1.webp",
         "codex-lab-chrome-v1.jpg", "codex-lab-copper-v1.jpg", "codex-lab-lacquer-v1.jpg",
     ):
         files[f"{PACKAGE}/workbench_assets/{filename}"] = (static / filename).read_bytes()

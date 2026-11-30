@@ -61,8 +61,8 @@ class WorkbenchMediaTests(unittest.TestCase):
         self.assertEqual(resource["_meta"]["openai/ui"]["preferredDisplayMode"], "fullscreen")
         self.assertIn('<body class="mcp-workbench">', resource["text"])
         self.assertIn('id="import"', resource["text"])
-        self.assertIn('mask: url("data:image/webp;base64,UklGR', resource["text"])
-        self.assertNotIn("/static/alchemy-orbits-v1.webp", resource["text"])
+        self.assertIn("radial-gradient(ellipse var(--orbit-x) var(--orbit-y)", resource["text"])
+        self.assertIn("radial-gradient(circle 3.5px", resource["text"])
         self.assertIn('target: "active", send: false', resource["text"])
 
     def test_workbench_panel_route_allowlist_cannot_submit_or_read_account_data(self):

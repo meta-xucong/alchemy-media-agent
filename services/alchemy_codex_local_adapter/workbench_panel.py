@@ -87,8 +87,6 @@ def workbench_panel_html() -> str:
         assets = Path(__file__).resolve().parents[2] / "src_skeleton" / "app" / "static"
     page = (assets / "codex-workbench.html").read_text(encoding="utf-8")
     style = (assets / "codex-workbench.css").read_text(encoding="utf-8")
-    orbit = base64.b64encode((assets / "alchemy-orbits-v1.webp").read_bytes()).decode("ascii")
-    style = style.replace("/static/alchemy-orbits-v1.webp", f"data:image/webp;base64,{orbit}")
     state = (assets / "codex-workbench-state.mjs").read_text(encoding="utf-8").replace("export ", "")
     app = (assets / "codex-workbench.mjs").read_text(encoding="utf-8").split("\n", 1)[1]
     bridge = module.joinpath("workbench_panel_host.js").read_text(encoding="utf-8")
