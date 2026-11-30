@@ -80,7 +80,7 @@ def test_web_shells_use_shared_versioned_appearance(shell):
         assert asset.content == (app_main.STATIC_DIR / filename).read_bytes()
 
 
-@pytest.mark.parametrize("filename", ["alchemy-orbits-v1.webp", "alchemy-paper-grain-v1.webp"])
+@pytest.mark.parametrize("filename", ["alchemy-orbits-v1.webp", "alchemy-leather-grain-v1.webp"])
 def test_web_and_public_workbench_serve_shared_textures(filename):
     client = TestClient(app)
     path = f"/static/{filename}"

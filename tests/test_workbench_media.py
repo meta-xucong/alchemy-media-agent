@@ -63,7 +63,7 @@ class WorkbenchMediaTests(unittest.TestCase):
         self.assertIn('<body class="mcp-workbench">', resource["text"])
         self.assertIn('id="import"', resource["text"])
         with ZipFile(BUNDLE) as archive:
-            for filename in ("alchemy-orbits-v1.webp", "alchemy-paper-grain-v1.webp"):
+            for filename in ("alchemy-orbits-v1.webp", "alchemy-leather-grain-v1.webp"):
                 asset = archive.read(f"alchemy_api_mcp/workbench_assets/{filename}")
                 encoded = base64.b64encode(asset).decode("ascii")
                 self.assertIn(f'mask: url("data:image/webp;base64,{encoded}")', resource["text"])

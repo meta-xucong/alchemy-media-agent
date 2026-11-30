@@ -3,12 +3,11 @@
   font-family: "PingFang SC", "PingFang HK", "苹方-简", "Noto Sans SC", "Microsoft YaHei UI", system-ui, sans-serif;
   font-synthesis: none;
   -webkit-font-smoothing: antialiased;
-  --canvas: #edf2f7;
-  --wash: #e1ebf9;
-  --glow: #fcfdff;
+  --canvas: #fff;
+  --wash: #f7faff;
+  --glow: #fff;
   --orbit-ink: #456b9a4d;
-  --field-dot: #456b9a2a;
-  --grain-tint: #456b9a18;
+  --grain-tint: #58739514;
   --ink: #1d2938;
   --muted: #4c5e75;
   --edge: #788da94d;
@@ -17,8 +16,8 @@
   --sheen: #ffffffab;
   --field: #ffffffd9;
   --tile: #ffffffe6;
-  --media-mat: #dee7f1;
-  --quiet: #e5edf8;
+  --media-mat: #f0f3f8;
+  --quiet: #f3f6fa;
   --shadow: #273b5d16;
   --accent: #285a9e;
   --accent-hover: #204d89;
@@ -34,8 +33,7 @@
   --wash: #1a2432;
   --glow: #202832;
   --orbit-ink: #b6d7ff57;
-  --field-dot: #b6d7ff2d;
-  --grain-tint: #b6d7ff12;
+  --grain-tint: #b6d7ff15;
   --ink: #f0f3f7;
   --muted: #b0bece;
   --edge: #bdcee24d;
@@ -64,7 +62,6 @@ body {
   isolation: isolate;
   background:
     radial-gradient(ellipse 38rem 23rem at 86% 0, var(--wash), transparent),
-    radial-gradient(circle, var(--field-dot) 0.5px, transparent 1px) 50% 0 / 24px 24px,
     radial-gradient(ellipse at 2% 6%, var(--glow), transparent 45%),
     var(--canvas);
 }
@@ -85,7 +82,7 @@ body {
   body::after {
     z-index: -2;
     background: var(--grain-tint);
-    mask: url("/static/alchemy-paper-grain-v1.webp") 0 0 / 120px 120px repeat;
+    mask: url("/static/alchemy-leather-grain-v1.webp") 0 0 / 192px 192px repeat;
   }
 }
 

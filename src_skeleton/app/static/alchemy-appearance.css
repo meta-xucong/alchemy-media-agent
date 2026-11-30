@@ -2,12 +2,11 @@
 html.alchemy-web {
   color-scheme: light;
   --ui-font: "PingFang SC", "PingFang HK", "苹方-简", "Noto Sans SC", "Microsoft YaHei UI", system-ui, sans-serif;
-  --ui-canvas: #edf2f7;
-  --ui-wash: #dfeaf7;
-  --ui-glow: #fbfdff;
+  --ui-canvas: #fff;
+  --ui-wash: #f7faff;
+  --ui-glow: #fff;
   --ui-orbit-ink: #456b9a46;
-  --ui-field-dot: #456b9a2a;
-  --ui-grain-tint: #456b9a18;
+  --ui-grain-tint: #58739514;
   --ui-ink: #1d2938;
   --ui-muted: #4c5e75;
   --ui-quiet-text: #5c6d80;
@@ -15,10 +14,10 @@ html.alchemy-web {
   --ui-edge: #788da94d;
   --ui-edge-strong: #5a759070;
   --ui-glass: #ffffffac;
-  --ui-solid: #f7faff;
-  --ui-field: #ffffffe0;
+  --ui-solid: #fff;
+  --ui-field: #ffffffee;
   --ui-tile: #ffffffb8;
-  --ui-inset: #e5edf8;
+  --ui-inset: #f3f6fa;
   --ui-accent: #285a9e;
   --ui-accent-hover: #204b84;
   --ui-on-accent: #fff;
@@ -41,8 +40,7 @@ html.alchemy-web[data-alchemy-theme="dark"] {
   --ui-wash: #192434;
   --ui-glow: #232b37;
   --ui-orbit-ink: #b6d7ff57;
-  --ui-field-dot: #b6d7ff2d;
-  --ui-grain-tint: #b6d7ff12;
+  --ui-grain-tint: #b6d7ff15;
   --ui-ink: #f0f3f7;
   --ui-muted: #b0bece;
   --ui-quiet-text: #9dacc0;
@@ -114,7 +112,6 @@ html.alchemy-web {
   isolation: isolate;
   background:
     radial-gradient(ellipse 44rem 25rem at 86% 0, var(--ui-wash), transparent),
-    radial-gradient(circle, var(--ui-field-dot) 0.5px, transparent 1px) 50% 0 / 24px 24px,
     radial-gradient(ellipse at 2% 6%, var(--ui-glow), transparent 45%),
     var(--ui-canvas);
 }
@@ -134,7 +131,7 @@ html.alchemy-web {
   .alchemy-web body::after {
     z-index: -2;
     background: var(--ui-grain-tint);
-    mask: url("/static/alchemy-paper-grain-v1.webp") 0 0 / 120px 120px repeat;
+    mask: url("/static/alchemy-leather-grain-v1.webp") 0 0 / 192px 192px repeat;
   }
 }
 .alchemy-web .app-shell { background: transparent; }
