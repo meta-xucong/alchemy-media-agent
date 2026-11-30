@@ -61,6 +61,13 @@ DEFAULT_GENERATION_INTERVAL_SECONDS = 8
 MAX_RATE_LIMIT_BACKOFF_SECONDS = 180
 TERMINAL_SESSION_STATUSES = {"completed", "partial_success", "failed"}
 LAB_PROJECT_ID = "alchemy_lab_rare_style_explorer"
+LAB_STYLE_SAMPLE_DIRECTORY = Path(__file__).resolve().parents[1] / "static" / "lab-style-samples"
+_LAB_STYLE_SAMPLE_FILENAME = re.compile(r"([A-Z][0-9]{3})-[0-9a-f]{12}\.webp")
+_LAB_LEGACY_STYLE_SAMPLES = {
+    "M001": "/static/codex-lab-chrome-v1.jpg",
+    "M002": "/static/codex-lab-copper-v1.jpg",
+    "M003": "/static/codex-lab-lacquer-v1.jpg",
+}
 LAB_SOURCE_PREFIX = "alchemy_lab"
 RARE_STYLE_FEATURE_ID = "rare-style-explorer"
 
@@ -614,9 +621,22 @@ def list_lab_modules() -> dict[str, list[dict[str, str]]]:
 
 
 def list_style_presets() -> dict[str, Any]:
-    styles = _style_presets()
+    sample_urls = _LAB_LEGACY_STYLE_SAMPLES.copy()
+    if LAB_STYLE_SAMPLE_DIRECTORY.is_dir():
+        with os.scandir(LAB_STYLE_SAMPLE_DIRECTORY) as samples:
+            for entry in samples:
+                match = _LAB_STYLE_SAMPLE_FILENAME.fullmatch(entry.name)
+                if match and entry.is_file():
+                    sample_urls[match[1]] = f"/static/lab-style-samples/{entry.name}"
+    styles = []
+    for style in _style_presets():
+        if style.is_enabled:
+            record = style.model_dump()
+            if style.id in sample_urls:
+                record["sample_preview_url"] = sample_urls[style.id]
+            styles.append(record)
     return {
-        "styles": [style.model_dump() for style in styles if style.is_enabled],
+        "styles": styles,
         "limits": limits(),
         "families": _family_options(),
         "modes": _mode_options(),

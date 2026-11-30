@@ -39,7 +39,8 @@ const v2TemplatePageSize = 10;
 const v2TemplateEagerImageCount = 4;
 const v2HistoryPageSize = 24;
 const v2HistoryFetchPageSize = 24;
-const labStylePageSize = 80;
+const labStylePageSize = 16;
+const labStyleEagerImageCount = 6;
 const labPollIntervalMs = 3000;
 const labPollMaxAttempts = 360;
 const labDefaultGenerationIntervalSeconds = 8;
@@ -1838,6 +1839,51 @@ function hydrateLabControlLimits() {
   if (els.labIntervalInput) els.labIntervalInput.max = String(labState.limits.maxGenerationIntervalSeconds || 60);
 }
 
+function createLabStylePreview(style, { eager = false, compact = false } = {}) {
+  const title = style.display_name || style.id;
+  const url = style.sample_preview_url;
+  const tile = document.createElement(url ? "button" : "div");
+  tile.className = "lab-style-preview";
+  const placeholder = document.createElement("span");
+  placeholder.className = "lab-style-placeholder";
+  placeholder.textContent = compact ? title : "样张待补";
+  tile.append(placeholder);
+  if (!url) return tile;
+
+  tile.type = "button";
+  tile.title = title;
+  tile.setAttribute("aria-label", `查看${title}样张`);
+  const image = document.createElement("img");
+  image.alt = title;
+  image.width = 480;
+  image.height = 480;
+  image.decoding = "async";
+  image.loading = eager ? "eager" : "lazy";
+  image.fetchPriority = eager ? "high" : "low";
+  image.addEventListener("load", () => { placeholder.hidden = true; }, { once: true });
+  image.addEventListener("error", () => { image.remove(); }, { once: true });
+  tile.append(image);
+  image.src = url;
+  tile.addEventListener("click", () => openImageLightbox({
+    id: style.id, title, url, format: url.endsWith(".webp") ? "webp" : "jpg",
+    meta: "固定风格样张",
+  }));
+  return tile;
+}
+
+function renderLabStyleSelection() {
+  const strip = document.getElementById("labStyleSelection");
+  const selected = labState.selectedStyleIds.map((id) => labState.styles.find((style) => style.id === id)).filter(Boolean);
+  strip.hidden = !selected.length;
+  strip.replaceChildren(...selected.map((style) => createLabStylePreview(style, { compact: true })));
+  if (els.labLimitsLabel) els.labLimitsLabel.textContent = `${labState.selectedStyleIds.length}/${labState.limits.maxSelectedStyles || 8}`;
+  for (const button of els.labStyleGrid.querySelectorAll("[data-lab-style-id]")) {
+    const active = labState.selectedStyleIds.includes(button.dataset.labStyleId);
+    button.classList.toggle("active", active);
+    button.setAttribute("aria-pressed", String(active));
+  }
+}
+
 function renderLabStyles() {
   if (!els.labStyleGrid) return;
   const styles = filteredLabStyles();
@@ -1846,13 +1892,16 @@ function renderLabStyles() {
   els.labStyleGrid.innerHTML = "";
   els.labStyleGrid.classList.toggle("empty-v2-list", styles.length === 0);
   if (els.labStyleCount) els.labStyleCount.textContent = `${labState.styles.length || 0}`;
-  if (els.labLimitsLabel) els.labLimitsLabel.textContent = `${labState.selectedStyleIds.length}/${labState.limits.maxSelectedStyles || 8}`;
+  renderLabStyleSelection();
   if (!styles.length) {
     const query = String(labState.search || "").trim();
     els.labStyleGrid.textContent = query ? `没有匹配“${query}”的风格。` : "暂无可用风格。";
     return;
   }
-  renderedStyles.forEach((style) => {
+  const prioritizeImages = els.labStyleGrid.getClientRects().length > 0;
+  renderedStyles.forEach((style, index) => {
+    const tile = document.createElement("article");
+    tile.className = "lab-style-tile";
     const selected = labState.selectedStyleIds.includes(style.id);
     const button = document.createElement("button");
     button.className = `lab-style-card${selected ? " active" : ""}`;
@@ -1866,7 +1915,8 @@ function renderLabStyles() {
       ${labState.semanticSearchQuery && typeof style.score === "number" ? `<small class="lab-style-score">相关度 ${Math.round(Number(style.score) * 100)}% · ${escapeHtml(style.why_selected || "语义匹配")}</small>` : ""}
       <em>${escapeHtml(style.id || "")}</em>
     `;
-    els.labStyleGrid.appendChild(button);
+    tile.append(createLabStylePreview(style, { eager: prioritizeImages && index < labStyleEagerImageCount }), button);
+    els.labStyleGrid.appendChild(tile);
   });
   if (renderLimit < styles.length) {
     const note = document.createElement("button");
@@ -2007,7 +2057,7 @@ function handleLabStyleGridClick(event) {
   } else {
     updateLabNotice(`一次最多选择 ${labState.limits.maxSelectedStyles || 8} 种风格。`, "warning");
   }
-  renderLabStyles();
+  renderLabStyleSelection();
   updateLabCountLabel();
   scheduleMobileSummaryUpdate();
 }

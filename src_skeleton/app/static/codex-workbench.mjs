@@ -4,6 +4,8 @@ const el = (id) => document.getElementById(id);
 const workbenchPanel = globalThis.alchemyWorkbenchPanel;
 const modeButtons = [...document.querySelectorAll("[data-product]")];
 const labSamples = new Map([["M001", "chrome"], ["M002", "copper"], ["M003", "lacquer"]]);
+const labSamplePath = /^\/static\/lab-style-samples\/[A-Z][0-9]{3}-[0-9a-f]{12}\.webp$/;
+const labPanelImages = new Map();
 const caseNames = new Map();
 let styles = new Map();
 let limits = { maxSelectedStyles: 8, maxImagesPerStyle: 4, maxTotalImages: 24 };
@@ -18,6 +20,7 @@ let surfaces = [];
 let selection = null;
 let stagedSelectionId = null;
 let staging = false;
+let previewedStyleIds = null;
 const pageSize = 12;
 
 async function request(path, { body, authorize = true } = {}) {
@@ -103,6 +106,7 @@ function renderDraft() {
   el("library-title").textContent = lab ? "风格目录" : "案例库";
   const selectedNames = lab ? snapshot().style_names : [caseNames.get(draft.case_id)].filter(Boolean);
   el("selected").textContent = selectedNames.length ? "已选 · " + selectedNames.join("、") : lab ? "请从风格目录点选。" : "自动选案例，或从左侧手动指定。";
+  renderLabSelection(lab ? draft.style_ids : []);
   el("ratio").value = draft.ratio;
   el("count").max = lab ? limits.maxImagesPerStyle : 8;
   el("count").value = lab ? draft.per_style : draft.count;
@@ -121,6 +125,16 @@ async function loadLabCatalog() {
     return [...styles.values()];
   }).catch((error) => { labCatalog = null; throw error; });
   return labCatalog;
+}
+
+function labCatalogItem(style) {
+  const bundledSample = labSamples.get(style.id);
+  const asset = `codex-lab-${bundledSample}-v1.jpg`;
+  const published = labSamplePath.test(style.sample_preview_url) ? style.sample_preview_url : "";
+  const bundled = bundledSample ? (workbenchPanel ? workbenchPanel.sample(asset) : "/static/" + asset) : "";
+  return { id: style.id, title: style.display_name, description: style.short_description || "",
+    sample: Boolean(published || bundled), panelThumbnail: Boolean(published && workbenchPanel),
+    image: published || bundled };
 }
 
 async function loadCatalog({ append = false } = {}) {
@@ -151,12 +165,7 @@ async function loadCatalog({ append = false } = {}) {
     }
     if (sequence !== catalogSequence) return [];
     catalog = [...catalog, ...items.map((item) => {
-      if (product === "lab") {
-        const sample = labSamples.get(item.id);
-        const asset = `codex-lab-${sample}-v1.jpg`;
-        return { id: item.id, title: item.display_name, description: item.short_description || "", sample,
-          image: sample ? (workbenchPanel ? workbenchPanel.sample(asset) : "/static/" + asset) : "" };
-      }
+      if (product === "lab") return labCatalogItem(item);
       caseNames.set(item.case_id, item.title);
       return { id: item.case_id, title: item.title, description: item.category, image: caseThumbnail(item.preview_url) };
     })];
@@ -180,14 +189,32 @@ function make(tag, text = "") {
   return node;
 }
 
-async function loadCaseThumbnail(image) {
+async function readPanelImage(path) {
+  const { mime_type, image_base64 } = await api(path);
+  return `data:${mime_type};base64,${image_base64}`;
+}
+
+function labPanelImage(path) {
+  if (!labPanelImages.has(path)) {
+    if (labPanelImages.size >= pageSize * 4) labPanelImages.delete(labPanelImages.keys().next().value);
+    const pending = readPanelImage(path);
+    labPanelImages.set(path, pending);
+    pending.catch(() => {
+      if (labPanelImages.get(path) === pending) labPanelImages.delete(path);
+    });
+  }
+  return labPanelImages.get(path);
+}
+
+async function loadCatalogThumbnail(image) {
   try {
-    const response = await request(image.dataset.thumbnail);
     if (workbenchPanel) {
-      const { mime_type, image_base64 } = await response.json();
-      if (image.isConnected) image.src = `data:${mime_type};base64,${image_base64}`;
+      const path = image.dataset.thumbnail;
+      const source = await (image.dataset.labSample ? labPanelImage(path) : readPanelImage(path));
+      if (image.isConnected) image.src = source;
       return;
     }
+    const response = await request(image.dataset.thumbnail);
     const blob = await response.blob();
     if (!blob.type.startsWith("image/")) throw new Error("Unexpected thumbnail type");
     if (image.isConnected) {
@@ -203,7 +230,7 @@ const thumbnailObserver = typeof IntersectionObserver === "function" ? new Inter
   for (const { target, isIntersecting } of entries) {
     if (!isIntersecting) continue;
     observer.unobserve(target);
-    void loadCaseThumbnail(target);
+    void loadCatalogThumbnail(target);
   }
 }, { rootMargin: "200px" }) : null;
 
@@ -219,14 +246,46 @@ function addImageOrPlaceholder(parent, item) {
   const img = make("img");
   img.alt = item.title;
   img.loading = "lazy";
-  if (item.sample) img.classList.add("lab-sample", item.sample);
+  img.decoding = "async";
+  if (item.sample) img.classList.add("lab-sample");
   img.addEventListener("error", () => img.replaceWith(placeholder), { once: true });
   parent.append(img);
-  if (item.sample) {
+  if (item.sample && !item.panelThumbnail) {
     img.src = item.image;
   } else {
     img.dataset.thumbnail = item.image;
+    if (item.panelThumbnail) img.dataset.labSample = "true";
   }
+  return img;
+}
+
+function renderLabSelection(ids) {
+  const key = ids.join(",");
+  if (key === previewedStyleIds) return;
+  previewedStyleIds = key;
+  const strip = el("lab-selection-previews");
+  strip.hidden = !ids.length;
+  strip.replaceChildren(...ids.map((id) => {
+    const item = labCatalogItem(styles.get(id));
+    const tile = make(item.image ? "button" : "span");
+    tile.className = "lab-selection-preview";
+    const image = addImageOrPlaceholder(tile, item);
+    if (image) {
+      tile.type = "button";
+      tile.title = item.title;
+      tile.setAttribute("aria-label", "查看" + item.title + "样张");
+      if (image.dataset.thumbnail) void loadCatalogThumbnail(image);
+      tile.addEventListener("click", () => {
+        if (!image.src) return;
+        const dialog = el("lab-preview-dialog");
+        el("lab-preview-title").textContent = item.title;
+        el("lab-preview-image").src = image.src;
+        el("lab-preview-image").alt = item.title;
+        dialog.showModal();
+      });
+    }
+    return tile;
+  }));
 }
 
 function renderCatalog() {
@@ -251,7 +310,7 @@ function renderCatalog() {
   }));
   for (const image of el("catalog").querySelectorAll("img[data-thumbnail]")) {
     if (thumbnailObserver) thumbnailObserver.observe(image);
-    else void loadCaseThumbnail(image);
+    else void loadCatalogThumbnail(image);
   }
   el("more").hidden = nextCursor == null && !nextLocalPage.length;
   renderDraft();

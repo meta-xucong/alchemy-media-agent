@@ -9,6 +9,7 @@ import hashlib
 import httpx
 import json
 import logging
+import mimetypes
 import os
 import sqlite3
 import sys
@@ -88,6 +89,7 @@ from app.services.history_projection import (
 from app.services.asset_service import complete_asset_upload, create_asset_mask, create_asset_upload, get_asset, store_asset_content, store_asset_content_bytes
 from app.services.alchemy_lab import (
     LAB_PROJECT_ID,
+    LAB_STYLE_SAMPLE_DIRECTORY,
     lab_store,
     ExplorationRequest,
     FavoriteSelection,
@@ -453,6 +455,15 @@ def _asset_versioned_shell_response(path: Path, *, extra_assets: dict[str, Path]
 
 
 v3_output_store = V3GeneratedOutputStore()
+mimetypes.add_type("image/webp", ".webp")
+class LabStyleSampleFiles(StaticFiles):
+    def file_response(self, full_path, stat_result, scope, status_code=200):
+        response = super().file_response(full_path, stat_result, scope, status_code)
+        response.headers["Cache-Control"] = "public, max-age=2592000, immutable"
+        return response
+
+
+app.mount("/static/lab-style-samples", LabStyleSampleFiles(directory=LAB_STYLE_SAMPLE_DIRECTORY, check_dir=False), name="lab_style_samples")
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 app.mount("/mobile-static", StaticFiles(directory=MOBILE_STATIC_DIR), name="mobile_static")
 

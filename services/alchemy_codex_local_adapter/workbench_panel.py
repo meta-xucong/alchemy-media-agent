@@ -28,6 +28,7 @@ CATALOG_TOOL = {
     "_meta": {"ui": {"visibility": ["app"]}},
 }
 _THUMB_PATH = re.compile(r"/api/v2/case-thumbnails/grid/images/[A-Za-z0-9_-]+/[A-Za-z0-9_.-]+")
+_LAB_SAMPLE_PATH = re.compile(r"/static/lab-style-samples/[A-Z][0-9]{3}-[0-9a-f]{12}\.webp")
 _PAGE_PATH = re.compile(r"/api/v2/templates/page\?limit=12(?:&cursor=[A-Za-z0-9_%+.-]{1,1024})?")
 _CASE_PATH = re.compile(r"/api/v2/prompt-cases/[A-Za-z0-9][A-Za-z0-9_-]{0,127}")
 _STYLE_PATH = "/api/lab/rare-style-explorer/styles"
@@ -51,14 +52,16 @@ def read_panel_catalog(client: VersionedTools, args: dict):
         return client._request("GET", path)
     elif _THUMB_PATH.fullmatch(path) and path.rsplit("/", 1)[1] not in {".", ".."}:
         return _read_thumbnail(client, path)
+    elif _LAB_SAMPLE_PATH.fullmatch(path):
+        return _read_thumbnail(client, path, authenticated=False)
     raise VersionedToolError("workbench_catalog_route_not_allowed", http_status=403)
 
 
-def _read_thumbnail(client: VersionedTools, path: str) -> dict[str, str]:
-    request = Request(client.base_url + path, headers={
-        "Accept": "image/webp, image/png, image/jpeg",
-        "Authorization": "Bearer " + client._token,
-    })
+def _read_thumbnail(client: VersionedTools, path: str, *, authenticated: bool = True) -> dict[str, str]:
+    headers = {"Accept": "image/webp, image/png, image/jpeg"}
+    if authenticated:
+        headers["Authorization"] = "Bearer " + client._token
+    request = Request(client.base_url + path, headers=headers)
     try:
         with client._opener.open(request, timeout=18) as response:
             kind = response.headers.get_content_type()

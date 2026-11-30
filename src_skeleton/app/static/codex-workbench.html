@@ -35,6 +35,7 @@
       <section class="draft" aria-labelledby="draft-title">
         <h2 id="draft-title">本次选型</h2>
         <p id="selected"></p>
+        <div id="lab-selection-previews" aria-label="已选风格样张" hidden></div>
         <form id="generation">
           <div class="options">
             <label>画幅 <select id="ratio"><option value="">自动</option><option value="1:1">方图 1:1</option><option value="4:5">竖版 4:5</option><option value="3:2">横版 3:2</option><option value="9:16">竖版 9:16</option><option value="16:9">横版 16:9</option></select></label>
@@ -49,5 +50,10 @@
       </section>
     </div>
   </main>
+  <dialog id="lab-preview-dialog" aria-labelledby="lab-preview-title">
+    <form method="dialog"><button type="submit" autofocus>关闭</button></form>
+    <h2 id="lab-preview-title"></h2>
+    <img id="lab-preview-image" alt="">
+  </dialog>
 </body>
 </html>

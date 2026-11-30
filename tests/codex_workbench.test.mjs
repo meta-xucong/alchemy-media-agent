@@ -92,6 +92,7 @@ for (const [product, desktop] of [["v2", false], ["lab", false], ["v2", true], [
     }
     const buttons = ["v2", "lab"].map((tag) => Object.assign(new Node(), { dataset: { product: tag } }));
     const elements = new Map(), tools = new Map(), requests = [];
+    let sampleReads = 0;
     const element = (id) => {
       if (!elements.has(id)) elements.set(id, Object.assign(new Node(), { hidden: id === "copy-label" }));
       return elements.get(id);
@@ -102,6 +103,7 @@ for (const [product, desktop] of [["v2", false], ["lab", false], ["v2", true], [
     const original = Object.fromEntries(["document", "location", "history", "alchemyWorkbenchPanel"].map((field) => [field, globalThis[field]]));
     Object.assign(globalThis, { document, location: { hash: desktop ? "" : "#ticket=one", pathname: "/codex-workbench", search: "" },
       history: { replaceState: (_, __, path) => { assert.equal(path, "/codex-workbench"); scrubbed = true; } } });
+    const labSample = "/static/lab-style-samples/M004-0123456789ab.webp";
     const catalog = async (url) => {
       const json = (value) => Response.json(value);
       if (url === "/api/access/capabilities") return json({ surfaces: [product] });
@@ -112,7 +114,15 @@ for (const [product, desktop] of [["v2", false], ["lab", false], ["v2", true], [
         if (desktop) return json({ mime_type: "image/webp", image_base64: "AQ==" });
         return new Response(new Uint8Array([1]), { headers: { "Content-Type": "image/webp" } });
       }
-      if (url.endsWith("/styles")) return json({ styles: [{ id: "M002", display_name: "Copper" }] });
+      if (url === labSample && desktop) {
+        sampleReads += 1;
+        return json({ mime_type: "image/webp", image_base64: "Ag==" });
+      }
+      if (url.endsWith("/styles")) return json({ styles: [
+        { id: "M002", display_name: "Copper" },
+        { id: "M004", display_name: "Nacre", sample_preview_url: labSample },
+        { id: "M005", display_name: "Enamel" },
+      ] });
       throw new Error("Unexpected browser request " + url);
     };
     const staged = [];
@@ -143,6 +153,14 @@ for (const [product, desktop] of [["v2", false], ["lab", false], ["v2", true], [
       if (desktop && product === "v2") {
         assert.equal(element("catalog").children[0].children[0].src, "data:image/webp;base64,AQ==");
       }
+      if (product === "lab") {
+        const [bundled, published, missing] = element("catalog").children.map((card) => card.children[0]);
+        assert.equal(bundled.src, desktop ? "data:image/jpeg;base64,AA==" : "/static/codex-lab-copper-v1.jpg");
+        assert.equal(published.src, desktop ? "data:image/webp;base64,Ag==" : labSample);
+        assert.equal(published.loading, "lazy");
+        assert.equal(missing.src, undefined);
+        assert.ok(!requests.some(([, url]) => url === labSample));
+      }
       assert.equal(await tools.get("alchemy_read_selection")(), null);
       element("catalog").children[0].click();
       await tools.get("alchemy_update_draft")({ ratio: "4:5" });
@@ -166,6 +184,14 @@ for (const [product, desktop] of [["v2", false], ["lab", false], ["v2", true], [
       assert.deepEqual(imported.parameters, product === "v2" ?
         { product, template_case_id: "case_selected", count: 2, aspect_ratio: "4:5" } :
         { product, selected_style_ids: ["M002"], images_per_style: 2, aspect_ratio: "4:5" });
+      if (product === "lab") {
+        element("catalog").children[1].click();
+        await new Promise(setImmediate);
+        const selectedPreview = element("lab-selection-previews").children[1].children[0];
+        assert.equal(selectedPreview.src, desktop ? "data:image/webp;base64,Ag==" : labSample);
+        assert.equal(sampleReads, desktop ? 1 : 0);
+        assert.deepEqual((await tools.get("alchemy_read_selection")()).parameters.selected_style_ids, ["M002"]);
+      }
       assert.deepEqual(requests.filter(([method]) => method === "POST"), desktop ? [] : [["POST", "/api/access/workbench/exchange"]]);
     } finally {
       for (const [field, value] of Object.entries(original)) {
