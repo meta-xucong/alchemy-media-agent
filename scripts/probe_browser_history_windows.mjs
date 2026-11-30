@@ -46,6 +46,7 @@ function initializeFixture({ moduleName }) {
       els.v2FavoriteReferenceModal.append(els.v2FavoriteReferenceGrid, els.v2FavoriteReferenceCount);
       window.state = { historyItems: [], historyTotal: 0, historyRenderLimit: 24, historyFavoritesOnly: false };
       window.v2State = { history: [], historyTotal: 0, historyRenderLimit: 24, historyFavoritesOnly: false };
+      window.labState = { history: [] };
       window.veyraState = {};
       // Both shells' media binders own auth/deferred state even on V1/V2 calls.
       // Include their actual helper state rather than replacing cleanup with a no-op.
