@@ -100,6 +100,7 @@ def test_versioned_mcp_surface_is_additive_and_has_no_business_imports():
         "alchemy_v1_create_session", "alchemy_v1_upload_asset", "alchemy_v1_create_image_job", "alchemy_v1_get_image_job", "alchemy_v1_list_history", "alchemy_v1_revise_image",
         "alchemy_v2_create_creative_run", "alchemy_v2_get_creative_run", "alchemy_v2_upload_asset", "alchemy_v2_create_image_job", "alchemy_v2_get_image_job", "alchemy_v2_list_history", "alchemy_v2_search_cases", "alchemy_v2_get_case",
         "alchemy_lab_list_modules", "alchemy_lab_list_styles", "alchemy_lab_search_styles", "alchemy_lab_upload_reference", "alchemy_lab_create_session", "alchemy_lab_get_session", "alchemy_lab_list_history", "alchemy_lab_update_favorites",
+        "alchemy_open_workbench", "alchemy_generate_workbench", "alchemy_get_workbench_run", "alchemy_read_workbench_image",
     }
     assert VERSIONED_TOOL_NAMES == expected
     adapter = VersionedTools.__module__

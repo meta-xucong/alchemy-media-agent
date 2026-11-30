@@ -63,7 +63,7 @@ _SURFACES = {
         _tool("alchemy_lab_upload_reference", "Upload one explicitly selected local Lab reference image.", ["file_path", "user_confirmed_rights"], file_path=_TEXT, user_confirmed_rights={"type": "boolean"}, role={"type": "string"}),
         _tool("alchemy_lab_create_session", "Create one Alchemy Lab exploration session.", ["idea"], idea=_TEXT, selected_style_ids={"type": "array", "items": _ID_SCHEMA}, target_count={"type": "integer", "minimum": 1, "maximum": 24}, images_per_style={"type": "integer", "minimum": 1, "maximum": 4}, reference_assets={"type": "array", "items": {"type": "object"}}),
         _tool("alchemy_lab_get_session", "Read one account-scoped Lab session.", ["session_id"], session_id=_ID_SCHEMA),
-        _tool("alchemy_lab_list_history", "List account-scoped Alchemy Lab history.", [], limit={"type": "integer", "minimum": 1, "maximum": 200}),
+        _tool("alchemy_lab_list_history", "List account-scoped Alchemy Lab history, newest first. Use offset to read older records.", [], limit={"type": "integer", "minimum": 1, "maximum": 200}, offset={"type": "integer", "minimum": 0}),
         _tool("alchemy_lab_update_favorites", "Update favorites for one account-owned Lab session.", ["session_id", "variant_ids"], session_id=_ID_SCHEMA, variant_ids={"type": "array", "items": _ID_SCHEMA}),
     ],
 }
@@ -470,7 +470,10 @@ class VersionedTools:
             elif name == "alchemy_lab_get_session":
                 result = self._request("GET", f"/api/lab/rare-style-explorer/sessions/{args['session_id']}")
             elif name == "alchemy_lab_list_history":
-                result = self._request("GET", "/api/lab/history?" + urlencode({"limit": args.get("limit", 50)}))
+                query = {"limit": args.get("limit", 50)}
+                if "offset" in args:
+                    query["offset"] = args["offset"]
+                result = self._request("GET", "/api/lab/history?" + urlencode(query))
             else:
                 result = self._request("POST", f"/api/lab/rare-style-explorer/sessions/{args['session_id']}/favorites", {"variant_ids": args["variant_ids"]})
         except VersionedToolError as exc:
