@@ -6,8 +6,7 @@
   --canvas: #edf2f7;
   --wash: #e1ebf9;
   --glow: #fcfdff;
-  --etch: #48648214;
-  --etch-highlight: #ffffff75;
+  --orbit-ink: #456b9a4d;
   --ink: #1d2938;
   --muted: #4c5e75;
   --edge: #788da94d;
@@ -32,8 +31,7 @@
   --canvas: #0b0e13;
   --wash: #1a2432;
   --glow: #202832;
-  --etch: #a6c1e315;
-  --etch-highlight: #00000019;
+  --orbit-ink: #b6d7ff57;
   --ink: #f0f3f7;
   --muted: #b0bece;
   --edge: #bdcee24d;
@@ -59,11 +57,23 @@ html { background: var(--canvas); color: var(--ink); }
 body {
   min-height: 100vh;
   margin: 0;
+  isolation: isolate;
   background:
-    repeating-linear-gradient(128deg, transparent 0 12px, var(--etch) 12px 13px, var(--etch-highlight) 13px 14px, transparent 14px 25px),
     radial-gradient(ellipse at 93% 0, var(--wash), transparent 55%),
     radial-gradient(ellipse at 2% 6%, var(--glow), transparent 45%),
     var(--canvas);
+}
+
+@supports (mask-image: url("")) {
+  body::before {
+    content: "";
+    position: fixed;
+    inset: 0;
+    z-index: -1;
+    pointer-events: none;
+    background: var(--orbit-ink);
+    mask: url("/static/alchemy-orbits-v1.webp") right 12px / clamp(34rem, 100vw, 73rem) auto no-repeat;
+  }
 }
 
 main { max-width: 84rem; margin: auto; padding: clamp(.75rem, 2vw, 1.4rem); }
@@ -228,6 +238,7 @@ textarea { padding: .5rem; resize: vertical; }
 }
 @media (prefers-reduced-transparency: reduce) {
   body { background: var(--canvas); }
+  body::before { display: none; }
   .intro, .library, .draft, #connect, #lab-preview-dialog {
     background: var(--canvas);
     backdrop-filter: none;
