@@ -3,6 +3,33 @@ import { caseThumbnail, initialDraft, labPath, ratios, selectionParameters, upda
 const el = (id) => document.getElementById(id);
 const workbenchPanel = globalThis.alchemyWorkbenchPanel;
 const modeButtons = [...document.querySelectorAll("[data-product]")];
+const themeButtons = [...document.querySelectorAll("[data-workbench-theme-choice]")];
+const systemTheme = matchMedia("(prefers-color-scheme: dark)");
+const themeKey = "alchemy-workbench-theme";
+let themeChoice;
+try {
+  const savedTheme = localStorage.getItem(themeKey);
+  if (savedTheme === "light" || savedTheme === "dark") themeChoice = savedTheme;
+} catch {}
+
+function renderTheme() {
+  const theme = themeChoice ?? (systemTheme.matches ? "dark" : "light");
+  document.documentElement.dataset.workbenchTheme = theme;
+  for (const button of themeButtons) {
+    button.setAttribute("aria-pressed", String(button.dataset.workbenchThemeChoice === theme));
+  }
+}
+
+for (const button of themeButtons) {
+  button.addEventListener("click", () => {
+    themeChoice = button.dataset.workbenchThemeChoice;
+    try { localStorage.setItem(themeKey, themeChoice); } catch {}
+    renderTheme();
+  });
+}
+systemTheme.addEventListener("change", renderTheme);
+renderTheme();
+
 const labSamples = new Map([["M001", "chrome"], ["M002", "copper"], ["M003", "lacquer"]]);
 const labSamplePath = /^\/static\/lab-style-samples\/[A-Z][0-9]{3}-[0-9a-f]{12}\.webp$/;
 const labPanelImages = new Map();

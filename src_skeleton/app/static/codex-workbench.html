@@ -9,17 +9,22 @@
   <script type="module" src="/static/codex-workbench.mjs"></script>
 </head>
 <body>
-  <header class="top">
-    <a href="/" class="brand">Alchemy</a>
-    <span>Codex 工作台</span>
-  </header>
   <main>
     <header class="intro">
-      <div><h1>选图工作台</h1><p>先看案例和风格，再确定这次要生成的图片。</p></div>
-      <nav aria-label="生成模式">
-        <button type="button" data-product="v2" aria-pressed="true">V2 案例</button>
-        <button type="button" data-product="lab" aria-pressed="false">LAB 风格</button>
-      </nav>
+      <div class="workbench-heading">
+        <a href="/" class="brand">Alchemy</a>
+        <h1>选图工作台</h1>
+      </div>
+      <div class="workbench-controls">
+        <nav class="segmented" aria-label="生成模式">
+          <button type="button" data-product="v2" aria-pressed="true">V2 案例</button>
+          <button type="button" data-product="lab" aria-pressed="false">LAB 风格</button>
+        </nav>
+        <div class="segmented theme-switch" role="group" aria-label="外观">
+          <button type="button" data-workbench-theme-choice="light" aria-pressed="true">浅色</button>
+          <button type="button" data-workbench-theme-choice="dark" aria-pressed="false">深色</button>
+        </div>
+      </div>
     </header>
     <section id="connect" hidden>
       <p>在 Codex 会话里说「打开 Alchemy 选图工作台」，使用已配置的 API Key 连接。</p>

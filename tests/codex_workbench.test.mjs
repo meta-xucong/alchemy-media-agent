@@ -91,17 +91,20 @@ for (const [product, desktop] of [["v2", false], ["lab", false], ["v2", true], [
       click() { this.listeners.click?.({ preventDefault() {} }); }
     }
     const buttons = ["v2", "lab"].map((tag) => Object.assign(new Node(), { dataset: { product: tag } }));
+    const themeButtons = ["light", "dark"].map((tag) => Object.assign(new Node(), { dataset: { workbenchThemeChoice: tag } }));
     const elements = new Map(), tools = new Map(), requests = [];
     let sampleReads = 0;
     const element = (id) => {
       if (!elements.has(id)) elements.set(id, Object.assign(new Node(), { hidden: id === "copy-label" }));
       return elements.get(id);
     };
-    const document = { getElementById: element, createElement: () => new Node(), querySelectorAll: () => buttons,
+    const document = { documentElement: new Node(), getElementById: element, createElement: () => new Node(),
+      querySelectorAll: (selector) => selector === "[data-product]" ? buttons : themeButtons,
       modelContext: { registerTool: (tool) => tools.set(tool.name, tool.execute) } };
     let scrubbed = false;
-    const original = Object.fromEntries(["document", "location", "history", "alchemyWorkbenchPanel"].map((field) => [field, globalThis[field]]));
-    Object.assign(globalThis, { document, location: { hash: desktop ? "" : "#ticket=one", pathname: "/codex-workbench", search: "" },
+    const original = Object.fromEntries(["document", "location", "history", "alchemyWorkbenchPanel", "matchMedia"].map((field) => [field, globalThis[field]]));
+    Object.assign(globalThis, { document, matchMedia: () => ({ matches: true, addEventListener() {} }),
+      location: { hash: desktop ? "" : "#ticket=one", pathname: "/codex-workbench", search: "" },
       history: { replaceState: (_, __, path) => { assert.equal(path, "/codex-workbench"); scrubbed = true; } } });
     const labSample = "/static/lab-style-samples/M004-0123456789ab.webp";
     const catalog = async (url) => {
@@ -148,6 +151,9 @@ for (const [product, desktop] of [["v2", false], ["lab", false], ["v2", true], [
     try {
       await import("../src_skeleton/app/static/codex-workbench.mjs?test=" + product + desktop);
       await new Promise(setImmediate);
+      assert.equal(document.documentElement.dataset.workbenchTheme, "dark");
+      themeButtons[0].click();
+      assert.equal(document.documentElement.dataset.workbenchTheme, "light");
       assert.ok(!element("workspace").hidden);
       assert.ok(buttons.find((button) => button.dataset.product !== product).hidden);
       if (desktop && product === "v2") {
