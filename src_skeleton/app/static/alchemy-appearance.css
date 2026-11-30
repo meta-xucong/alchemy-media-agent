@@ -2,11 +2,11 @@
 html.alchemy-web {
   color-scheme: light;
   --ui-font: "PingFang SC", "PingFang HK", "苹方-简", "Noto Sans SC", "Microsoft YaHei UI", system-ui, sans-serif;
-  --ui-canvas: #fff;
-  --ui-wash: #f7faff;
+  --ui-canvas: #e9f0f9;
+  --ui-wash: #f8fbff;
   --ui-glow: #fff;
-  --ui-orbit-ink: #456b9a46;
-  --ui-grain-tint: #58739514;
+  --ui-orbit-ink: #698cbd20;
+  --ui-orbit-planet: #698cbd62;
   --ui-ink: #1d2938;
   --ui-muted: #4c5e75;
   --ui-quiet-text: #5c6d80;
@@ -39,8 +39,8 @@ html.alchemy-web[data-alchemy-theme="dark"] {
   --ui-canvas: #0b0e13;
   --ui-wash: #192434;
   --ui-glow: #232b37;
-  --ui-orbit-ink: #b6d7ff57;
-  --ui-grain-tint: #b6d7ff15;
+  --ui-orbit-ink: #b6d7ff26;
+  --ui-orbit-planet: #b6d7ff64;
   --ui-ink: #f0f3f7;
   --ui-muted: #b0bece;
   --ui-quiet-text: #9dacc0;
@@ -111,28 +111,26 @@ html.alchemy-web {
   font-synthesis: none;
   isolation: isolate;
   background:
-    radial-gradient(ellipse 44rem 25rem at 86% 0, var(--ui-wash), transparent),
-    radial-gradient(ellipse at 2% 6%, var(--ui-glow), transparent 45%),
+    radial-gradient(ellipse 74% 70vh at 50% 38vh, var(--ui-glow), var(--ui-wash) 35%, transparent),
     var(--ui-canvas);
 }
-@supports (mask-image: url("")) {
-  .alchemy-web body::before,
-  .alchemy-web body::after {
-    content: "";
-    position: fixed;
-    inset: 0;
-    pointer-events: none;
-  }
-  .alchemy-web body::before {
-    z-index: -1;
-    background: var(--ui-orbit-ink);
-    mask: url("/static/alchemy-orbits-v1.webp") right 18px / clamp(34rem, 86vw, 80rem) auto no-repeat;
-  }
-  .alchemy-web body::after {
-    z-index: -2;
-    background: var(--ui-grain-tint);
-    mask: url("/static/alchemy-leather-grain-v1.webp") 0 0 / 192px 192px repeat;
-  }
+.alchemy-web body::before {
+  --orbit-x: clamp(12rem, 36vw, 38rem);
+  --orbit-y: clamp(12rem, 44vh, 32rem);
+  --orbit-stroke: transparent calc(100% - 1px), var(--ui-orbit-ink) calc(100% - .8px) calc(100% - .2px), transparent 100%;
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  /* Each planet sits on one of the three concentric paths. */
+  background:
+    radial-gradient(circle 3.5px at calc(50% + var(--orbit-x) * .8) calc(50% + var(--orbit-y) * .6), var(--ui-orbit-planet) 75%, transparent),
+    radial-gradient(circle 2.5px at calc(50% - var(--orbit-x) * .36) calc(50% - var(--orbit-y) * .6235), var(--ui-orbit-planet) 68%, transparent),
+    radial-gradient(circle 1.75px at calc(50% + var(--orbit-x) * .276) calc(50% - var(--orbit-y) * .368), var(--ui-orbit-planet) 65%, transparent),
+    radial-gradient(ellipse var(--orbit-x) var(--orbit-y), var(--orbit-stroke)),
+    radial-gradient(ellipse calc(var(--orbit-x) * .72) calc(var(--orbit-y) * .72), var(--orbit-stroke)),
+    radial-gradient(ellipse calc(var(--orbit-x) * .46) calc(var(--orbit-y) * .46), var(--orbit-stroke));
 }
 .alchemy-web .app-shell { background: transparent; }
 .alchemy-web body :is(h1, h2, h3, h4, .access-brand) { font-family: var(--ui-font); }
@@ -330,8 +328,7 @@ html.alchemy-web {
 }
 @media (prefers-reduced-transparency: reduce) {
   .alchemy-web body { background: var(--ui-canvas); }
-  .alchemy-web body::before,
-  .alchemy-web body::after { display: none; }
+  .alchemy-web body::before { display: none; }
   .alchemy-web :is(.lux-header, .access-header, .lab-nav-dropdown, .lightbox-panel, .sample-dialog, .access-dialog, .panel, .flow-section) {
     background: var(--ui-solid);
     backdrop-filter: none;

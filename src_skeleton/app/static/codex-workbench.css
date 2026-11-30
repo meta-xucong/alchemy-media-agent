@@ -3,11 +3,11 @@
   font-family: "PingFang SC", "PingFang HK", "苹方-简", "Noto Sans SC", "Microsoft YaHei UI", system-ui, sans-serif;
   font-synthesis: none;
   -webkit-font-smoothing: antialiased;
-  --canvas: #fff;
-  --wash: #f7faff;
+  --canvas: #e9f0f9;
+  --wash: #f8fbff;
   --glow: #fff;
-  --orbit-ink: #456b9a4d;
-  --grain-tint: #58739514;
+  --orbit-ink: #698cbd20;
+  --orbit-planet: #698cbd62;
   --ink: #1d2938;
   --muted: #4c5e75;
   --edge: #788da94d;
@@ -32,8 +32,8 @@
   --canvas: #0b0e13;
   --wash: #1a2432;
   --glow: #202832;
-  --orbit-ink: #b6d7ff57;
-  --grain-tint: #b6d7ff15;
+  --orbit-ink: #b6d7ff26;
+  --orbit-planet: #b6d7ff64;
   --ink: #f0f3f7;
   --muted: #b0bece;
   --edge: #bdcee24d;
@@ -61,29 +61,27 @@ body {
   margin: 0;
   isolation: isolate;
   background:
-    radial-gradient(ellipse 38rem 23rem at 86% 0, var(--wash), transparent),
-    radial-gradient(ellipse at 2% 6%, var(--glow), transparent 45%),
+    radial-gradient(ellipse 74% 70vh at 50% 38vh, var(--glow), var(--wash) 35%, transparent),
     var(--canvas);
 }
 
-@supports (mask-image: url("")) {
-  body::before,
-  body::after {
-    content: "";
-    position: fixed;
-    inset: 0;
-    pointer-events: none;
-  }
-  body::before {
-    z-index: -1;
-    background: var(--orbit-ink);
-    mask: url("/static/alchemy-orbits-v1.webp") right 12px / clamp(34rem, 100vw, 73rem) auto no-repeat;
-  }
-  body::after {
-    z-index: -2;
-    background: var(--grain-tint);
-    mask: url("/static/alchemy-leather-grain-v1.webp") 0 0 / 192px 192px repeat;
-  }
+body::before {
+  --orbit-x: clamp(12rem, 36vw, 38rem);
+  --orbit-y: clamp(12rem, 44vh, 32rem);
+  --orbit-stroke: transparent calc(100% - 1px), var(--orbit-ink) calc(100% - .8px) calc(100% - .2px), transparent 100%;
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  /* Each planet sits on one of the three concentric paths. */
+  background:
+    radial-gradient(circle 3.5px at calc(50% + var(--orbit-x) * .8) calc(50% + var(--orbit-y) * .6), var(--orbit-planet) 75%, transparent),
+    radial-gradient(circle 2.5px at calc(50% - var(--orbit-x) * .36) calc(50% - var(--orbit-y) * .6235), var(--orbit-planet) 68%, transparent),
+    radial-gradient(circle 1.75px at calc(50% + var(--orbit-x) * .276) calc(50% - var(--orbit-y) * .368), var(--orbit-planet) 65%, transparent),
+    radial-gradient(ellipse var(--orbit-x) var(--orbit-y), var(--orbit-stroke)),
+    radial-gradient(ellipse calc(var(--orbit-x) * .72) calc(var(--orbit-y) * .72), var(--orbit-stroke)),
+    radial-gradient(ellipse calc(var(--orbit-x) * .46) calc(var(--orbit-y) * .46), var(--orbit-stroke));
 }
 
 main { max-width: 84rem; margin: auto; padding: clamp(.75rem, 2vw, 1.4rem); }
@@ -248,8 +246,7 @@ textarea { padding: .5rem; resize: vertical; }
 }
 @media (prefers-reduced-transparency: reduce) {
   body { background: var(--canvas); }
-  body::before,
-  body::after { display: none; }
+  body::before { display: none; }
   .intro, .library, .draft, #connect, #lab-preview-dialog {
     background: var(--canvas);
     backdrop-filter: none;

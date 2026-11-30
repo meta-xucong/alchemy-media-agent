@@ -80,16 +80,13 @@ def test_web_shells_use_shared_versioned_appearance(shell):
         assert asset.content == (app_main.STATIC_DIR / filename).read_bytes()
 
 
-@pytest.mark.parametrize("filename", ["alchemy-orbits-v1.webp", "alchemy-leather-grain-v1.webp"])
-def test_web_and_public_workbench_serve_shared_textures(filename):
+def test_web_and_public_workbench_serve_the_orbit_styles():
     client = TestClient(app)
-    path = f"/static/{filename}"
     for stylesheet in ("alchemy-appearance.css", "codex-workbench.css"):
-        assert f'mask: url("{path}")' in client.get(f"/static/{stylesheet}").text
-    response = client.get(path)
-    assert response.status_code == 200
-    assert response.headers["content-type"] == "image/webp"
-    assert response.content[8:12] == b"WEBP"
+        response = client.get(f"/static/{stylesheet}")
+        assert response.status_code == 200
+        assert "radial-gradient(ellipse var(--orbit-x) var(--orbit-y)" in response.text
+        assert "radial-gradient(circle 3.5px" in response.text
 
 
 def _png_base64(width: int = 320, height: int = 280) -> str:
