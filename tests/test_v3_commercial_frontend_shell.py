@@ -80,11 +80,12 @@ def test_web_shells_use_shared_versioned_appearance(shell):
         assert asset.content == (app_main.STATIC_DIR / filename).read_bytes()
 
 
-def test_web_and_public_workbench_serve_shared_orbit_texture():
+@pytest.mark.parametrize("filename", ["alchemy-orbits-v1.webp", "alchemy-paper-grain-v1.webp"])
+def test_web_and_public_workbench_serve_shared_textures(filename):
     client = TestClient(app)
-    path = "/static/alchemy-orbits-v1.webp"
-    for filename in ("alchemy-appearance.css", "codex-workbench.css"):
-        assert f'mask: url("{path}")' in client.get(f"/static/{filename}").text
+    path = f"/static/{filename}"
+    for stylesheet in ("alchemy-appearance.css", "codex-workbench.css"):
+        assert f'mask: url("{path}")' in client.get(f"/static/{stylesheet}").text
     response = client.get(path)
     assert response.status_code == 200
     assert response.headers["content-type"] == "image/webp"

@@ -7,6 +7,7 @@ from tempfile import TemporaryDirectory
 from urllib.error import HTTPError, URLError
 import unittest
 from unittest.mock import patch
+from zipfile import ZipFile
 
 BUNDLE = Path(__file__).resolve().parents[1] / "src_skeleton/app/static/downloads/alchemy-api-mcp-v1.zip"
 sys.path.insert(0, str(BUNDLE))
@@ -61,8 +62,12 @@ class WorkbenchMediaTests(unittest.TestCase):
         self.assertEqual(resource["_meta"]["openai/ui"]["preferredDisplayMode"], "fullscreen")
         self.assertIn('<body class="mcp-workbench">', resource["text"])
         self.assertIn('id="import"', resource["text"])
-        self.assertIn('mask: url("data:image/webp;base64,UklGR', resource["text"])
-        self.assertNotIn("/static/alchemy-orbits-v1.webp", resource["text"])
+        with ZipFile(BUNDLE) as archive:
+            for filename in ("alchemy-orbits-v1.webp", "alchemy-paper-grain-v1.webp"):
+                asset = archive.read(f"alchemy_api_mcp/workbench_assets/{filename}")
+                encoded = base64.b64encode(asset).decode("ascii")
+                self.assertIn(f'mask: url("data:image/webp;base64,{encoded}")', resource["text"])
+                self.assertNotIn(f"/static/{filename}", resource["text"])
         self.assertIn('target: "active", send: false', resource["text"])
 
     def test_workbench_panel_route_allowlist_cannot_submit_or_read_account_data(self):

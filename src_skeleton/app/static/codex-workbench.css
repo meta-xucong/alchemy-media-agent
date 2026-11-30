@@ -7,6 +7,8 @@
   --wash: #e1ebf9;
   --glow: #fcfdff;
   --orbit-ink: #456b9a4d;
+  --field-dot: #456b9a2a;
+  --grain-tint: #456b9a18;
   --ink: #1d2938;
   --muted: #4c5e75;
   --edge: #788da94d;
@@ -32,6 +34,8 @@
   --wash: #1a2432;
   --glow: #202832;
   --orbit-ink: #b6d7ff57;
+  --field-dot: #b6d7ff2d;
+  --grain-tint: #b6d7ff12;
   --ink: #f0f3f7;
   --muted: #b0bece;
   --edge: #bdcee24d;
@@ -59,20 +63,29 @@ body {
   margin: 0;
   isolation: isolate;
   background:
-    radial-gradient(ellipse at 93% 0, var(--wash), transparent 55%),
+    radial-gradient(ellipse 38rem 23rem at 86% 0, var(--wash), transparent),
+    radial-gradient(circle, var(--field-dot) 0.5px, transparent 1px) 50% 0 / 24px 24px,
     radial-gradient(ellipse at 2% 6%, var(--glow), transparent 45%),
     var(--canvas);
 }
 
 @supports (mask-image: url("")) {
-  body::before {
+  body::before,
+  body::after {
     content: "";
     position: fixed;
     inset: 0;
-    z-index: -1;
     pointer-events: none;
+  }
+  body::before {
+    z-index: -1;
     background: var(--orbit-ink);
     mask: url("/static/alchemy-orbits-v1.webp") right 12px / clamp(34rem, 100vw, 73rem) auto no-repeat;
+  }
+  body::after {
+    z-index: -2;
+    background: var(--grain-tint);
+    mask: url("/static/alchemy-paper-grain-v1.webp") 0 0 / 120px 120px repeat;
   }
 }
 
@@ -238,7 +251,8 @@ textarea { padding: .5rem; resize: vertical; }
 }
 @media (prefers-reduced-transparency: reduce) {
   body { background: var(--canvas); }
-  body::before { display: none; }
+  body::before,
+  body::after { display: none; }
   .intro, .library, .draft, #connect, #lab-preview-dialog {
     background: var(--canvas);
     backdrop-filter: none;
