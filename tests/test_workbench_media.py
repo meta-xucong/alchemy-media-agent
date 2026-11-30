@@ -75,6 +75,19 @@ class WorkbenchMediaTests(unittest.TestCase):
                     read_panel_catalog(self.tools, {"path": path})
             fetch.assert_not_called()
 
+    def test_installer_lab_history_forwards_offset_and_keeps_the_default_first_page(self):
+        name = "alchemy_lab_list_history"
+        tools = standalone_api_mcp.dispatch({"id": 1, "method": "tools/list"})["result"]["tools"]
+        schema = next(tool["inputSchema"] for tool in tools if tool["name"] == name)
+        self.assertEqual(schema["properties"]["offset"], {"type": "integer", "minimum": 0})
+        page = {"items": [{"id": "out_older"}], "total": 75}
+        with patch.object(self.tools, "_request", return_value=page) as fetch:
+            self.assertEqual(self.tools.call(name, {}), page)
+            fetch.assert_called_once_with("GET", "/api/lab/history?limit=50")
+            fetch.reset_mock()
+            self.assertEqual(self.tools.call(name, {"limit": 24, "offset": 24}), page)
+            fetch.assert_called_once_with("GET", "/api/lab/history?limit=24&offset=24")
+
     def test_workbench_panel_reads_published_lab_sample_without_authorization(self):
         path = "/static/lab-style-samples/M004-0123456789ab.webp"
         with patch.object(self.opener, "open", return_value=MediaResponse(WEBP, "image/webp")) as request:
