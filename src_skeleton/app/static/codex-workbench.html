@@ -46,9 +46,9 @@
         <div id="lab-selection-previews" aria-label="已选风格样张" hidden></div>
         <form id="generation">
           <div id="project-field" hidden>
-            <label for="project">继续项目</label>
+            <label for="project">已有项目</label>
             <div class="project-row">
-              <select id="project"><option value="">新建项目</option></select>
+              <select id="project"><option value="">选择要继续的项目</option></select>
               <button id="project-retry" type="button" hidden>重试</button>
             </div>
             <small id="project-notice" role="status"></small>
@@ -100,7 +100,11 @@
           </details>
           <p id="total"></p>
           <p id="capacity-notice" class="setting-hint" role="status" hidden></p>
-          <button id="import" class="primary">带到 Codex</button>
+          <button id="import" class="primary" type="submit">带到 Codex</button>
+          <div id="v3-import-actions" hidden>
+            <button id="v3-continue" class="primary" type="submit" value="continue" disabled>继续所选项目 · 带到 Codex</button>
+            <button id="v3-create" type="submit" value="create">新建项目 · 带到 Codex</button>
+          </div>
         </form>
         <p id="run-notice" role="status"></p>
         <button id="new-selection" type="button" hidden>作为新任务带到 Codex</button>

@@ -142,10 +142,14 @@ for (const [product, desktop] of [["v2", false], ["lab", false], ["v2", true], [
       throw new Error("Unexpected browser request " + url);
     };
     const staged = [];
+    const stagedText = [];
     if (desktop) {
       globalThis.alchemyWorkbenchPanel = {
         request: catalog, sample: () => "data:image/jpeg;base64,AA==",
-        stageDraft: async (text) => { staged.push(JSON.parse(text.slice(text.indexOf("{")))); },
+        stageDraft: async (text) => {
+          stagedText.push(text);
+          staged.push(JSON.parse(text.slice(text.indexOf("{"))));
+        },
       };
     }
     t.mock.method(globalThis, "fetch", async (url, options) => {
@@ -183,10 +187,21 @@ for (const [product, desktop] of [["v2", false], ["lab", false], ["v2", true], [
       assert.equal(await tools.get("alchemy_read_selection")(), null);
       const isCatalog = ["v2", "lab"].includes(product);
       assert.equal(element("library").hidden, !isCatalog);
+      const click = (action) => element("generation").listeners.submit({
+        preventDefault() {}, submitter: action ? { value: action } : undefined,
+      });
       if (isCatalog) element("catalog").children[0].click();
       if (product === "v3") {
+        assert.equal(element("import").hidden, true);
+        assert.equal(element("v3-import-actions").hidden, false);
+        assert.equal(element("v3-continue").disabled, true);
+        assert.equal(element("v3-create").disabled, false);
+        click("continue");
+        await new Promise(setImmediate);
+        assert.equal(staged.length, 0);
         const restored = await tools.get("alchemy_update_draft")({ project_id: "project_chosen" });
         assert.deepEqual([restored.count, restored.ratio, restored.variation_mode], [3, "2:3", "delivery_suite"]);
+        assert.equal(element("v3-continue").disabled, false);
       }
       const patch = {
         v1: { ratio: "2:3", output_format: "webp", quality: "medium", work_intensity: "swift" },
@@ -196,11 +211,10 @@ for (const [product, desktop] of [["v2", false], ["lab", false], ["v2", true], [
       }[product];
       await tools.get("alchemy_update_draft")(patch);
       element("count").value = "2";
-      const click = () => element("generation").listeners.submit({ preventDefault() {} });
-      click();
+      click(product === "v3" ? "continue" : undefined);
       await new Promise(setImmediate);
       const imported = await tools.get("alchemy_read_selection")();
-      click();
+      click(product === "v3" ? "continue" : undefined);
       await new Promise(setImmediate);
       assert.deepEqual(await tools.get("alchemy_read_selection")(), imported);
       if (desktop) {
@@ -221,6 +235,22 @@ for (const [product, desktop] of [["v2", false], ["lab", false], ["v2", true], [
           freshness: "high", generation_interval_seconds: 0, intent_director: "auto", quality_enhancement: "auto", seed: 0 },
       };
       assert.deepEqual(imported.parameters, expected[product]);
+      if (product === "v3") {
+        assert.match(stagedText[0], /继续项目「Autumn collection」/);
+        assert.equal(element("new-selection").hidden, true);
+        click("create");
+        await new Promise(setImmediate);
+        const createdDraft = await tools.get("alchemy_read_selection")();
+        const { project_id: _, ...newProjectParameters } = imported.parameters;
+        assert.deepEqual(createdDraft.parameters, newProjectParameters);
+        assert.notEqual(createdDraft.selection_id, imported.selection_id);
+        assert.match(stagedText[1], /新建项目/);
+        assert.equal(element("project").value, "project_chosen");
+        click("create");
+        await new Promise(setImmediate);
+        assert.deepEqual(staged, [imported, createdDraft]);
+        assert.equal(element("new-selection").hidden, true);
+      }
       if (product === "lab") {
         element("catalog").children[1].click();
         await new Promise(setImmediate);

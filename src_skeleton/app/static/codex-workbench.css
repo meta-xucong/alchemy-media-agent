@@ -247,6 +247,11 @@ textarea { padding: .5rem; resize: vertical; }
 #project-field { margin-top: .6rem; }
 .project-row { display: flex; gap: .35rem; margin-top: .3rem; }
 #project-retry { flex: none; }
+#v3-import-actions {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12.5rem), 1fr));
+  gap: .45rem;
+}
 #advanced summary { cursor: pointer; font-size: .875rem; color: var(--muted); }
 .primary {
   width: 100%;
