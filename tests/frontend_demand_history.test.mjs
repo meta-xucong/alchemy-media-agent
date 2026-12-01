@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import vm from "node:vm";
+import "../src_skeleton/app/static/lab-quantity.js";
 
 const shells = [
   { name: "desktop", path: "../src_skeleton/app/static/app.js" },
@@ -482,8 +483,9 @@ function labHarness(shell, { defaultProvider = "doubao_image", providerGate = nu
     "loadProviders", "safeImageProviderPreference", "isGeminiImageTemporarilyDisabled",
     "normalizeThinkingProvider", "isImageProviderUsable", "firstUsableImageProvider",
     "openLabHome", "openLabModule", "loadLabHistory", "labProviderPreference", "runLabExploration",
-    "isLabTerminalStatus", "getVeyraToken", "setVeyraToken",
+    "updateLabCountLabel", "isLabTerminalStatus", "getVeyraToken", "setVeyraToken",
   ]);
+  h.context.fitAlchemyLabQuantities = globalThis.fitAlchemyLabQuantities;
   h.context.window.location.search = "?module=lab";
   h.context.state.selectedProvider = "openai_gpt_image";
   Object.assign(h.context.labState, {

@@ -67,13 +67,17 @@ export function updateDraft(previous, patch, styles, limits, projects = new Map(
   if (!Number.isInteger(next.generation_interval_seconds) || next.generation_interval_seconds < 0
     || next.generation_interval_seconds > 60) throw new Error("间隔秒数为 0–60。");
   if (next.seed !== null && (!Number.isSafeInteger(next.seed) || next.seed < 0)) throw new Error("Seed 必须是非负整数。");
+  if (next.product === "lab") {
+    const priority = Object.hasOwn(patch, "target_count") ? "total"
+      : Object.hasOwn(patch, "per_style") ? "perStyle"
+      : Object.hasOwn(patch, "style_ids") ? "styles" : "total";
+    const { total, imagesPerStyle } = globalThis.fitAlchemyLabQuantities(
+      next.target_count, next.per_style, next.style_ids.length, limits, priority,
+    );
+    next.target_count = total;
+    next.per_style = imagesPerStyle;
+  }
   return next;
-}
-
-export function labCapacityMessage(draft) {
-  const capacity = draft.style_ids.length * draft.per_style;
-  return capacity && draft.target_count > capacity
-    ? `已选风格最多可生成 ${capacity} 张，请增加风格或降低总张数。` : "";
 }
 
 export function selectionParameters(draft) {
@@ -96,8 +100,6 @@ export function selectionParameters(draft) {
       ...(draft.preserve_product_appearance ? { preserve_product_appearance: true } : {}),
       ...(draft.preserve_scene_consistency ? { preserve_scene_consistency: true } : {}) };
   }
-  const issue = labCapacityMessage(draft);
-  if (issue) throw new Error(issue);
   return { product: "lab", selected_style_ids: [...draft.style_ids], images_per_style: draft.per_style, ...aspect,
     target_count: draft.target_count, mode: draft.mode, freshness: draft.freshness,
     generation_interval_seconds: draft.generation_interval_seconds, intent_director: draft.intent_director,

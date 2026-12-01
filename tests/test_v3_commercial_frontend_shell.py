@@ -52,7 +52,13 @@ def test_codex_workbench_and_installer_point_at_current_assets():
     css_version = _shell_asset_version(app_main.STATIC_DIR / "codex-workbench.css")
     assert f"/static/codex-workbench.css?v={css_version}" in workbench.text
     assert "/static/codex-workbench.mjs" in workbench.text
-    for filename in ("codex-workbench.mjs", "codex-workbench-state.mjs"):
+    quantity_version = _shell_asset_version(app_main.STATIC_DIR / "lab-quantity.js")
+    quantity_url = f"/static/lab-quantity.js?v={quantity_version}"
+    for shell, consumer in ((workbench, "/static/codex-workbench.mjs"), (
+        client.get("/?desktop=1"), "/static/app.js",
+    ), (client.get("/h5"), "/mobile-static/mobile.js")):
+        assert shell.text.index(quantity_url) < shell.text.index(consumer)
+    for filename in ("codex-workbench.mjs", "codex-workbench-state.mjs", "lab-quantity.js"):
         response = client.get(f"/static/{filename}")
         assert response.status_code == 200
         assert "javascript" in response.headers["content-type"]

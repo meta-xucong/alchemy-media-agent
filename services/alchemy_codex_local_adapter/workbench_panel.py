@@ -94,6 +94,7 @@ def workbench_panel_html() -> str:
         assets = Path(__file__).resolve().parents[2] / "src_skeleton" / "app" / "static"
     page = (assets / "codex-workbench.html").read_text(encoding="utf-8")
     style = (assets / "codex-workbench.css").read_text(encoding="utf-8")
+    quantity = (assets / "lab-quantity.js").read_text(encoding="utf-8")
     state = (assets / "codex-workbench-state.mjs").read_text(encoding="utf-8").replace("export ", "")
     app = (assets / "codex-workbench.mjs").read_text(encoding="utf-8").split("\n", 1)[1]
     bridge = module.joinpath("workbench_panel_host.js").read_text(encoding="utf-8")
@@ -107,9 +108,10 @@ def workbench_panel_html() -> str:
             '<link rel="stylesheet" href="/static/codex-workbench.css?v=__CODEX_WORKBENCH_CSS_VERSION__">',
             f"<style>{style}</style>",
         )
+        .replace('<script src="/static/lab-quantity.js?v=__LAB_QUANTITY_JS_VERSION__" defer></script>', "")
         .replace(
             '<script type="module" src="/static/codex-workbench.mjs?v=__CODEX_WORKBENCH_JS_VERSION__"></script>',
-            f'<script type="module">{bridge}\n{loader}\n{state}\n{app}</script>',
+            f'<script type="module">{quantity}\n{bridge}\n{loader}\n{state}\n{app}</script>',
         )
         .replace('<a href="/" class="brand">Alchemy</a>', '<span class="brand">Alchemy</span>')
         .replace("<body>", '<body class="mcp-workbench">', 1)

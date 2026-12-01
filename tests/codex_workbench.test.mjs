@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { runInNewContext } from "node:vm";
+import "../src_skeleton/app/static/lab-quantity.js";
 import { caseThumbnail, initialDraft, selectionParameters, updateDraft } from "../src_skeleton/app/static/codex-workbench-state.mjs";
 
 const styles = new Map([["M001", {}], ["M002", {}]]);
@@ -64,14 +65,22 @@ test("V2 preserves the chosen case, count and ratio", () => {
   assert.throws(() => updateDraft(draft, { count: 5 }, styles, limits));
 });
 
-test("LAB defaults to automatic sampling and respects independent total and manual capacity", () => {
+test("LAB defaults to automatic sampling and normalizes incompatible quantities", () => {
   const defaults = initialDraft("lab");
   const common = { product: "lab", images_per_style: 1, aspect_ratio: "1:1",
     mode: "minimal", freshness: "high", generation_interval_seconds: 8, intent_director: "auto", quality_enhancement: "auto" };
   assert.deepEqual(selectionParameters(defaults), { ...common, selected_style_ids: [], target_count: 4 });
   const draft = updateDraft(defaults, { style_ids: ["M001", "M002"], target_count: 3, per_style: 2 }, styles, limits);
   assert.deepEqual(selectionParameters(draft), { ...common, selected_style_ids: ["M001", "M002"], target_count: 3, images_per_style: 2 });
-  assert.throws(() => selectionParameters(updateDraft(draft, { per_style: 1 }, styles, limits)));
+  assert.equal(selectionParameters(updateDraft(draft, { per_style: 1 }, styles, limits)).target_count, 2);
+  const firstStyle = updateDraft(defaults, { style_ids: ["M001"] }, styles, limits);
+  assert.deepEqual([firstStyle.target_count, firstStyle.per_style], [4, 4]);
+  const twoStyles = updateDraft(firstStyle, { style_ids: ["M001", "M002"] }, styles, limits);
+  assert.deepEqual([twoStyles.target_count, twoStyles.per_style], [4, 2]);
+  const limited = updateDraft(firstStyle, { target_count: 12 }, styles, limits);
+  assert.deepEqual([limited.target_count, limited.per_style], [4, 4]);
+  const automatic = updateDraft(defaults, { target_count: 12 }, styles, limits);
+  assert.deepEqual([automatic.target_count, automatic.per_style], [12, 2]);
   assert.throws(() => updateDraft(draft, { style_ids: ["missing"] }, styles, limits));
 });
 
@@ -81,6 +90,55 @@ test("case cards use only the known thumbnail route", () => {
     "/api/v2/case-thumbnails/grid/" + image);
   assert.equal(caseThumbnail("https://unrelated.example/" + image), "");
 });
+
+for (const [surface, script] of [
+  ["desktop", "static/app.js"],
+  ["mobile", "mobile_static/mobile.js"],
+]) {
+  test(surface + " LAB submits the quantities displayed after a conflict", async () => {
+    const source = await readFile(new URL("../src_skeleton/app/" + script, import.meta.url), "utf8");
+    const start = source.indexOf("function updateLabCountLabel(");
+    const end = source.indexOf("function scheduleLabPolling(", start);
+    assert.ok(start >= 0 && end > start);
+    const elements = {
+      labIdeaInput: { value: "A product study" }, labTargetCountInput: {}, labImagesPerStyleInput: {},
+      labTargetCountValue: {}, labImagesPerStyleValue: {}, labImageCountLabel: {}, labGenerateBtn: {},
+    };
+    const labState = {
+      targetCount: 4, imagesPerStyle: 1, selectedStyleIds: ["M001"], limits: { ...limits },
+      loaded: true, referenceAssets: [], mode: "minimal", seed: "",
+    };
+    const posted = [];
+    const { updateLabCountLabel, runLabExploration } = runInNewContext(
+      source.slice(start, end) + "\n({ updateLabCountLabel, runLabExploration })",
+      {
+        labState, els: elements, state: {},
+        fitAlchemyLabQuantities: globalThis.fitAlchemyLabQuantities,
+        getVeyraToken: () => "fixture", ensureSharedProviderSettings: async () => true,
+        setLabBusy() {}, stopLabPolling() {}, updateLabNotice() {}, updateLabSessionState() {},
+        labProviderPreference() {}, labReferencePayload: () => [], friendlyError: (error) => error.message,
+        request: async (path, options) => {
+          posted.push({ path, ...options });
+          throw new Error("Synthetic request completed");
+        },
+      },
+    );
+    updateLabCountLabel("styles");
+    assert.equal(elements.labGenerateBtn.disabled, false);
+    assert.deepEqual([elements.labTargetCountInput.value, elements.labImagesPerStyleInput.value], ["4", "4"]);
+    assert.match(elements.labImageCountLabel.textContent, /预计 4 张/);
+    await runLabExploration();
+    assert.equal(posted.length, 1);
+    assert.equal(posted[0].method, "POST");
+    assert.equal(posted[0].path, "/api/lab/rare-style-explorer/sessions");
+    assert.deepEqual([posted[0].body.target_count, posted[0].body.images_per_style], [4, 4]);
+    assert.deepEqual([...posted[0].body.selected_style_ids], ["M001"]);
+    labState.imagesPerStyle = 1;
+    updateLabCountLabel("perStyle");
+    assert.deepEqual([elements.labTargetCountInput.value, elements.labImagesPerStyleInput.value], ["1", "1"]);
+    assert.equal(elements.labGenerateBtn.disabled, false);
+  });
+}
 
 const workbenchHtml = await readFile(new URL("../src_skeleton/app/static/codex-workbench.html", import.meta.url), "utf8");
 test("only V3 has project actions, while the other products share one import button", () => {
@@ -221,6 +279,14 @@ for (const [product, desktop] of [
         preventDefault() {}, submitter: action ? { value: action } : undefined,
       });
       if (isCatalog) element("catalog").children[0].click();
+      if (product === "lab") {
+        assert.equal(element("import").disabled, false);
+        assert.match(element("total").textContent, /预计 4 张/);
+        assert.equal((await tools.get("alchemy_read_draft")()).per_style, 4);
+        element("catalog").children[1].click();
+        assert.equal((await tools.get("alchemy_read_draft")()).per_style, 2);
+        element("catalog").children[1].click();
+      }
       if (product === "v3") {
         assert.equal(element("import").hidden, true);
         assert.equal(element("v3-import-actions").hidden, false);
