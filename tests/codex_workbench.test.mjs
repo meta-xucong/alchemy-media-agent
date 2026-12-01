@@ -82,7 +82,18 @@ test("case cards use only the known thumbnail route", () => {
   assert.equal(caseThumbnail("https://unrelated.example/" + image), "");
 });
 
-for (const [product, desktop] of [["v2", false], ["lab", false], ["v2", true], ["lab", true], ["v1", true], ["v3", true]]) {
+const workbenchHtml = await readFile(new URL("../src_skeleton/app/static/codex-workbench.html", import.meta.url), "utf8");
+test("only V3 has project actions, while the other products share one import button", () => {
+  assert.match(workbenchHtml, /id="import"[^>]*>带到 Codex<\/button>/);
+  assert.match(workbenchHtml, /id="v3-continue"/);
+  assert.match(workbenchHtml, /id="v3-create"/);
+  assert.doesNotMatch(workbenchHtml, /id="new-selection"|作为新任务带到 Codex/);
+});
+
+for (const [product, desktop] of [
+  ["v1", false], ["v2", false], ["v3", false], ["lab", false],
+  ["v1", true], ["v2", true], ["v3", true], ["lab", true],
+]) {
   test(product + " imports the selected parameters " + (desktop ? "as a desktop draft" : "from the browser"), async (t) => {
     class Node {
       constructor() { this.listeners = {}; this.children = []; this.options = []; this.dataset = {}; this.value = ""; this.hidden = false; this.isConnected = true; this.classList = { add() {} }; }
@@ -107,6 +118,7 @@ for (const [product, desktop] of [["v2", false], ["lab", false], ["v2", true], [
       if (!elements.has(id)) elements.set(id, Object.assign(new Node(), { hidden: id === "copy-label" }));
       return elements.get(id);
     };
+    element("import").textContent = /id="import"[^>]*>([^<]+)</.exec(workbenchHtml)[1];
     element("ratio").options = ["", "2:3", "1:1", "3:2"].map((value) => Object.assign(new Node(), { value, textContent: value }));
     const document = { documentElement: new Node(), getElementById: element, createElement: () => new Node(),
       querySelectorAll: (selector) => selector === "[data-product]" ? buttons : selector === "[data-setting]" ? [] : themeButtons,
@@ -118,9 +130,11 @@ for (const [product, desktop] of [["v2", false], ["lab", false], ["v2", true], [
       location: { hash: desktop ? "" : "#ticket=one", pathname: "/codex-workbench", search: "" },
       history: { replaceState: (_, __, path) => { assert.equal(path, "/codex-workbench"); scrubbed = true; } } });
     const labSample = "/static/lab-style-samples/M004-0123456789ab.webp";
+    const anotherProduct = product === "v1" ? "lab" : "v1";
+    const available = [product, anotherProduct];
     const catalog = async (url) => {
       const json = (value) => Response.json(value);
-      if (url === "/api/access/capabilities") return json({ surfaces: [product] });
+      if (url === "/api/access/capabilities") return json({ surfaces: available });
       if (url.endsWith("/workbench-projects")) return json({ projects: [{ id: "project_chosen", title: "Autumn collection",
         generation_preferences: { requested_image_count: 3, requested_image_size: "1024x1536", variation_mode: "delivery_suite" } }] });
       if (url.startsWith("/api/v2/templates/page?")) {
@@ -143,12 +157,28 @@ for (const [product, desktop] of [["v2", false], ["lab", false], ["v2", true], [
     };
     const staged = [];
     const stagedText = [];
+    const failedStageIds = [];
+    const copied = [];
+    let rejectStage = desktop && product === "v2";
+    const originalNavigator = Object.getOwnPropertyDescriptor(globalThis, "navigator");
+    Object.defineProperty(globalThis, "navigator", { configurable: true, value: {
+      clipboard: { async writeText(text) {
+        if (product === "v1") throw new Error("Clipboard unavailable");
+        copied.push(JSON.parse(text.slice(text.indexOf("{"))));
+      } },
+    } });
     if (desktop) {
       globalThis.alchemyWorkbenchPanel = {
         request: catalog, sample: () => "data:image/jpeg;base64,AA==",
         stageDraft: async (text) => {
+          const payload = JSON.parse(text.slice(text.indexOf("{")));
+          if (rejectStage) {
+            rejectStage = false;
+            failedStageIds.push(payload.selection_id);
+            throw new Error("Composer unavailable");
+          }
           stagedText.push(text);
-          staged.push(JSON.parse(text.slice(text.indexOf("{"))));
+          staged.push(payload);
         },
       };
     }
@@ -160,7 +190,7 @@ for (const [product, desktop] of [["v2", false], ["lab", false], ["v2", true], [
       if (url === "/api/access/workbench/exchange") {
         assert.equal(options.headers.Authorization, undefined);
         assert.deepEqual(JSON.parse(options.body), { ticket: "one" });
-        return Response.json({ access: "short-catalog-access", surfaces: [product] });
+        return Response.json({ access: "short-catalog-access", surfaces: available });
       }
       assert.equal(options.headers.Authorization, "Bearer short-catalog-access");
       return catalog(url);
@@ -172,7 +202,7 @@ for (const [product, desktop] of [["v2", false], ["lab", false], ["v2", true], [
       themeButtons[0].click();
       assert.equal(document.documentElement.dataset.workbenchTheme, "light");
       assert.ok(!element("workspace").hidden);
-      assert.ok(buttons.find((button) => button.dataset.product !== product).hidden);
+      assert.ok(buttons.find((button) => !available.includes(button.dataset.product)).hidden);
       if (desktop && product === "v2") {
         assert.equal(element("catalog").children[0].children[0].src, "data:image/webp;base64,AQ==");
       }
@@ -199,9 +229,14 @@ for (const [product, desktop] of [["v2", false], ["lab", false], ["v2", true], [
         click("continue");
         await new Promise(setImmediate);
         assert.equal(staged.length, 0);
+        assert.equal(copied.length, 0);
         const restored = await tools.get("alchemy_update_draft")({ project_id: "project_chosen" });
         assert.deepEqual([restored.count, restored.ratio, restored.variation_mode], [3, "2:3", "delivery_suite"]);
         assert.equal(element("v3-continue").disabled, false);
+      } else {
+        assert.equal(element("import").hidden, false);
+        assert.equal(element("v3-import-actions").hidden, true);
+        assert.equal(element("import").textContent, desktop ? "带到 Codex" : "复制 Codex 草稿");
       }
       const patch = {
         v1: { ratio: "2:3", output_format: "webp", quality: "medium", work_intensity: "swift" },
@@ -213,6 +248,12 @@ for (const [product, desktop] of [["v2", false], ["lab", false], ["v2", true], [
       element("count").value = "2";
       click(product === "v3" ? "continue" : undefined);
       await new Promise(setImmediate);
+      if (desktop && product === "v2") {
+        assert.equal(await tools.get("alchemy_read_selection")(), null);
+        assert.match(element("run-notice").textContent, /Composer unavailable/);
+        click();
+        await new Promise(setImmediate);
+      }
       const imported = await tools.get("alchemy_read_selection")();
       click(product === "v3" ? "continue" : undefined);
       await new Promise(setImmediate);
@@ -220,9 +261,11 @@ for (const [product, desktop] of [["v2", false], ["lab", false], ["v2", true], [
       if (desktop) {
         assert.deepEqual(staged, [imported]);
         assert.equal(element("copy-label").hidden, true);
+        if (product === "v2") assert.deepEqual(failedStageIds, [imported.selection_id]);
       } else {
-        element("new-selection").click();
-        assert.notEqual((await tools.get("alchemy_read_selection")()).selection_id, imported.selection_id);
+        assert.equal(element("copy-label").hidden, product !== "v1");
+        if (product === "v1") assert.match(element("copy-text").value, new RegExp(imported.selection_id));
+        else assert.ok(copied.every((payload) => payload.selection_id === imported.selection_id) && copied.length > 0);
         if (product === "v2") assert.ok(requests.some(([, url]) => url.endsWith("/images/a/B.jpg")));
       }
       assert.match(imported.selection_id, /^[a-f0-9-]{36}$/);
@@ -236,20 +279,18 @@ for (const [product, desktop] of [["v2", false], ["lab", false], ["v2", true], [
       };
       assert.deepEqual(imported.parameters, expected[product]);
       if (product === "v3") {
-        assert.match(stagedText[0], /继续项目「Autumn collection」/);
-        assert.equal(element("new-selection").hidden, true);
+        assert.match(desktop ? stagedText[0] : element("copy-text").value, /继续项目「Autumn collection」/);
         click("create");
         await new Promise(setImmediate);
         const createdDraft = await tools.get("alchemy_read_selection")();
         const { project_id: _, ...newProjectParameters } = imported.parameters;
         assert.deepEqual(createdDraft.parameters, newProjectParameters);
         assert.notEqual(createdDraft.selection_id, imported.selection_id);
-        assert.match(stagedText[1], /新建项目/);
+        assert.match(desktop ? stagedText[1] : element("copy-text").value, /新建项目/);
         assert.equal(element("project").value, "project_chosen");
         click("create");
         await new Promise(setImmediate);
-        assert.deepEqual(staged, [imported, createdDraft]);
-        assert.equal(element("new-selection").hidden, true);
+        if (desktop) assert.deepEqual(staged, [imported, createdDraft]);
       }
       if (product === "lab") {
         element("catalog").children[1].click();
@@ -257,10 +298,14 @@ for (const [product, desktop] of [["v2", false], ["lab", false], ["v2", true], [
         const selectedPreview = element("lab-selection-previews").children[1].children[0];
         assert.equal(selectedPreview.src, desktop ? "data:image/webp;base64,Ag==" : labSample);
         assert.equal(sampleReads, desktop ? 1 : 0);
-        assert.deepEqual((await tools.get("alchemy_read_selection")()).parameters.selected_style_ids, ["M002"]);
+        assert.equal(await tools.get("alchemy_read_selection")(), null);
       }
+      await tools.get("alchemy_update_draft")({ product: anotherProduct });
+      assert.equal(await tools.get("alchemy_read_selection")(), null);
       assert.deepEqual(requests.filter(([method]) => method === "POST"), desktop ? [] : [["POST", "/api/access/workbench/exchange"]]);
     } finally {
+      if (originalNavigator) Object.defineProperty(globalThis, "navigator", originalNavigator);
+      else delete globalThis.navigator;
       for (const [field, value] of Object.entries(original)) {
         if (value === undefined) delete globalThis[field]; else globalThis[field] = value;
       }
