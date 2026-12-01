@@ -2153,7 +2153,8 @@ def test_frontend_static_app_is_served():
     assert "data-lab-load-more-styles" in script.text
     assert "点击加载更多" in script.text
     assert "target_count" in script.text
-    assert "最后一种承接余数" in script.text
+    assert "fitAlchemyLabQuantities" in script.text
+    assert "每种最多 ${imagesPerStyle} 张" in script.text
     assert "generation_interval_seconds" in script.text
     assert "labDefaultGenerationIntervalSeconds = 8" in script.text
     assert "function scheduleLabPolling" in script.text
@@ -2514,7 +2515,8 @@ def test_mobile_h5_app_is_served_independently():
     assert "target_count" in mobile_script.text
     assert "lab-rare-style-explorer" not in mobile_script.text
     assert "openLabModuleSurface" not in mobile_script.text
-    assert "最后一种承接余数" in mobile_script.text
+    assert "fitAlchemyLabQuantities" in mobile_script.text
+    assert "每种最多 ${imagesPerStyle} 张" in mobile_script.text
     assert "generation_interval_seconds" in mobile_script.text
     assert "labDefaultGenerationIntervalSeconds = 8" in mobile_script.text
     assert "function scheduleLabPolling" in mobile_script.text
