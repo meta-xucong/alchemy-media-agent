@@ -55,9 +55,9 @@ let nextLocalPage = [];
 let access = null;
 let surfaces = [];
 let selection = null;
+let readableSelection = null;
 let stagedSelectionId = null;
 let staging = false;
-let canStartAnother = false;
 let previewedStyleIds = null;
 const pageSize = 12;
 
@@ -79,6 +79,7 @@ async function request(path, { body, authorize = true } = {}) {
     if (response.status === 401) {
       access = null;
       selection = null;
+      readableSelection = null;
       el("workspace").hidden = true;
       el("connect").hidden = false;
       throw new Error("工作台连接已失效，请从 Codex 重新打开。");
@@ -128,10 +129,11 @@ function setDraft(patch) {
     ? v3ProjectSettings(projects.get(input.project_id)) : {};
   draft = updateDraft(base, { ...restored, ...input }, styles, limits, projects);
   drafts.set(draft.product, draft);
-  if (changedProduct) canStartAnother = false;
   if (changedProduct || Object.keys(input).some((key) => base[key] !== draft[key])) {
+    readableSelection = null;
     el("run-notice").textContent = "";
     el("copy-label").hidden = true;
+    el("copy-text").value = "";
   }
   renderDraft();
   if (changedProduct) {
@@ -204,8 +206,8 @@ function renderDraft() {
   el("v3-import-actions").hidden = !v3;
   el("v3-continue").disabled = !v3 || staging || !projects.has(draft.project_id);
   el("v3-create").disabled = !v3 || staging;
-  el("new-selection").hidden = v3 || !canStartAnother;
   if (!workbenchPanel) {
+    el("import").textContent = "复制 Codex 草稿";
     el("v3-continue").textContent = "继续所选项目 · 复制草稿";
     el("v3-create").textContent = "新建项目 · 复制草稿";
   }
@@ -450,7 +452,7 @@ function renderCatalog() {
   renderDraft();
 }
 
-async function importSelection({ newSelection = false, v3Action } = {}) {
+async function importSelection(v3Action) {
   if (!access || staging) return;
   const v3 = draft.product === "v3";
   if (v3) {
@@ -459,59 +461,55 @@ async function importSelection({ newSelection = false, v3Action } = {}) {
   }
   const countField = Number(el("count").value);
   setDraft({ [draft.product === "lab" ? "target_count" : "count"]: countField });
+  const importedDraft = draft;
   const params = selectionParameters(v3Action === "create" ? { ...draft, project_id: null } : draft);
-  if (newSelection || !selection || JSON.stringify(selection.parameters) !== JSON.stringify(params)) {
+  if (!selection || JSON.stringify(selection.parameters) !== JSON.stringify(params)) {
     selection = { selection_id: crypto.randomUUID(), settings_version: 2, parameters: params };
   }
+  const imported = selection;
   const title = v3
     ? (params.project_id ? `继续项目「${projects.get(params.project_id).title}」` : "新建项目")
     : caseNames.get(draft.case_id);
   const count = snapshot().quantity;
   const label = [draft.product.toUpperCase(), title, el("ratio").selectedOptions[0]?.textContent, count + " 张"]
     .filter(Boolean).join(" · ").replace(/[{}\r\n]/g, " ");
-  const text = "Alchemy 选型（未提交） " + label + "\n" + JSON.stringify(selection);
-  if (workbenchPanel) {
-    if (selection.selection_id === stagedSelectionId) {
-      el("run-notice").textContent = "这份选型已带到当前会话草稿。";
+  const text = "Alchemy 选型（未提交） " + label + "\n" + JSON.stringify(imported);
+  staging = true;
+  renderDraft();
+  try {
+    if (workbenchPanel) {
+      if (imported.selection_id === stagedSelectionId) {
+        readableSelection = imported;
+        el("run-notice").textContent = "这份选型已带到当前会话草稿。";
+        return;
+      }
+      readableSelection = null;
+      await workbenchPanel.stageDraft(text);
+      stagedSelectionId = imported.selection_id;
+      if (draft === importedDraft) {
+        readableSelection = imported;
+        el("run-notice").textContent = "已带到当前会话草稿，等待你编辑或发送。";
+      }
       return;
     }
-    staging = true;
-    renderDraft();
-    try {
-      await workbenchPanel.stageDraft(text);
-      stagedSelectionId = selection.selection_id;
-      canStartAnother = !v3;
-      el("run-notice").textContent = "已带到当前会话草稿，等待你编辑或发送。";
-    } finally {
-      staging = false;
-      renderDraft();
-    }
-    return;
-  }
-  canStartAnother = !v3;
-  el("new-selection").hidden = v3;
-  el("copy-text").value = text;
-  if (v3) {
+    let copied = false;
     try {
       await navigator.clipboard.writeText(text);
-      el("copy-label").hidden = true;
-      el("run-notice").textContent = "草稿已复制。粘贴到 Codex 会话后可继续编辑。";
-    } catch {
-      el("copy-label").hidden = false;
-      el("run-notice").textContent = "请复制下方草稿到 Codex 会话。";
+      copied = true;
+    } catch {}
+    if (draft === importedDraft) {
+      readableSelection = imported;
+      el("copy-text").value = text;
+      el("copy-label").hidden = copied;
+      el("run-notice").textContent = copied
+        ? "草稿已复制。粘贴到 Codex 会话后可继续编辑。"
+        : "请复制下方草稿到 Codex 会话。";
     }
-    return;
-  }
-  el("copy-label").hidden = false;
-  if (typeof context?.registerTool === "function") {
-    el("run-notice").textContent = "选型已就绪。请回到 Codex 会话描述需求，再明确说生成。";
-    return;
-  }
-  try {
-    await navigator.clipboard.writeText(text);
-    el("run-notice").textContent = "选型已复制。粘贴到 Codex 会话后即可描述需求。";
-  } catch {
-    el("run-notice").textContent = "请复制下方选型到 Codex 会话。";
+  } catch (error) {
+    if (draft === importedDraft) el("run-notice").textContent = error.message;
+  } finally {
+    staging = false;
+    renderDraft();
   }
 }
 
@@ -557,7 +555,7 @@ if (typeof context?.registerTool === "function") {
     return setDraft(patch);
   }, false);
   register("alchemy_read_selection", "Read the frozen selection after the user clicks Bring to Codex. Pass it unchanged to the Alchemy MCP. Never generate until the user clearly asks in chat.", schema(),
-    async () => access ? selection : null, true);
+    async () => access ? readableSelection : null, true);
 }
 
 function handleDraft(patch) {
@@ -587,9 +585,6 @@ for (const field of settingFields) field.addEventListener(field.type === "text" 
 });
 el("generation").addEventListener("submit", (event) => {
   event.preventDefault();
-  void importSelection({ v3Action: event.submitter?.value }).catch((error) => { el("run-notice").textContent = error.message; });
-});
-el("new-selection").addEventListener("click", () => {
-  void importSelection({ newSelection: true }).catch((error) => { el("run-notice").textContent = error.message; });
+  void importSelection(event.submitter?.value).catch((error) => { el("run-notice").textContent = error.message; });
 });
 void connect();
