@@ -57,6 +57,7 @@ let surfaces = [];
 let selection = null;
 let stagedSelectionId = null;
 let staging = false;
+let canStartAnother = false;
 let previewedStyleIds = null;
 const pageSize = 12;
 
@@ -127,11 +128,15 @@ function setDraft(patch) {
     ? v3ProjectSettings(projects.get(input.project_id)) : {};
   draft = updateDraft(base, { ...restored, ...input }, styles, limits, projects);
   drafts.set(draft.product, draft);
+  if (changedProduct) canStartAnother = false;
+  if (changedProduct || Object.keys(input).some((key) => base[key] !== draft[key])) {
+    el("run-notice").textContent = "";
+    el("copy-label").hidden = true;
+  }
   renderDraft();
   if (changedProduct) {
     el("query").value = "";
     el("advanced").open = false;
-    el("run-notice").textContent = "";
     reloadMode();
   } else if (draft.product === "lab" && draft.style_family !== base.style_family) {
     reload();
@@ -148,7 +153,8 @@ function snapshot() {
 
 function renderDraft() {
   const { product } = draft;
-  const lab = draft.product === "lab";
+  const lab = product === "lab";
+  const v3 = product === "v3";
   for (const button of modeButtons) button.setAttribute("aria-pressed", String(button.dataset.product === draft.product));
   el("library-title").textContent = lab ? "风格库" : "案例库";
   el("search").querySelector("button").textContent = lab ? "智能匹配" : "匹配案例";
@@ -156,7 +162,7 @@ function renderDraft() {
   el("library").hidden = !isCatalog(product);
   el("draft-title").textContent = "生成设置";
   el("auto-case").hidden = product !== "v2" || !draft.case_id;
-  el("project-field").hidden = product !== "v3";
+  el("project-field").hidden = !v3;
   el("advanced").hidden = false;
   el("advanced-label").textContent = product === "v2" ? "模板微调" : "高级";
   for (const name of products) el(name + "-settings").hidden = product !== name;
@@ -193,7 +199,16 @@ function renderDraft() {
     : "共 " + draft.count + " 张";
   el("capacity-notice").textContent = capacityIssue;
   el("capacity-notice").hidden = !capacityIssue;
-  el("import").disabled = staging || Boolean(capacityIssue);
+  el("import").hidden = v3;
+  el("import").disabled = v3 || staging || Boolean(capacityIssue);
+  el("v3-import-actions").hidden = !v3;
+  el("v3-continue").disabled = !v3 || staging || !projects.has(draft.project_id);
+  el("v3-create").disabled = !v3 || staging;
+  el("new-selection").hidden = v3 || !canStartAnother;
+  if (!workbenchPanel) {
+    el("v3-continue").textContent = "继续所选项目 · 复制草稿";
+    el("v3-create").textContent = "新建项目 · 复制草稿";
+  }
   for (const button of el("catalog").querySelectorAll("[data-id]")) {
     button.setAttribute("aria-pressed", String(lab ? draft.style_ids.includes(button.dataset.id) : button.dataset.id === draft.case_id));
   }
@@ -205,10 +220,10 @@ function loadProjects() {
     el("project-notice").textContent = "正在读取最近项目…";
     projectCatalog = api(v3ProjectsPath).then((payload) => {
       projects = new Map((payload.projects || []).map((project) => [project.id, project]));
-      const options = [new Option("新建项目", ""),
+      const options = [new Option("选择要继续的项目", ""),
         ...[...projects.values()].map(({ id, title }) => new Option(title, id))];
       el("project").replaceChildren(...options);
-      el("project-notice").textContent = "";
+      el("project-notice").textContent = projects.size ? "" : "暂无可继续的项目。";
       renderDraft();
       return projects;
     }).catch((error) => {
@@ -435,15 +450,22 @@ function renderCatalog() {
   renderDraft();
 }
 
-async function importSelection(newSelection = false) {
+async function importSelection({ newSelection = false, v3Action } = {}) {
   if (!access || staging) return;
+  const v3 = draft.product === "v3";
+  if (v3) {
+    if (v3Action !== "continue" && v3Action !== "create") return;
+    if (v3Action === "continue" && !projects.has(draft.project_id)) throw new Error("请先选择要继续的项目。");
+  }
   const countField = Number(el("count").value);
   setDraft({ [draft.product === "lab" ? "target_count" : "count"]: countField });
-  const params = selectionParameters(draft);
+  const params = selectionParameters(v3Action === "create" ? { ...draft, project_id: null } : draft);
   if (newSelection || !selection || JSON.stringify(selection.parameters) !== JSON.stringify(params)) {
     selection = { selection_id: crypto.randomUUID(), settings_version: 2, parameters: params };
   }
-  const title = draft.product === "v3" ? projects.get(draft.project_id)?.title || "新建项目" : caseNames.get(draft.case_id);
+  const title = v3
+    ? (params.project_id ? `继续项目「${projects.get(params.project_id).title}」` : "新建项目")
+    : caseNames.get(draft.case_id);
   const count = snapshot().quantity;
   const label = [draft.product.toUpperCase(), title, el("ratio").selectedOptions[0]?.textContent, count + " 张"]
     .filter(Boolean).join(" · ").replace(/[{}\r\n]/g, " ");
@@ -458,7 +480,7 @@ async function importSelection(newSelection = false) {
     try {
       await workbenchPanel.stageDraft(text);
       stagedSelectionId = selection.selection_id;
-      el("new-selection").hidden = false;
+      canStartAnother = !v3;
       el("run-notice").textContent = "已带到当前会话草稿，等待你编辑或发送。";
     } finally {
       staging = false;
@@ -466,8 +488,20 @@ async function importSelection(newSelection = false) {
     }
     return;
   }
-  el("new-selection").hidden = false;
+  canStartAnother = !v3;
+  el("new-selection").hidden = v3;
   el("copy-text").value = text;
+  if (v3) {
+    try {
+      await navigator.clipboard.writeText(text);
+      el("copy-label").hidden = true;
+      el("run-notice").textContent = "草稿已复制。粘贴到 Codex 会话后可继续编辑。";
+    } catch {
+      el("copy-label").hidden = false;
+      el("run-notice").textContent = "请复制下方草稿到 Codex 会话。";
+    }
+    return;
+  }
   el("copy-label").hidden = false;
   if (typeof context?.registerTool === "function") {
     el("run-notice").textContent = "选型已就绪。请回到 Codex 会话描述需求，再明确说生成。";
@@ -553,9 +587,9 @@ for (const field of settingFields) field.addEventListener(field.type === "text" 
 });
 el("generation").addEventListener("submit", (event) => {
   event.preventDefault();
-  void importSelection().catch((error) => { el("run-notice").textContent = error.message; });
+  void importSelection({ v3Action: event.submitter?.value }).catch((error) => { el("run-notice").textContent = error.message; });
 });
 el("new-selection").addEventListener("click", () => {
-  void importSelection(true).catch((error) => { el("run-notice").textContent = error.message; });
+  void importSelection({ newSelection: true }).catch((error) => { el("run-notice").textContent = error.message; });
 });
 void connect();

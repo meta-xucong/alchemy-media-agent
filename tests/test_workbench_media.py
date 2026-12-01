@@ -234,6 +234,24 @@ class WorkbenchMediaTests(unittest.TestCase):
                 {"output_id": "out_review", "needs_review": True, "review": {"reason": "lighting"}},
             ])
 
+    def test_v3_continuation_plans_in_selected_project_with_project_context(self):
+        key = "12345678-1234-4123-a123-1234567890ab"
+        args = {
+            "selection": {"selection_id": key, "settings_version": 2, "parameters": {
+                "product": "v3", "project_id": "project_existing", "count": 2, "aspect_ratio": "3:2",
+            }},
+            "prompt": "Continue the poster series", "user_confirmed": True,
+        }
+        operation = {"metadata": {"current_operation": {"operation_id": "operation_once", "state": "planning"}}}
+        with patch.object(self.tools, "_request", return_value=operation) as call:
+            result = self.tools.call("alchemy_generate_workbench", args)
+        self.assertEqual(call.call_count, 1)
+        self.assertEqual(call.call_args.args[:2], ("POST", "/api/v3/creative-agent/projects/project_existing/jobs"))
+        self.assertEqual(call.call_args.kwargs["submission_id"], key)
+        self.assertIs(call.call_args.args[2]["use_project_context"], True)
+        self.assertEqual(call.call_args.args[2]["uploaded_asset_ids"], [])
+        self.assertEqual(result["project_id"], "project_existing")
+
     def test_auto_case_and_lab_quality_are_forwarded(self):
         key = "12345678-1234-4123-a123-1234567890ab"
         args = {"selection": {"selection_id": key, "parameters": {"product": "v2", "count": 1}},
