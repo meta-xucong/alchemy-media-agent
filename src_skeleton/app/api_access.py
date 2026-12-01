@@ -90,7 +90,10 @@ def _workbench_catalog_surface(method, path):
         or re.fullmatch(v2_thumb, path)
     )) or (method == "POST" and path == "/api/v2/prompt-cases/search"):
         return "v2"
-    if method == "GET" and path == "/api/lab/rare-style-explorer/styles":
+    if (method, path) in {
+        ("GET", "/api/lab/rare-style-explorer/styles"),
+        ("POST", "/api/lab/rare-style-explorer/styles/search"),
+    }:
         return "lab"
     if method == "GET" and path == "/api/v3/creative-agent/workbench-projects":
         return "v3"

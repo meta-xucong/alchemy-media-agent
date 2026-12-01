@@ -5,7 +5,7 @@ import { runInNewContext } from "node:vm";
 import { caseThumbnail, initialDraft, selectionParameters, updateDraft } from "../src_skeleton/app/static/codex-workbench-state.mjs";
 
 const styles = new Map([["M001", {}], ["M002", {}]]);
-const limits = { maxSelectedStyles: 8, maxImagesPerStyle: 4, maxTotalImages: 3 };
+const limits = { maxSelectedStyles: 8, maxImagesPerStyle: 4, maxTotalImages: 12 };
 const hostCode = await readFile(new URL("../services/alchemy_codex_local_adapter/workbench_panel_host.js", import.meta.url), "utf8");
 
 function panelHost(capabilities, messageError) {
@@ -55,15 +55,23 @@ test("an unavailable composer prompts the user to exit fullscreen without sendin
 });
 
 test("V2 preserves the chosen case, count and ratio", () => {
-  assert.deepEqual(selectionParameters(initialDraft()), { product: "v2", count: 1 });
-  const draft = updateDraft(initialDraft(), { case_id: "case_selected", ratio: "4:5", count: 2 }, styles, limits);
-  assert.deepEqual(selectionParameters(draft), { product: "v2", template_case_id: "case_selected", count: 2, aspect_ratio: "4:5" });
+  assert.deepEqual(selectionParameters(initialDraft()), { product: "v2", count: 1, prompt_transform_mode: "auto" });
+  const draft = updateDraft(initialDraft(), { case_id: "case_selected", ratio: "2:3", count: 2,
+    prompt_transform_mode: "enhanced", subject: " tea " }, styles, limits);
+  assert.deepEqual(selectionParameters(draft), { product: "v2", template_case_id: "case_selected", count: 2,
+    aspect_ratio: "2:3", prompt_transform_mode: "enhanced", subject: "tea" });
+  assert.throws(() => updateDraft(draft, { ratio: "4:5" }, styles, limits));
+  assert.throws(() => updateDraft(draft, { count: 5 }, styles, limits));
 });
 
-test("LAB preserves selected style IDs, ratio and count per style", () => {
-  const draft = updateDraft(initialDraft(), { product: "lab", style_ids: ["M001", "M002"], ratio: "1:1" }, styles, limits);
-  assert.deepEqual(selectionParameters(draft), { product: "lab", selected_style_ids: ["M001", "M002"], images_per_style: 1, aspect_ratio: "1:1" });
-  assert.throws(() => updateDraft(draft, { per_style: 2 }, styles, limits));
+test("LAB defaults to automatic sampling and respects independent total and manual capacity", () => {
+  const defaults = initialDraft("lab");
+  const common = { product: "lab", images_per_style: 1, aspect_ratio: "1:1",
+    mode: "minimal", freshness: "high", generation_interval_seconds: 8, intent_director: "auto", quality_enhancement: "auto" };
+  assert.deepEqual(selectionParameters(defaults), { ...common, selected_style_ids: [], target_count: 4 });
+  const draft = updateDraft(defaults, { style_ids: ["M001", "M002"], target_count: 3, per_style: 2 }, styles, limits);
+  assert.deepEqual(selectionParameters(draft), { ...common, selected_style_ids: ["M001", "M002"], target_count: 3, images_per_style: 2 });
+  assert.throws(() => selectionParameters(updateDraft(draft, { per_style: 1 }, styles, limits)));
   assert.throws(() => updateDraft(draft, { style_ids: ["missing"] }, styles, limits));
 });
 
@@ -78,6 +86,7 @@ for (const [product, desktop] of [["v2", false], ["lab", false], ["v2", true], [
   test(product + " imports the selected parameters " + (desktop ? "as a desktop draft" : "from the browser"), async (t) => {
     class Node {
       constructor() { this.listeners = {}; this.children = []; this.options = []; this.dataset = {}; this.value = ""; this.hidden = false; this.isConnected = true; this.classList = { add() {} }; }
+      get selectedOptions() { return this.options.filter((option) => option.value === this.value); }
       addEventListener(name, callback) { this.listeners[name] = callback; }
       setAttribute() {}
       append(...children) { this.children.push(...children); }
@@ -98,8 +107,9 @@ for (const [product, desktop] of [["v2", false], ["lab", false], ["v2", true], [
       if (!elements.has(id)) elements.set(id, Object.assign(new Node(), { hidden: id === "copy-label" }));
       return elements.get(id);
     };
+    element("ratio").options = ["", "2:3", "1:1", "3:2"].map((value) => Object.assign(new Node(), { value, textContent: value }));
     const document = { documentElement: new Node(), getElementById: element, createElement: () => new Node(),
-      querySelectorAll: (selector) => selector === "[data-product]" ? buttons : themeButtons,
+      querySelectorAll: (selector) => selector === "[data-product]" ? buttons : selector === "[data-setting]" ? [] : themeButtons,
       modelContext: { registerTool: (tool) => tools.set(tool.name, tool.execute) } };
     let scrubbed = false;
     const original = Object.fromEntries(["document", "location", "history", "alchemyWorkbenchPanel", "matchMedia", "Option"].map((field) => [field, globalThis[field]]));
@@ -111,7 +121,8 @@ for (const [product, desktop] of [["v2", false], ["lab", false], ["v2", true], [
     const catalog = async (url) => {
       const json = (value) => Response.json(value);
       if (url === "/api/access/capabilities") return json({ surfaces: [product] });
-      if (url.endsWith("/workbench-projects")) return json({ projects: [{ id: "project_chosen", title: "Autumn collection" }] });
+      if (url.endsWith("/workbench-projects")) return json({ projects: [{ id: "project_chosen", title: "Autumn collection",
+        generation_preferences: { requested_image_count: 3, requested_image_size: "1024x1536", variation_mode: "delivery_suite" } }] });
       if (url.startsWith("/api/v2/templates/page?")) {
         return json({ items: [{ case_id: "case_selected", title: "Poster", preview_url: "/api/v2/case-thumbnails/grid/images/a/B.jpg" }] });
       }
@@ -173,9 +184,16 @@ for (const [product, desktop] of [["v2", false], ["lab", false], ["v2", true], [
       const isCatalog = ["v2", "lab"].includes(product);
       assert.equal(element("library").hidden, !isCatalog);
       if (isCatalog) element("catalog").children[0].click();
-      const patch = isCatalog ? { ratio: "4:5" } : product === "v1"
-        ? { ratio: "2:3", output_format: "webp", quality: "medium" }
-        : { ratio: "3:2", project_id: "project_chosen", variation_mode: "creative_exploration" };
+      if (product === "v3") {
+        const restored = await tools.get("alchemy_update_draft")({ project_id: "project_chosen" });
+        assert.deepEqual([restored.count, restored.ratio, restored.variation_mode], [3, "2:3", "delivery_suite"]);
+      }
+      const patch = {
+        v1: { ratio: "2:3", output_format: "webp", quality: "medium", work_intensity: "swift" },
+        v2: { ratio: "2:3", prompt_transform_mode: "exploration" },
+        v3: { ratio: "3:2", project_id: "project_chosen", variation_mode: "creative_exploration", preserve_scene_consistency: true },
+        lab: { ratio: "3:2", target_count: 2, per_style: 2, generation_interval_seconds: 0, seed: 0 },
+      }[product];
       await tools.get("alchemy_update_draft")(patch);
       element("count").value = "2";
       const click = () => element("generation").listeners.submit({ preventDefault() {} });
@@ -194,11 +212,13 @@ for (const [product, desktop] of [["v2", false], ["lab", false], ["v2", true], [
         if (product === "v2") assert.ok(requests.some(([, url]) => url.endsWith("/images/a/B.jpg")));
       }
       assert.match(imported.selection_id, /^[a-f0-9-]{36}$/);
+      assert.equal(imported.settings_version, 2);
       const expected = {
-        v1: { product, count: 2, quality: "medium", output_format: "webp", aspect_ratio: "2:3" },
-        v2: { product, template_case_id: "case_selected", count: 2, aspect_ratio: "4:5" },
-        v3: { product, project_id: "project_chosen", variation_mode: "creative_exploration", count: 2, aspect_ratio: "3:2" },
-        lab: { product, selected_style_ids: ["M002"], images_per_style: 2, aspect_ratio: "4:5" },
+        v1: { product, count: 2, quality: "medium", output_format: "webp", work_intensity: "swift", aspect_ratio: "2:3" },
+        v2: { product, template_case_id: "case_selected", count: 2, aspect_ratio: "2:3", prompt_transform_mode: "exploration" },
+        v3: { product, project_id: "project_chosen", variation_mode: "creative_exploration", count: 2, aspect_ratio: "3:2", preserve_scene_consistency: true },
+        lab: { product, selected_style_ids: ["M002"], images_per_style: 2, aspect_ratio: "3:2", target_count: 2, mode: "minimal",
+          freshness: "high", generation_interval_seconds: 0, intent_director: "auto", quality_enhancement: "auto", seed: 0 },
       };
       assert.deepEqual(imported.parameters, expected[product]);
       if (product === "lab") {

@@ -239,12 +239,15 @@ textarea { padding: .5rem; resize: vertical; }
 #lab-preview-title { padding-right: 4rem; overflow-wrap: anywhere; }
 #lab-preview-image { width: 100%; max-height: 72vh; object-fit: contain; display: block; }
 .draft label { display: grid; gap: .3rem; font-size: .875rem; font-weight: 580; }
-.options { display: grid; grid-template-columns: 1fr 1fr; gap: .45rem; margin: .6rem 0; }
+.options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .55rem; margin: .6rem 0; }
+.workbench-field { margin: .6rem 0; }
+.setting-hint { display: block; margin: .35rem 0 .65rem; color: var(--muted); line-height: 1.45; font-size: .78rem; }
+.draft .check-option { display: flex; align-items: center; margin: .4rem 0; }
+.check-option input { width: auto; min-height: 1rem; margin: 0 .25rem 0 0; }
 #project-field { margin-top: .6rem; }
 .project-row { display: flex; gap: .35rem; margin-top: .3rem; }
 #project-retry { flex: none; }
 #advanced summary { cursor: pointer; font-size: .875rem; color: var(--muted); }
-#advanced > label { margin-top: .45rem; }
 .primary {
   width: 100%;
   color: var(--accent-ink);
@@ -268,6 +271,9 @@ textarea { padding: .5rem; resize: vertical; }
   .workbench-controls nav { grid-column: 1 / -1; grid-row: 2; flex-wrap: wrap; }
   .workbench-controls nav button { flex: 1; }
   .theme-switch { grid-column: 2; grid-row: 1; }
+}
+@media (max-width: 370px) {
+  .workbench-controls nav button { min-width: calc(50% - .3rem); }
 }
 @media (prefers-reduced-transparency: reduce) {
   body { background: var(--canvas); }

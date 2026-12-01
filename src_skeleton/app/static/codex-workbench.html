@@ -17,10 +17,10 @@
       </div>
       <div class="workbench-controls">
         <nav class="segmented" aria-label="生成模式">
-          <button type="button" data-product="v1" aria-pressed="false" hidden>V1 基础</button>
-          <button type="button" data-product="v2" aria-pressed="true">V2 案例</button>
-          <button type="button" data-product="v3" aria-pressed="false" hidden>V3 项目</button>
-          <button type="button" data-product="lab" aria-pressed="false">LAB 风格</button>
+          <button type="button" data-product="v1" aria-pressed="false" hidden>V1 基础版</button>
+          <button type="button" data-product="v2" aria-pressed="true">V2 Agent</button>
+          <button type="button" data-product="v3" aria-pressed="false" hidden>V3 创意 OS</button>
+          <button type="button" data-product="lab" aria-pressed="false">Alchemy Lab</button>
         </nav>
         <div class="segmented theme-switch" role="group" aria-label="外观">
           <button type="button" data-workbench-theme-choice="light" aria-pressed="true">浅色</button>
@@ -29,7 +29,7 @@
       </div>
     </header>
     <section id="connect" hidden>
-      <p>在 Codex 会话里说「打开 Alchemy 选图工作台」，使用已配置的 API Key 连接。</p>
+      <p>在 Codex 会话里说「打开 Alchemy 生图工作台」，使用已配置的 API Key 连接。</p>
     </section>
     <div id="workspace" class="workspace" hidden>
       <section id="library" class="library" aria-labelledby="library-title">
@@ -42,11 +42,11 @@
       <section class="draft" aria-labelledby="draft-title">
         <h2 id="draft-title">本次选型</h2>
         <p id="selected"></p>
-        <button id="auto-case" type="button" hidden>自动选案例</button>
+        <button id="auto-case" type="button" hidden>清空模板选择</button>
         <div id="lab-selection-previews" aria-label="已选风格样张" hidden></div>
         <form id="generation">
           <div id="project-field" hidden>
-            <label for="project">V3 项目</label>
+            <label for="project">继续项目</label>
             <div class="project-row">
               <select id="project"><option value="">新建项目</option></select>
               <button id="project-retry" type="button" hidden>重试</button>
@@ -54,19 +54,52 @@
             <small id="project-notice" role="status"></small>
           </div>
           <div class="options">
-            <label>画幅 <select id="ratio"><option value="">自动</option><option value="1:1">方图 1:1</option><option value="2:3">竖版 2:3</option><option value="4:5">竖版 4:5</option><option value="3:2">横版 3:2</option><option value="9:16">竖版 9:16</option><option value="16:9">横版 16:9</option></select></label>
-            <label><span id="count-label">张数</span> <input id="count" type="number" min="1" max="10" required value="1"></label>
+            <label><span id="ratio-label">画幅</span> <select id="ratio"><option value="">自动</option><option value="2:3">竖版</option><option value="1:1">方图</option><option value="3:2">横版</option></select></label>
+            <label><span id="count-label">生成数量</span> <input id="count" type="number" min="1" max="10" required value="1"></label>
+            <label id="lab-per-style" hidden>每种风格最多 <input id="images-per-style" data-setting="per_style" type="number" min="1" max="4" required value="1"></label>
+          </div>
+          <div id="v2-settings" class="workbench-field" hidden>
+            <label>增强模块 <select id="prompt-transform" data-setting="prompt_transform_mode" aria-describedby="v2-transform-hint"><option value="auto">自动</option><option value="stable">原样</option><option value="enhanced">增强</option><option value="exploration">探索</option></select></label>
+            <small id="v2-transform-hint" class="setting-hint"></small>
+          </div>
+          <div id="v3-settings" class="workbench-field" hidden>
+            <label>生成方式 <select id="variation-mode" data-setting="variation_mode" aria-describedby="v3-mode-hint"><option value="auto" data-hint="V3 根据你的需求判断最合适的生成方式">自动判断</option><option value="selection_candidates" data-hint="同人物、同产品或同风格，小幅变化方便挑选">相似备选模式</option><option value="delivery_suite" data-hint="同一视觉方向下，生成更完整的系列产物">套图扩展模式</option><option value="creative_exploration" data-hint="主体不变，风格、氛围和表达更开放">创意探索模式</option><option value="format_layout_adaptation" data-hint="适合封面、横版、竖版、留白和版式变化">尺寸/版式适配模式</option></select></label>
+            <small id="v3-mode-hint" class="setting-hint"></small>
           </div>
           <details id="advanced" hidden>
-            <summary>高级设置</summary>
+            <summary id="advanced-label">高级</summary>
             <div class="options" id="v1-settings" hidden>
-              <label>画质 <select id="quality"><option value="high">高</option><option value="medium">中</option><option value="low">低</option><option value="auto">自动</option></select></label>
-              <label>格式 <select id="output-format"><option value="png">PNG</option><option value="jpeg">JPEG</option><option value="webp">WebP</option></select></label>
+              <label>图片质量 <select id="quality" data-setting="quality"><option value="auto">自动</option><option value="low">低</option><option value="medium">中</option><option value="high">高</option></select></label>
+              <label>格式 <select id="output-format" data-setting="output_format"><option value="png">PNG</option><option value="jpeg">JPEG</option><option value="webp">WebP</option></select></label>
+              <label>工作强度 <select id="work-intensity" data-setting="work_intensity"><option value="swift">快速</option><option value="balanced">均衡</option><option value="studio">精修</option><option value="atelier">臻选</option></select></label>
             </div>
-            <label id="v3-settings" hidden>生成方式 <select id="variation-mode"><option value="auto">自动判断</option><option value="selection_candidates">相似备选</option><option value="delivery_suite">套图扩展</option><option value="creative_exploration">创意探索</option><option value="format_layout_adaptation">版式适配</option></select></label>
-            <label id="lab-settings" hidden>质量增强 <select id="quality-enhancement"><option value="auto">自动</option><option value="off">关闭</option><option value="balanced">精修</option><option value="curated">策展</option></select></label>
+            <div class="options" id="v2-template-settings" hidden>
+              <label>替换主体 <input data-setting="subject" placeholder="客户产品、人物或场景"></label>
+              <label>想要的感觉 <input data-setting="style" placeholder="可选；留空则跟随手选模板"></label>
+              <label>使用场景 <input data-setting="use_case" placeholder="可选；留空则跟随手选模板"></label>
+            </div>
+            <div id="v3-reference-settings" hidden>
+              <p class="setting-hint">上传参考图后，可优先保持人物、物品或场景一致。参考图请随 Codex 消息附上。</p>
+              <label class="check-option"><input type="checkbox" data-setting="preserve_person_identity" checked>保持人物长相</label>
+              <label class="check-option"><input type="checkbox" data-setting="preserve_product_appearance">保持产品外观</label>
+              <label class="check-option"><input type="checkbox" data-setting="preserve_scene_consistency">保持原图场景</label>
+              <div class="options">
+                <label>品牌或项目名 <input data-setting="brand_or_project_name" maxlength="80" placeholder="可选，例如：Mint Lab"></label>
+                <label>希望的感觉 <input data-setting="visual_tone" maxlength="120" placeholder="可选，例如：清爽、克制、明亮、有品质感"></label>
+              </div>
+            </div>
+            <div class="options" id="lab-settings" hidden>
+              <label>间隔秒数 <input data-setting="generation_interval_seconds" type="number" min="0" max="60" required value="8"></label>
+              <label>探索模式 <select data-setting="mode"><option value="minimal">快速探索</option><option value="product">产品图</option><option value="character">人物角色</option><option value="poster">海报封面</option><option value="scene">叙事场景</option><option value="material-series">材质系列</option></select></label>
+              <label>风格族 <select data-setting="style_family"><option value="">全部风格</option><option value="film">电影/影像</option><option value="fashion">时装/人物</option><option value="product">产品/材质</option><option value="photography">摄影/缺陷</option><option value="illustration">插画/动画</option><option value="graphic">平面/海报</option><option value="craft">工艺/地域</option><option value="digital">数字/UI</option><option value="space">建筑/空间</option><option value="material">表面材质</option></select></label>
+              <label>新鲜度 <select data-setting="freshness"><option value="high">高新鲜度</option><option value="normal">常规</option></select></label>
+              <label>智能判断 <select data-setting="intent_director"><option value="auto">自动约束</option><option value="off">纯随机</option></select></label>
+              <label>质量增强 <select id="quality-enhancement" data-setting="quality_enhancement"><option value="auto">自动判断</option><option value="off">关闭</option><option value="balanced">精修</option><option value="curated">策展</option></select></label>
+              <label>Seed <input data-setting="seed" type="number" min="0" step="1" placeholder="随机"></label>
+            </div>
           </details>
           <p id="total"></p>
+          <p id="capacity-notice" class="setting-hint" role="status" hidden></p>
           <button id="import" class="primary">带到 Codex</button>
         </form>
         <p id="run-notice" role="status"></p>

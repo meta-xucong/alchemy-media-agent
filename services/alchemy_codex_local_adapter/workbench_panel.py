@@ -32,6 +32,7 @@ _LAB_SAMPLE_PATH = re.compile(r"/static/lab-style-samples/[A-Z][0-9]{3}-[0-9a-f]
 _PAGE_PATH = re.compile(r"/api/v2/templates/page\?limit=12(?:&cursor=[A-Za-z0-9_%+.-]{1,1024})?")
 _CASE_PATH = re.compile(r"/api/v2/prompt-cases/[A-Za-z0-9][A-Za-z0-9_-]{0,127}")
 _STYLE_PATH = "/api/lab/rare-style-explorer/styles"
+_LAB_SEARCH_PATH = _STYLE_PATH + "/search"
 _V3_PROJECTS_PATH = "/api/v3/creative-agent/workbench-projects"
 _SEARCH_PATH = "/api/v2/prompt-cases/search"
 _MAX_THUMB_BYTES = 2 * 1024 * 1024
@@ -46,6 +47,11 @@ def read_panel_catalog(client: VersionedTools, args: dict):
         query = body.get("query_text") if isinstance(body, dict) else None
         if path == _SEARCH_PATH and isinstance(query, str) and len(query) <= 500:
             return client._request("POST", path, {"query_text": query, "limit": 24})
+        if path == _LAB_SEARCH_PATH and isinstance(query, str) and len(query) <= 500:
+            family = body.get("family_filter")
+            if family is None or (isinstance(family, str) and re.fullmatch(r"[a-z]{1,20}", family)):
+                return client._request("POST", path, {"query_text": query, "family_filter": family,
+                                                      "limit": 620, "diversity_level": "medium"})
     elif path == "/api/access/capabilities":
         payload = client._request("GET", path)
         return {"surfaces": [mode for mode in ("v1", "v2", "v3", "lab") if mode in payload.get("surfaces", [])]}

@@ -85,6 +85,7 @@ def test_workbench_grant_is_single_use_scoped_and_revocable(native, monkeypatch)
     assert native.client.get("/api/v2/templates/page", headers=lease_headers).status_code == 200
     assert native.client.get("/api/v2/case-thumbnails/grid/images/a/b.jpg", headers=lease_headers).status_code == 200
     assert native.client.get("/api/lab/rare-style-explorer/styles", headers=lease_headers).status_code == 403
+    assert native.client.post("/api/lab/rare-style-explorer/styles/search", headers=lease_headers, json={"query_text": "chrome"}).status_code == 403
     assert native.client.get("/api/v3/creative-agent/workbench-projects", headers=lease_headers).status_code == 403
     assert native.client.post("/api/v2/creative/runs/async", headers=lease_headers, json={}).status_code == 403
     assert native.client.post("/api/lab/rare-style-explorer/sessions", headers=lease_headers, json={}).status_code == 403
@@ -93,11 +94,31 @@ def test_workbench_grant_is_single_use_scoped_and_revocable(native, monkeypatch)
     assert native.client.get("/api/v2/templates/page", headers=lease_headers).status_code == 401
 
 
-def test_workbench_v3_project_picker_reads_titles_only_and_cannot_write(native, monkeypatch):
+def test_workbench_lab_grant_searches_styles_without_generation_access(native, monkeypatch):
+    async def match_styles(body, presets):
+        assert body.query_text == "chrome"
+        assert body.family_filter == "material"
+        return {"styles": [], "source": "local"}
+
+    monkeypatch.setattr(native.main, "search_lab_styles", match_styles)
+    bearer = headers(native.store.create(101, "lab-workbench", ["lab"])["secret"])
+    root = "/api/access/workbench"
+    ticket = native.client.post(root + "/open", headers=bearer).json()["open_path"].partition("#ticket=")[2]
+    lease = native.client.post(root + "/exchange", json={"ticket": ticket}).json()
+    path = "/api/lab/rare-style-explorer"
+    access = headers(lease["access"])
+    results = native.client.post(path + "/styles/search", headers=access, json={"query_text": "chrome", "family_filter": "material"})
+    assert results.json() == {"styles": [], "source": "local"}
+    assert native.client.post(path + "/sessions", headers=access, json={"idea": "chrome"}).status_code == 403
+
+
+def test_workbench_v3_project_picker_reads_title_and_saved_controls_without_private_fields(native, monkeypatch):
     def projects(limit, owner, cursor, view):
         assert (limit, owner, cursor, view) == (24, 101, None, "summary")
         return {"projects": [
-            {"project_id": "project_basic", "title": "Basic", "primary_template_id": "general_template", "goal": "private"},
+            {"project_id": "project_basic", "title": "Basic", "primary_template_id": "general_template", "goal": "private",
+             "generation_preferences": {"general": {"requested_image_count": 3, "requested_image_size": "1024x1536",
+                                                    "variation_mode": "creative_exploration", "private_field": "hidden"}}},
             {"project_id": "project_photo", "title": "Photo", "primary_template_id": "photographer_template"},
         ]}
 
@@ -110,7 +131,9 @@ def test_workbench_v3_project_picker_reads_titles_only_and_cannot_write(native, 
     scope = headers(lease["access"])
     base = "/api/v3/creative-agent"
     result = native.client.get(base + "/workbench-projects", headers=scope)
-    assert result.json() == {"projects": [{"id": "project_basic", "title": "Basic"}]}
+    assert result.json() == {"projects": [{"id": "project_basic", "title": "Basic", "generation_preferences": {
+        "requested_image_count": 3, "requested_image_size": "1024x1536", "variation_mode": "creative_exploration",
+    }}]}
     assert result.headers["cache-control"] == "private, no-store"
     assert native.client.get(base + "/projects", headers=scope).status_code == 403
     assert native.client.get(base + "/projects/project_basic/planning-operations/operation", headers=scope).status_code == 403
