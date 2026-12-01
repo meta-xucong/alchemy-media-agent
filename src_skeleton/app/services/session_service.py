@@ -9,10 +9,14 @@ from app.services.utils import make_id, now_iso
 VIDEO_PLATFORM_MIGRATION_NOTICE = "视频生成已迁移到 aiself 首页的独立平台，请前往 aiself 首页使用；Alchemy 仅支持图片生成。"
 
 
-def create_session(request: CreateSessionRequest, *, veyra_user_id: int | None = None) -> Session:
+def create_session(request: CreateSessionRequest, *, veyra_user_id: int | None = None, session_id: str | None = None) -> Session:
+    if session_id and (existing := repository.get_session(session_id)):
+        if existing.veyra_user_id != veyra_user_id:
+            raise ValueError("session_owner_mismatch")
+        return existing
     return repository.save_session(
         Session(
-            id=make_id("ses"),
+            id=session_id or make_id("ses"),
             project_id=request.project_id,
             title=request.title,
             orchestration_mode=request.orchestration_mode,

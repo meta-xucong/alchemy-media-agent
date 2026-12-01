@@ -42,8 +42,8 @@ html.alchemy-web[data-alchemy-theme="dark"] {
   --ui-glow: #1b304b;
   --ui-sky: radial-gradient(ellipse 65% 57vh at 74% 25vh, var(--ui-glow), transparent),
     radial-gradient(ellipse 52% 57vh at 10% 67vh, var(--ui-wash), transparent);
-  --ui-orbit-ink: #a7bef33b;
-  --ui-orbit-planet: #d2c4f299;
+  --ui-orbit-ink: #a7bef323;
+  --ui-orbit-planet: #d2c4f263;
   --ui-ink: #f0f3f7;
   --ui-muted: #b0bece;
   --ui-quiet-text: #9dacc0;

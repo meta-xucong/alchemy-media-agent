@@ -17,8 +17,8 @@ from .workbench_panel import CATALOG_TOOL, CATALOG_TOOL_NAME, WORKBENCH_URI, rea
 TOOL_SCHEMAS = [
     {
         **tool,
-        "title": "Alchemy 选图工作台",
-        "description": "Open the Alchemy V2/LAB workbench panel in the current Codex chat. "
+        "title": "Alchemy 生图工作台",
+        "description": "Open the Alchemy V1, V2, V3 and LAB workbench panel in the current Codex chat. "
                        "It stages selections in the unsent composer. The private URL is a browser fallback.",
         "_meta": {
             "ui": {"resourceUri": WORKBENCH_URI},

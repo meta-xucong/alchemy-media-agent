@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
+import pytest
 
 from fastapi.testclient import TestClient
 from playwright.sync_api import sync_playwright
@@ -28,6 +29,24 @@ def _service() -> V3ProjectModeService:
         product_service=V3ProductApiService(),
         project_store=InMemoryProjectStore(),
     )
+
+
+def test_workbench_same_selection_replays_terminal_planning_without_opening_another() -> None:
+    service = _service()
+    project = service.create_project({"user_goal": "A blue poster"}, project_id="project_wb_example").project
+    again = service.create_project({"user_goal": "A blue poster"}, project_id=project.project_id).project
+    assert again.project_id == project.project_id
+    request = {"user_input": "A blue poster", "template_id": "general_template"}
+    key = "12345678-1234-4123-a123-1234567890ab"
+    started = service.begin_project_planning_operation(project.project_id, request, submission_id=key)
+    replayed = service.begin_project_planning_operation(project.project_id, request, submission_id=key)
+    assert replayed == {**started, "workbench_replayed": True}
+    with pytest.raises(ValueError, match="workbench_submission_conflict"):
+        service.begin_project_planning_operation(project.project_id, {**request, "user_input": "A red poster"}, submission_id=key)
+    service.fail_project_planning_operation(project.project_id, started["operation_id"], failure_code="planning_unavailable")
+    terminal = service.begin_project_planning_operation(project.project_id, request, submission_id=key)
+    assert terminal["operation_id"] == started["operation_id"]
+    assert terminal["terminal"] and terminal["workbench_replayed"]
 
 
 def test_doc277_pending_planning_is_project_durable_and_idempotent() -> None:

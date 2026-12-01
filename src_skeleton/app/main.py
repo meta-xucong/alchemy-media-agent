@@ -696,6 +696,19 @@ def _v3_payload_with_veyra_owner(payload: dict, user_id: int | None) -> dict:
     return updated
 
 
+def _workbench_submission_id(request: Request) -> str | None:
+    key = request.headers.get("Idempotency-Key")
+    if key is None:
+        return None
+    try:
+        value = UUID(key)
+        if value.version != 4 or str(value) != key:
+            raise ValueError
+    except ValueError:
+        raise HTTPException(422, detail={"code": "invalid_submission_id"}) from None
+    return key
+
+
 def _v3_project_job_payload_with_auto_generate_intent(
     payload: dict,
     auto_generate_payload: dict | None,
@@ -1862,12 +1875,29 @@ async def v3_project_outputs_endpoint(
     )
 
 
+@app.get("/api/v3/creative-agent/workbench-projects")
+async def v3_workbench_projects_endpoint(request: Request, authorization: str = Header(default="")):
+    owner = _require_veyra_user_if_enabled(request, authorization)
+    if owner is None:
+        return {"projects": []}
+    data = await _run_v3_handler_threaded(v3_route_handlers.get_projects, 24, owner, None, "summary")
+    return {"projects": [
+        {"id": project["project_id"], "title": project["title"]}
+        for project in data.get("projects", [])
+        if project.get("primary_template_id") == "general_template"
+    ][:12]}
+
+
 @app.post("/api/v3/creative-agent/projects")
 async def v3_create_project_endpoint(request: Request, authorization: str = Header(default="")):
     user_id = _require_veyra_user_if_enabled(request, authorization)
     payload = await _v3_json_payload(request)
     _require_v3_uploaded_assets_visible(request, payload.get("uploaded_asset_ids"), authorization)
     payload = _v3_payload_with_veyra_owner(payload, user_id)
+    submission = _workbench_submission_id(request)
+    if submission:
+        project_id = "project_wb_" + hashlib.sha256(f"{user_id}:{submission}".encode()).hexdigest()[:32]
+        return _run_v3_handler(v3_route_handlers.post_projects, payload, project_id=project_id)
     return _run_v3_handler(v3_route_handlers.post_projects, payload)
 
 
@@ -2289,6 +2319,7 @@ async def v3_create_project_job_endpoint(project_id: str, request: Request, auth
         payload,
         auto_generate_payload if isinstance(auto_generate_payload, dict) else None,
     )
+    submission = _workbench_submission_id(request)
     # Preserve the established synchronous Product Job API for explicit
     # programmatic planning calls. Browser creation always carries
     # ``auto_generate`` and therefore receives the durable pre-Job lifecycle
@@ -2303,27 +2334,29 @@ async def v3_create_project_job_endpoint(project_id: str, request: Request, auth
         v3_route_handlers.begin_project_planning_operation,
         project_id,
         planning_payload,
+        **({"submission_id": submission} if submission else {}),
     )
     generate_payload = (
         _v3_payload_with_veyra_owner(dict(auto_generate_payload), user_id)
         if isinstance(auto_generate_payload, dict)
         else None
     )
-    started = _start_v3_project_planning_background(
+    replayed = operation.pop("workbench_replayed", False)
+    started = not replayed and not operation.get("terminal") and _start_v3_project_planning_background(
         project_id,
         str(operation.get("operation_id") or ""),
         planning_payload,
         generate_payload,
     )
     return {
-        "job_id": "",
-        "status": "planning",
+        "job_id": operation.get("job_id", ""),
+        "status": "planning" if not operation.get("terminal") else operation["state"],
         "api_namespace": API_NAMESPACE,
         "ui_entry_route": f"{API_NAMESPACE}/projects/{project_id}",
         "metadata": {
             "current_operation": operation,
             "background_planning_started": bool(started),
-            "background_planning_pending": True,
+            "background_planning_pending": not operation.get("terminal"),
         },
     }
 
@@ -3484,7 +3517,9 @@ def _v3_visual_asset_owner_scope(user_id: int | None) -> str:
 @app.post("/v1/sessions")
 def create_session_endpoint(body: CreateSessionRequest, request: Request, authorization: str = Header(default="")):
     user_id = _require_veyra_user_if_enabled(request, authorization)
-    session = create_session(body, veyra_user_id=user_id)
+    submission = _workbench_submission_id(request)
+    session_id = ("ses_wb_" + hashlib.sha256(f"{user_id}:{submission}".encode()).hexdigest()[:32]) if submission else None
+    session = create_session(body, veyra_user_id=user_id, **({"session_id": session_id} if session_id else {}))
     return session.model_dump(exclude={"veyra_user_id"})
 
 
@@ -4521,6 +4556,7 @@ def mcp_download_page():
 def codex_workbench_page():
     response = _asset_versioned_shell_response(STATIC_DIR / "codex-workbench.html", extra_assets={
         "__CODEX_WORKBENCH_CSS_VERSION__": STATIC_DIR / "codex-workbench.css",
+        "__CODEX_WORKBENCH_JS_VERSION__": STATIC_DIR / "codex-workbench.mjs",
     })
     response.headers["Referrer-Policy"] = "no-referrer"
     response.headers["Content-Security-Policy"] = (

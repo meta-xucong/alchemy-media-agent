@@ -51,10 +51,11 @@ def key_store():
 
 
 _ID = r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}"
-_WORKBENCH_SURFACES = {"v2", "lab"}
+_WORKBENCH_SURFACES = {"v1", "v2", "v3", "lab"}
 # Only the already documented product surface. No administration or handoff.
 _PRODUCT_PATHS = {
-    "GET": [r"projects", rf"projects/{_ID}", "project-outputs", "templates",
+    "GET": [r"projects", rf"projects/{_ID}", "project-outputs", "templates", "workbench-projects",
+        rf"projects/{_ID}/planning-operations/{_ID}",
         rf"jobs/{_ID}", rf"uploads/{_ID}", rf"uploads/{_ID}/content",
         rf"outputs/{_ID}/(?:download|preview|thumbnail)"],
     "POST": ["projects", rf"projects/{_ID}/jobs", rf"projects/{_ID}/jobs/{_ID}/select",
@@ -91,6 +92,8 @@ def _workbench_catalog_surface(method, path):
         return "v2"
     if method == "GET" and path == "/api/lab/rare-style-explorer/styles":
         return "lab"
+    if method == "GET" and path == "/api/v3/creative-agent/workbench-projects":
+        return "v3"
     return None
 
 

@@ -17,7 +17,7 @@ WORKBENCH_MIME = "text/html;profile=mcp-app"
 CATALOG_TOOL_NAME = "alchemy_workbench_catalog"
 CATALOG_TOOL = {
     "name": CATALOG_TOOL_NAME,
-    "description": "Read the V2 case or LAB style catalog for the workbench panel.",
+    "description": "Read available products, V2 cases, LAB styles or recent V3 basic projects.",
     "inputSchema": {
         "type": "object",
         "properties": {"path": {"type": "string", "maxLength": 2048}, "body": {"type": "object"}},
@@ -32,6 +32,7 @@ _LAB_SAMPLE_PATH = re.compile(r"/static/lab-style-samples/[A-Z][0-9]{3}-[0-9a-f]
 _PAGE_PATH = re.compile(r"/api/v2/templates/page\?limit=12(?:&cursor=[A-Za-z0-9_%+.-]{1,1024})?")
 _CASE_PATH = re.compile(r"/api/v2/prompt-cases/[A-Za-z0-9][A-Za-z0-9_-]{0,127}")
 _STYLE_PATH = "/api/lab/rare-style-explorer/styles"
+_V3_PROJECTS_PATH = "/api/v3/creative-agent/workbench-projects"
 _SEARCH_PATH = "/api/v2/prompt-cases/search"
 _MAX_THUMB_BYTES = 2 * 1024 * 1024
 
@@ -47,8 +48,8 @@ def read_panel_catalog(client: VersionedTools, args: dict):
             return client._request("POST", path, {"query_text": query, "limit": 24})
     elif path == "/api/access/capabilities":
         payload = client._request("GET", path)
-        return {"surfaces": [mode for mode in ("v2", "lab") if mode in payload.get("surfaces", [])]}
-    elif path == _STYLE_PATH or _PAGE_PATH.fullmatch(path) or _CASE_PATH.fullmatch(path):
+        return {"surfaces": [mode for mode in ("v1", "v2", "v3", "lab") if mode in payload.get("surfaces", [])]}
+    elif path in {_STYLE_PATH, _V3_PROJECTS_PATH} or _PAGE_PATH.fullmatch(path) or _CASE_PATH.fullmatch(path):
         return client._request("GET", path)
     elif _THUMB_PATH.fullmatch(path) and path.rsplit("/", 1)[1] not in {".", ".."}:
         return _read_thumbnail(client, path)
@@ -101,7 +102,7 @@ def workbench_panel_html() -> str:
             f"<style>{style}</style>",
         )
         .replace(
-            '<script type="module" src="/static/codex-workbench.mjs"></script>',
+            '<script type="module" src="/static/codex-workbench.mjs?v=__CODEX_WORKBENCH_JS_VERSION__"></script>',
             f'<script type="module">{bridge}\n{loader}\n{state}\n{app}</script>',
         )
         .replace('<a href="/" class="brand">Alchemy</a>', '<span class="brand">Alchemy</span>')

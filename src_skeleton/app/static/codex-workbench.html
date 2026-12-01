@@ -4,20 +4,22 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="referrer" content="no-referrer">
-  <title>Alchemy · 选图工作台</title>
+  <title>Alchemy · 生图工作台</title>
   <link rel="stylesheet" href="/static/codex-workbench.css?v=__CODEX_WORKBENCH_CSS_VERSION__">
-  <script type="module" src="/static/codex-workbench.mjs"></script>
+  <script type="module" src="/static/codex-workbench.mjs?v=__CODEX_WORKBENCH_JS_VERSION__"></script>
 </head>
 <body>
   <main>
     <header class="intro">
       <div class="workbench-heading">
         <a href="/" class="brand">Alchemy</a>
-        <h1>选图工作台</h1>
+        <h1>生图工作台</h1>
       </div>
       <div class="workbench-controls">
         <nav class="segmented" aria-label="生成模式">
+          <button type="button" data-product="v1" aria-pressed="false" hidden>V1 基础</button>
           <button type="button" data-product="v2" aria-pressed="true">V2 案例</button>
+          <button type="button" data-product="v3" aria-pressed="false" hidden>V3 项目</button>
           <button type="button" data-product="lab" aria-pressed="false">LAB 风格</button>
         </nav>
         <div class="segmented theme-switch" role="group" aria-label="外观">
@@ -30,7 +32,7 @@
       <p>在 Codex 会话里说「打开 Alchemy 选图工作台」，使用已配置的 API Key 连接。</p>
     </section>
     <div id="workspace" class="workspace" hidden>
-      <section class="library" aria-labelledby="library-title">
+      <section id="library" class="library" aria-labelledby="library-title">
         <h2 id="library-title">案例库</h2>
         <form id="search"><label class="sr-only" for="query">搜索目录</label><input id="query" type="search" placeholder="搜索名称、用途或风格"><button>搜索</button></form>
         <p id="catalog-notice" role="status"></p>
@@ -40,12 +42,30 @@
       <section class="draft" aria-labelledby="draft-title">
         <h2 id="draft-title">本次选型</h2>
         <p id="selected"></p>
+        <button id="auto-case" type="button" hidden>自动选案例</button>
         <div id="lab-selection-previews" aria-label="已选风格样张" hidden></div>
         <form id="generation">
-          <div class="options">
-            <label>画幅 <select id="ratio"><option value="">自动</option><option value="1:1">方图 1:1</option><option value="4:5">竖版 4:5</option><option value="3:2">横版 3:2</option><option value="9:16">竖版 9:16</option><option value="16:9">横版 16:9</option></select></label>
-            <label><span id="count-label">张数</span> <input id="count" type="number" min="1" max="8" required value="1"></label>
+          <div id="project-field" hidden>
+            <label for="project">V3 项目</label>
+            <div class="project-row">
+              <select id="project"><option value="">新建项目</option></select>
+              <button id="project-retry" type="button" hidden>重试</button>
+            </div>
+            <small id="project-notice" role="status"></small>
           </div>
+          <div class="options">
+            <label>画幅 <select id="ratio"><option value="">自动</option><option value="1:1">方图 1:1</option><option value="2:3">竖版 2:3</option><option value="4:5">竖版 4:5</option><option value="3:2">横版 3:2</option><option value="9:16">竖版 9:16</option><option value="16:9">横版 16:9</option></select></label>
+            <label><span id="count-label">张数</span> <input id="count" type="number" min="1" max="10" required value="1"></label>
+          </div>
+          <details id="advanced" hidden>
+            <summary>高级设置</summary>
+            <div class="options" id="v1-settings" hidden>
+              <label>画质 <select id="quality"><option value="high">高</option><option value="medium">中</option><option value="low">低</option><option value="auto">自动</option></select></label>
+              <label>格式 <select id="output-format"><option value="png">PNG</option><option value="jpeg">JPEG</option><option value="webp">WebP</option></select></label>
+            </div>
+            <label id="v3-settings" hidden>生成方式 <select id="variation-mode"><option value="auto">自动判断</option><option value="selection_candidates">相似备选</option><option value="delivery_suite">套图扩展</option><option value="creative_exploration">创意探索</option><option value="format_layout_adaptation">版式适配</option></select></label>
+            <label id="lab-settings" hidden>质量增强 <select id="quality-enhancement"><option value="auto">自动</option><option value="off">关闭</option><option value="balanced">精修</option><option value="curated">策展</option></select></label>
+          </details>
           <p id="total"></p>
           <button id="import" class="primary">带到 Codex</button>
         </form>
