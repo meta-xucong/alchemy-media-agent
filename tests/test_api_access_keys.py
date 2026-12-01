@@ -72,7 +72,7 @@ def test_workbench_grant_is_single_use_scoped_and_revocable(native, monkeypatch)
     root = "/api/access/workbench"
     assert native.client.post(root + "/open", headers=headers()).status_code == 401
     no_scope = native.store.create(101, "v3-only", ["v3"])["secret"]
-    assert native.client.post(root + "/open", headers=headers(no_scope)).status_code == 403
+    assert native.client.post(root + "/open", headers=headers(no_scope)).status_code == 200
     opened = native.client.post(root + "/open", headers=headers(key["secret"]))
     assert opened.status_code == 200 and opened.headers["cache-control"] == "no-store"
     start = opened.json()["open_path"]
@@ -85,11 +85,68 @@ def test_workbench_grant_is_single_use_scoped_and_revocable(native, monkeypatch)
     assert native.client.get("/api/v2/templates/page", headers=lease_headers).status_code == 200
     assert native.client.get("/api/v2/case-thumbnails/grid/images/a/b.jpg", headers=lease_headers).status_code == 200
     assert native.client.get("/api/lab/rare-style-explorer/styles", headers=lease_headers).status_code == 403
+    assert native.client.get("/api/v3/creative-agent/workbench-projects", headers=lease_headers).status_code == 403
     assert native.client.post("/api/v2/creative/runs/async", headers=lease_headers, json={}).status_code == 403
     assert native.client.post("/api/lab/rare-style-explorer/sessions", headers=lease_headers, json={}).status_code == 403
     assert native.client.get("/api/v2/image/history", headers=lease_headers).status_code == 403
     native.store.revoke(key["key"]["id"], owner_id=101, actor_id=101)
     assert native.client.get("/api/v2/templates/page", headers=lease_headers).status_code == 401
+
+
+def test_workbench_v3_project_picker_reads_titles_only_and_cannot_write(native, monkeypatch):
+    def projects(limit, owner, cursor, view):
+        assert (limit, owner, cursor, view) == (24, 101, None, "summary")
+        return {"projects": [
+            {"project_id": "project_basic", "title": "Basic", "primary_template_id": "general_template", "goal": "private"},
+            {"project_id": "project_photo", "title": "Photo", "primary_template_id": "photographer_template"},
+        ]}
+
+    monkeypatch.setattr(native.main.v3_route_handlers, "get_projects", projects)
+    key = native.store.create(101, "v3-workbench", ["v3"])
+    root = "/api/access/workbench"
+    start = native.client.post(root + "/open", headers=headers(key["secret"])).json()["open_path"]
+    lease = native.client.post(root + "/exchange", json={"ticket": start.split("#ticket=")[1]}).json()
+    assert lease["surfaces"] == ["v3"]
+    scope = headers(lease["access"])
+    base = "/api/v3/creative-agent"
+    result = native.client.get(base + "/workbench-projects", headers=scope)
+    assert result.json() == {"projects": [{"id": "project_basic", "title": "Basic"}]}
+    assert result.headers["cache-control"] == "private, no-store"
+    assert native.client.get(base + "/projects", headers=scope).status_code == 403
+    assert native.client.get(base + "/projects/project_basic/planning-operations/operation", headers=scope).status_code == 403
+    assert native.client.post(base + "/projects", headers=scope, json={}).status_code == 403
+
+
+def test_workbench_v3_http_replays_the_original_operation_after_terminal(native, monkeypatch):
+    from uuid import uuid4
+    from alchemy_creative_agent_3_0.app.project_mode import InMemoryProjectStore
+    from alchemy_creative_agent_3_0.app.product_api.route_handlers import V3ProductRouteHandlers
+    from alchemy_creative_agent_3_0.app.product_api.service import V3ProductApiService
+
+    product = V3ProductApiService()
+    handlers = V3ProductRouteHandlers(service=product, project_store=InMemoryProjectStore())
+    monkeypatch.setattr(native.main, "v3_route_handlers", handlers)
+    scheduled = []
+    monkeypatch.setattr(native.main, "_start_v3_project_planning_background", lambda *args: not scheduled.append(args))
+    key = native.store.create(101, "v3-workbench", ["v3"])["secret"]
+    owner = {**headers(key), "Idempotency-Key": str(uuid4())}
+    base = "/api/v3/creative-agent/projects"
+    request = {"user_goal": "A blue poster"}
+    first = native.client.post(base, headers=owner, json=request)
+    assert first.status_code == 200
+    project_id = first.json()["project"]["project_id"]
+    assert native.client.post(base, headers=owner, json=request).json()["project"]["project_id"] == project_id
+    path = f"{base}/{project_id}/jobs"
+    request = {"user_input": "A blue poster", "auto_generate": {"metadata": {"require_real_images": True}}}
+    opened = native.client.post(path, headers=owner, json=request)
+    assert opened.status_code == 200
+    operation = opened.json()["metadata"]["current_operation"]["operation_id"]
+    assert native.client.post(path, headers=owner, json=request).json()["metadata"]["current_operation"]["operation_id"] == operation
+    handlers.project_service.fail_project_planning_operation(project_id, operation, failure_code="test_failure")
+    terminal = native.client.post(path, headers=owner, json=request)
+    assert terminal.json()["metadata"]["current_operation"]["terminal"] is True
+    assert len(scheduled) == 1
+    assert native.client.get(f"{base}/{project_id}/planning-operations/{operation}", headers=owner).json()["terminal"] is True
 
 
 def test_expired_or_concurrently_exchanged_workbench_ticket(tmp_path):

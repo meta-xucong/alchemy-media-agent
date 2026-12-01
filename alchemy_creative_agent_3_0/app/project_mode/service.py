@@ -3732,7 +3732,16 @@ class V3ProjectModeService:
             },
         )
 
-    def create_project(self, request: CreateProjectRequest | dict[str, Any]) -> ProjectResponse:
+    def create_project(
+        self, request: CreateProjectRequest | dict[str, Any], *, project_id: str | None = None,
+    ) -> ProjectResponse:
+        if project_id is None:
+            return self._create_project(request, f"project_{uuid4().hex[:10]}")
+        with self._doc277_planning_lock:
+            existing = self.project_store.get_project(project_id)
+            return self._project_response(existing) if existing else self._create_project(request, project_id)
+
+    def _create_project(self, request: CreateProjectRequest | dict[str, Any], project_id: str) -> ProjectResponse:
         create_request = self._coerce_create_project_request(request)
         corrupted_fields = [
             field for field in ("title", "user_goal")
@@ -3742,7 +3751,6 @@ class V3ProjectModeService:
             raise V3ProjectTextEncodingError(corrupted_fields)
         template_manifest = self._ensure_active_template(create_request.primary_template_id)
         now = _utc_now_iso()
-        project_id = f"project_{uuid4().hex[:10]}"
         title = create_request.title or self._title_from_goal(create_request.user_goal)
         initial_asset_role = self._initial_uploaded_asset_role(
             template_id=template_manifest.template_id,
@@ -3950,13 +3958,15 @@ class V3ProjectModeService:
         self,
         project_id: str,
         request: CreateProjectJobRequest | dict[str, Any],
+        *,
+        submission_id: str | None = None,
     ) -> dict[str, Any]:
         """Persist one pre-Job planning operation before remote Brain work."""
 
         with self._doc277_planning_lock:
             project = self._require_project(project_id)
             existing = self._doc277_current_planning_operation(project)
-            if existing is not None and existing["state"] == "planning":
+            if not submission_id and existing is not None and existing["state"] == "planning":
                 return existing
 
             job_request = self._coerce_create_project_job_request(request)
@@ -3971,7 +3981,7 @@ class V3ProjectModeService:
             operation_id = stable_id(
                 "doc277_project_planning",
                 project.project_id,
-                uuid4().hex,
+                submission_id or uuid4().hex,
             )
             request_digest = self._doc277_digest(
                 {
@@ -3980,6 +3990,19 @@ class V3ProjectModeService:
                     "request": serialized_request,
                 }
             )
+            if submission_id:
+                if project.primary_template_id != GENERAL_TEMPLATE_ID:
+                    raise ValueError("workbench_project_template_unsupported")
+                opened = next((
+                    row for row in self.project_store.list_private_records(project.project_id, _DOC277_PRIVATE_PLANNING_NAMESPACE)
+                    if row.get("operation_id") == operation_id and row.get("record_kind") == "opened"
+                ), None)
+                if opened:
+                    if opened.get("request_digest") != request_digest:
+                        raise ValueError("workbench_submission_conflict")
+                    return {**self.get_project_planning_operation(project.project_id, operation_id), "workbench_replayed": True}
+                if existing is not None and existing["state"] == "planning":
+                    raise ValueError("workbench_project_planning_in_progress")
             now = _utc_now_iso()
             public_operation = {
                 "operation_id": operation_id,

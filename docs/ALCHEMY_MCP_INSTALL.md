@@ -21,13 +21,13 @@
 
 连接自建 Alchemy 服务时，将服务地址改成该服务的 origin。
 
-## Codex 选图工作台
+## Codex 生图工作台
 
-在 Codex 会话里说「打开 Alchemy 选图工作台」。支持写入草稿的桌面客户端会显示工作台面板。面板用已配置的 API Key 读取 V2 和 LAB 目录，无需再登录。普通浏览器可用 `alchemy_open_workbench` 返回的一次性链接查看同一目录。
+在 Codex 会话里说「打开 Alchemy 生图工作台」。面板根据 API Key 权限显示 V1、V2、V3 和 LAB，直接读取案例、风格和可续做的 V3 基础项目。普通浏览器可用 `alchemy_open_workbench` 返回的一次性链接进入同一工作台。
 
-在 Codex 当前会话打开「Alchemy 选图工作台」，与会话并排使用。选好 V2 案例或 LAB 风格，设定画幅和张数后点「带到 Codex」，选型会追加到当前会话的未发送草稿。全屏时如果无法写入草稿，点击右上角「退出全屏视图」，切回并排后再次点击「带到 Codex」。你可以在输入框里补写需求，再决定是否发送。在普通浏览器里可以复制选型到 Codex。只有明确提出生成时，Codex 才会通过 `alchemy_generate_workbench` 提交。同一个选型 ID 重试找回原任务。
+工作台与当前会话并排使用。选好版本和参数后点「带到 Codex」，参数会追加到当前会话的未发送草稿。全屏时如果无法写入草稿，切回并排后再次点击。普通浏览器支持复制到 Codex。用户在会话里明确提出生成后，Codex 使用 `alchemy_generate_workbench` 提交。回执丢失时沿用同一个选型 ID、需求和引用素材。
 
-Codex 使用 `alchemy_get_workbench_run` 查询同一任务，完成后用 `alchemy_read_workbench_image` 的 `both` 一次取得预览和原图附件。若在 MCP 中把 `ALCHEMY_WORKBENCH_OUTPUT_DIR` 配为已存在且可写的本机绝对目录，原图会原样保存并附入会话。
+Codex 使用 `alchemy_get_workbench_run` 查询同一任务。V3 要同时传回执里的项目 ID。任务完成后用 `alchemy_read_workbench_image` 的 `both` 取预览和原图附件，并展示可用的审核结果。若在 MCP 中把 `ALCHEMY_WORKBENCH_OUTPUT_DIR` 配为已存在且可写的本机绝对目录，原图会原样保存并附入会话。
 
 ## 费用与密钥
 

@@ -160,8 +160,8 @@ class V3ProductRouteHandlers:
             project_ids=project_ids,
         )
 
-    def post_projects(self, payload: dict[str, Any]) -> dict[str, Any]:
-        return self.project_service.create_project(payload).model_dump(mode="json")
+    def post_projects(self, payload: dict[str, Any], *, project_id: str | None = None) -> dict[str, Any]:
+        return self.project_service.create_project(payload, **({"project_id": project_id} if project_id else {})).model_dump(mode="json")
 
     def get_project(
         self,
@@ -175,8 +175,12 @@ class V3ProductRouteHandlers:
             view=view,
         ).model_dump(mode="json")
 
-    def begin_project_planning_operation(self, project_id: str, payload: dict[str, Any]) -> dict[str, Any]:
-        return self.project_service.begin_project_planning_operation(project_id, payload)
+    def begin_project_planning_operation(
+        self, project_id: str, payload: dict[str, Any], *, submission_id: str | None = None,
+    ) -> dict[str, Any]:
+        return self.project_service.begin_project_planning_operation(
+            project_id, payload, **({"submission_id": submission_id} if submission_id else {}),
+        )
 
     def complete_project_planning_operation(
         self,

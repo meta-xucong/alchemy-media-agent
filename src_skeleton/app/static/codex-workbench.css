@@ -35,8 +35,8 @@
   --glow: #1b304b;
   --sky: radial-gradient(ellipse 65% 57vh at 74% 25vh, var(--glow), transparent),
     radial-gradient(ellipse 52% 57vh at 10% 67vh, var(--wash), transparent);
-  --orbit-ink: #a7bef33b;
-  --orbit-planet: #d2c4f299;
+  --orbit-ink: #a7bef323;
+  --orbit-planet: #d2c4f263;
   --ink: #f0f3f7;
   --muted: #b0bece;
   --edge: #bdcee24d;
@@ -170,6 +170,10 @@ textarea { padding: .5rem; resize: vertical; }
 .theme-switch button { font-size: .8125rem; }
 
 .workspace { display: grid; grid-template-columns: minmax(0, 1fr) minmax(12rem, 15rem); gap: .65rem; align-items: start; }
+.workspace[data-workbench-product="v1"], .workspace[data-workbench-product="v3"] {
+  grid-template-columns: minmax(0, 29rem);
+  justify-content: center;
+}
 .library, .draft, #connect { padding: .65rem; }
 .draft { position: sticky; top: .65rem; }
 #search { display: flex; gap: .4rem; margin-bottom: .5rem; }
@@ -236,6 +240,11 @@ textarea { padding: .5rem; resize: vertical; }
 #lab-preview-image { width: 100%; max-height: 72vh; object-fit: contain; display: block; }
 .draft label { display: grid; gap: .3rem; font-size: .875rem; font-weight: 580; }
 .options { display: grid; grid-template-columns: 1fr 1fr; gap: .45rem; margin: .6rem 0; }
+#project-field { margin-top: .6rem; }
+.project-row { display: flex; gap: .35rem; margin-top: .3rem; }
+#project-retry { flex: none; }
+#advanced summary { cursor: pointer; font-size: .875rem; color: var(--muted); }
+#advanced > label { margin-top: .45rem; }
 .primary {
   width: 100%;
   color: var(--accent-ink);
@@ -252,6 +261,13 @@ textarea { padding: .5rem; resize: vertical; }
 @media (max-width: 760px) {
   .workspace { grid-template-columns: 1fr; }
   .draft { position: static; }
+}
+@media (max-width: 600px) {
+  .intro { display: grid; grid-template-columns: minmax(0, 1fr) auto; }
+  .workbench-controls { display: contents; }
+  .workbench-controls nav { grid-column: 1 / -1; grid-row: 2; flex-wrap: wrap; }
+  .workbench-controls nav button { flex: 1; }
+  .theme-switch { grid-column: 2; grid-row: 1; }
 }
 @media (prefers-reduced-transparency: reduce) {
   body { background: var(--canvas); }

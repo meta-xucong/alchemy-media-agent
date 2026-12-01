@@ -70,11 +70,12 @@ class WorkbenchMediaTests(unittest.TestCase):
 
     def test_workbench_panel_route_allowlist_cannot_submit_or_read_account_data(self):
         with patch.object(self.tools, "_request", return_value={"surfaces": ["v1", "v2", "lab"], "user_id": "private"}) as fetch:
-            self.assertEqual(read_panel_catalog(self.tools, {"path": "/api/access/capabilities"}), {"surfaces": ["v2", "lab"]})
+            self.assertEqual(read_panel_catalog(self.tools, {"path": "/api/access/capabilities"}), {"surfaces": ["v1", "v2", "lab"]})
             fetch.reset_mock()
             for path in (
                 "/api/v2/creative/runs/async", "/api/lab/rare-style-explorer/sessions",
                 "/api/access/keys", "/api/v2/case-thumbnails/grid/images/a/..",
+                "/api/v3/creative-agent/projects", "/api/v3/creative-agent/workbench-projects?limit=99",
                 "/static/lab-style-samples/M004-0123456789ab.png", "/static/lab-style-samples/../app.js",
             ):
                 with self.subTest(path=path), self.assertRaises(VersionedToolError):
@@ -167,6 +168,70 @@ class WorkbenchMediaTests(unittest.TestCase):
         self.assertEqual([value["type"] for value in both["content"]], ["text", "image", "resource"])
         self.assertEqual(base64.b64decode(both["content"][2]["resource"]["blob"]), PNG)
 
+    def test_v1_format_quality_and_original_job_use_native_parameters(self):
+        key = "12345678-1234-4123-a123-1234567890ab"
+        args = {"selection": {"selection_id": key, "parameters": {
+            "product": "v1", "aspect_ratio": "2:3", "count": 3, "quality": "medium", "output_format": "webp",
+        }}, "prompt": "A blue poster", "user_confirmed": True, "asset_ids": ["asset_ref"]}
+        with patch.object(self.tools, "_request", side_effect=[
+            {"id": "ses_once"}, {"id": "job_original", "status": "queued"},
+            {"id": "job_original", "status": "ready", "outputs": [{"id": "out_x"}]},
+        ]) as fetch:
+            first = self.tools.call("alchemy_generate_workbench", args)
+            final = self.tools.call("alchemy_get_workbench_run", {"product": "v1", "run_id": first["run_id"]})
+            self.assertEqual(fetch.call_args_list[0].kwargs["submission_id"], key)
+            self.assertEqual(fetch.call_args_list[1].args[2], {
+                "session_id": "ses_once", "prompt": "A blue poster", "count": 3, "size": "1024x1536",
+                "quality": "medium", "output_format": "webp", "asset_ids": ["asset_ref"], "idempotency_key": key,
+            })
+            self.assertEqual(fetch.call_args_list[2].args, ("GET", "/v1/image/jobs/job_original"))
+            self.assertTrue(final["terminal"])
+            self.assertEqual(final["outputs"][0]["output_id"], "out_x")
+
+    def test_v3_planning_receipt_resolves_to_original_job_and_review_outputs(self):
+        key = "12345678-1234-4123-a123-1234567890ab"
+        args = {"selection": {"selection_id": key, "parameters": {
+            "product": "v3", "count": 2, "variation_mode": "creative_exploration", "aspect_ratio": "3:2",
+        }}, "prompt": "A blue poster", "user_confirmed": True}
+        with patch.object(self.tools, "_request", side_effect=[
+            {"project": {"project_id": "project_once"}},
+            {"metadata": {"current_operation": {"operation_id": "operation_once", "state": "planning"}}},
+            {"operation_id": "operation_once", "state": "completed", "job_id": "job_x", "terminal": True},
+            {"job_id": "job_x", "status": "generated"},
+            {"items": [{"job_id": "job_x", "output_id": "out_x"}, {"job_id": "job_old", "output_id": "older"}],
+             "review_items": [{"job_id": "job_x", "output_id": "out_review", "review": {"reason": "lighting"}}]},
+        ]) as fetch:
+            first = self.tools.call("alchemy_generate_workbench", args)
+            self.assertEqual(first["run_id"], "operation_once")
+            final = self.tools.call("alchemy_get_workbench_run", {
+                "product": "v3", "run_id": first["run_id"], "project_id": first["project_id"],
+            })
+            self.assertEqual([Call.args[0] for Call in fetch.call_args_list], ["POST", "POST", "GET", "GET", "GET"])
+            self.assertEqual(fetch.call_args_list[0].kwargs["submission_id"], key)
+            self.assertEqual(fetch.call_args_list[1].kwargs["submission_id"], key)
+            metadata = fetch.call_args_list[1].args[2]["metadata"]
+            self.assertEqual(metadata["requested_image_size"], "1536x1024")
+            self.assertEqual(metadata["variation_mode_override"], "creative_exploration")
+            self.assertTrue(final["terminal"])
+            self.assertEqual(final["outputs"], [
+                {"output_id": "out_x", "needs_review": False, "review": None},
+                {"output_id": "out_review", "needs_review": True, "review": {"reason": "lighting"}},
+            ])
+
+    def test_auto_case_and_lab_quality_are_forwarded(self):
+        key = "12345678-1234-4123-a123-1234567890ab"
+        args = {"selection": {"selection_id": key, "parameters": {"product": "v2", "count": 1}},
+                "prompt": "Blue poster", "user_confirmed": True}
+        with patch.object(self.tools, "_request", return_value={"run_id": "run_x", "status": "queued"}) as fetch:
+            self.tools.call("alchemy_generate_workbench", args)
+            self.assertEqual(fetch.call_args.args[2], {"user_prompt": "Blue poster", "output": {"count": 1}})
+        args["selection"]["parameters"] = {"product": "lab", "selected_style_ids": ["M002"],
+                                           "images_per_style": 2, "quality_enhancement": "curated"}
+        with patch.object(self.tools, "_request", return_value={"session": {"id": "lab_x", "status": "queued"}}) as fetch:
+            self.tools.call("alchemy_generate_workbench", args)
+            self.assertEqual(fetch.call_args.args[2]["quality_enhancement"], "curated")
+            self.assertEqual(fetch.call_args.args[2]["target_count"], 2)
+
     def test_preview_mcp_result_remains_native_image(self):
         message = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {
             "name": WORKBENCH_IMAGE_TOOL, "arguments": {"product": "v2", "output_id": "out_x"},
@@ -179,7 +244,9 @@ class WorkbenchMediaTests(unittest.TestCase):
 
     def test_original_bytes_and_product_scopes(self):
         for product, path in (
+            ("v1", "/v1/outputs/out_x/download"),
             ("v2", "/api/v2/outputs/out_x/download?direct=true"),
+            ("v3", "/api/v3/creative-agent/outputs/out_x/download"),
             ("lab", "/api/lab/outputs/out_x/download"),
         ):
             with self.subTest(product=product):

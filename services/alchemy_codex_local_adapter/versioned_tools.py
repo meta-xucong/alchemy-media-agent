@@ -1,4 +1,4 @@
-"""Minimal HTTP MCP adapter for the V1, V2 and Alchemy Lab surfaces.
+"""HTTP MCP workbench for V1, V2, V3 and Alchemy Lab.
 
 This module is intentionally an outlet: it knows public HTTP contracts and
 safe transport rules, but imports no application service, provider, billing,
@@ -28,13 +28,27 @@ def _tool(name: str, description: str, required: list[str], **properties: Any) -
 
 _TEXT = {"type": "string", "minLength": 1}
 _ID_SCHEMA = {"type": "string", "pattern": _ID}
-_RATIO = {"type": "string", "enum": ["1:1", "4:5", "3:2", "9:16", "16:9"]}
-_WORKBENCH_PRODUCT = {"type": "string", "enum": ["v2", "lab"]}
+_RATIO = {"type": "string", "enum": ["1:1", "4:5", "3:2", "2:3", "9:16", "16:9"]}
+_WORKBENCH_PRODUCT = {"type": "string", "enum": ["v1", "v2", "v3", "lab"]}
+_NATIVE_SIZE = {"1:1": "1024x1024", "2:3": "1024x1536", "3:2": "1536x1024"}
+_V3_PATH = "/api/v3/creative-agent"
+_IDS = {"type": "array", "items": _ID_SCHEMA}
+_QUALITY = {"type": "string", "enum": ["auto", "low", "medium", "high"]}
+_FORMAT = {"type": "string", "enum": ["png", "jpeg", "webp"]}
+_LAB_QUALITY = {"type": "string", "enum": ["auto", "off", "balanced", "curated"]}
+_V3_MODE = {"type": "string", "enum": ["auto", "selection_candidates", "delivery_suite", "creative_exploration", "format_layout_adaptation"]}
 _SUBMISSION_ID = {"type": "string", "pattern": r"^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
 _SELECTION_PARAMETERS = _tool("", "", ["product"], product=_WORKBENCH_PRODUCT, aspect_ratio=_RATIO,
-    template_case_id=_ID_SCHEMA, count={"type": "integer", "minimum": 1, "maximum": 8},
+    template_case_id=_ID_SCHEMA, count={"type": "integer", "minimum": 1, "maximum": 10},
     selected_style_ids={"type": "array", "minItems": 1, "items": _ID_SCHEMA},
-    images_per_style={"type": "integer", "minimum": 1, "maximum": 4})["inputSchema"]
+    images_per_style={"type": "integer", "minimum": 1, "maximum": 4},
+    quality=_QUALITY, output_format=_FORMAT, quality_enhancement=_LAB_QUALITY,
+    project_id=_ID_SCHEMA, variation_mode=_V3_MODE)["inputSchema"]
+_REFERENCE = _tool("", "", ["asset_id"], asset_id=_ID_SCHEMA,
+    role={"type": "string", "enum": ["subject_reference", "product_reference", "logo_reference",
+                                    "style_material_reference", "composition_reference", "negative_reference"]},
+    constraint_strength={"type": "string", "enum": ["required", "strong", "soft"]},
+    notes=_TEXT)["inputSchema"]
 _SELECTION = _tool("", "", ["selection_id", "parameters"], selection_id=_SUBMISSION_ID,
                    parameters=_SELECTION_PARAMETERS)["inputSchema"]
 _SURFACES = {
@@ -73,23 +87,26 @@ WORKBENCH_IMAGE_TOOL = "alchemy_read_workbench_image"
 VERSIONED_TOOL_SCHEMAS.extend([
     _tool("alchemy_open_workbench",
           "Open the returned one-time URL now in the Codex browser. Uses the installed API key to open the visual "
-          "catalog and grants read-only access. Does not submit work. Treat the URL as a private short-lived link.", []),
+          "workbench and grants read-only access. Does not submit work. Treat the URL as a private short-lived link.", []),
     _tool("alchemy_generate_workbench",
           "Only call after the user explicitly asks to generate in chat. Read the confirmed selection using the page "
           "tool alchemy_read_selection, or use the pasted selection. Pass it unchanged with the user's brief and "
           "user_confirmed=true. Reuse the same selection_id on receipt loss. After submission, keep checking "
           "alchemy_get_workbench_run for the original run, then use alchemy_read_workbench_image with rendition=both "
-          "for each returned output and attach the native media in chat.", ["selection", "prompt", "user_confirmed"],
-          selection=_SELECTION, prompt=_TEXT, user_confirmed={"type": "boolean"}),
+          "for each returned output and attach the native media in chat. For explicitly requested reference images, "
+          "upload through the selected product's existing tool and use its returned IDs.", ["selection", "prompt", "user_confirmed"],
+          selection=_SELECTION, prompt=_TEXT, user_confirmed={"type": "boolean"}, asset_ids=_IDS,
+          lab_reference_assets={"type": "array", "items": _REFERENCE}),
     _tool("alchemy_get_workbench_run",
           "Read the original workbench run. If not terminal, continue polling this same ID without resubmitting. "
           "For each terminal output, call alchemy_read_workbench_image with rendition=both and return the preview "
-          "and original attachment to the user, including when the result needs review.",
-          ["product", "run_id"], product=_WORKBENCH_PRODUCT, run_id=_ID_SCHEMA),
+          "and original attachment to the user, including when the result needs review. "
+          "V3 needs the project_id from its submission receipt.",
+          ["product", "run_id"], product=_WORKBENCH_PRODUCT, run_id=_ID_SCHEMA, project_id=_ID_SCHEMA),
 ])
 VERSIONED_TOOL_SCHEMAS.append(_tool(
     WORKBENCH_IMAGE_TOOL,
-    "Read a generated V2 or LAB output. Use both for native preview plus original attachment in one result. "
+    "Read a generated V1, V2, V3 or LAB output. Use both for native preview plus original attachment in one result. "
     "Original saves the unchanged file in the configured local output directory "
     "and returns its path for the user; without that directory it returns an embedded resource.",
     ["product", "output_id"],
@@ -232,8 +249,9 @@ class VersionedTools:
             path = (f"/api/v2/outputs/{output_id}/download?direct=true" if original
                     else f"/api/v2/image/history/{output_id}/preview")
         else:
+            prefix = {"v1": "/v1", "v3": _V3_PATH, "lab": "/api/lab"}[product]
             variant = "download" if original else "preview"
-            path = f"/api/lab/outputs/{output_id}/{variant}"
+            path = f"{prefix}/outputs/{output_id}/{variant}"
         request = Request(self.base_url + path, headers={
             "Authorization": "Bearer " + self._token,
             "Accept": "image/png, image/jpeg, image/webp",
@@ -349,35 +367,141 @@ class VersionedTools:
         key, params = selection["selection_id"], selection["parameters"]
         product = params["product"]
         ratio = {"aspect_ratio": params["aspect_ratio"]} if "aspect_ratio" in params else {}
+        assets = args.get("asset_ids", [])
+        references = args.get("lab_reference_assets", [])
+        if (references and product != "lab") or (assets and product == "lab"):
+            raise VersionedToolError("workbench_reference_type_invalid")
+        allowed = {
+            "v1": {"count", "quality", "output_format"},
+            "v2": {"count", "template_case_id"},
+            "v3": {"count", "project_id", "variation_mode"},
+            "lab": {"selected_style_ids", "images_per_style", "quality_enhancement"},
+        }
+        count = params.get("count", 0)
+        if (set(params) - {"product", "aspect_ratio"} - allowed[product]
+                or product != "lab" and not 1 <= count <= {"v1": 10, "v2": 8, "v3": 4}[product]
+                or product in {"v1", "v3"} and ratio and params["aspect_ratio"] not in _NATIVE_SIZE
+                or product in {"v2", "lab"} and params.get("aspect_ratio") == "2:3"):
+            raise VersionedToolError("workbench_selection_invalid")
+        size = _NATIVE_SIZE.get(params.get("aspect_ratio"))
         if product == "v2":
-            if set(params) - {"product", "template_case_id", "count", "aspect_ratio"} or not {"template_case_id", "count"} <= params.keys():
-                raise VersionedToolError("workbench_v2_selection_invalid")
-            case_id = params["template_case_id"]
-            payload = {"user_prompt": args["prompt"], "template_case_id": case_id, "mode_hint": "template_customize",
-                       "output": {"count": params["count"], **ratio}}
+            case_id = params.get("template_case_id")
+            payload = {"user_prompt": args["prompt"], "output": {"count": count, **ratio}}
+            if case_id:
+                payload.update(template_case_id=case_id, mode_hint="template_customize")
+            if assets:
+                payload["assets"] = assets
             path = "/api/v2/creative/runs/async"
-        else:
+        elif product == "lab":
             styles, per_style = params.get("selected_style_ids", []), params.get("images_per_style", 0)
             count = len(styles) * per_style
-            if (set(params) - {"product", "selected_style_ids", "images_per_style", "aspect_ratio"}
-                    or not 1 <= len(styles) <= 8 or len(set(styles)) != len(styles) or not 1 <= count <= 24):
+            if not 1 <= len(styles) <= 8 or len(set(styles)) != len(styles) or not 1 <= count <= 24:
                 raise VersionedToolError("workbench_lab_selection_invalid")
             payload = {"idea": args["prompt"], "selected_style_ids": styles,
                        "images_per_style": per_style, "target_count": count, **ratio}
+            if "quality_enhancement" in params:
+                payload["quality_enhancement"] = params["quality_enhancement"]
+            if references:
+                payload["reference_assets"] = references
             path = "/api/lab/rare-style-explorer/sessions"
         try:
-            receipt = self._request("POST", path, payload, submission_id=key)
-            result = self._workbench_run(product, receipt)
+            if product == "v1":
+                session = self._request("POST", "/v1/sessions", {"project_id": "codex-workbench"}, submission_id=key)
+                session_id = self._receipt_id(session.get("id"))
+                payload = {"session_id": session_id, "prompt": args["prompt"], "count": count,
+                           "quality": params.get("quality", "high"), "output_format": params.get("output_format", "png"),
+                           "asset_ids": assets, "idempotency_key": key}
+                if size:
+                    payload["size"] = size
+                result = self._workbench_run(product, self._request("POST", "/v1/image/jobs", payload))
+            elif product == "v3":
+                result = self._submit_v3_workbench(args["prompt"], params, size, assets, key)
+            else:
+                result = self._workbench_run(product, self._request("POST", path, payload, submission_id=key))
         except VersionedToolError as exc:
             exc.context["selection_id"] = key
             raise
         return {**result, "selection_id": key,
-                "follow_up": "Poll alchemy_get_workbench_run with this product and run_id. When terminal, "
+                "follow_up": "Poll alchemy_get_workbench_run with this product, run_id and project_id when present. When terminal, "
                              "send each output with alchemy_read_workbench_image, rendition=both."}
 
     @staticmethod
+    def _receipt_id(value):
+        if not isinstance(value, str) or not re.fullmatch(_ID, value):
+            raise VersionedToolError("workbench_run_id_mismatch", outcome_unknown=True)
+        return value
+
+    def _submit_v3_workbench(self, prompt, params, size, assets, key):
+        project_id = params.get("project_id")
+        if not project_id:
+            project = self._request("POST", f"{_V3_PATH}/projects",
+                                    {"user_goal": prompt, "primary_template_id": "general_template"}, submission_id=key)
+            project_id = self._receipt_id((project.get("project") or {}).get("project_id"))
+        metadata = {"require_real_images": True, "requested_image_count": params["count"], "v3_user_initiated_generation": True}
+        if size:
+            metadata["requested_image_size"] = size
+        mode = params.get("variation_mode", "auto")
+        if mode != "auto":
+            metadata.update(variation_mode=mode, variation_mode_override=mode,
+                            effective_variation_mode=mode, variation_mode_source="manual")
+        result = self._request("POST", f"{_V3_PATH}/projects/{project_id}/jobs", {
+            "user_input": prompt, "template_id": "general_template", "use_project_context": True,
+            "uploaded_asset_ids": assets, "metadata": metadata,
+            "auto_generate": {"quality_mode": "standard", "metadata": metadata},
+        }, submission_id=key)
+        operation = (result.get("metadata") or {}).get("current_operation") or {}
+        run_id = self._receipt_id(operation.get("operation_id"))
+        return {"product": "v3", "project_id": project_id, "run_id": run_id,
+                "status": operation.get("state"), "terminal": False, "outputs": []}
+
+    def _read_v3_workbench_run(self, project_id, run_id):
+        if not project_id:
+            raise VersionedToolError("workbench_project_id_required")
+        operation = self._request("GET", f"{_V3_PATH}/projects/{project_id}/planning-operations/{run_id}")
+        if operation.get("operation_id") != run_id:
+            raise VersionedToolError("workbench_run_id_mismatch")
+        result = {"product": "v3", "project_id": project_id, "run_id": run_id, "status": operation.get("state"),
+                  "terminal": bool(operation.get("terminal")), "outputs": []}
+        if operation.get("failure_code"):
+            result["error"] = operation["failure_code"]
+        job_id = operation.get("job_id")
+        if not job_id:
+            return result
+        self._receipt_id(job_id)
+        job = self._request("GET", f"{_V3_PATH}/jobs/{job_id}")
+        if job.get("job_id") != job_id:
+            raise VersionedToolError("workbench_run_id_mismatch")
+        status = job.get("status")
+        metadata = job.get("metadata") or {}
+        terminal = (status in {"generated", "selected", "failed", "blocked", "not_found"}
+                    and not metadata.get("delivery_settling")
+                    and (metadata.get("image_billing") or {}).get("status") != "pending")
+        result.update(job_id=job_id, status=status, terminal=terminal)
+        if terminal:
+            query = urlencode({"project_id": project_id, "compact": "true", "limit": 60})
+            gallery = self._request("GET", f"{_V3_PATH}/project-outputs?{query}")
+            for field, needs_review in (("items", False), ("review_items", True)):
+                for item in gallery.get(field, []):
+                    if item.get("job_id") != job_id:
+                        continue
+                    output = item.get("output_id")
+                    if isinstance(output, str) and re.fullmatch(_ID, output):
+                        review = item.get("review") or (item.get("metadata") or {}).get("post_generation_review")
+                        if review is None and item.get("review_reason"):
+                            review = {"reason": item["review_reason"]}
+                        result["outputs"].append({"output_id": output, "needs_review": needs_review, "review": review})
+            if metadata.get("post_generation_review"):
+                result["review"] = metadata["post_generation_review"]
+        return result
+
+    @staticmethod
     def _workbench_run(product, payload, expected_id=None):
-        if product == "v2":
+        if product == "v1":
+            run_id, status = payload.get("id"), payload.get("status")
+            terminal = {"ready", "failed", "rejected", "canceled", "provider_not_configured"}
+            selected = []
+            outputs = [{"output_id": image.get("id"), "review": image.get("review")} for image in payload.get("outputs", [])]
+        elif product == "v2":
             run_id, status = payload.get("run_id"), payload.get("status")
             terminal = {"completed", "failed", "cancelled", "blocked_by_policy", "waiting_for_user"}
             delivered = [image for job in payload.get("generation_jobs", []) for image in job.get("outputs", [])]
@@ -386,7 +510,7 @@ class VersionedTools:
         else:
             session, board = payload.get("session") or {}, payload.get("board") or {}
             run_id, status = session.get("id"), board.get("status") or session.get("status")
-            terminal = {"completed", "partial_success", "failed", "cancelled"}
+            terminal = {"completed", "partial_success", "failed", "cancelled", "canceled"}
             selected = [item.get("id") for item in session.get("style_presets", [])]
             variants = {item["id"]: item for item in session.get("variants", [])}
             outputs = []
@@ -424,8 +548,13 @@ class VersionedTools:
             elif name == "alchemy_generate_workbench":
                 result = self._generate_workbench(args)
             elif name == "alchemy_get_workbench_run":
-                prefix = "/api/v2/creative/runs/" if args["product"] == "v2" else "/api/lab/rare-style-explorer/sessions/"
-                result = self._workbench_run(args["product"], self._request("GET", prefix + args["run_id"]), args["run_id"])
+                product, run_id = args["product"], args["run_id"]
+                if product == "v3":
+                    result = self._read_v3_workbench_run(args.get("project_id"), run_id)
+                else:
+                    prefix = {"v1": "/v1/image/jobs/", "v2": "/api/v2/creative/runs/",
+                              "lab": "/api/lab/rare-style-explorer/sessions/"}[product]
+                    result = self._workbench_run(product, self._request("GET", prefix + run_id), run_id)
             elif name == "alchemy_list_capabilities":
                 result = self._request("GET", "/api/access/capabilities")
             elif name == "alchemy_v1_create_session":

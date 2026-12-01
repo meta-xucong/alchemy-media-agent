@@ -55,7 +55,7 @@ test("an unavailable composer prompts the user to exit fullscreen without sendin
 });
 
 test("V2 preserves the chosen case, count and ratio", () => {
-  assert.throws(() => selectionParameters(initialDraft()));
+  assert.deepEqual(selectionParameters(initialDraft()), { product: "v2", count: 1 });
   const draft = updateDraft(initialDraft(), { case_id: "case_selected", ratio: "4:5", count: 2 }, styles, limits);
   assert.deepEqual(selectionParameters(draft), { product: "v2", template_case_id: "case_selected", count: 2, aspect_ratio: "4:5" });
 });
@@ -74,10 +74,10 @@ test("case cards use only the known thumbnail route", () => {
   assert.equal(caseThumbnail("https://unrelated.example/" + image), "");
 });
 
-for (const [product, desktop] of [["v2", false], ["lab", false], ["v2", true], ["lab", true]]) {
+for (const [product, desktop] of [["v2", false], ["lab", false], ["v2", true], ["lab", true], ["v1", true], ["v3", true]]) {
   test(product + " imports the selected parameters " + (desktop ? "as a desktop draft" : "from the browser"), async (t) => {
     class Node {
-      constructor() { this.listeners = {}; this.children = []; this.dataset = {}; this.value = ""; this.hidden = false; this.isConnected = true; this.classList = { add() {} }; }
+      constructor() { this.listeners = {}; this.children = []; this.options = []; this.dataset = {}; this.value = ""; this.hidden = false; this.isConnected = true; this.classList = { add() {} }; }
       addEventListener(name, callback) { this.listeners[name] = callback; }
       setAttribute() {}
       append(...children) { this.children.push(...children); }
@@ -90,7 +90,7 @@ for (const [product, desktop] of [["v2", false], ["lab", false], ["v2", true], [
       }
       click() { this.listeners.click?.({ preventDefault() {} }); }
     }
-    const buttons = ["v2", "lab"].map((tag) => Object.assign(new Node(), { dataset: { product: tag } }));
+    const buttons = ["v1", "v2", "v3", "lab"].map((tag) => Object.assign(new Node(), { dataset: { product: tag } }));
     const themeButtons = ["light", "dark"].map((tag) => Object.assign(new Node(), { dataset: { workbenchThemeChoice: tag } }));
     const elements = new Map(), tools = new Map(), requests = [];
     let sampleReads = 0;
@@ -102,14 +102,16 @@ for (const [product, desktop] of [["v2", false], ["lab", false], ["v2", true], [
       querySelectorAll: (selector) => selector === "[data-product]" ? buttons : themeButtons,
       modelContext: { registerTool: (tool) => tools.set(tool.name, tool.execute) } };
     let scrubbed = false;
-    const original = Object.fromEntries(["document", "location", "history", "alchemyWorkbenchPanel", "matchMedia"].map((field) => [field, globalThis[field]]));
+    const original = Object.fromEntries(["document", "location", "history", "alchemyWorkbenchPanel", "matchMedia", "Option"].map((field) => [field, globalThis[field]]));
     Object.assign(globalThis, { document, matchMedia: () => ({ matches: true, addEventListener() {} }),
+      Option: class { constructor(title, value) { this.title = title; this.value = value; } },
       location: { hash: desktop ? "" : "#ticket=one", pathname: "/codex-workbench", search: "" },
       history: { replaceState: (_, __, path) => { assert.equal(path, "/codex-workbench"); scrubbed = true; } } });
     const labSample = "/static/lab-style-samples/M004-0123456789ab.webp";
     const catalog = async (url) => {
       const json = (value) => Response.json(value);
       if (url === "/api/access/capabilities") return json({ surfaces: [product] });
+      if (url.endsWith("/workbench-projects")) return json({ projects: [{ id: "project_chosen", title: "Autumn collection" }] });
       if (url.startsWith("/api/v2/templates/page?")) {
         return json({ items: [{ case_id: "case_selected", title: "Poster", preview_url: "/api/v2/case-thumbnails/grid/images/a/B.jpg" }] });
       }
@@ -168,8 +170,13 @@ for (const [product, desktop] of [["v2", false], ["lab", false], ["v2", true], [
         assert.ok(!requests.some(([, url]) => url === labSample));
       }
       assert.equal(await tools.get("alchemy_read_selection")(), null);
-      element("catalog").children[0].click();
-      await tools.get("alchemy_update_draft")({ ratio: "4:5" });
+      const isCatalog = ["v2", "lab"].includes(product);
+      assert.equal(element("library").hidden, !isCatalog);
+      if (isCatalog) element("catalog").children[0].click();
+      const patch = isCatalog ? { ratio: "4:5" } : product === "v1"
+        ? { ratio: "2:3", output_format: "webp", quality: "medium" }
+        : { ratio: "3:2", project_id: "project_chosen", variation_mode: "creative_exploration" };
+      await tools.get("alchemy_update_draft")(patch);
       element("count").value = "2";
       const click = () => element("generation").listeners.submit({ preventDefault() {} });
       click();
@@ -187,9 +194,13 @@ for (const [product, desktop] of [["v2", false], ["lab", false], ["v2", true], [
         if (product === "v2") assert.ok(requests.some(([, url]) => url.endsWith("/images/a/B.jpg")));
       }
       assert.match(imported.selection_id, /^[a-f0-9-]{36}$/);
-      assert.deepEqual(imported.parameters, product === "v2" ?
-        { product, template_case_id: "case_selected", count: 2, aspect_ratio: "4:5" } :
-        { product, selected_style_ids: ["M002"], images_per_style: 2, aspect_ratio: "4:5" });
+      const expected = {
+        v1: { product, count: 2, quality: "medium", output_format: "webp", aspect_ratio: "2:3" },
+        v2: { product, template_case_id: "case_selected", count: 2, aspect_ratio: "4:5" },
+        v3: { product, project_id: "project_chosen", variation_mode: "creative_exploration", count: 2, aspect_ratio: "3:2" },
+        lab: { product, selected_style_ids: ["M002"], images_per_style: 2, aspect_ratio: "4:5" },
+      };
+      assert.deepEqual(imported.parameters, expected[product]);
       if (product === "lab") {
         element("catalog").children[1].click();
         await new Promise(setImmediate);
