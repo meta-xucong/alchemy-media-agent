@@ -436,6 +436,7 @@ def _shell_asset_version_replacements() -> dict[str, str]:
         "__ALCHEMY_APPEARANCE_JS_VERSION__": _shell_asset_version(STATIC_DIR / "alchemy-appearance.js"),
         "__STATIC_STYLES_VERSION__": _shell_asset_version(STATIC_DIR / "styles.css"),
         "__CONTINUITY_ANCHOR_VERSION__": _shell_asset_version(STATIC_DIR / "continuity-anchor.js"),
+        "__LAB_QUANTITY_JS_VERSION__": _shell_asset_version(STATIC_DIR / "lab-quantity.js"),
         "__STATIC_APP_VERSION__": _shell_asset_version(STATIC_DIR / "app.js"),
         "__STATIC_BILLING_ADMIN_VERSION__": _shell_asset_version(STATIC_DIR / "billing-admin.js"),
         "__API_ACCESS_JS_VERSION__": _shell_asset_version(STATIC_DIR / "api-access.js"),

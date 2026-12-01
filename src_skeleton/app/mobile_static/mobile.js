@@ -1182,7 +1182,7 @@ function bindControls() {
   if (els.labImagesPerStyleInput) {
     els.labImagesPerStyleInput.addEventListener("input", () => {
       labState.imagesPerStyle = Number(els.labImagesPerStyleInput.value || 1);
-      updateLabCountLabel();
+      updateLabCountLabel("perStyle");
       scheduleMobileSummaryUpdate();
     });
   }
@@ -2110,35 +2110,36 @@ function handleLabStyleGridClick(event) {
     updateLabNotice(`一次最多选择 ${labState.limits.maxSelectedStyles || 8} 种风格。`, "warning");
   }
   renderLabStyleSelection();
-  updateLabCountLabel();
+  updateLabCountLabel("styles");
   scheduleMobileSummaryUpdate();
 }
 
-function updateLabCountLabel() {
-  const imagesPerStyle = Math.max(1, Number(labState.imagesPerStyle || 1));
+function updateLabCountLabel(priority) {
   const selectedCount = labState.selectedStyleIds.length;
-  const targetTotal = Math.max(1, Number(labState.targetCount || 4));
-  const total = targetTotal;
+  const { total, imagesPerStyle } = globalThis.fitAlchemyLabQuantities(
+    labState.targetCount, labState.imagesPerStyle, selectedCount, labState.limits, priority,
+  );
+  labState.targetCount = total;
+  labState.imagesPerStyle = imagesPerStyle;
   const autoCount = Math.max(1, Math.min(labState.limits.maxSelectedStyles || 8, Math.ceil(total / imagesPerStyle)));
-  const manualStyleCapacity = Math.max(1, selectedCount) * imagesPerStyle;
   const hasIdea = Boolean((els.labIdeaInput?.value || "").trim());
-  if (els.labTargetCountValue) els.labTargetCountValue.textContent = String(Math.max(1, Number(labState.targetCount || 4)));
+  if (els.labTargetCountInput) els.labTargetCountInput.value = String(total);
+  if (els.labImagesPerStyleInput) els.labImagesPerStyleInput.value = String(imagesPerStyle);
+  if (els.labTargetCountValue) els.labTargetCountValue.textContent = String(total);
   if (els.labImagesPerStyleValue) els.labImagesPerStyleValue.textContent = String(imagesPerStyle);
   if (els.labIntervalValue) els.labIntervalValue.textContent = String(Math.max(0, Number(labState.generationIntervalSeconds || 0)));
   if (els.labImageCountLabel) {
     els.labImageCountLabel.textContent = selectedCount
-      ? `预计 ${total} 张 · 已选 ${selectedCount} 个风格 · 最后一种承接余数`
+      ? `预计 ${total} 张 · 已选 ${selectedCount} 个风格 · 每种最多 ${imagesPerStyle} 张`
       : `预计 ${total} 张 · 自动抽样约 ${autoCount} 个风格`;
   }
   if (els.labGenerateBtn) {
     els.labGenerateBtn.disabled =
       labState.loading ||
       labState.referenceUploading ||
-      !hasIdea ||
-      total <= 0 ||
-      total > (labState.limits.maxTotalImages || 12) ||
-      (selectedCount > 0 && total > manualStyleCapacity);
+      !hasIdea;
   }
+  return { total, imagesPerStyle };
 }
 
 async function runLabExploration() {
@@ -2156,18 +2157,8 @@ async function runLabExploration() {
     updateLabNotice("参考图还在上传，请稍等。", "warning");
     return;
   }
-  const hasManualStyles = labState.selectedStyleIds.length > 0;
-  const imagesPerStyle = Math.max(1, Number(labState.imagesPerStyle || 1));
-  const total = Math.max(1, Number(labState.targetCount || 4));
-  const manualStyleCapacity = Math.max(1, labState.selectedStyleIds.length) * imagesPerStyle;
-  if (total > (labState.limits.maxTotalImages || 12)) {
-    updateLabNotice(`本次共 ${total} 张，超过单次上限 ${labState.limits.maxTotalImages || 12} 张。`, "warning");
-    return;
-  }
-  if (hasManualStyles && total > manualStyleCapacity) {
-    updateLabNotice(`已选风格最多可生成 ${manualStyleCapacity} 张，请增加风格或降低总张数。`, "warning");
-    return;
-  }
+  const { total, imagesPerStyle } = updateLabCountLabel();
+  const selectedStyleIds = [...labState.selectedStyleIds];
   labState.loading = true;
   setLabBusy(true);
   stopLabPolling();
@@ -2186,8 +2177,8 @@ async function runLabExploration() {
       method: "POST",
       body: {
         idea,
-        selected_style_ids: labState.selectedStyleIds,
-        target_count: Math.max(1, Number(labState.targetCount || 4)),
+        selected_style_ids: selectedStyleIds,
+        target_count: total,
         mode: labState.mode || inferLabMode(idea),
         style_family: labState.styleFamily || null,
         freshness: labState.freshness || "high",

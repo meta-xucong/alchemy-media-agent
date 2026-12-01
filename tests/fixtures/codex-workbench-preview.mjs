@@ -6,7 +6,7 @@ import { extname, join } from "node:path";
 
 const assets = fileURLToPath(new URL("../../src_skeleton/app/static/", import.meta.url));
 const staticMime = { ".html": "text/html; charset=utf-8", ".mjs": "text/javascript; charset=utf-8",
-  ".css": "text/css; charset=utf-8", ".jpg": "image/jpeg" };
+  ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".jpg": "image/jpeg" };
 const caseId = "case_example";
 const example = { case_id: caseId, title: "Matcha Granola Ad Poster", category: "ad-creative",
   preview_url: "/api/v2/case-thumbnails/images/fixture/output.jpg", is_active: true };
@@ -40,7 +40,7 @@ const routes = async (req, res) => {
     for await (const chunk of req) body += chunk.toString("utf8");
     return JSON.parse(body);
   };
-  if (path === "/codex-workbench" || /^\/static\/codex-[a-z.0-9-]+$/.test(path)) {
+  if (path === "/codex-workbench" || path === "/static/lab-quantity.js" || /^\/static\/codex-[a-z.0-9-]+$/.test(path)) {
     const file = path === "/codex-workbench" ? "codex-workbench.html" : path.split("/").at(-1);
     return res.writeHead(200, { "Content-Type": staticMime[extname(file)] }).end(await readFile(join(assets, file)));
   }

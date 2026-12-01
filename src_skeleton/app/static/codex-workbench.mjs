@@ -1,4 +1,4 @@
-import { caseThumbnail, countLimits, formats, initialDraft, intensities, isCatalog, labCapacityMessage, labFamilies, labFreshness, labIntent, labModes, labPath, labQualities, products, qualities, ratios, selectionParameters, supportsRatio, transformModes, updateDraft, v3ProjectsPath, v3ProjectSettings, variationModes } from "./codex-workbench-state.mjs?v=3";
+import { caseThumbnail, countLimits, formats, initialDraft, intensities, isCatalog, labFamilies, labFreshness, labIntent, labModes, labPath, labQualities, products, qualities, ratios, selectionParameters, supportsRatio, transformModes, updateDraft, v3ProjectsPath, v3ProjectSettings, variationModes } from "./codex-workbench-state.mjs?v=4";
 
 const el = (id) => document.getElementById(id);
 const workbenchPanel = globalThis.alchemyWorkbenchPanel;
@@ -192,17 +192,14 @@ function renderDraft() {
   }
   el("v2-transform-hint").textContent = v2TransformHints[draft.prompt_transform_mode];
   el("v3-mode-hint").textContent = el("variation-mode").selectedOptions[0]?.dataset.hint || "";
-  const capacityIssue = lab ? labCapacityMessage(draft) : "";
   const sampledStyles = Math.min(limits.maxSelectedStyles, Math.ceil(draft.target_count / draft.per_style));
   el("total").textContent = lab
     ? `预计 ${draft.target_count} 张 · ${draft.style_ids.length
-      ? `已选 ${draft.style_ids.length} 个风格 · 最后一种承接余数`
+      ? `已选 ${draft.style_ids.length} 个风格 · 每种最多 ${draft.per_style} 张`
       : `自动抽样约 ${sampledStyles} 个风格`}`
     : "共 " + draft.count + " 张";
-  el("capacity-notice").textContent = capacityIssue;
-  el("capacity-notice").hidden = !capacityIssue;
   el("import").hidden = v3;
-  el("import").disabled = v3 || staging || Boolean(capacityIssue);
+  el("import").disabled = v3 || staging;
   el("v3-import-actions").hidden = !v3;
   el("v3-continue").disabled = !v3 || staging || !projects.has(draft.project_id);
   el("v3-create").disabled = !v3 || staging;

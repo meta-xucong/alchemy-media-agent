@@ -61,6 +61,8 @@ class WorkbenchMediaTests(unittest.TestCase):
         self.assertEqual(resource["_meta"]["openai/ui"]["preferredDisplayMode"], "fullscreen")
         self.assertIn('<body class="mcp-workbench">', resource["text"])
         self.assertIn('id="import"', resource["text"])
+        self.assertIn("globalThis.fitAlchemyLabQuantities = function", resource["text"])
+        self.assertNotIn('src="/static/lab-quantity.js', resource["text"])
         self.assertIn('data-workbench-theme-choice="light"', resource["text"])
         self.assertIn('data-workbench-theme-choice="dark"', resource["text"])
         self.assertIn("--orbit-center-x: 56%;", resource["text"])
