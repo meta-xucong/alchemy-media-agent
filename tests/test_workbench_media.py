@@ -105,6 +105,13 @@ class WorkbenchMediaTests(unittest.TestCase):
         self.assertEqual(fetched.full_url, "https://alchemy.example" + path)
         self.assertIsNone(fetched.get_header("Authorization"))
 
+    def test_workbench_panel_forwards_native_lab_semantic_search(self):
+        path = "/api/lab/rare-style-explorer/styles/search"
+        with patch.object(self.tools, "_request", return_value={"styles": []}) as fetch:
+            read_panel_catalog(self.tools, {"path": path, "body": {"query_text": "chrome", "family_filter": "material"}})
+            fetch.assert_called_once_with("POST", path, {"query_text": "chrome", "family_filter": "material",
+                                                       "limit": 620, "diversity_level": "medium"})
+
     def test_open_uses_the_configured_key_and_only_the_expected_workbench_link(self):
         path = "/codex-workbench#ticket=awt_" + "A" * 43
         for returned in (path, "https://another.example/codex-workbench"):
@@ -170,8 +177,9 @@ class WorkbenchMediaTests(unittest.TestCase):
 
     def test_v1_format_quality_and_original_job_use_native_parameters(self):
         key = "12345678-1234-4123-a123-1234567890ab"
-        args = {"selection": {"selection_id": key, "parameters": {
+        args = {"selection": {"selection_id": key, "settings_version": 2, "parameters": {
             "product": "v1", "aspect_ratio": "2:3", "count": 3, "quality": "medium", "output_format": "webp",
+            "work_intensity": "studio",
         }}, "prompt": "A blue poster", "user_confirmed": True, "asset_ids": ["asset_ref"]}
         with patch.object(self.tools, "_request", side_effect=[
             {"id": "ses_once"}, {"id": "job_original", "status": "queued"},
@@ -183,6 +191,7 @@ class WorkbenchMediaTests(unittest.TestCase):
             self.assertEqual(fetch.call_args_list[1].args[2], {
                 "session_id": "ses_once", "prompt": "A blue poster", "count": 3, "size": "1024x1536",
                 "quality": "medium", "output_format": "webp", "asset_ids": ["asset_ref"], "idempotency_key": key,
+                "work_intensity": "studio",
             })
             self.assertEqual(fetch.call_args_list[2].args, ("GET", "/v1/image/jobs/job_original"))
             self.assertTrue(final["terminal"])
@@ -190,8 +199,10 @@ class WorkbenchMediaTests(unittest.TestCase):
 
     def test_v3_planning_receipt_resolves_to_original_job_and_review_outputs(self):
         key = "12345678-1234-4123-a123-1234567890ab"
-        args = {"selection": {"selection_id": key, "parameters": {
+        args = {"selection": {"selection_id": key, "settings_version": 2, "parameters": {
             "product": "v3", "count": 2, "variation_mode": "creative_exploration", "aspect_ratio": "3:2",
+            "preserve_person_identity": False, "preserve_scene_consistency": True,
+            "brand_or_project_name": "Mint Lab", "visual_tone": "Crisp",
         }}, "prompt": "A blue poster", "user_confirmed": True}
         with patch.object(self.tools, "_request", side_effect=[
             {"project": {"project_id": "project_once"}},
@@ -212,6 +223,11 @@ class WorkbenchMediaTests(unittest.TestCase):
             metadata = fetch.call_args_list[1].args[2]["metadata"]
             self.assertEqual(metadata["requested_image_size"], "1536x1024")
             self.assertEqual(metadata["variation_mode_override"], "creative_exploration")
+            self.assertEqual((metadata["brand_or_project_name"], metadata["visual_tone"]), ("Mint Lab", "Crisp"))
+            self.assertEqual(metadata["advanced_reference_controls"], {
+                "preserve_person_identity": False, "preserve_scene_consistency": True,
+            })
+            self.assertEqual(fetch.call_args_list[1].args[2]["advanced_reference_controls"], metadata["advanced_reference_controls"])
             self.assertTrue(final["terminal"])
             self.assertEqual(final["outputs"], [
                 {"output_id": "out_x", "needs_review": False, "review": None},
@@ -231,6 +247,42 @@ class WorkbenchMediaTests(unittest.TestCase):
             self.tools.call("alchemy_generate_workbench", args)
             self.assertEqual(fetch.call_args.args[2]["quality_enhancement"], "curated")
             self.assertEqual(fetch.call_args.args[2]["target_count"], 2)
+
+    def test_web_v2_portrait_transform_and_template_variables(self):
+        key = "12345678-1234-4123-a123-1234567890ab"
+        params = {"product": "v2", "template_case_id": "case_selected", "count": 3, "aspect_ratio": "2:3",
+                  "prompt_transform_mode": "enhanced", "subject": "茶壶", "style": "克制", "use_case": "封面"}
+        args = {"selection": {"selection_id": key, "settings_version": 2, "parameters": params},
+                "prompt": "Blue poster", "user_confirmed": True}
+        with patch.object(self.tools, "_request", return_value={"run_id": "run_x", "status": "queued"}) as fetch:
+            self.tools.call("alchemy_generate_workbench", args)
+            fetch.assert_called_once_with("POST", "/api/v2/creative/runs/async", {
+                "user_prompt": "Blue poster\n替换主体：茶壶\n想要的感觉：克制\n使用场景：封面",
+                "template_case_id": "case_selected", "mode_hint": "template_customize",
+                "output": {"count": 3, "aspect_ratio": "1024x1536", "quality": "high", "output_format": "png",
+                           "provider_hint": "auto", "prompt_transform_mode": "enhanced"},
+            }, submission_id=key)
+
+    def test_web_lab_auto_sampling_and_independent_target_match_the_web_request(self):
+        key = "12345678-1234-4123-a123-1234567890ab"
+        params = {"product": "lab", "target_count": 4, "images_per_style": 2, "aspect_ratio": "2:3",
+                  "generation_interval_seconds": 0, "mode": "product", "style_family": "material",
+                  "freshness": "normal", "intent_director": "off", "quality_enhancement": "balanced", "seed": 0}
+        args = {"selection": {"selection_id": key, "settings_version": 2, "parameters": params},
+                "prompt": "Tea bottle", "user_confirmed": True}
+        with patch.object(self.tools, "_request", return_value={"session": {"id": "lab_x", "status": "queued"}}) as fetch:
+            self.tools.call("alchemy_generate_workbench", args)
+            expected = {field: value for field, value in params.items() if field not in {"product", "aspect_ratio"}}
+            self.assertEqual(fetch.call_args.args[2], {"idea": "Tea bottle", "selected_style_ids": [],
+                                                       "aspect_ratio": "portrait", "avoid_generic": True,
+                                                       "reference_mode": "off", **expected})
+            params.update(target_count=3, selected_style_ids=["M001", "M002"])
+            self.tools.call("alchemy_generate_workbench", args)
+            self.assertEqual(fetch.call_args.args[2]["target_count"], 3)
+            params["target_count"] = 5
+            with self.assertRaisesRegex(VersionedToolError, "workbench_lab_selection_invalid"):
+                self.tools.call("alchemy_generate_workbench", args)
+            self.assertEqual(fetch.call_count, 2)
 
     def test_preview_mcp_result_remains_native_image(self):
         message = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {

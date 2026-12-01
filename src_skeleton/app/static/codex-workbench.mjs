@@ -1,8 +1,15 @@
-import { caseThumbnail, countLimits, formats, initialDraft, isCatalog, labPath, labQualities, products, qualities, ratios, selectionParameters, supportsRatio, updateDraft, v3ProjectsPath, variationModes } from "./codex-workbench-state.mjs?v=2";
+import { caseThumbnail, countLimits, formats, initialDraft, intensities, isCatalog, labCapacityMessage, labFamilies, labFreshness, labIntent, labModes, labPath, labQualities, products, qualities, ratios, selectionParameters, supportsRatio, transformModes, updateDraft, v3ProjectsPath, v3ProjectSettings, variationModes } from "./codex-workbench-state.mjs?v=3";
 
 const el = (id) => document.getElementById(id);
 const workbenchPanel = globalThis.alchemyWorkbenchPanel;
 const modeButtons = [...document.querySelectorAll("[data-product]")];
+const settingFields = [...document.querySelectorAll("[data-setting]")];
+const v2TransformHints = {
+  auto: "系统按 V2 场景自动选择：手选模板走原样保框架；智能增强、修图和批量走增强保约束；不会自动进入探索。",
+  stable: "弱介入：保留 Claude 输出的最终提示词，不额外包增强规则，适合做基准对比或看自然稳定效果。",
+  enhanced: "中介入：让 Claude 优化创意提示词，并在生成前加保真守护，适合文字、Logo、尺寸或素材用途必须稳住的任务。",
+  exploration: "强创意介入：让 Claude 主动换一种创意路径，例如角度、姿态、光影、背景层次或色彩氛围；适合找灵感和更大胆的备选方向。",
+};
 const themeButtons = [...document.querySelectorAll("[data-workbench-theme-choice]")];
 const systemTheme = matchMedia("(prefers-color-scheme: dark)");
 const themeKey = "alchemy-workbench-theme";
@@ -38,7 +45,7 @@ const drafts = new Map(products.map((product) => [product, initialDraft(product)
 let projects = new Map();
 let projectCatalog;
 let styles = new Map();
-let limits = { maxSelectedStyles: 8, maxImagesPerStyle: 4, maxTotalImages: 24 };
+let limits = { maxSelectedStyles: 8, maxImagesPerStyle: 4, maxTotalImages: 12 };
 let draft = initialDraft();
 let catalog = [];
 let labCatalog = null;
@@ -116,7 +123,9 @@ function setDraft(patch) {
   if (!access || !surfaces.includes(input.product || draft.product)) throw new Error("当前 API Key 没有此目录权限。");
   const changedProduct = input.product && input.product !== draft.product;
   const base = changedProduct ? drafts.get(input.product) : draft;
-  draft = updateDraft(base, input, styles, limits, projects);
+  const restored = (input.product || base.product) === "v3" && Object.hasOwn(input, "project_id") && base.project_id !== input.project_id
+    ? v3ProjectSettings(projects.get(input.project_id)) : {};
+  draft = updateDraft(base, { ...restored, ...input }, styles, limits, projects);
   drafts.set(draft.product, draft);
   renderDraft();
   if (changedProduct) {
@@ -124,48 +133,67 @@ function setDraft(patch) {
     el("advanced").open = false;
     el("run-notice").textContent = "";
     reloadMode();
+  } else if (draft.product === "lab" && draft.style_family !== base.style_family) {
+    reload();
   }
   return snapshot();
 }
 
 function snapshot() {
   return { ...draft, style_ids: [...draft.style_ids], case_title: caseNames.get(draft.case_id) || null,
-    project_title: projects.get(draft.project_id) || null,
+    project_title: projects.get(draft.project_id)?.title || null,
     style_names: draft.style_ids.map((id) => styles.get(id)?.display_name),
-    quantity: draft.product === "lab" ? draft.style_ids.length * draft.per_style : draft.count };
+    quantity: draft.product === "lab" ? draft.target_count : draft.count };
 }
 
 function renderDraft() {
   const { product } = draft;
   const lab = draft.product === "lab";
   for (const button of modeButtons) button.setAttribute("aria-pressed", String(button.dataset.product === draft.product));
-  el("library-title").textContent = lab ? "风格目录" : "案例库";
+  el("library-title").textContent = lab ? "风格库" : "案例库";
+  el("search").querySelector("button").textContent = lab ? "智能匹配" : "匹配案例";
   el("workspace").dataset.workbenchProduct = product;
   el("library").hidden = !isCatalog(product);
-  el("draft-title").textContent = isCatalog(product) ? "本次选型" : "本次设置";
+  el("draft-title").textContent = "生成设置";
   el("auto-case").hidden = product !== "v2" || !draft.case_id;
   el("project-field").hidden = product !== "v3";
-  el("advanced").hidden = product === "v2";
-  for (const name of ["v1", "v3", "lab"]) el(name + "-settings").hidden = product !== name;
+  el("advanced").hidden = false;
+  el("advanced-label").textContent = product === "v2" ? "模板微调" : "高级";
+  for (const name of products) el(name + "-settings").hidden = product !== name;
+  el("v2-template-settings").hidden = product !== "v2";
+  el("v3-reference-settings").hidden = product !== "v3";
+  el("lab-per-style").hidden = !lab;
   const selectedNames = lab ? snapshot().style_names : [caseNames.get(draft.case_id)].filter(Boolean);
   el("selected").textContent = selectedNames.length ? "已选 · " + selectedNames.join("、")
-    : ({ v2: "自动选案例，可从目录手选。", lab: "请从风格目录点选。" })[product] || "";
+    : ({ v2: "无需手选案例，生成时自动选择视觉参考。", lab: "输入想法后可自动抽样，也可手选风格生成对比图。" })[product] || "";
   el("selected").hidden = !isCatalog(product);
   renderLabSelection(lab ? draft.style_ids : []);
   for (const option of el("ratio").options) option.hidden = !supportsRatio(product, option.value);
+  el("ratio").options[0].textContent = product === "v1" ? "默认" : "自动";
+  el("ratio-label").textContent = product === "v3" ? "画幅比例" : "画幅";
   el("ratio").value = draft.ratio;
-  el("count").max = lab ? limits.maxImagesPerStyle : countLimits[product];
-  el("count").value = lab ? draft.per_style : draft.count;
-  el("count-label").textContent = lab ? "每种张数" : "张数";
+  el("count").max = lab ? limits.maxTotalImages : countLimits[product];
+  el("count").value = lab ? draft.target_count : draft.count;
+  el("count-label").textContent = lab ? "总张数" : product === "v1" ? "数量" : "生成数量";
+  el("images-per-style").max = limits.maxImagesPerStyle;
   el("project").value = draft.project_id || "";
-  el("quality").value = draft.quality;
-  el("output-format").value = draft.output_format;
-  el("variation-mode").value = draft.variation_mode;
-  el("quality-enhancement").value = draft.quality_enhancement;
-  el("total").textContent = lab && draft.style_ids.length
-    ? `${draft.style_ids.length} 种风格 × ${draft.per_style} 张，共 ${snapshot().quantity} 张`
-    : "共 " + snapshot().quantity + " 张";
-  el("import").disabled = staging || (lab && !draft.style_ids.length);
+  for (const field of settingFields) {
+    const value = draft[field.dataset.setting];
+    if (field.type === "checkbox") field.checked = value;
+    else if (field.value !== String(value ?? "")) field.value = value ?? "";
+  }
+  el("v2-transform-hint").textContent = v2TransformHints[draft.prompt_transform_mode];
+  el("v3-mode-hint").textContent = el("variation-mode").selectedOptions[0]?.dataset.hint || "";
+  const capacityIssue = lab ? labCapacityMessage(draft) : "";
+  const sampledStyles = Math.min(limits.maxSelectedStyles, Math.ceil(draft.target_count / draft.per_style));
+  el("total").textContent = lab
+    ? `预计 ${draft.target_count} 张 · ${draft.style_ids.length
+      ? `已选 ${draft.style_ids.length} 个风格 · 最后一种承接余数`
+      : `自动抽样约 ${sampledStyles} 个风格`}`
+    : "共 " + draft.count + " 张";
+  el("capacity-notice").textContent = capacityIssue;
+  el("capacity-notice").hidden = !capacityIssue;
+  el("import").disabled = staging || Boolean(capacityIssue);
   for (const button of el("catalog").querySelectorAll("[data-id]")) {
     button.setAttribute("aria-pressed", String(lab ? draft.style_ids.includes(button.dataset.id) : button.dataset.id === draft.case_id));
   }
@@ -176,9 +204,9 @@ function loadProjects() {
     el("project-retry").hidden = true;
     el("project-notice").textContent = "正在读取最近项目…";
     projectCatalog = api(v3ProjectsPath).then((payload) => {
-      projects = new Map((payload.projects || []).map(({ id, title }) => [id, title]));
+      projects = new Map((payload.projects || []).map((project) => [project.id, project]));
       const options = [new Option("新建项目", ""),
-        ...[...projects].map(([id, title]) => new Option(title, id))];
+        ...[...projects.values()].map(({ id, title }) => new Option(title, id))];
       el("project").replaceChildren(...options);
       el("project-notice").textContent = "";
       renderDraft();
@@ -212,7 +240,7 @@ function labCatalogItem(style) {
     image: published || bundled };
 }
 
-async function loadCatalog({ append = false } = {}) {
+async function loadCatalog({ append = false, semantic = false } = {}) {
   const sequence = ++catalogSequence;
   const product = draft.product;
   if (!isCatalog(product)) return [];
@@ -221,12 +249,25 @@ async function loadCatalog({ append = false } = {}) {
   el("more").disabled = true;
   el("catalog-notice").textContent = "正在读取目录…";
   try {
-    let items, cursor = null, remaining = [];
+    let items, cursor = null, remaining = [], catalogMessage = "";
     if (product === "lab") {
       const all = await loadLabCatalog();
+      const family = draft.style_family;
+      const selected = new Set(draft.style_ids);
       const term = query.toLowerCase();
-      const filtered = append ? nextLocalPage : all.filter((item) =>
-        [item.id, item.display_name, item.short_description, item.family, ...(item.tags || [])].join(" ").toLowerCase().includes(term));
+      let filtered = append ? nextLocalPage : all.filter((item) => selected.has(item.id)
+        || ((!family || item.family === family)
+          && [item.id, item.display_name, item.short_description, item.category, item.family, ...(item.tags || [])]
+            .join(" ").toLowerCase().includes(term)));
+      if (!append && semantic && query) {
+        try {
+          const result = await api(labPath + "/styles/search", { body: { query_text: query, family_filter: family || null,
+            limit: 620, diversity_level: "medium" } });
+          filtered = (result.styles || []).map((item) => ({ ...styles.get(item.id), ...item }));
+        } catch {
+          catalogMessage = "智能匹配失败，已保留本地关键词过滤。";
+        }
+      }
       items = filtered.slice(0, pageSize);
       remaining = filtered.slice(pageSize);
     } else if (query) {
@@ -247,7 +288,7 @@ async function loadCatalog({ append = false } = {}) {
     })];
     nextCursor = cursor;
     nextLocalPage = remaining;
-    el("catalog-notice").textContent = catalog.length ? "" : "未找到匹配结果。";
+    el("catalog-notice").textContent = catalogMessage || (catalog.length ? "" : "未找到匹配结果。");
     renderCatalog();
     return catalog.slice(0, 24);
   } catch (error) {
@@ -397,14 +438,14 @@ function renderCatalog() {
 async function importSelection(newSelection = false) {
   if (!access || staging) return;
   const countField = Number(el("count").value);
-  setDraft({ [draft.product === "lab" ? "per_style" : "count"]: countField });
+  setDraft({ [draft.product === "lab" ? "target_count" : "count"]: countField });
   const params = selectionParameters(draft);
   if (newSelection || !selection || JSON.stringify(selection.parameters) !== JSON.stringify(params)) {
-    selection = { selection_id: crypto.randomUUID(), parameters: params };
+    selection = { selection_id: crypto.randomUUID(), settings_version: 2, parameters: params };
   }
-  const title = draft.product === "v3" ? projects.get(draft.project_id) || "新建项目" : caseNames.get(draft.case_id);
+  const title = draft.product === "v3" ? projects.get(draft.project_id)?.title || "新建项目" : caseNames.get(draft.case_id);
   const count = snapshot().quantity;
-  const label = [draft.product.toUpperCase(), title, draft.ratio || "自动画幅", count + " 张"]
+  const label = [draft.product.toUpperCase(), title, el("ratio").selectedOptions[0]?.textContent, count + " 张"]
     .filter(Boolean).join(" · ").replace(/[{}\r\n]/g, " ");
   const text = "Alchemy 选型（未提交） " + label + "\n" + JSON.stringify(selection);
   if (workbenchPanel) {
@@ -451,7 +492,7 @@ if (typeof context?.registerTool === "function") {
   register("alchemy_read_draft", "Read the current product draft and its parameters. Does not submit.", schema(), async () => snapshot(), true);
   register("alchemy_find_cards", "Search the visible V2 case or LAB style catalog. Returns IDs, names and thumbnails; updates the visible search.", schema({ query: textSchema }, ["query"]), async ({ query }) => {
     el("query").value = query;
-    return { product: draft.product, cards: await loadCatalog() };
+    return { product: draft.product, cards: await loadCatalog({ semantic: true }) };
   }, false);
   register("alchemy_update_draft", "Set user-requested settings in this page only. Read the draft and find catalog IDs first. Never submits an image task.", schema({
     product: { type: "string", enum: products }, ratio: { type: "string", enum: ratios },
@@ -460,6 +501,16 @@ if (typeof context?.registerTool === "function") {
     project_id: { anyOf: [idSchema, { type: "null" }] }, variation_mode: { type: "string", enum: variationModes },
     quality: { type: "string", enum: qualities }, output_format: { type: "string", enum: formats },
     quality_enhancement: { type: "string", enum: labQualities },
+    work_intensity: { type: "string", enum: intensities }, prompt_transform_mode: { type: "string", enum: transformModes },
+    subject: textSchema, style: textSchema, use_case: textSchema,
+    brand_or_project_name: textSchema, visual_tone: textSchema,
+    preserve_person_identity: { type: "boolean" }, preserve_product_appearance: { type: "boolean" },
+    preserve_scene_consistency: { type: "boolean" },
+    target_count: { type: "integer", minimum: 1, maximum: 12 },
+    generation_interval_seconds: { type: "integer", minimum: 0, maximum: 60 },
+    mode: { type: "string", enum: labModes }, style_family: { type: "string", enum: labFamilies },
+    freshness: { type: "string", enum: labFreshness }, intent_director: { type: "string", enum: labIntent },
+    seed: { anyOf: [{ type: "integer", minimum: 0 }, { type: "null" }] },
   }), async (patch) => {
     if (!access || !surfaces.includes(patch.product || draft.product)) throw new Error("当前 API Key 没有此目录权限。");
     if (patch.style_ids?.length) await loadLabCatalog();
@@ -487,17 +538,19 @@ function reloadMode() {
   }
 }
 for (const button of modeButtons) button.addEventListener("click", () => handleDraft({ product: button.dataset.product }));
-el("search").addEventListener("submit", (event) => { event.preventDefault(); reload(); });
+el("search").addEventListener("submit", (event) => { event.preventDefault(); reload({ semantic: true }); });
 el("more").addEventListener("click", () => reload({ append: true }));
 el("ratio").addEventListener("change", () => handleDraft({ ratio: el("ratio").value }));
-el("count").addEventListener("change", () => handleDraft({ [draft.product === "lab" ? "per_style" : "count"]: Number(el("count").value) }));
+el("count").addEventListener("change", () => handleDraft({ [draft.product === "lab" ? "target_count" : "count"]: Number(el("count").value) }));
 el("auto-case").addEventListener("click", () => handleDraft({ case_id: null }));
 el("project").addEventListener("change", () => handleDraft({ project_id: el("project").value || null }));
 el("project-retry").addEventListener("click", () => void loadProjects().catch(() => {}));
-el("quality").addEventListener("change", () => handleDraft({ quality: el("quality").value }));
-el("output-format").addEventListener("change", () => handleDraft({ output_format: el("output-format").value }));
-el("variation-mode").addEventListener("change", () => handleDraft({ variation_mode: el("variation-mode").value }));
-el("quality-enhancement").addEventListener("change", () => handleDraft({ quality_enhancement: el("quality-enhancement").value }));
+for (const field of settingFields) field.addEventListener(field.type === "text" ? "input" : "change", () => {
+  const key = field.dataset.setting;
+  const value = field.type === "checkbox" ? field.checked : field.type === "number"
+    ? (key === "seed" && !field.value ? null : Number(field.value)) : field.value;
+  handleDraft({ [key]: value });
+});
 el("generation").addEventListener("submit", (event) => {
   event.preventDefault();
   void importSelection().catch((error) => { el("run-notice").textContent = error.message; });

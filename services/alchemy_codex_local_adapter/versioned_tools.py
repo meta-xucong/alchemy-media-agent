@@ -35,21 +35,45 @@ _V3_PATH = "/api/v3/creative-agent"
 _IDS = {"type": "array", "items": _ID_SCHEMA}
 _QUALITY = {"type": "string", "enum": ["auto", "low", "medium", "high"]}
 _FORMAT = {"type": "string", "enum": ["png", "jpeg", "webp"]}
+_INTENSITY = {"type": "string", "enum": ["swift", "balanced", "studio", "atelier"]}
+_V2_TRANSFORM = {"type": "string", "enum": ["auto", "stable", "enhanced", "exploration"]}
+_V2_VARIABLE_LABELS = {"subject": "替换主体", "style": "想要的感觉", "use_case": "使用场景"}
 _LAB_QUALITY = {"type": "string", "enum": ["auto", "off", "balanced", "curated"]}
+_LAB_ASPECT = {"1:1": "square", "2:3": "portrait", "3:2": "landscape"}
+_LAB_SETTINGS = {
+    "target_count": {"type": "integer", "minimum": 1, "maximum": 12},
+    "generation_interval_seconds": {"type": "integer", "minimum": 0, "maximum": 60},
+    "mode": {"type": "string", "enum": ["minimal", "product", "character", "poster", "scene", "material-series"]},
+    "style_family": {"type": "string", "enum": ["film", "fashion", "product", "photography", "illustration", "graphic",
+                                              "craft", "digital", "space", "material"]},
+    "freshness": {"type": "string", "enum": ["high", "normal"]},
+    "intent_director": {"type": "string", "enum": ["auto", "off"]},
+    "seed": {"type": "integer", "minimum": 0, "maximum": 9007199254740991},
+}
 _V3_MODE = {"type": "string", "enum": ["auto", "selection_candidates", "delivery_suite", "creative_exploration", "format_layout_adaptation"]}
+_V3_REFERENCE_SWITCHES = ("preserve_person_identity", "preserve_product_appearance", "preserve_scene_consistency")
+_V3_BRAND_FIELDS = ("brand_or_project_name", "visual_tone")
+_WEB_SELECTION_FIELDS = {
+    "v1": {"work_intensity"}, "v2": {"prompt_transform_mode", *_V2_VARIABLE_LABELS},
+    "v3": {*_V3_REFERENCE_SWITCHES, *_V3_BRAND_FIELDS}, "lab": set(_LAB_SETTINGS),
+}
 _SUBMISSION_ID = {"type": "string", "pattern": r"^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
 _SELECTION_PARAMETERS = _tool("", "", ["product"], product=_WORKBENCH_PRODUCT, aspect_ratio=_RATIO,
     template_case_id=_ID_SCHEMA, count={"type": "integer", "minimum": 1, "maximum": 10},
-    selected_style_ids={"type": "array", "minItems": 1, "items": _ID_SCHEMA},
+    selected_style_ids={"type": "array", "items": _ID_SCHEMA},
     images_per_style={"type": "integer", "minimum": 1, "maximum": 4},
     quality=_QUALITY, output_format=_FORMAT, quality_enhancement=_LAB_QUALITY,
-    project_id=_ID_SCHEMA, variation_mode=_V3_MODE)["inputSchema"]
+    project_id=_ID_SCHEMA, variation_mode=_V3_MODE, work_intensity=_INTENSITY, prompt_transform_mode=_V2_TRANSFORM,
+    **{key: _TEXT for key in (*_V2_VARIABLE_LABELS, *_V3_BRAND_FIELDS)},
+    **{key: {"type": "boolean"} for key in _V3_REFERENCE_SWITCHES},
+    **_LAB_SETTINGS)["inputSchema"]
 _REFERENCE = _tool("", "", ["asset_id"], asset_id=_ID_SCHEMA,
     role={"type": "string", "enum": ["subject_reference", "product_reference", "logo_reference",
                                     "style_material_reference", "composition_reference", "negative_reference"]},
     constraint_strength={"type": "string", "enum": ["required", "strong", "soft"]},
     notes=_TEXT)["inputSchema"]
 _SELECTION = _tool("", "", ["selection_id", "parameters"], selection_id=_SUBMISSION_ID,
+                   settings_version={"type": "integer", "minimum": 2, "maximum": 2},
                    parameters=_SELECTION_PARAMETERS)["inputSchema"]
 _SURFACES = {
     "v1": [
@@ -365,6 +389,7 @@ class VersionedTools:
             raise VersionedToolError("workbench_generation_requires_instruction")
         selection = args["selection"]
         key, params = selection["selection_id"], selection["parameters"]
+        web_settings = selection.get("settings_version") == 2
         product = params["product"]
         ratio = {"aspect_ratio": params["aspect_ratio"]} if "aspect_ratio" in params else {}
         assets = args.get("asset_ids", [])
@@ -377,11 +402,13 @@ class VersionedTools:
             "v3": {"count", "project_id", "variation_mode"},
             "lab": {"selected_style_ids", "images_per_style", "quality_enhancement"},
         }
+        allowed_fields = allowed[product] | (_WEB_SELECTION_FIELDS[product] if web_settings else set())
         count = params.get("count", 0)
-        if (set(params) - {"product", "aspect_ratio"} - allowed[product]
-                or product != "lab" and not 1 <= count <= {"v1": 10, "v2": 8, "v3": 4}[product]
-                or product in {"v1", "v3"} and ratio and params["aspect_ratio"] not in _NATIVE_SIZE
-                or product in {"v2", "lab"} and params.get("aspect_ratio") == "2:3"):
+        limit = {"v1": 10, "v2": 4 if web_settings else 8, "v3": 4}.get(product)
+        if (set(params) - {"product", "aspect_ratio"} - allowed_fields
+                or limit is not None and not 1 <= count <= limit
+                or (web_settings or product in {"v1", "v3"}) and ratio and params["aspect_ratio"] not in _NATIVE_SIZE
+                or not web_settings and product in {"v2", "lab"} and params.get("aspect_ratio") == "2:3"):
             raise VersionedToolError("workbench_selection_invalid")
         size = _NATIVE_SIZE.get(params.get("aspect_ratio"))
         if product == "v2":
@@ -389,16 +416,34 @@ class VersionedTools:
             payload = {"user_prompt": args["prompt"], "output": {"count": count, **ratio}}
             if case_id:
                 payload.update(template_case_id=case_id, mode_hint="template_customize")
+            if web_settings:
+                variables = [label + "：" + params[field].strip() for field, label in _V2_VARIABLE_LABELS.items() if field in params]
+                output = {"count": count, "quality": "high", "output_format": "png", "provider_hint": "auto"}
+                if size:
+                    output["aspect_ratio"] = size
+                if (transform := params.get("prompt_transform_mode", "auto")) != "auto":
+                    output["prompt_transform_mode"] = transform
+                payload.update(output=output, user_prompt="\n".join([args["prompt"].strip(), *variables]),
+                               mode_hint="template_customize" if case_id else "smart_enhance", template_case_id=case_id)
             if assets:
                 payload["assets"] = assets
             path = "/api/v2/creative/runs/async"
         elif product == "lab":
             styles, per_style = params.get("selected_style_ids", []), params.get("images_per_style", 0)
             count = len(styles) * per_style
-            if not 1 <= len(styles) <= 8 or len(set(styles)) != len(styles) or not 1 <= count <= 24:
+            if len(styles) > 8 or len(set(styles)) != len(styles):
                 raise VersionedToolError("workbench_lab_selection_invalid")
             payload = {"idea": args["prompt"], "selected_style_ids": styles,
                        "images_per_style": per_style, "target_count": count, **ratio}
+            if web_settings:
+                target = params.get("target_count", 0)
+                if not per_style or not target or (styles and target > count):
+                    raise VersionedToolError("workbench_lab_selection_invalid")
+                payload.update({field: params[field] for field in _LAB_SETTINGS if field in params})
+                payload.update(aspect_ratio=_LAB_ASPECT.get(params.get("aspect_ratio"), "square"),
+                               avoid_generic=True, reference_mode="guided" if references else "off")
+            elif not 1 <= count <= 24:
+                raise VersionedToolError("workbench_lab_selection_invalid")
             if "quality_enhancement" in params:
                 payload["quality_enhancement"] = params["quality_enhancement"]
             if references:
@@ -413,6 +458,8 @@ class VersionedTools:
                            "asset_ids": assets, "idempotency_key": key}
                 if size:
                     payload["size"] = size
+                if web_settings:
+                    payload["work_intensity"] = params.get("work_intensity", "balanced")
                 result = self._workbench_run(product, self._request("POST", "/v1/image/jobs", payload))
             elif product == "v3":
                 result = self._submit_v3_workbench(args["prompt"], params, size, assets, key)
@@ -444,9 +491,14 @@ class VersionedTools:
         if mode != "auto":
             metadata.update(variation_mode=mode, variation_mode_override=mode,
                             effective_variation_mode=mode, variation_mode_source="manual")
+        metadata.update({field: params[field].strip() for field in _V3_BRAND_FIELDS if field in params})
+        controls = {field: params[field] for field in _V3_REFERENCE_SWITCHES if field in params}
+        if controls:
+            metadata["advanced_reference_controls"] = controls
         result = self._request("POST", f"{_V3_PATH}/projects/{project_id}/jobs", {
             "user_input": prompt, "template_id": "general_template", "use_project_context": True,
             "uploaded_asset_ids": assets, "metadata": metadata,
+            **({"advanced_reference_controls": controls} if controls else {}),
             "auto_generate": {"quality_mode": "standard", "metadata": metadata},
         }, submission_id=key)
         operation = (result.get("metadata") or {}).get("current_operation") or {}

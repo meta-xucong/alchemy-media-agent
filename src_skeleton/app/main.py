@@ -1881,11 +1881,19 @@ async def v3_workbench_projects_endpoint(request: Request, authorization: str = 
     if owner is None:
         return {"projects": []}
     data = await _run_v3_handler_threaded(v3_route_handlers.get_projects, 24, owner, None, "summary")
-    return {"projects": [
-        {"id": project["project_id"], "title": project["title"]}
-        for project in data.get("projects", [])
-        if project.get("primary_template_id") == "general_template"
-    ][:12]}
+    projects = []
+    for project in data.get("projects", []):
+        if project.get("primary_template_id") != "general_template":
+            continue
+        row = {"id": project["project_id"], "title": project["title"]}
+        general = (project.get("generation_preferences") or {}).get("general") or {}
+        preferences = {key: general[key] for key in ("variation_mode", "requested_image_count", "requested_image_size") if key in general}
+        if preferences:
+            row["generation_preferences"] = preferences
+        projects.append(row)
+        if len(projects) == 12:
+            break
+    return {"projects": projects}
 
 
 @app.post("/api/v3/creative-agent/projects")
