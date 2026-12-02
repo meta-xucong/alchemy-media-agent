@@ -118,6 +118,7 @@ p, small { color: var(--muted); line-height: 1.4; }
 }
 .workbench-heading, .workbench-controls { display: flex; flex-wrap: wrap; align-items: center; gap: .55rem; min-width: 0; }
 .workbench-controls { gap: .45rem; }
+.workbench-heading .alchemy-brand-logo { display: block; flex: none; }
 .brand {
   padding-inline-end: .55rem;
   border-inline-end: 1px solid var(--edge);

@@ -26,9 +26,12 @@ def main() -> None:
     static = ROOT / "src_skeleton" / "app" / "static"
     for filename in (
         "codex-workbench.html", "codex-workbench.css", "codex-workbench.mjs", "codex-workbench-state.mjs", "lab-quantity.js",
+        "alchemy-logo.js",
         "codex-lab-chrome-v1.jpg", "codex-lab-copper-v1.jpg", "codex-lab-lacquer-v1.jpg",
     ):
         files[f"{PACKAGE}/workbench_assets/{filename}"] = (static / filename).read_bytes()
+    for logo in sorted((static / "alchemy-logo").glob("*.webp")):
+        files[f"{PACKAGE}/workbench_assets/alchemy-logo/{logo.name}"] = logo.read_bytes()
     guide = files["README.md"]
     PUBLIC_GUIDE.write_bytes(guide)
     with zipfile.ZipFile(OUTPUT, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as archive:

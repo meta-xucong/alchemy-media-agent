@@ -94,6 +94,12 @@ def workbench_panel_html() -> str:
         assets = Path(__file__).resolve().parents[2] / "src_skeleton" / "app" / "static"
     page = (assets / "codex-workbench.html").read_text(encoding="utf-8")
     style = (assets / "codex-workbench.css").read_text(encoding="utf-8")
+    logo_script = (assets / "alchemy-logo.js").read_text(encoding="utf-8")
+    logo_sources = [
+        "data:image/webp;base64," + base64.b64encode(logo.read_bytes()).decode("ascii")
+        for logo in sorted((assets / "alchemy-logo").iterdir(), key=lambda logo: logo.name)
+        if logo.name.endswith(".webp")
+    ]
     quantity = (assets / "lab-quantity.js").read_text(encoding="utf-8")
     state = (assets / "codex-workbench-state.mjs").read_text(encoding="utf-8").replace("export ", "")
     app = (assets / "codex-workbench.mjs").read_text(encoding="utf-8").split("\n", 1)[1]
@@ -107,6 +113,10 @@ def workbench_panel_html() -> str:
         page.replace(
             '<link rel="stylesheet" href="/static/codex-workbench.css?v=__CODEX_WORKBENCH_CSS_VERSION__">',
             f"<style>{style}</style>",
+        )
+        .replace(
+            '<script src="/static/alchemy-logo.js?v=__ALCHEMY_LOGO_JS_VERSION__" defer></script>',
+            f'<script type="module">globalThis.alchemyLogoSources = {json.dumps(logo_sources)};\n{logo_script}</script>',
         )
         .replace('<script src="/static/lab-quantity.js?v=__LAB_QUANTITY_JS_VERSION__" defer></script>', "")
         .replace(
