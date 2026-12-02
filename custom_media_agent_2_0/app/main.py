@@ -729,7 +729,7 @@ async def create_creative_run_async(body: CreateCreativeRunRequest, request: Req
         raise HTTPException(status_code=422, detail="Idempotency-Key must be a UUIDv4.") from None
     scoped_key = f"{run_request.veyra_user_id}:{submission_id}".encode()
     task_id = "submission_" + hashlib.sha256(scoped_key).hexdigest()
-    payload = run_request.model_dump(mode="json")
+    payload = _creative_run_payload(run_request)
     try:
         receipt = await _run_sqlite_api_call(get_creative_submission, task_id, payload)
         if receipt is not None:
@@ -740,13 +740,21 @@ async def create_creative_run_async(body: CreateCreativeRunRequest, request: Req
         raise HTTPException(status_code=409, detail="This Idempotency-Key already belongs to a different request.") from None
 
 
+def _creative_run_payload(request: CreateCreativeRunRequest) -> dict:
+    payload = request.model_dump(mode="json")
+    # Keep previously admitted idempotent submissions comparable across versions.
+    if request.edit_source_asset_id is None:
+        payload.pop("edit_source_asset_id")
+    return payload
+
+
 def _persist_queued_run(
     request: CreateCreativeRunRequest, *, kind: str, submission_task_id: str | None = None
 ) -> CreativeRun:
     # queued_run_json is the sole admission record. Do not publish a repository
     # row before admission: rejection or cancellation must not leave an orphan.
     queued = creative_manager.build_queued_run(request)
-    payload = request.model_dump(mode="json")
+    payload = _creative_run_payload(request)
     if submission_task_id:
         enqueue_creative_task(kind=kind, request_payload=payload, queued_run=queued, submission_task_id=submission_task_id)
         receipt = get_creative_submission(submission_task_id, payload)
@@ -1319,14 +1327,14 @@ async def output_feedback(output_id: str, body: CreateFeedbackRequest, request: 
 
 @app.post("/api/v2/outputs/{output_id}/revisions", status_code=202)
 async def output_revision(output_id: str, body: CreateRevisionRunRequest, request: Request, authorization: str = Header(default="")):
-    await _require_output_visible(request, output_id, authorization)
+    context = await _require_output_visible(request, output_id, authorization)
     try:
-        request = await _run_sqlite_api_call(build_revision_request, output_id, body)
+        request = await _run_sqlite_api_call(build_revision_request, output_id, body, source_owner_id=context.get("user_id"))
     except RevisionSourceError as exc:
-        code = str(exc)
+        code = exc.args[0]
         raise HTTPException(
             status_code=404,
-            detail={"error_code": code, "message": "Revision source output or job not found."},
+            detail={"error_code": code, "message": "Revision source image or record not found."},
         ) from exc
     try:
         return await run_with_generation_capacity(lambda: creative_manager.run(request))
@@ -1338,13 +1346,13 @@ async def output_revision(output_id: str, body: CreateRevisionRunRequest, reques
 
 @app.post("/api/v2/outputs/{output_id}/revisions/async", status_code=202)
 async def output_revision_async(output_id: str, body: CreateRevisionRunRequest, request: Request, authorization: str = Header(default="")):
-    await _require_output_visible(request, output_id, authorization)
+    context = await _require_output_visible(request, output_id, authorization)
     try:
-        request = await _run_sqlite_api_call(build_revision_request, output_id, body)
+        request = await _run_sqlite_api_call(build_revision_request, output_id, body, source_owner_id=context.get("user_id"))
     except RevisionSourceError as exc:
-        code = str(exc)
+        code = exc.args[0]
         raise HTTPException(
             status_code=404,
-            detail={"error_code": code, "message": "Revision source output or job not found."},
+            detail={"error_code": code, "message": "Revision source image or record not found."},
         ) from exc
     return await _enqueue_creative_run(request, kind="revision_run")

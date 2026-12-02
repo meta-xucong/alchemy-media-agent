@@ -4115,6 +4115,13 @@ def test_output_revision_run_preserves_source_context() -> None:
     source = revision["prompt_plan"]["user_variables"]["revision_source"]
     assert source["source_output_id"] == output_id
     assert source["source_run_id"] == original["run_id"]
+    references = revision["prompt_plan"]["user_variables"]["provider_input_plan"]
+    assert references["operation"] == "image_edit_with_reference_images"
+    assert references["reference_image_count"] == 1
+    from app.services.output_storage import read_output_content
+    from app.services.uploaded_assets import read_uploaded_asset_content
+
+    assert read_uploaded_asset_content(references["reference_image_asset_ids"][0]) == read_output_content(output_id)
     assert "Run with a live image provider" in revision["prompt_plan"]["prompt"]
     assert "make it ready for customer delivery" in revision["prompt_plan"]["prompt"]
 
@@ -4147,6 +4154,23 @@ def test_output_revision_async_entry_is_pollable() -> None:
     assert revision["status"] == "completed"
     assert revision["mode"] == "revision"
     assert revision["prompt_plan"]["user_variables"]["revision_source"]["source_output_id"] == output_id
+    assert revision["prompt_plan"]["user_variables"]["provider_input_plan"]["reference_image_count"] == 1
+
+
+def test_output_revision_rejects_a_missing_original_file(monkeypatch) -> None:
+    from app.services import revision
+
+    client = fresh_client()
+    original = client.post(
+        "/api/v2/creative/runs", json={"user_prompt": "Create a simple teacup illustration."},
+    ).json()
+    output_id = original["generation_jobs"][0]["outputs"][0]["output_id"]
+    monkeypatch.setattr(revision, "read_output_content", lambda _output_id: None)
+    response = client.post(
+        f"/api/v2/outputs/{output_id}/revisions/async", json={"feedback": "Change the cup color."},
+    )
+    assert response.status_code == 404
+    assert response.json()["detail"]["error_code"] == "revision_source_file_not_found"
 
 
 def test_template_customize_keeps_selected_case_primary() -> None:
@@ -4165,6 +4189,68 @@ def test_template_customize_keeps_selected_case_primary() -> None:
     assert run["mode"] == "template_customize"
     assert run["selected_cases"][0]["case_id"] == template_id
     assert run["prompt_plan"]["user_variables"]["primary_case_id"] == template_id
+
+
+def test_edit_requires_the_designated_ready_source_instead_of_a_style_reference() -> None:
+    client = fresh_client()
+    style = upload_test_asset(client, role="style_reference", color=(40, 70, 100))
+    pending = client.post("/api/v2/uploads", json={
+        "filename": "unuploaded.png", "mime_type": "image/png", "size_bytes": 100,
+    }).json()["asset_id"]
+
+    for assets, source in [([style], None), ([style], pending), ([style, pending], pending)]:
+        response = client.post("/api/v2/creative/runs", json={
+            "user_prompt": "Preserve the original image and adjust the headline.",
+            "assets": assets,
+            "edit_source_asset_id": source,
+            "output": {"provider_hint": "mock_image"},
+        })
+        assert response.status_code == 202
+        run = response.json()
+        assert run["status"] == "failed"
+        assert not run["generation_jobs"]
+        assert "请上传并选定要修改的原图" in run["next_actions"][0]
+
+
+def test_designated_source_reaches_the_provider_and_keeps_the_selected_case(monkeypatch) -> None:
+    from app.providers.images.mock import V2MockImageProvider
+
+    client = fresh_client()
+    style = upload_test_asset(client, role="style_reference", color=(40, 70, 100))
+    source = upload_test_asset(client, role="style_reference", color=(82, 114, 153))
+    template = "case_github_evolinkai_ad_0001"
+    captured = []
+    original_generate = V2MockImageProvider.generate
+
+    async def capture(self, request):
+        captured.extend(request.input_images)
+        return await original_generate(self, request)
+
+    monkeypatch.setattr(V2MockImageProvider, "generate", capture)
+    response = client.post("/api/v2/creative/runs", json={
+        "user_prompt": "Keep the original image and adjust the title to match the selected case.",
+        "template_case_id": template,
+        "assets": [style, source],
+        "edit_source_asset_id": source,
+        "output": {"provider_hint": "mock_image"},
+    })
+    assert response.status_code == 202
+    result = response.json()
+    assert result["status"] == "completed"
+    assert result["prompt_plan"]["user_variables"]["primary_case_id"] == template
+    assert [(item.asset_id, item.constraint_strength) for item in captured].count((source, "required")) == 1
+    assert captured[0].asset_id == source
+    assert captured[0].provider_input_required
+
+
+def test_optional_edit_source_preserves_legacy_submission_payload() -> None:
+    from app.main import _creative_run_payload
+    from app.schemas import CreateCreativeRunRequest
+
+    request = CreateCreativeRunRequest(user_prompt="Create a red poster.")
+    assert _creative_run_payload(request) == request.model_dump(mode="json", exclude={"edit_source_asset_id"})
+    designated = request.model_copy(update={"assets": ["original"], "edit_source_asset_id": "original"})
+    assert _creative_run_payload(designated)["edit_source_asset_id"] == "original"
 
 
 def test_template_customize_forces_hand_selected_case_through_claude(monkeypatch) -> None:

@@ -79,14 +79,23 @@ for (const path of ['../src_skeleton/app/static/app.js', '../src_skeleton/app/mo
     assert.match(lightbox.meta,/Only the left shoulder/);
     const notices = [];
     const finished = [];
+    const sourceFile = {name:'original.png'};
+    const styleFile = {name:'style.png'};
+    let editSource;
     Object.assign(context, {
-      simpleModeState:{v2:{files:[]}}, simplePromptOrFallback:()=> 'Requested portrait',
+      simpleModeState:{v2:{files:[styleFile, sourceFile], editSourceFile:sourceFile}},
+      simplePromptOrFallback:()=> 'Requested portrait',
       setSimpleRunning:()=>{}, startSimpleProgress:()=>{}, renderV2SimpleCaseSummary:()=>{},
       updateSimpleNotice:(...args)=>notices.push(args), finishSimpleProgress:(...args)=>finished.push(args),
       snapshotV2Context:()=>({}), restoreV2Context:()=>{}, inferSimpleAssetRoles:()=>[],
       setV2PromptTransformMode:()=>{}, restoreInput:()=>{},setCheckedByDataset:()=>{},
       updateV2FavoriteReferenceLabel:()=>{},renderV2Templates:()=>{},renderV2AssetPanel:()=>{},setSimpleProgress:()=>{},
-      updateSimpleProgressFromV2Run:()=>{},runV2Creative:async()=>({status:'completed',generation_jobs:[{status:'completed',outputs:[item]}]}),
+      updateSimpleProgressFromV2Run:()=>{},
+      uploadV2AssetFile:async(file)=>({asset_id:file.name}),
+      runV2Creative:async()=>{
+        editSource = context.v2State.editSourceAssetId;
+        return {status:'completed',generation_jobs:[{status:'completed',outputs:[item]}]};
+      },
       friendlyError:(error)=>String(error),
     });
     for (const key of ['v2PromptInput','v2CountInput','v2CountValue','v2SelectedTemplateLabel']) context.els[key]=node('input');
@@ -98,5 +107,6 @@ for (const path of ['../src_skeleton/app/static/app.js', '../src_skeleton/app/mo
     assert.match(notices.at(-1)[1],/需确认/);
     assert.equal(finished.at(-1)[1],'completed');
     assert.equal(finished.at(-1)[3],'warning');
+    assert.equal(editSource, 'original.png');
   });
 }

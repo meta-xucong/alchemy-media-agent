@@ -1091,8 +1091,10 @@ def test_explicit_edit_without_source_stops_before_claude_or_image_dispatch(isol
     ))
     assert result.status == "failed"
     assert not result.generation_jobs
-    assert "请上传要修改的原图" in result.next_actions[0]
+    assert "请上传并选定要修改的原图" in result.next_actions[0]
+    assert runtime._requests_existing_image_edit("优化一下图片里的文字和排版")
     assert not runtime._requests_existing_image_edit("按选定案例生成一张海报，保持干净排版")
+    assert not runtime._requests_existing_image_edit("生成一张海报，优化图中文字排版")
 
 
 def test_worker_recovery_does_not_repeat_balance_preflight(isolated, monkeypatch, tmp_path):

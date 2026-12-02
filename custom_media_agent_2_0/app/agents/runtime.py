@@ -27,6 +27,8 @@ from app.services.safety import run_safety_check
 from app.services import task_queue
 from app.services.task_queue import update_task_snapshot
 
+EDIT_SOURCE_REQUIRED = "请上传并选定要修改的原图，或选用一张历史图片。若要生成新图，请写明新图需求。"
+
 try:
     from agents import Agent, function_tool  # type: ignore
 
@@ -217,8 +219,13 @@ class CreativeManagerRuntime:
         )
         asset_context = build_asset_context(request)
         asset_binding_error = _asset_binding_failure(asset_context)
-        if not asset_binding_error and not request.assets and _requests_existing_image_edit(request.user_prompt):
-            asset_binding_error = "请上传要修改的原图，或从历史中选用该图片。若要生成新图，请写明新图需求。"
+        edit_source_id = request.edit_source_asset_id
+        needs_source = bool(edit_source_id) or _requests_existing_image_edit(request.user_prompt)
+        if needs_source and not any(
+            item.get("asset_id") == edit_source_id and item.get("status") == "ready"
+            for item in asset_context.get("uploaded_assets", [])
+        ):
+            asset_binding_error = EDIT_SOURCE_REQUIRED
         if asset_binding_error:
             return self._save_run_stage(
                 request,
@@ -393,6 +400,7 @@ class CreativeManagerRuntime:
         )
 
         generation_jobs = []
+        input_images = provider_input_images_from_context(asset_context)
         status = "completed"
         next_actions = ["Review generated outputs and select a favorite or request revisions."]
         if safety_decision.decision == "blocked":
@@ -401,13 +409,18 @@ class CreativeManagerRuntime:
         elif safety_decision.decision == "need_user_confirmation":
             status = "waiting_for_user"
             next_actions = ["Collect explicit user authorization before image generation."]
+        elif edit_source_id and not any(
+            image.asset_id == edit_source_id and image.provider_input_required for image in input_images
+        ):
+            status = "failed"
+            next_actions = [EDIT_SOURCE_REQUIRED]
         else:
             image_request = CreateImageJobRequest(
                 run_id=run_id,
                 prompt_plan=prompt_plan,
                 provider_hint=request.output.get("provider_hint")
                 or orchestrator_decision.generation_directives.get("provider_hint"),
-                input_images=provider_input_images_from_context(asset_context),
+                input_images=input_images,
                 veyra_user_id=request.veyra_user_id,
             )
             running_job = await create_running_image_job(image_request)
@@ -824,7 +837,14 @@ def _requests_existing_image_edit(prompt: str) -> bool:
         r"|\b(?:edit|adjust|improve|replace|keep|preserve|retouch|change|remove)\b",
         prompt, re.I,
     )
-    return bool((source and change) or re.search(r"(?:修改|调整|优化|编辑|重绘)(?:一下)?这张(?:图|照片)", prompt))
+    if (source and change) or re.search(r"(?:修改|调整|优化|编辑|重绘)(?:一下)?这张(?:图|照片)", prompt):
+        return True
+    image_text = r"(?:图片|照片|图)(?:中|里|内|上)的?(?:文字|文案|标题|字体)"
+    local_change = r"(?:修改|调整|优化|修正|校正|替换)"
+    return bool(
+        re.search(rf"{local_change}(?:一下|下)?{image_text}|{image_text}.{{0,6}}{local_change}", prompt)
+        and not re.search(r"从头|从零|(?:生成|新建|设计|绘制)(?:一张|一幅)?(?:全新|新的)?(?:海报|插画|主图|图片|图像)", prompt)
+    )
 
 
 def _asset_binding_failure(asset_context: dict | None) -> str | None:

@@ -2,19 +2,36 @@ from __future__ import annotations
 
 from app.repositories import repository
 from app.schemas import CreateCreativeRunRequest, CreateRevisionRunRequest
+from app.services.output_storage import read_output_content
+from app.services.uploaded_assets import create_uploaded_asset_from_bytes
 
 
 class RevisionSourceError(KeyError):
     pass
 
 
-def build_revision_request(output_id: str, body: CreateRevisionRunRequest) -> CreateCreativeRunRequest:
+def build_revision_request(
+    output_id: str, body: CreateRevisionRunRequest, *, source_owner_id: int | None = None,
+) -> CreateCreativeRunRequest:
     output = repository.get_output(output_id)
     if not output:
         raise RevisionSourceError("output_not_found")
     job = repository.get_image_job(output.job_id)
     if not job:
         raise RevisionSourceError("job_not_found")
+    original = read_output_content(output_id)
+    if original is None:
+        raise RevisionSourceError("revision_source_file_not_found")
+    content, mime_type = original
+    source_asset = create_uploaded_asset_from_bytes(
+        filename=f"revision-original-{output_id}",
+        mime_type=mime_type,
+        content=content,
+        role="composition_reference",
+        constraint_strength="required",
+        intended_use="v2_revision_source",
+        veyra_user_id=source_owner_id,
+    )
 
     review = output.review
     directives = list(review.revision_directives if review else [])
@@ -50,5 +67,7 @@ def build_revision_request(output_id: str, body: CreateRevisionRunRequest) -> Cr
             ]
         ),
         mode_hint="revision",
+        assets=[source_asset.asset_id],
+        edit_source_asset_id=source_asset.asset_id,
         output=output_params,
     )
