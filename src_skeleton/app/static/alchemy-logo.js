@@ -3,7 +3,7 @@
   if (!logo) return;
 
   const sources = globalThis.alchemyLogoSources ?? Array.from(
-    { length: 9 },
+    { length: 59 },
     (_, index) => `/static/alchemy-logo/${String(index).padStart(2, "0")}.webp`,
   );
   const key = "alchemy-brand-logo";
