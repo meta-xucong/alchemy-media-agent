@@ -144,6 +144,7 @@ html.alchemy-web[data-alchemy-theme="dark"] body::before {
 .alchemy-web .app-shell { background: transparent; }
 .alchemy-web body :is(h1, h2, h3, h4, .access-brand) { font-family: var(--ui-font); }
 .alchemy-web :is(.brand-mark, .brand-lockup h1, .access-brand) { color: var(--ui-ink); }
+.alchemy-web .alchemy-brand-logo { display: block; flex: none; }
 .alchemy-web .brand-mark {
   font-family: var(--ui-font);
   font-weight: 620;

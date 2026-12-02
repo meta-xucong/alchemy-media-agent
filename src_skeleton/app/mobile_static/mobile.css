@@ -160,6 +160,13 @@ p {
   margin: 0;
 }
 
+.mobile-brand {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
 .brand-lockup h1 {
   font-family: Georgia, "Times New Roman", serif;
   font-size: 18px;
