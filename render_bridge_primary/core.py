@@ -38,6 +38,11 @@ _SAFE_CAPABILITY_FIELDS = frozenset({
     'strong_identity', 'required_reference_conditioning', 'moderation',
     'deterministic_postprocess',
 })
+_BRIDGE_DIAGNOSTIC_FIELDS = (
+    'bridge_failure_stage', 'bridge_error_code', 'bridge_http_status',
+    'bridge_transport_error_class', 'bridge_reference_uploads',
+    'bridge_admission_http_status',
+)
 
 
 def _capability_rejection(code, field=None):
@@ -45,6 +50,21 @@ def _capability_rejection(code, field=None):
     if field in _SAFE_CAPABILITY_FIELDS:
         result['field'] = field
     return result
+
+
+def _bridge_failure_diagnostics(stage, error):
+    fields = {'bridge_failure_stage': stage}
+    code = getattr(error, 'code', None)
+    if isinstance(code, str) and re.fullmatch(r'[A-Za-z0-9_.-]{1,120}', code):
+        fields['bridge_error_code'] = code
+    status = getattr(error, 'status', None)
+    if type(status) is int and 100 <= status <= 599:
+        fields['bridge_http_status'] = status
+    transport_error_class = getattr(error, 'transport_error_class', None)
+    if transport_error_class in SAFE_TRANSPORT_ERROR_CLASSES:
+        fields['bridge_transport_error_class'] = transport_error_class
+    return fields
+
 
 def control_path():
     return Path(os.environ.get('ALCHEMY_RENDER_BRIDGE_PRIMARY_CONFIG', str(_ROOT / 'control.json')))
@@ -289,6 +309,10 @@ class PrimaryTransport:
                         if data.get(name) is not None and data[name]!=previous[name]:
                             raise PrimaryError('bridge_journal_identity_mismatch')
                         data[name]=previous[name]
+                if previous.get('product') == 'v2':
+                    for name in _BRIDGE_DIAGNOSTIC_FIELDS:
+                        if name in previous:
+                            data.setdefault(name, previous[name])
                 if previous.get('cancel_requested'): data['cancel_requested']=True
                 if previous.get('cancel_reconciled'): data['cancel_reconciled']=True
                 if previous.get('cache_retirement_requested'):
@@ -323,8 +347,7 @@ class PrimaryTransport:
         if row['image'] is not None and not data.get('cancel_requested'):
             meta=data['image']; image=OriginalImage(bytes(row['image']),meta['mime_type'],meta['width'],meta['height'])
         provenance={k:v for k,v in data.items() if k in {'product','profile','route','state','reason','origin_key','execution_key','task_id','receipt_id','attempt_id','image','queue_active_count','queue_limit','queue_observed_at','capability_rejection'}}
-        for field in ('bridge_failure_stage', 'bridge_error_code', 'bridge_http_status',
-                      'bridge_transport_error_class', 'api_http_status'):
+        for field in (*_BRIDGE_DIAGNOSTIC_FIELDS, 'api_http_status'):
             if field in data:
                 provenance[field] = data[field]
         deadline = (data.get('payload') or {}).get('deadline')
@@ -396,17 +419,8 @@ class PrimaryTransport:
 
     def _api(self, request, data, reason, *, first_create=False, failure_stage=None, error=None):
         data.update(route='api',state='api_ready',reason=reason)
-        if request.product == 'v3' and failure_stage:
-            data['bridge_failure_stage'] = failure_stage
-            code = getattr(error, 'code', None)
-            if isinstance(code, str) and re.fullmatch(r'[A-Za-z0-9_.-]{1,120}', code):
-                data['bridge_error_code'] = code
-            status = getattr(error, 'status', None)
-            if type(status) is int and 100 <= status <= 599:
-                data['bridge_http_status'] = status
-            transport_error_class = getattr(error, 'transport_error_class', None)
-            if transport_error_class in SAFE_TRANSPORT_ERROR_CLASSES:
-                data['bridge_transport_error_class'] = transport_error_class
+        if request.product in {'v2', 'v3'} and failure_stage:
+            data.update(_bridge_failure_diagnostics(failure_stage, error))
         expected = 'bridge_submission_unknown' if first_create else 'preflight'
         key = self._key(request)
         with self._db() as db:
@@ -647,10 +661,8 @@ class PrimaryTransport:
             payload_request=self._codex_native_defaults(request,caps,self.settings.profile)
             rejection=self._safe_support_rejection(payload_request,caps,self.settings.profile)
             if rejection is not None:
-                # V3 needs a safe, durable reason for capability fallback so
-                # default-mapping gaps can be diagnosed without saving prompts,
-                # reference bytes, or option values in the transport journal.
-                if request.product=='v3': data['capability_rejection']=rejection
+                if request.product in {'v2', 'v3'}:
+                    data['capability_rejection'] = rejection
                 return self._api(request,data,'bridge_capability_unsupported')
             if caps.get('admission',{}).get('accepting_new_tasks') is False:
                 reason = 'bridge_admission_closed' if request.product == 'v3' else 'bridge_unavailable'
@@ -659,13 +671,30 @@ class PrimaryTransport:
             # Capabilities plus accepting admission decide whether this request
             # may reach Bridge; executor attention is reported by the owned task.
             references=[]
+            reference_stage = 'reference_upload'
             try:
                 for index,ref in enumerate(request.references):
+                    if request.product == 'v2':
+                        reference_stage = 'reference_reservation'
                     input_payload=dict(input_key=f'{data["origin_key"]}_{index}',size=len(ref.content),mime_type=ref.mime_type)
                     item=await self._stage_input_once(lambda: self.client.create_input(input_payload))
                     ref_id=item.get('input_id') or item.get('input_ref')
                     if not ref_id: raise BridgeError('invalid_bridge_response')
-                    await self._stage_input_once(lambda: self.client.upload_input(ref_id,ref.content,ref.mime_type))
+                    reference_stage = 'reference_upload'
+                    receipt = None
+                    if request.product == 'v2' and isinstance(ref_id, str) and re.fullmatch(r'[a-zA-Z0-9_-]{1,128}', ref_id):
+                        receipt = {'input_id': ref_id, 'upload_state': 'not_confirmed'}
+                        status = getattr(item, 'http_status', None)
+                        if status is not None:
+                            receipt['reservation_http_status'] = status
+                        data.setdefault('bridge_reference_uploads', []).append(receipt)
+                    uploaded = await self._stage_input_once(lambda: self.client.upload_input(ref_id,ref.content,ref.mime_type))
+                    if receipt is not None and isinstance(uploaded, dict):
+                        status = getattr(uploaded, 'http_status', None)
+                        if status is not None:
+                            receipt['upload_http_status'] = status
+                        if uploaded.get('state') == 'ready' and uploaded.get('input_id') == ref_id:
+                            receipt['upload_state'] = 'ready'
                     references.append(dict(input_ref=ref_id,role='reference'))
             except BridgeError as error:
                 if error.code == 'store_busy' and error.status == 503:
@@ -674,7 +703,7 @@ class PrimaryTransport:
                     provenance.update(state='failed',reason='bridge_store_busy')
                     return replace(pending,state='failed',reason='bridge_store_busy',provenance=provenance)
                 reason = 'bridge_reference_upload_unavailable' if request.product == 'v3' else 'bridge_unavailable'
-                return self._api(request,data,reason,failure_stage='reference_upload',error=error)
+                return self._api(request,data,reason,failure_stage=reference_stage,error=error)
             payload=dict(schema_version='1',origin_key=data['origin_key'],binding_id=request.binding_id or self._key(request),
                          operation='image.generate',execution_profile_id=self.settings.profile,execution_profile_revision='1',
                          prompt=request.prompt,parameters=payload_request.parameters,references=references,output_slot={'slot_id':'primary','count':1},
@@ -692,7 +721,17 @@ class PrimaryTransport:
                     else:
                         reason = 'bridge_task_submission_unavailable' if request.product == 'v3' else 'bridge_unavailable'
                     return self._api(request,data,reason,first_create=True,failure_stage='task_submission',error=error)
+                if request.product == 'v2':
+                    diagnostics = _bridge_failure_diagnostics('task_submission', error)
+                    with self._db() as db:
+                        db.execute(
+                            "UPDATE units SET data=json_patch(data, ?) WHERE key=? AND state='bridge_submission_unknown'",
+                            (_json(diagnostics), self._key(request)),
+                        )
                 return self._result(self._read(request))
+            status = getattr(task, 'http_status', None)
+            if request.product == 'v2' and status is not None:
+                data['bridge_admission_http_status'] = status
         else:
             try: task=await self.client.by_origin(data['origin_key'])
             except BridgeError: return replace(self._result(row), poll_failed=True)
