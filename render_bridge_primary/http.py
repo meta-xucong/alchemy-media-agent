@@ -31,6 +31,14 @@ class BridgeError(Exception):
         )
 
 
+class _BridgeJsonReply(dict):
+    """Keep the HTTP receipt separate from the response JSON."""
+
+    def __init__(self, value: dict, http_status: int):
+        super().__init__(value)
+        self.http_status = http_status
+
+
 def retry_after_deadline(value: str | None) -> float | None:
     """Convert an HTTP retry hint into a durable deadline, never a worker sleep."""
     if not value:
@@ -84,7 +92,7 @@ class BridgeClient:
                                       retryable=response.status_code in {408, 429} or response.status_code >= 500,
                                       retry_not_before=(retry_after_deadline(response.headers.get("Retry-After"))
                                                         if response.status_code in {429, 503} else None))
-                return bytes(body), response.headers
+                return bytes(body), response
         except (httpx.HTTPError, OSError) as error:
             # Never expose credentials, upstream URLs, paths, or response bodies.
             error_class = type(error).__name__
@@ -109,16 +117,19 @@ class BridgeClient:
                 transport_error_class=error_class,
             ) from None
 
-    async def _json(self, method, path, **kwargs):
+    async def _json(self, method, path, *, track_status=False, **kwargs):
         import json
-        body, _ = await self._request(method, path, **kwargs)
+        body, response = await self._request(method, path, **kwargs)
         try:
             value = json.loads(body)
             if not isinstance(value, dict):
                 raise ValueError()
-            return value
         except ValueError:
-            raise BridgeError("invalid_bridge_response", retryable=False) from None
+            raise BridgeError(
+                "invalid_bridge_response", retryable=False,
+                status=response.status_code if track_status else None,
+            ) from None
+        return _BridgeJsonReply(value, response.status_code) if track_status else value
 
     @staticmethod
     def _key(value):
@@ -130,14 +141,14 @@ class BridgeClient:
         return await self._json("GET", "capabilities")
 
     async def create_input(self, payload):
-        return await self._json("POST", "inputs", json=payload)
+        return await self._json("POST", "inputs", track_status=True, json=payload)
 
     async def upload_input(self, input_id, content, mime):
         return await self._json("PUT", f"inputs/{self._key(input_id)}/content",
-                                content=content, headers={"Content-Type": mime})
+                                track_status=True, content=content, headers={"Content-Type": mime})
 
     async def create_task(self, payload):
-        return await self._json("POST", "tasks", json=payload)
+        return await self._json("POST", "tasks", track_status=True, json=payload)
 
     async def by_origin(self, origin_key):
         return await self._json("GET", f"tasks/by-origin/{self._key(origin_key)}")
@@ -152,7 +163,8 @@ class BridgeClient:
         return await self._json("GET", f"receipts/{self._key(receipt_id)}")
 
     async def artifact(self, artifact_id, limit):
-        return await self._request("GET", f"artifacts/{self._key(artifact_id)}/content", limit=limit)
+        content, response = await self._request("GET", f"artifacts/{self._key(artifact_id)}/content", limit=limit)
+        return content, response.headers
 
     async def reject_receipt(self, receipt_id, *, client_receipt_id, reason_code):
         return await self._json("POST", f"receipts/{self._key(receipt_id)}/ack", json={

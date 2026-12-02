@@ -1,15 +1,17 @@
 import asyncio
 import hashlib
 import io
+import json
 import struct
 from dataclasses import replace
 import zlib
 
+import httpx
 import pytest
 from PIL import Image
 
 from render_bridge_primary import PrimaryRequest, PrimarySettings, PrimaryTransport, PrimaryError, Reference
-from render_bridge_primary.http import BridgeError
+from render_bridge_primary.http import BridgeClient, BridgeError
 
 
 def request(**kw):
@@ -48,6 +50,87 @@ class Client:
 
 def settings(tmp_path):
     return PrimarySettings(enabled=True,base_url='http://127.0.0.1:9999',token='fixture',state_dir=tmp_path)
+
+
+@pytest.mark.parametrize("outcome", ["accepted", "reserve_rejected", "upload_reply_lost", "task_rejected", "task_reply_lost"])
+def test_v2_reference_handoff_diagnostics_preserve_routing(tmp_path, outcome):
+    content = _small_png()
+    request_with_reference = replace(request(), references=(Reference(content, "image/png"),))
+    calls = []
+
+    async def handle(call):
+        path = call.url.path.removeprefix("/bridge/v1/")
+        calls.append((call.method, path))
+        if path == "capabilities":
+            return httpx.Response(200, json=await Client().capabilities())
+        if path == "inputs":
+            if outcome == "reserve_rejected":
+                return httpx.Response(429, json={"error": {"code": "input_capacity"}})
+            return httpx.Response(201, json={"input_id": "in_1", "state": "pending"})
+        if path == "inputs/in_1/content":
+            assert call.content == content
+            if outcome == "upload_reply_lost":
+                raise httpx.ReadTimeout("private transport detail", request=call)
+            return httpx.Response(200, json={"input_id": "in_1", "state": "ready"})
+        if path == "tasks":
+            payload = json.loads(call.content)
+            assert payload["references"] == [{"input_ref": "in_1", "role": "reference"}]
+            if outcome == "task_rejected":
+                return httpx.Response(503, json={"error": {"code": "node_unavailable"}})
+            if outcome == "task_reply_lost":
+                raise httpx.ReadTimeout("private transport detail", request=call)
+            return httpx.Response(202, json={
+                "remote_task_id": "task_1", "origin_key": payload["origin_key"],
+                "request": payload, "state": "queued", "attempt_id": "attempt_1",
+            })
+        assert path.startswith("tasks/by-origin/")
+        return httpx.Response(404, json={"error": {"code": "not_found"}})
+
+    async def run():
+        client = BridgeClient("http://127.0.0.1:9999", "fixture", transport=httpx.MockTransport(handle))
+        try:
+            transport = PrimaryTransport(settings(tmp_path), client=client)
+            await transport.resolve(request_with_reference)
+            if outcome != "accepted":
+                await transport.resolve(request_with_reference)
+            if outcome in {"reserve_rejected", "upload_reply_lost", "task_rejected"}:
+                assert transport.claim_api(request_with_reference)
+                transport.complete_api(request_with_reference)
+                assert transport.retire_units((request_with_reference,))
+            return transport.cached_result(request_with_reference)
+        finally:
+            await client.close()
+
+    result = asyncio.run(run())
+    expected_route = "bridge" if outcome in {"accepted", "task_reply_lost"} else "api"
+    assert result.route == expected_route
+    if outcome == "reserve_rejected":
+        assert result.provenance["bridge_failure_stage"] == "reference_reservation"
+        assert result.provenance["bridge_http_status"] == 429
+        assert result.provenance["bridge_error_code"] == "input_capacity"
+        assert "bridge_reference_uploads" not in result.provenance
+    else:
+        expected = {"input_id": "in_1", "reservation_http_status": 201, "upload_state": "not_confirmed"}
+        if outcome != "upload_reply_lost":
+            expected.update(upload_http_status=200, upload_state="ready")
+        assert result.provenance["bridge_reference_uploads"] == [expected]
+    if outcome == "accepted":
+        assert result.task_id == "task_1"
+        assert result.provenance["bridge_admission_http_status"] == 202
+    if outcome == "task_rejected":
+        assert result.provenance["bridge_failure_stage"] == "task_submission"
+        assert result.provenance["bridge_http_status"] == 503
+        assert result.provenance["bridge_error_code"] == "node_unavailable"
+    if outcome in {"upload_reply_lost", "task_reply_lost"}:
+        stage = "reference_upload" if outcome == "upload_reply_lost" else "task_submission"
+        assert result.provenance["bridge_failure_stage"] == stage
+        assert result.provenance["bridge_transport_error_class"] == "ReadTimeout"
+        assert "bridge_http_status" not in result.provenance
+        assert "private transport detail" not in json.dumps(result.provenance)
+    if outcome == "task_reply_lost":
+        assert result.state == "bridge_submission_unknown"
+        assert any(path.startswith("tasks/by-origin/") for _, path in calls)
+    assert calls.count(("POST", "tasks")) == int(outcome not in {"reserve_rejected", "upload_reply_lost"})
 
 
 def test_loss_restart_404_never_fallback(tmp_path):
@@ -289,9 +372,8 @@ def test_hard_controls_reject_before_create(tmp_path):
         results[product]=asyncio.run(t.resolve(req))
     assert all(r.reason=='bridge_capability_unsupported' and r.route=='api' for r in results.values())
     assert c.calls==0
-    assert results['v2'].provenance.get('capability_rejection') is None
-    assert results['v3'].provenance['capability_rejection']=={
-        'code':'hard_requirement_not_advertised','field':'mask'}
+    assert all(r.provenance['capability_rejection'] == {
+        'code':'hard_requirement_not_advertised','field':'mask'} for r in results.values())
 
 
 def test_v3_capability_rejection_records_safe_input_reason(tmp_path):
