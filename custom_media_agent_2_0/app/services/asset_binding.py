@@ -88,6 +88,19 @@ QR_EXCLUSION_PATTERN = re.compile(
 
 def build_asset_context(request: CreateCreativeRunRequest) -> dict[str, Any]:
     asset_inputs = _normalize_asset_inputs(request.assets)
+    if request.edit_source_asset_id:
+        source = next((item for item in asset_inputs if item.asset_id == request.edit_source_asset_id), None)
+        if source:
+            source = source.model_copy(update={
+                "role": "composition_reference",
+                "constraint_strength": "required",
+                "notes": (
+                    "This is the original image selected for editing. Apply the requested changes "
+                    "and preserve the unaffected content according to the selected case, if any. "
+                    + (source.notes or "")
+                ).strip(),
+            })
+            asset_inputs = [source, *(item for item in asset_inputs if item.asset_id != source.asset_id)]
     inputs_by_id: dict[str, list[CreativeRunAssetInput]] = {}
     for item in asset_inputs:
         inputs_by_id.setdefault(item.asset_id, []).append(item)

@@ -1014,6 +1014,89 @@ def test_api_response_loss_is_not_another_provider_attempt(isolated, monkeypatch
     assert len(calls) == 1
 
 
+@pytest.mark.parametrize(("http_status", "expected_state"), [
+    (402, "api_rejected"),
+    (503, "api_execution_unknown"),
+    (None, "api_execution_unknown"),
+])
+def test_claimed_api_failure_preserves_the_first_outcome(isolated, monkeypatch, http_status, expected_state):
+    from app.providers.images.base import V2ImageProviderRuntimeError
+    from app.services.queue_worker import _job_retry_directive
+
+    isolated.api = True
+    calls, rejected = [], []
+    isolated.reject_api = lambda unit, status: rejected.append((unit.key, status))
+
+    class Provider:
+        async def generate(self, arg):
+            calls.append(arg.client_request_id)
+            raise V2ImageProviderRuntimeError(
+                "upstream failure", provider="openai_gpt_image", retryable=http_status != 402,
+                detail={"http_status": http_status, "operation": "images.generate"},
+            )
+
+    async def select(_hint):
+        return Provider()
+
+    monkeypatch.setattr(generation, "get_v2_image_provider", select)
+    result = run_immediate(generation.create_image_job(request(), job_id="api-terminal"))
+    readback = run_immediate(generation.create_image_job(request(), job_id="api-terminal"))
+    assert result.status == "failed" and result.outputs == []
+    assert readback.error == result.error
+    assert len(calls) == 1
+    assert _job_retry_directive(result.error) is None
+    assert result.error["detail"]["state"] == expected_state
+    assert result.error["detail"]["api_request_id"] == calls[0]
+    assert result.error["detail"].get("api_http_status") == http_status
+    assert rejected == ([(calls[0], 402)] if http_status == 402 else [])
+    if http_status == 402:
+        assert "余额或额度不足" in result.error["message"]
+
+
+def test_claimed_openai_unit_sends_one_post_with_the_original_request_id(monkeypatch):
+    from app.providers.images.base import V2ImageProviderRequest, V2ImageProviderRuntimeError
+    from app.providers.images import openai_gpt_image_2 as provider
+
+    calls = []
+
+    class Unavailable(Exception):
+        status_code = 503
+
+    async def generate(**kwargs):
+        calls.append(kwargs["extra_headers"]["X-Client-Request-Id"])
+        raise Unavailable("upstream unavailable")
+
+    async def acquire(**_kwargs):
+        return {}
+
+    monkeypatch.setattr(provider._openai_image_rate_limiter, "acquire", acquire)
+    client = SimpleNamespace(images=SimpleNamespace(generate=generate))
+    arg = V2ImageProviderRequest(prompt_plan=request().prompt_plan, client_request_id="original-unit")
+    with pytest.raises(V2ImageProviderRuntimeError) as error:
+        asyncio.run(provider.V2OpenAIGPTImage2Provider()._generate_one(client, arg, index=0))
+    assert error.value.detail["http_status"] == 503
+    assert calls == ["original-unit"]
+
+
+def test_explicit_edit_without_source_stops_before_claude_or_image_dispatch(isolated, monkeypatch):
+    from app.agents import runtime
+    from app.schemas import CreateCreativeRunRequest
+
+    def unexpected(*args, **kwargs):
+        pytest.fail("An edit without its original reached Claude.")
+
+    monkeypatch.setattr(runtime, "orchestrate_creative_request", unexpected)
+    result = asyncio.run(runtime.CreativeManagerRuntime().run(
+        CreateCreativeRunRequest(user_prompt="请保留原图内容，只调整标题的排版", assets=[]),
+    ))
+    assert result.status == "failed"
+    assert not result.generation_jobs
+    assert "请上传并选定要修改的原图" in result.next_actions[0]
+    assert runtime._requests_existing_image_edit("优化一下图片里的文字和排版")
+    assert not runtime._requests_existing_image_edit("按选定案例生成一张海报，保持干净排版")
+    assert not runtime._requests_existing_image_edit("生成一张海报，优化图中文字排版")
+
+
 def test_worker_recovery_does_not_repeat_balance_preflight(isolated, monkeypatch, tmp_path):
     from dataclasses import replace
     from app.agents.runtime import CreativeManagerRuntime

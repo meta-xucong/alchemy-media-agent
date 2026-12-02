@@ -14,7 +14,7 @@ from pathlib import Path
 
 from app.config import settings
 from app.repositories import repository
-from app.providers.images.base import V2ImageProviderOutput, V2ImageProviderResult
+from app.providers.images.base import V2ImageProviderError, V2ImageProviderOutput, V2ImageProviderResult
 from app.schemas import CreateImageJobRequest
 from app.services import task_queue
 from app.services.uploaded_assets import uploaded_asset_path
@@ -25,6 +25,8 @@ ATTENTION_MESSAGES = {
     "codex_turn_timeout_unconfirmed": "Codex 生图超过 600 秒，但 Bridge 未能确认本机进程已退出；名额仍被占用并等待对账。本任务不会自动切换 API。",
     "execution_reconciliation_overdue": "执行租约已过期，但没有证据证明上游执行已停止。任务仍保留在 Bridge 中，请核对同一任务。",
 }
+
+API_REJECTION_STATUSES = {400, 401, 402, 403, 404, 405, 413, 415, 422, 429}
 
 
 def transport(job_id: str | None = None):
@@ -183,10 +185,13 @@ def provider_result(result, *, parameter_adaptation: dict | None = None) -> V2Im
 
 class BridgeWait(Exception):
     def __init__(self, state: str, *, terminal: bool = False, deadline: str | None = None,
-                 attention_code: str | None = None, poll_failed: bool = False):
+                 attention_code: str | None = None, poll_failed: bool = False,
+                 api_http_status: int | None = None, api_request_id: str | None = None):
         self.state, self.terminal, self.deadline = state, terminal, deadline
         self.attention_code = attention_code
         self.poll_failed = poll_failed
+        self.api_http_status = api_http_status
+        self.api_request_id = api_request_id
         super().__init__(state)
 
 
@@ -420,6 +425,10 @@ async def _generate(record: dict, select_provider, client):
                     _, adaptation = _codex_cli_adaptation(dict(request.prompt_plan.provider_parameters), len(unit.references))
                 result = provider_result(decision, parameter_adaptation=adaptation)
             else:
+                status = decision.provenance.get("api_http_status")
+                if decision.state == "failed" and status in API_REJECTION_STATUSES:
+                    raise BridgeWait("api_rejected", terminal=True, api_http_status=status,
+                                     api_request_id=decision.execution_key)
                 required = [image for image in request.input_images if image.provider_input_required]
                 if len(required) != len(record["references"]):
                     raise BridgeWait("frozen_reference_missing", terminal=True)
@@ -430,13 +439,24 @@ async def _generate(record: dict, select_provider, client):
                 provider = await select_provider(request.provider_hint)
                 ensure_not_cancelled(record["job_id"])
                 if not task_queue.persist_claimed_operation(lambda: client.claim_api(unit)):
-                    raise BridgeWait("api_execution_unknown", terminal=True)
+                    raise BridgeWait("api_execution_unknown", terminal=True, api_request_id=decision.execution_key)
                 params = dict(request.prompt_plan.provider_parameters)
                 params["count"] = 1
                 task_queue.ensure_current_claim()
-                result = await provider.generate(V2ImageProviderRequest(run_id=request.run_id,
-                    prompt_plan=request.prompt_plan.model_copy(update={"provider_parameters": params}),
-                    input_images=request.input_images))
+                try:
+                    result = await provider.generate(V2ImageProviderRequest(run_id=request.run_id,
+                        prompt_plan=request.prompt_plan.model_copy(update={"provider_parameters": params}),
+                        input_images=request.input_images, client_request_id=decision.execution_key))
+                except V2ImageProviderError as exc:
+                    status = exc.detail.get("http_status")
+                    if status in API_REJECTION_STATUSES:
+                        task_queue.persist_claimed_operation(lambda: client.reject_api(unit, status))
+                        raise BridgeWait("api_rejected", terminal=True, api_http_status=status,
+                                         api_request_id=decision.execution_key) from exc
+                    if exc.retryable or exc.detail.get("operation") in {"images.generate", "images.edit"}:
+                        raise BridgeWait("api_execution_unknown", terminal=True, api_http_status=status,
+                                         api_request_id=decision.execution_key) from exc
+                    raise
                 if len(result.outputs) != 1:
                     raise BridgeWait("api_output_count_mismatch", terminal=True)
                 for output in result.outputs:

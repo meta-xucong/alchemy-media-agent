@@ -324,7 +324,7 @@ class PrimaryTransport:
             meta=data['image']; image=OriginalImage(bytes(row['image']),meta['mime_type'],meta['width'],meta['height'])
         provenance={k:v for k,v in data.items() if k in {'product','profile','route','state','reason','origin_key','execution_key','task_id','receipt_id','attempt_id','image','queue_active_count','queue_limit','queue_observed_at','capability_rejection'}}
         for field in ('bridge_failure_stage', 'bridge_error_code', 'bridge_http_status',
-                      'bridge_transport_error_class'):
+                      'bridge_transport_error_class', 'api_http_status'):
             if field in data:
                 provenance[field] = data[field]
         deadline = (data.get('payload') or {}).get('deadline')
@@ -438,6 +438,19 @@ class PrimaryTransport:
         if data['route']!='api' or row['state'] not in {'api_execution_unknown','api_completed'}:
             raise PrimaryError('api_not_claimed')
         self._save(request,data,state='api_completed')
+
+    def reject_api(self, request, http_status):
+        """Close the claimed unit when its API returned a definitive rejection."""
+        row = self._read(request)
+        if row is None:
+            raise PrimaryError('route_not_resolved')
+        data = json.loads(row['data'])
+        if data['route'] != 'api':
+            raise PrimaryError('bridge_owns_execution')
+        data.update(state='failed', api_http_status=http_status)
+        with self._db() as db:
+            db.execute("UPDATE units SET state='failed',data=? WHERE key=? AND state='api_execution_unknown'",
+                       (_json(data), self._key(request)))
 
     @staticmethod
     def _support_rejection(request, caps, profile):

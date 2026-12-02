@@ -261,6 +261,25 @@ def test_api_claim_is_one_way(tmp_path):
     assert asyncio.run(t.resolve(request())).state=='api_execution_unknown'
 
 
+def test_api_rejection_closes_the_same_claim(tmp_path):
+    client = Client()
+    client.outcome = BridgeError('queue_capacity', status=429)
+    transport = PrimaryTransport(settings(tmp_path), client=client)
+    unit = request()
+    decision = asyncio.run(transport.resolve(unit))
+    assert transport.claim_api(unit)
+    transport.reject_api(unit, 402)
+
+    reopened = PrimaryTransport(settings(tmp_path), client=client)
+    rejected = asyncio.run(reopened.resolve(unit))
+    assert rejected.execution_key == decision.execution_key
+    assert rejected.route == 'api'
+    assert rejected.state == 'failed'
+    assert rejected.provenance['api_http_status'] == 402
+    assert not reopened.claim_api(unit)
+    assert client.calls == 1
+
+
 def test_hard_controls_reject_before_create(tmp_path):
     c=Client(); t=PrimaryTransport(settings(tmp_path),client=c)
     results={}
