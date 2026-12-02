@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 from datetime import datetime
 from typing import Any
 
@@ -216,6 +217,8 @@ class CreativeManagerRuntime:
         )
         asset_context = build_asset_context(request)
         asset_binding_error = _asset_binding_failure(asset_context)
+        if not asset_binding_error and not request.assets and _requests_existing_image_edit(request.user_prompt):
+            asset_binding_error = "请上传要修改的原图，或从历史中选用该图片。若要生成新图，请写明新图需求。"
         if asset_binding_error:
             return self._save_run_stage(
                 request,
@@ -808,6 +811,20 @@ def _claude_progress_elapsed_ms(events: list[dict[str, Any]], completed_events: 
     if len(timestamps) >= 2:
         return max(0, int((timestamps[-1] - timestamps[0]).total_seconds() * 1000))
     return int(sum(float(item.get("duration_ms") or 0) for item in completed_events))
+
+
+def _requests_existing_image_edit(prompt: str) -> bool:
+    source = re.search(
+        r"原图|原照片|上一张图|已有图片|现有图片|已上传的图片"
+        r"|\b(?:original|existing|previous|attached|uploaded) (?:image|photo|poster)\b",
+        prompt, re.I,
+    )
+    change = re.search(
+        r"修改|调整|优化|替换|保留|保持|修图|换成|重绘"
+        r"|\b(?:edit|adjust|improve|replace|keep|preserve|retouch|change|remove)\b",
+        prompt, re.I,
+    )
+    return bool((source and change) or re.search(r"(?:修改|调整|优化|编辑|重绘)(?:一下)?这张(?:图|照片)", prompt))
 
 
 def _asset_binding_failure(asset_context: dict | None) -> str | None:

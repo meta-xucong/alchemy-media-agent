@@ -166,7 +166,7 @@ class V2OpenAIGPTImage2Provider:
         client_kwargs: dict[str, Any] = {"api_key": settings.openai_api_key}
         if settings.openai_base_url:
             client_kwargs["base_url"] = settings.openai_base_url
-        client_kwargs["http_client"] = claim_fenced_async_client(follow_redirects=True)
+        client_kwargs["http_client"] = claim_fenced_async_client(follow_redirects=not request.client_request_id)
         # The queue-owned retry loop below is claim-aware. Disable SDK retries
         # so a hidden retry cannot outlive that boundary.
         client_kwargs["max_retries"] = 0
@@ -209,6 +209,8 @@ class V2OpenAIGPTImage2Provider:
                 reference_image_count=0,
                 base_kwargs=_openai_image_kwargs(plan),
             )
+            if request.client_request_id:
+                kwargs["extra_headers"] = {"X-Client-Request-Id": request.client_request_id}
             response = await _call_openai_image_operation(
                 lambda: client.images.generate(
                     model=settings.openai_image_model,
@@ -218,6 +220,7 @@ class V2OpenAIGPTImage2Provider:
                     **kwargs,
                 ),
                 timeout_seconds=_effective_openai_image_timeout_seconds(plan),
+                max_attempts=1 if request.client_request_id else _OPENAI_TRANSIENT_MAX_ATTEMPTS,
             )
         except V2ImageProviderRateLimitError:
             raise
@@ -234,6 +237,7 @@ class V2OpenAIGPTImage2Provider:
                     provider=self.name,
                     detail={
                         "error_type": type(exc).__name__,
+                        "http_status": getattr(exc, "status_code", None),
                         "message": str(exc)[:1000],
                         "operation": "images.generate",
                         "request_index": index,
@@ -278,6 +282,8 @@ class V2OpenAIGPTImage2Provider:
                     reference_image_count=len(reference_paths),
                     base_kwargs=_openai_image_kwargs(plan),
                 )
+                if request.client_request_id:
+                    kwargs["extra_headers"] = {"X-Client-Request-Id": request.client_request_id}
                 async def edit_operation():
                     for image_file in image_files:
                         image_file.seek(0)
@@ -293,6 +299,7 @@ class V2OpenAIGPTImage2Provider:
                 response = await _call_openai_image_operation(
                     edit_operation,
                     timeout_seconds=_effective_openai_image_timeout_seconds(plan),
+                    max_attempts=1 if request.client_request_id else _OPENAI_TRANSIENT_MAX_ATTEMPTS,
                 )
         except V2ImageProviderRateLimitError:
             raise
@@ -309,6 +316,7 @@ class V2OpenAIGPTImage2Provider:
                     provider=self.name,
                     detail={
                         "error_type": type(exc).__name__,
+                        "http_status": getattr(exc, "status_code", None),
                         "message": str(exc)[:1000],
                         "operation": "images.edit",
                         "request_index": index,
@@ -403,6 +411,7 @@ def _openai_error(
         detail_message = f"OpenAI image request timed out after {effective_timeout:g} seconds."
     detail = {
         "error_type": type(exc).__name__,
+        "http_status": getattr(exc, "status_code", None),
         "message": detail_message,
         "operation": operation,
         "request_index": index,
@@ -420,20 +429,22 @@ def _openai_error(
     )
 
 
-async def _call_openai_image_operation(operation, *, timeout_seconds: float | None = None):
+async def _call_openai_image_operation(
+    operation, *, timeout_seconds: float | None = None, max_attempts: int = _OPENAI_TRANSIENT_MAX_ATTEMPTS,
+):
     last_error: Exception | None = None
     timeout = (
         max(1.0, float(timeout_seconds))
         if timeout_seconds is not None
         else max(1.0, float(settings.openai_image_timeout_seconds))
     )
-    for attempt in range(1, _OPENAI_TRANSIENT_MAX_ATTEMPTS + 1):
+    for attempt in range(1, max_attempts + 1):
         try:
             return await asyncio.wait_for(operation(), timeout=timeout)
         except TimeoutError as exc:
             raise_if_stale_task_claim(exc)
             last_error = exc
-            if attempt >= _OPENAI_TRANSIENT_MAX_ATTEMPTS:
+            if attempt >= max_attempts:
                 raise
             await asyncio.sleep(_openai_transient_retry_delay(attempt, exc))
         except Exception as exc:
@@ -441,7 +452,7 @@ async def _call_openai_image_operation(operation, *, timeout_seconds: float | No
             last_error = exc
             if _is_image_quota_limit(exc):
                 raise
-            if attempt >= _OPENAI_TRANSIENT_MAX_ATTEMPTS or not _is_retryable_openai_error(exc):
+            if attempt >= max_attempts or not _is_retryable_openai_error(exc):
                 raise
             await asyncio.sleep(_openai_transient_retry_delay(attempt, exc))
     if last_error:

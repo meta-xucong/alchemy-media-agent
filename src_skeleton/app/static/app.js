@@ -256,6 +256,7 @@ const v2State = {
   historyRenderLimit: v2HistoryPageSize,
   selectedRatio: "",
   uploadedAssets: [],
+  pendingAssetUploads: new Set(),
   currentRun: null,
   progressStartedAt: null,
   progressStageKey: "queued",
@@ -14647,6 +14648,10 @@ async function runV2SimpleMode() {
   startSimpleProgress("v2", "queued", "正在整理需求，准备提交给 V2 Agent。");
   renderV2SimpleCaseSummary("matching");
   updateSimpleNotice("v2", "正在准备 V2 极简生成，并自动匹配案例库。", "info");
+  // Simple mode temporarily replaces the professional form state.
+  while (v2State.pendingAssetUploads.size) {
+    await Promise.allSettled(v2State.pendingAssetUploads);
+  }
   const snapshot = snapshotV2Context();
   try {
     const roles = inferSimpleAssetRoles(prompt);
@@ -16243,10 +16248,12 @@ async function selectV2Template(caseId) {
   renderV2AssetPanel();
   try {
     const detail = await v2Request(`/prompt-cases/${encodeURIComponent(caseId)}`);
+    if (v2State.selectedTemplateId !== caseId) return;
     v2State.selectedTemplateDetail = detail;
     hydrateV2TemplateVariables(detail);
     updateV2Notice(`已选择模板：${detail.title || caseId}，可以继续修改定制项。`, "success");
   } catch (error) {
+    if (v2State.selectedTemplateId !== caseId) return;
     updateV2Notice(`模板详情加载失败：${friendlyError(error)}`, "warning");
   }
 }
@@ -16525,6 +16532,10 @@ async function runV2Creative(options = {}) {
   }
   renderV2RunPlaceholder();
   try {
+    while (v2State.pendingAssetUploads.size) {
+      updateV2Notice("正在等待本次素材上传完成。", "info");
+      await Promise.all(v2State.pendingAssetUploads);
+    }
     const favoriteReferenceAsset = await ensureV2FavoriteReferenceAsset();
     const assetPayload = [...v2FavoriteReferencePayload(favoriteReferenceAsset), ...v2AssetPayload()];
     const templateCaseId = favoriteReferenceAsset ? null : v2State.selectedTemplateId;
@@ -16669,7 +16680,8 @@ function buildV2UserPrompt() {
 }
 
 function v2HasGenerationInput(prompt = "") {
-  return Boolean(String(prompt || "").trim() || v2State.selectedTemplateId || v2State.favoriteReferenceItem || v2State.uploadedAssets.length);
+  return Boolean(String(prompt || "").trim() || v2State.selectedTemplateId || v2State.favoriteReferenceItem
+    || v2State.uploadedAssets.length || v2State.pendingAssetUploads.size);
 }
 
 function setV2PromptTransformMode(mode) {
@@ -19027,7 +19039,7 @@ async function handleV2Asset() {
   if (els.v2AssetName) els.v2AssetName.textContent = `${imageFiles.length} 张素材上传中`;
   if (els.v2AssetState) els.v2AssetState.textContent = "上传中";
   renderV2AssetPreview(imageFiles[0], imageFiles.length);
-  try {
+  const upload = (async () => {
     const uploaded = [];
     for (const file of imageFiles) {
       uploaded.push(await uploadV2AssetFile(file, { role, strength }));
@@ -19036,11 +19048,16 @@ async function handleV2Asset() {
     v2State.uploadedAssets = [...v2State.uploadedAssets, ...uploaded];
     renderV2AssetPanel();
     updateV2Notice(`V2 已追加 ${uploaded.length} 张素材，当前共 ${v2State.uploadedAssets.length} 张；生成时会交给 Claude 中枢按当前用途绑定。`, "success");
+  })();
+  v2State.pendingAssetUploads.add(upload);
+  try {
+    await upload;
   } catch (error) {
     if (els.v2AssetState) els.v2AssetState.textContent = "失败";
     renderV2AssetPanel();
     updateV2Notice(`V2 素材上传失败：${friendlyError(error)}`, "error");
   } finally {
+    v2State.pendingAssetUploads.delete(upload);
     if (els.v2AssetInput) els.v2AssetInput.value = "";
   }
 }

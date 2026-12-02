@@ -91,6 +91,7 @@ for (const path of ['../src_skeleton/app/static/app.js', '../src_skeleton/app/mo
     });
     for (const key of ['v2PromptInput','v2CountInput','v2CountValue','v2SelectedTemplateLabel']) context.els[key]=node('input');
     context.document.querySelectorAll=()=>[];
+    context.v2State.pendingAssetUploads = new Set();
     vm.runInContext(functionSource('runV2SimpleMode'),context);
     await context.runV2SimpleMode();
     assert.equal(notices.at(-1)[2],'warning');

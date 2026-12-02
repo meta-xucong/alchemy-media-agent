@@ -106,6 +106,10 @@ async def create_image_job(
         if previous and previous.status == "completed":
             await bridge_primary.acknowledge(frozen)
             return await finish_image_review(previous)
+        if previous and previous.status == "failed":
+            detail = (previous.error or {}).get("detail") or {}
+            if isinstance(detail, dict) and detail.get("state") in {"api_rejected", "api_execution_unknown"}:
+                return previous
     if frozen:
         preflight = {"status": "passed"}
     else:
@@ -181,6 +185,10 @@ async def create_image_job(
             result = await bridge_primary.generate(frozen, get_v2_image_provider)
         except bridge_primary.BridgeWait as exc:
             detail = {"state": exc.state}
+            if exc.api_request_id:
+                detail.update(route="api", api_request_id=exc.api_request_id)
+            if exc.api_http_status is not None:
+                detail["api_http_status"] = exc.api_http_status
             if exc.poll_failed:
                 detail["poll_failed"] = True
             BRIDGE_ATTENTION_MESSAGES = bridge_primary.ATTENTION_MESSAGES
@@ -198,7 +206,9 @@ async def create_image_job(
                 detail["state"] = ("bridge_reconciliation_deadline_elapsed" if deadline_elapsed
                                    else "bridge_reconciliation_deadline_missing_or_invalid")
             message = (
-                "Bridge input storage stayed busy; no remote image task was created and no API fallback was started."
+                _api_rejection_message(exc.api_http_status)
+                if exc.state == "api_rejected"
+                else "Bridge input storage stayed busy; no remote image task was created and no API fallback was started."
                 if exc.state == "bridge_store_busy"
                 else BRIDGE_ATTENTION_MESSAGES[exc.attention_code]
                 if exc.attention_code in BRIDGE_ATTENTION_MESSAGES
@@ -359,6 +369,16 @@ async def finish_run_reviews(run):
     jobs = [await finish_image_review(job) for job in run.generation_jobs]
     updated = run.model_copy(update={"generation_jobs": jobs, "updated_at": utc_now()})
     return task_queue.persist_claimed_operation(lambda: repository.save_creative_run(updated))
+
+
+def _api_rejection_message(status: int | None) -> str:
+    if status == 402:
+        return "生图 API 上游报告余额或额度不足（HTTP 402），本次请求已结束。"
+    if status == 429:
+        return "生图 API 上游拒绝了本次请求（HTTP 429，限流）。"
+    if status is not None:
+        return f"生图 API 上游拒绝了本次请求（HTTP {status}）。"
+    return "生图 API 上游拒绝了本次请求。"
 
 
 def _bridge_reconciliation_deadline_valid(value: object) -> bool:

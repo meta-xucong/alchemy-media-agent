@@ -31,6 +31,7 @@ class V2ImageProviderRequest(BaseModel):
     run_id: str | None = None
     prompt_plan: ImagePromptPlan
     input_images: list[ProviderInputImage] = Field(default_factory=list)
+    client_request_id: str | None = None
 
 
 class V2ImageProviderResult(BaseModel):
