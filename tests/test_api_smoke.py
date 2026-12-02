@@ -2124,7 +2124,7 @@ def test_frontend_static_app_is_served():
     assert "function labReferencePayload" in script.text
     assert "labState.referenceAssets = [...labState.referenceAssets, uploaded]" in script.text
     assert "state.assets = [...state.assets, ...uploaded]" in script.text
-    assert "v2State.uploadedAssets = [...v2State.uploadedAssets, ...uploaded]" in script.text
+    assert "v2State.uploadedAssets.push(asset)" in script.text
     assert "simpleModeState[version].files = [...(simpleModeState[version].files || []), ...imageFiles]" in script.text
     assert 'const previewUrl = item.preview_url === item.url ? "" : item.preview_url' in script.text
     assert 'bindProgressiveGridImage(article.querySelector(".lab-history-preview img")' in script.text
@@ -2484,7 +2484,7 @@ def test_mobile_h5_app_is_served_independently():
     assert "function labReferencePayload" in mobile_script.text
     assert "labState.referenceAssets = [...labState.referenceAssets, uploaded]" in mobile_script.text
     assert "state.assets = [...state.assets, ...uploaded]" in mobile_script.text
-    assert "v2State.uploadedAssets = [...v2State.uploadedAssets, ...uploaded]" in mobile_script.text
+    assert "v2State.uploadedAssets.push(asset)" in mobile_script.text
     assert "simpleModeState[version].files = [...(simpleModeState[version].files || []), ...imageFiles]" in mobile_script.text
     assert 'const previewUrl = item.preview_url === item.url ? "" : item.preview_url' in mobile_script.text
     assert 'bindProgressiveGridImage(article.querySelector(".lab-history-preview img")' in mobile_script.text
