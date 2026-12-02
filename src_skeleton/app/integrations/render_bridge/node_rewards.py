@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import inspect
 import re
 import secrets
 import sqlite3
@@ -12,6 +13,7 @@ from decimal import Decimal
 from pathlib import Path
 from urllib.parse import urlsplit
 
+import httpx
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
@@ -24,6 +26,38 @@ _IDENTIFIER = r"[A-Za-z0-9_-]{1,128}"
 _CLAIM_CODE = r"[A-Za-z0-9_-]{43}"
 NODE_REWARD_CLAIM_TTL_SECONDS = 600
 NO_STORE = {"Cache-Control": "no-store", "Pragma": "no-cache"}
+NODE_REWARD_READ_HEADERS = {**NO_STORE, "Vary": "Authorization"}
+ALCHEMY_BRIDGE_NODE_STATUS = "https://bridge.aiself.vip/bridge/node/v2/status"
+
+
+async def _read_bridge_node_binding(authorization: str) -> tuple[NodeBindingStatusRequest, int]:
+    try:
+        async with httpx.AsyncClient(trust_env=False, follow_redirects=False,
+                                     timeout=httpx.Timeout(5.0, connect=2.0)) as client:
+            response = await client.get(ALCHEMY_BRIDGE_NODE_STATUS,
+                                        headers={"Authorization": authorization})
+        if response.status_code in {401, 403, 404}:
+            raise HTTPException(403, detail={"code": "node_reward_binding_required"},
+                                headers=NODE_REWARD_READ_HEADERS)
+        response.raise_for_status()
+        value = response.json()
+        node = value["node"]
+        binding = value["account_binding"]
+        identity = NodeBindingStatusRequest(
+            pool_id=node["pool_id"], node_id=node["node_id"],
+            executor_instance=node["executor_instance"],
+        )
+        owner = binding.get("account_user_id")
+        if binding.get("available") is not True:
+            raise ValueError("Node binding lookup unavailable")
+    except (httpx.HTTPError, TypeError, ValueError, KeyError, AttributeError):
+        raise HTTPException(503, detail={"code": "node_reward_binding_unavailable"},
+                            headers=NODE_REWARD_READ_HEADERS) from None
+    if (node.get("state") != "active" or binding.get("bound") is not True
+            or type(owner) is not int or owner <= 0):
+        raise HTTPException(403, detail={"code": "node_reward_binding_required"},
+                            headers=NODE_REWARD_READ_HEADERS)
+    return identity, owner
 
 
 class CreateNodeRewardClaimRequest(BaseModel):
@@ -438,21 +472,23 @@ def install_node_reward_account_routes(
     internal_router = APIRouter(prefix="/api/internal/render-bridge", include_in_schema=False)
     store = NodeRewardAccountStore(database_path)
 
+    async def require_active_account(user_id: int, *, headers=NO_STORE):
+        account = account_loader(user_id)
+        if inspect.isawaitable(account):
+            account = await account
+        if getattr(account, "user_id", None) != user_id or getattr(account, "status", "") != "active":
+            raise HTTPException(403, detail={"code": "account_inactive"}, headers=headers)
+
     async def current_user_id(request: Request) -> int:
         if not auth_enabled():
             raise HTTPException(503, detail={"code": "account_login_not_configured"}, headers=NO_STORE)
         value = session_user(request, request.headers.get("authorization", ""))
-        import inspect
         if inspect.isawaitable(value):
             value = await value
         if type(value) is not int or value <= 0:
             raise HTTPException(401, detail={"code": "session_login_required"}, headers=NO_STORE)
         if account_loader is not None:
-            account = account_loader(value)
-            if inspect.isawaitable(account):
-                account = await account
-            if getattr(account, "user_id", None) != value or getattr(account, "status", "") != "active":
-                raise HTTPException(403, detail={"code": "account_inactive"}, headers=NO_STORE)
+            await require_active_account(value)
         return value
 
     async def reward_metrics():
@@ -513,7 +549,8 @@ def install_node_reward_account_routes(
                                 headers=NO_STORE)
         return value
 
-    async def reward_summary(user_id: int, *, redeem: bool = False) -> dict:
+    async def reward_summary(user_id: int, *, redeem: bool = False,
+                             initialize_missing_baseline: bool = True) -> dict:
         def unavailable(code: str) -> dict:
             return {"available": False, "code": code, "totals": None, "nodes": []}
 
@@ -558,7 +595,7 @@ def install_node_reward_account_routes(
                 ledger_images = image_count(item)
                 baseline_images = binding["baseline_images"]
                 if baseline_images is None:
-                    if redeem:
+                    if redeem or not initialize_missing_baseline:
                         return unavailable("node_reward_baseline_unavailable")
                     baseline_images = store.initialize_baseline(user_id,
                         pool_id=binding["pool_id"], node_id=binding["node_id"],
@@ -609,10 +646,8 @@ def install_node_reward_account_routes(
             "nodes": nodes,
         }
 
-    @router.get("")
-    async def summary(request: Request):
-        user_id = await current_user_id(request)
-        value = await reward_summary(user_id)
+    async def summary_with_settlement(user_id: int, *, initialize_missing_baseline=True) -> dict:
+        value = await reward_summary(user_id, initialize_missing_baseline=initialize_missing_baseline)
         redemption_block = value.pop("redemption_block", None)
         if value["available"]:
             value["redemption"] = {"available": False, "withdrawal_minimum_points": "10.00",
@@ -629,7 +664,48 @@ def install_node_reward_account_routes(
                     if not redemption_block:
                         value["redemption"].update(available=True, redeemable_points=_points(available))
                         value["redemption"].pop("code")
-        return JSONResponse(value, headers=NO_STORE)
+        return value
+
+    @router.get("")
+    async def summary(request: Request):
+        user_id = await current_user_id(request)
+        return JSONResponse(await summary_with_settlement(user_id), headers=NO_STORE)
+
+    @router.get("/bridge-node", include_in_schema=False)
+    async def bridge_node_summary(request: Request):
+        authorization = request.headers.getlist("authorization")
+        if (len(authorization) != 1
+                or not re.fullmatch(r"(?i:Bearer) brg_node_[A-Za-z0-9_-]{43}", authorization[0])):
+            raise HTTPException(401, detail={"code": "node_reward_credential_required"},
+                                headers=NODE_REWARD_READ_HEADERS)
+        if not auth_enabled() or account_loader is None:
+            raise HTTPException(503, detail={"code": "account_login_not_configured"},
+                                headers=NODE_REWARD_READ_HEADERS)
+        identity, user_id = await _read_bridge_node_binding(authorization[0])
+
+        def require_binding():
+            try:
+                owner = store.bound_user_id(pool_id=identity.pool_id, node_id=identity.node_id,
+                                            executor_instance=identity.executor_instance)
+            except (sqlite3.Error, OSError):
+                raise HTTPException(503, detail={"code": "node_reward_storage_unavailable"},
+                                    headers=NODE_REWARD_READ_HEADERS) from None
+            if owner != user_id:
+                raise HTTPException(403, detail={"code": "node_reward_binding_required"},
+                                    headers=NODE_REWARD_READ_HEADERS)
+
+        require_binding()
+        await require_active_account(user_id, headers=NODE_REWARD_READ_HEADERS)
+        value = await summary_with_settlement(user_id, initialize_missing_baseline=False)
+        require_binding()
+        if value["available"] is not True:
+            raise HTTPException(503, detail={"code": value["code"]}, headers=NODE_REWARD_READ_HEADERS)
+        redemption = value["redemption"]
+        return JSONResponse({
+            "reward_points": value["totals"]["reward_points"],
+            "redeemed_points": redemption.get("redeemed_points"),
+            "redeemable_points": redemption.get("redeemable_points"),
+        }, headers=NODE_REWARD_READ_HEADERS)
 
     @router.post("/redeem")
     async def redeem_to_balance(request: Request, body: CreateNodeRewardClaimRequest):

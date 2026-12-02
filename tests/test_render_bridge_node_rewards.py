@@ -8,8 +8,10 @@ from concurrent.futures import ThreadPoolExecutor
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+import httpx
 import pytest
 
+from app.integrations.render_bridge import node_rewards
 from app.integrations.render_bridge.node_rewards import install_node_reward_account_routes
 from app.services.veyra_auth import VeyraAuthError
 
@@ -44,6 +46,67 @@ def _app(tmp_path, nodes, *, truncated=False, approvals=None, wallet=None, recei
         database_path=Path(tmp_path) / "node-rewards.sqlite3",
     )
     return app
+
+
+def test_bound_node_reads_same_account_totals_without_mutating_wallet(tmp_path, monkeypatch):
+    nodes = [_node(images=30), _node(node_id="node_2", images=15),
+             _node(node_id="other_node", images=200)]
+    wallet_reads = []
+    bridge_reads = []
+    upstream_binding = {"available": True, "bound": True, "account_user_id": 41}
+    node_token = "Bearer brg_node_" + "A" * 43
+    node_status = {"state": "active", **{key: nodes[0][key]
+                                      for key in ("pool_id", "node_id", "executor_instance")}}
+
+    async def wallet(user_id, *, eligible_images=None):
+        assert eligible_images is None
+        wallet_reads.append(user_id)
+        return {"redeemed_images": 5, "credited_images": 0}
+
+    def bridge(request):
+        assert (request.method, str(request.url)) == (
+            "GET", "https://bridge.aiself.vip/bridge/node/v2/status")
+        bridge_reads.append(request.headers["Authorization"])
+        if request.headers["Authorization"] != node_token:
+            return httpx.Response(401)
+        return httpx.Response(200, json={"node": node_status, "account_binding": upstream_binding})
+
+    async_client = httpx.AsyncClient
+    monkeypatch.setattr(node_rewards.httpx, "AsyncClient", lambda **kwargs:
+                        async_client(transport=httpx.MockTransport(bridge), **kwargs))
+    app = _app(tmp_path, nodes, wallet=wallet)
+    store = app.state.node_reward_account_store
+    for user_id, node in zip((41, 41, 42), nodes):
+        store.bind_node(user_id, pool_id=node["pool_id"], node_id=node["node_id"],
+                        executor_instance=node["executor_instance"], baseline_images=5)
+    with TestClient(app) as client:
+        web_path = "/api/account/node-rewards"
+        node_path = web_path + "/bridge-node"
+        assert client.get(node_path, headers=_headers()).status_code == 401
+        assert bridge_reads == []
+        headers = {"Authorization": node_token}
+        web = client.get(web_path, headers=_headers()).json()
+        result = client.get(node_path + "?account_user_id=42", headers=headers)
+        assert result.status_code == 200
+        assert result.headers["cache-control"] == "no-store"
+        assert result.json() == {
+            "reward_points": web["totals"]["reward_points"],
+            "redeemed_points": web["redemption"]["redeemed_points"],
+            "redeemable_points": web["redemption"]["redeemable_points"],
+        } == {"reward_points": "0.70", "redeemed_points": "0.10", "redeemable_points": "0.60"}
+
+        assert client.get(node_path, headers={"Authorization": node_token[:-1] + "B"}).status_code == 403
+        upstream_binding["bound"] = False
+        assert client.get(node_path, headers=headers).status_code == 403
+        upstream_binding.update(bound=True, account_user_id=42)
+        assert client.get(node_path, headers=headers).status_code == 403
+        upstream_binding["account_user_id"] = 41
+        node_status["state"] = "revoked"
+        assert client.get(node_path, headers=headers).status_code == 403
+        node_status["state"] = "active"
+        upstream_binding["available"] = False
+        assert client.get(node_path, headers=headers).status_code == 503
+    assert wallet_reads == [41, 41]
 
 
 def test_rewards_redeem_to_session_owner_and_retry_lost_receipt(tmp_path):
