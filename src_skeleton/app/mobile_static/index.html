@@ -20,9 +20,9 @@
         <div class="brand-lockup">
           <div class="mobile-brand">
             <img class="alchemy-brand-logo" data-alchemy-logo width="32" height="32" alt="" />
-            <div>
-              <h1>GALLERY RITUAL</h1>
-              <p class="eyebrow">AI 影像创作</p>
+            <div class="brand-wordmark">
+              <h1>Alchemy</h1>
+              <p>AI 影像创作</p>
             </div>
           </div>
           <div class="mobile-header-actions">
@@ -62,7 +62,6 @@
             <div class="hero-card history-showcase">
               <div class="hero-card-head">
                 <span>生成历史</span>
-                <strong>Archive</strong>
               </div>
               <div id="heroHistoryCarousel" class="case-carousel history-carousel empty-hero-history" aria-label="历史生成作品轮播">
                 <article class="case-slide"></article>
@@ -1020,7 +1019,6 @@
                   <h3>项目式生图</h3>
                   <p class="section-subcopy">先建项目，再持续生成；每次结果都会回到同一个项目里。</p>
                 </div>
-                <span id="mobileV3State" class="state-pill">待同步</span>
               </div>
 
               <section id="mobileV3ProfessionalAssetPanel" class="v3-mobile-professional-panel" hidden aria-label="专业版视觉资产">
@@ -1618,14 +1616,11 @@
         </section>
 
         <section id="accountModule" class="mobile-account-module account-module" aria-label="我的账户">
-          <div class="account-center-mobile-head">
-            <div><p class="eyebrow">Account Center</p><h3>我的账户</h3><p class="section-subcopy">账户、历史、API 和 MCP 集中管理。</p></div>
-            <span id="veyraAccountLoadNotice" class="account-data-notice" role="status" aria-live="polite" hidden></span>
-          </div>
           <nav class="account-center-nav" aria-label="账户中心子页面" role="tablist">
             <button class="account-center-nav-button active" data-account-view-target="overview" type="button" role="tab" aria-selected="true">账户概览</button>
             <button class="account-center-nav-button" data-account-view-target="access" type="button" role="tab" aria-selected="false">API 与 MCP</button><button class="account-center-nav-button" data-account-view-target="node-rewards" type="button" role="tab" aria-selected="false">节点奖励</button>
           </nav>
+          <span id="veyraAccountLoadNotice" class="account-data-notice" role="status" aria-live="polite" hidden></span>
           <div id="accountOverviewPanel" class="account-center-view" data-account-view="overview">
             <section class="panel flow-section veyra-account-panel">
               <div class="panel-head section-title">
@@ -1638,7 +1633,7 @@
               </div>
               <div class="account-summary-grid" aria-label="账户摘要">
                 <article class="account-kpi"><span>账户</span><strong id="veyraAccountEmail">从 Veyra Agent 登录后显示</strong><small id="veyraAccountUserId">-</small></article>
-                <article class="account-kpi balance-kpi"><span>可用资金</span><strong id="veyraAccountBalance">-</strong><small id="veyraAccountStatus">等待登录</small></article>
+                <article class="account-kpi balance-kpi"><span>可用余额</span><strong id="veyraAccountBalance">-</strong><small id="veyraAccountStatus">等待登录</small></article>
                 <article class="account-kpi"><span>生图记录</span><strong id="veyraAccountHistoryCount">0</strong><small id="veyraAccountHistoryScope">当前账户与旧公共记录</small></article>
                 <article class="account-kpi"><span>累计消耗</span><strong id="veyraAccountUsageTotal">-</strong><small>来自资金流水</small></article>
               </div>

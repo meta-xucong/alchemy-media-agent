@@ -23,8 +23,11 @@ def account_browser():
 
 
 @pytest.mark.parametrize("mobile", [False, True])
-def test_account_center_opens_and_contains_api_mcp(native, account_browser, mobile):
-    page = account_browser.new_page(viewport={"width": 390 if mobile else 1280, "height": 960})
+@pytest.mark.parametrize("theme", ["light", "dark"])
+def test_account_center_opens_and_contains_api_mcp(native, account_browser, mobile, theme):
+    page = account_browser.new_page(
+        viewport={"width": 390 if mobile else 1280, "height": 960}, color_scheme=theme,
+    )
     page.add_init_script("""localStorage.setItem('alchemy_veyra_access_token','session-a');
       window.__clipboardValue = '';
       Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async (value) => { window.__clipboardValue = value; } } });""")
@@ -54,23 +57,27 @@ def test_account_center_opens_and_contains_api_mcp(native, account_browser, mobi
     page.route("**/*", route_handler)
     try:
         page.goto("https://ui.test/h5" if mobile else "https://ui.test/?desktop=1")
-        opener = "#mobileHeaderAccountBtn" if mobile else "#headerAccountBtn"
-        page.locator(opener).click()
-        if mobile:
-            expect(page.locator('[data-mobile-view="account"]')).to_be_visible()
-        else:
-            expect(page.locator("#accountCenterTitle")).to_be_visible()
-            expect(page.locator("#accountOverviewPanel")).to_be_visible()
+        expect(page.locator(".brand-wordmark h1")).to_have_text("Alchemy")
+        expect(page.locator("html")).to_have_attribute("data-alchemy-theme", theme)
+        page.locator("#mobileHeaderAccountBtn" if mobile else "#headerAccountBtn").click()
+        account = page.locator('[data-mobile-view="account"]' if mobile else ".account-center-dialog")
+        expect(account).to_be_visible()
+        expect(page.locator("#accountOverviewPanel")).to_be_visible()
+        assert account.evaluate("el => getComputedStyle(el).backgroundColor") != "rgba(0, 0, 0, 0)"
+        if theme == "dark":
+            assert page.locator(".account-kpi").first.evaluate(
+                "el => Math.max(...getComputedStyle(el).backgroundColor.match(/\\d+/g).slice(0, 3).map(Number)) < 90"
+            )
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth + 1")
         EVIDENCE.mkdir(parents=True, exist_ok=True)
-        page.screenshot(path=str(EVIDENCE / f"{'h5' if mobile else 'desktop'}-account-overview.png"), full_page=True)
+        page.screenshot(path=str(EVIDENCE / f"{'h5' if mobile else 'desktop'}-{theme}-account-overview.png"), full_page=True)
 
         page.locator("#accountOpenAccessBtn").click()
         expect(page.locator("#accountAccessPanel")).to_be_visible()
         expect(page.locator("#accountAccessState")).to_have_text("已接入")
         expect(page.locator("#accountAccessCreateBtn")).to_be_enabled()
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth + 1")
-        page.screenshot(path=str(EVIDENCE / f"{'h5' if mobile else 'desktop'}-api-mcp.png"), full_page=True)
+        page.screenshot(path=str(EVIDENCE / f"{'h5' if mobile else 'desktop'}-{theme}-api-mcp.png"), full_page=True)
 
         page.locator("#accountAccessKeyForm").evaluate("form => form.requestSubmit()")
         expect(page.locator("#accountAccessSecretDialog")).to_be_visible()

@@ -8829,7 +8829,6 @@ function mobileV3DownloadUrl(item) {
 }
 
 function updateMobileV3Status(message) {
-  setText("#mobileV3State", message);
   setText("#mobileV3Notice", message);
 }
 

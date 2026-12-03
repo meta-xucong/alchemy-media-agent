@@ -15,6 +15,10 @@ html.alchemy-web {
   --ui-edge: #788da94d;
   --ui-edge-strong: #5a759070;
   --ui-glass: #ffffffac;
+  --ui-reflection: #ffffff55;
+  --ui-header: #f3f7fce6;
+  --ui-dialog: #f8fafdf5;
+  --ui-dialog-veil: #47648a20;
   --ui-solid: #fff;
   --ui-field: #ffffffee;
   --ui-tile: #ffffffb8;
@@ -51,6 +55,10 @@ html.alchemy-web[data-alchemy-theme="dark"] {
   --ui-edge: #bdcee24d;
   --ui-edge-strong: #bdcee280;
   --ui-glass: #171e29d6;
+  --ui-reflection: #b8cfff0d;
+  --ui-header: #131c2af0;
+  --ui-dialog: #1a2432f5;
+  --ui-dialog-veil: #02060c59;
   --ui-solid: #1a222e;
   --ui-field: #101722;
   --ui-tile: #202a38;
@@ -145,6 +153,15 @@ html.alchemy-web[data-alchemy-theme="dark"] body::before {
 .alchemy-web body :is(h1, h2, h3, h4, .access-brand) { font-family: var(--ui-font); }
 .alchemy-web :is(.brand-mark, .brand-lockup h1, .access-brand) { color: var(--ui-ink); }
 .alchemy-web .alchemy-brand-logo { display: block; flex: none; }
+.alchemy-web .brand-wordmark { display: grid; gap: 3px; }
+.alchemy-web .brand-wordmark h1 { margin: 0; font-weight: 650; line-height: 1.1; }
+.alchemy-web .brand-wordmark p {
+  margin: 0;
+  color: var(--ui-muted);
+  font-size: 11px;
+  line-height: 1.2;
+  white-space: nowrap;
+}
 .alchemy-web .brand-mark {
   font-family: var(--ui-font);
   font-weight: 620;
@@ -154,19 +171,37 @@ html.alchemy-web[data-alchemy-theme="dark"] body::before {
 .alchemy-web .hero-copy h2 { color: var(--ui-ink); letter-spacing: -.03em; font-weight: 650; }
 
 .alchemy-web :is(.lux-header, .access-header, .account-center-head, .mobile-view-head, .mobile-sheet-head, .hero-card,
-  .studio-panel, .panel, .gallery-wrap, .mode-switch-row, .flow-section, .lab-nav-dropdown,
-  .sample-dialog, .lightbox-panel, .mobile-sheet, .mobile-view, .account-center-panel,
-  .v3-workspace-header, .v3-project-history-dialog, .v3-brand-memory-dialog, .v3-visual-asset-binding-dialog,
-  .access-card, .access-dialog, .account-center-dialog, .account-access-dialog,
-  .v3-page-loading-overlay, .v3-mobile-full-prompt-dialog) {
+  .studio-panel, .panel, .gallery-wrap, .mode-switch-row, .flow-section,
+  .account-center-panel, .v3-workspace-header, .access-card, .v3-page-loading-overlay) {
   color: var(--ui-ink);
   background: linear-gradient(145deg, var(--ui-reflection), transparent 60%), var(--ui-glass);
   border-color: var(--ui-rim);
   box-shadow: var(--ui-shadow);
 }
-.alchemy-web :is(.lux-header, .access-header, .lab-nav-dropdown, .lightbox-panel, .sample-dialog, .access-dialog) {
-  backdrop-filter: blur(18px) saturate(140%);
+.alchemy-web :is(.lux-header, .access-header, .mobile-view-head, .mobile-view-footer,
+  .mobile-sheet-head, .mobile-sheet-footer) {
+  background: var(--ui-header);
+  border-color: var(--ui-edge);
+  backdrop-filter: blur(14px);
 }
+.alchemy-web :is(.account-center-dialog, .account-access-dialog, .access-dialog, .sample-dialog, .lightbox-panel,
+  .mobile-view, .mobile-sheet, .lab-nav-dropdown, .v3-project-history-dialog, .v3-brand-memory-dialog,
+  .v3-visual-asset-binding-dialog, .v3-mobile-full-prompt-dialog) {
+  color: var(--ui-ink);
+  background: var(--ui-dialog);
+  border-color: var(--ui-rim);
+  box-shadow: var(--ui-shadow);
+}
+.alchemy-web .account-center-overlay {
+  background: var(--ui-dialog-veil);
+  backdrop-filter: blur(8px);
+}
+.alchemy-web .account-center-head {
+  background: transparent;
+  border-color: var(--ui-edge);
+  box-shadow: none;
+}
+.alchemy-web .account-center-nav { background: transparent; border-color: var(--ui-edge); }
 .alchemy-web .hero-band { border-color: var(--ui-rim); }
 .alchemy-web :is(.panel, .studio-panel, .gallery-wrap, .flow-section):where(:not(.billing-admin-page > .panel)) {
   border-radius: var(--radius);
@@ -195,6 +230,7 @@ html.alchemy-web[data-alchemy-theme="dark"] body::before {
 }
 
 .alchemy-web :is(.surface-switch-link, .alchemy-theme-toggle, .button.secondary, .button.ghost, .access-button.secondary,
+  .mobile-back-button, .mobile-v2-asset-thumb.empty, .v2-reference-title-row em,
   .v3-result-download, .v3-mobile-output-actions button, .segment, .account-center-nav-button, .modal-close) {
   background: var(--ui-tile);
   color: var(--ui-ink);
@@ -223,6 +259,15 @@ html.alchemy-web[data-alchemy-theme="dark"] body::before {
   background: var(--ui-danger-bg);
   border-color: var(--ui-danger);
 }
+.alchemy-web .v2-favorite-reference-card.has-selection .v2-reference-title-row em {
+  color: var(--ui-success);
+  background: var(--ui-success-bg);
+}
+.alchemy-web .account-center-nav-button {
+  border-radius: 8px;
+  font-weight: 600;
+}
+.alchemy-web .account-center-nav-button:not(.active):hover { background: var(--ui-inset); }
 .alchemy-web .account-center-nav-button.active {
   color: var(--ui-accent);
   border-color: var(--ui-accent);
@@ -251,7 +296,9 @@ html.alchemy-web[data-alchemy-theme="dark"] body::before {
   .v3-mobile-snapshot-card, .v3-mobile-reference-card, .v3-mobile-professional-panel, .v3-mobile-full-prompt-card,
   .v3-visual-asset-card, .v3-visual-asset-dialog-card, .v3-character-card-slot, .v3-character-card-module,
   .bridge-reward-stat, .bridge-node-card, .access-stat, :where(#v2-template-guide) pre, .access-key,
-  .account-access-card, .account-access-endpoint, .account-data-notice) {
+  .account-access-hero, .account-access-card, .account-access-endpoint, .account-access-explain article,
+  .account-access-key-row, .account-data-notice, .account-kpi, .account-history-card,
+  .account-usage-row, .account-empty-state, .node-rewards-node) {
   color: var(--ui-ink);
   background: var(--ui-tile);
   border-color: var(--ui-edge);
@@ -303,6 +350,23 @@ html.alchemy-web[data-alchemy-theme="dark"] body::before {
 }
 .alchemy-web :is(.v3-inline-notice, .v3-mobile-template-state, .v2-progress-detail, .run-progress-detail) { overflow-wrap: anywhere; }
 .alchemy-web :is(.sample-dialog, .access-dialog, .v3-visual-asset-binding-dialog)::backdrop { background: var(--ui-overlay); }
+.alchemy-web .account-access-dialog::backdrop { background: var(--ui-dialog-veil); }
+.alchemy-web :is(.account-history-grid, .account-template-list, .account-usage-list) > .account-empty-state {
+  grid-column: 1 / -1;
+}
+.alchemy-web .account-access-panel :is(.account-access-endpoint-actions input, .account-access-create-form input, .account-access-create-form select) {
+  min-height: 40px;
+  padding-inline: 11px;
+  border: 1px solid var(--ui-edge);
+  border-radius: 8px;
+}
+.alchemy-web #veyraAccountEmail { font-size: clamp(15px, 1.45vw, 19px); }
+.alchemy-web .account-kpi strong { font-size: clamp(16px, 1.8vw, 22px); font-weight: 600; }
+.alchemy-web .balance-kpi strong {
+  color: var(--ui-accent);
+  font: 650 clamp(25px, 3vw, 38px)/1.1 var(--ui-font);
+  font-variant-numeric: tabular-nums;
+}
 
 .alchemy-web .access-body :is(a:not(.access-button), summary) { color: var(--ui-accent); }
 .alchemy-web .access-body :is(label, p, small, .access-key code, .access-status, .access-step, .access-eyebrow, .access-empty, .access-footer, #accountLabel) { color: var(--ui-muted); }
@@ -339,8 +403,13 @@ html.alchemy-web[data-alchemy-theme="dark"] body::before {
 @media (prefers-reduced-transparency: reduce) {
   .alchemy-web body { background: var(--ui-canvas); }
   .alchemy-web body::before { display: none; }
-  .alchemy-web :is(.lux-header, .access-header, .lab-nav-dropdown, .lightbox-panel, .sample-dialog, .access-dialog, .panel, .flow-section) {
+  .alchemy-web :is(.lux-header, .access-header, .lab-nav-dropdown, .lightbox-panel, .sample-dialog, .access-dialog,
+    .panel, .flow-section, .account-center-dialog, .account-access-dialog, .mobile-view, .mobile-view-head,
+    .mobile-view-footer, .mobile-sheet, .mobile-sheet-head, .mobile-sheet-footer) {
     background: var(--ui-solid);
+    backdrop-filter: none;
+  }
+  .alchemy-web .account-center-overlay, .alchemy-web .account-access-dialog::backdrop {
     backdrop-filter: none;
   }
 }
