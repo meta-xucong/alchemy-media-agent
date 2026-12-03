@@ -2589,11 +2589,12 @@ body.account-center-open {
 }
 
 .account-center-overlay {
+  --account-block-gutter: clamp(14px, 3vh, 36px);
   position: fixed;
   inset: 0;
   z-index: 120;
   margin: 0;
-  padding: clamp(18px, 4vh, 52px) clamp(14px, 4vw, 64px);
+  padding: var(--account-block-gutter) clamp(14px, 4vw, 64px);
   overflow: auto;
   background: rgba(31, 30, 26, 0.34);
   backdrop-filter: blur(12px);
@@ -2607,12 +2608,12 @@ body.account-center-open {
 .account-center-dialog {
   position: relative;
   z-index: 1;
-  width: min(1180px, 100%);
-  max-height: min(900px, calc(100vh - 36px));
-  min-height: min(640px, calc(100vh - 36px));
+  width: min(1080px, 100%);
+  max-height: min(880px, calc(100dvh - 2 * var(--account-block-gutter)));
+  min-height: min(610px, calc(100dvh - 2 * var(--account-block-gutter)));
   margin: 0 auto;
-  display: grid;
-  grid-template-rows: auto auto auto minmax(0, 1fr);
+  display: flex;
+  flex-direction: column;
   overflow: hidden;
   border: 1px solid rgba(255, 253, 247, 0.72);
   border-radius: 26px;
@@ -2622,35 +2623,34 @@ body.account-center-open {
 
 .account-center-head {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
-  gap: 18px;
-  padding: 26px 30px 18px;
+  gap: 12px;
+  padding: 16px clamp(16px, 3vw, 28px);
   border-bottom: 1px solid var(--line);
   background: linear-gradient(180deg, rgba(255, 255, 252, 0.96), rgba(247, 243, 232, 0.74));
 }
 
 .account-center-head h2 {
-  margin-top: 4px;
+  margin: 0;
   color: var(--ink);
-  font-family: Georgia, "Times New Roman", serif;
-  font-size: clamp(28px, 3.5vw, 44px);
-  font-weight: 500;
+  font-size: clamp(24px, 3vw, 32px);
+  font-weight: 650;
 }
 
 .account-center-nav {
   display: flex;
-  gap: 8px;
-  padding: 14px 30px 0;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 8px clamp(16px, 3vw, 28px);
   border-bottom: 1px solid var(--line);
   background: rgba(255, 255, 252, 0.9);
 }
 
 .account-center-nav-button {
-  min-height: 40px;
-  padding: 0 15px;
-  border: 0;
-  border-bottom: 2px solid transparent;
+  min-height: 38px;
+  padding: 0 13px;
+  border: 1px solid transparent;
   color: var(--muted);
   background: transparent;
   cursor: pointer;
@@ -2666,7 +2666,8 @@ body.account-center-open {
 .account-center-body {
   min-height: 0;
   overflow: auto;
-  padding: 20px 30px 30px;
+  overscroll-behavior: contain;
+  padding: 16px clamp(16px, 3vw, 28px) 24px;
 }
 
 .account-center-view[hidden] {
@@ -2674,7 +2675,7 @@ body.account-center-open {
 }
 
 .account-data-notice {
-  margin: 12px 30px 0;
+  margin: 8px clamp(16px, 3vw, 28px) 0;
   padding: 10px 13px;
   border: 1px solid rgba(154, 117, 53, 0.34);
   border-radius: 10px;
@@ -3398,8 +3399,8 @@ button.v2-live-preview:focus-visible {
   background: rgba(255, 255, 255, 0.42);
 }
 
-.empty-v2-list::before {
-  content: "等待 V2.0 数据";
+.empty-v2-list:empty::before {
+  content: "等待数据";
   color: var(--muted);
   font-size: 13px;
 }
@@ -11595,6 +11596,7 @@ body.v3-page-loading-active {
 }
 
 .node-rewards-summary {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   margin-bottom: 0;
 }
 

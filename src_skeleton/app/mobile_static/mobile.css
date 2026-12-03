@@ -160,6 +160,9 @@ p {
   margin: 0;
 }
 
+#mobileV3Notice { overflow-wrap: anywhere; }
+#mobileV3Notice:empty { display: none; }
+
 .mobile-brand {
   display: flex;
   align-items: center;
@@ -319,6 +322,7 @@ body.h5-simplified .hero-card {
 }
 
 body.h5-simplified .hero-card-head {
+  flex-wrap: wrap;
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   gap: 6px;
@@ -977,18 +981,13 @@ body.h5-simplified .hero-gallery-lane .case-slide div strong {
   align-items: center;
 }
 
-.account-center-mobile-head {
-  display: grid;
-  gap: 5px;
-}
-
-.account-center-mobile-head h3 {
-  color: var(--ink);
-  font-size: 22px;
-}
-
-.account-center-mobile-head .account-data-notice {
-  margin: 6px 0 0;
+.mobile-account-module > .account-data-notice {
+  margin: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  font-size: 12px;
+  line-height: 1.5;
 }
 
 .account-center-nav {
@@ -1000,10 +999,9 @@ body.h5-simplified .hero-gallery-lane .case-slide div strong {
 }
 
 .account-center-nav-button {
-  min-height: 38px;
-  padding: 0 13px;
-  border: 0;
-  border-bottom: 2px solid transparent;
+  min-height: 40px;
+  padding: 0 12px;
+  border: 1px solid transparent;
   color: var(--muted);
   background: transparent;
   white-space: nowrap;
@@ -2788,7 +2786,7 @@ body.h5-simplified .mobile-v2-home-results {
 .empty-hero-history .case-slide::after,
 .empty-gallery::before,
 .empty-history::before,
-.empty-v2-list::before {
+.empty-v2-list:empty::before {
   content: "等待数据";
 }
 
@@ -6665,7 +6663,19 @@ body.v3-mobile-loading-active {
 }
 
 .node-rewards-summary {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   margin-bottom: 0;
+}
+
+.node-rewards-summary .account-kpi {
+  min-height: 100px;
+  gap: 6px;
+  padding: 10px;
+}
+
+.node-rewards-summary .account-kpi small {
+  font-size: 11px;
+  overflow-wrap: anywhere;
 }
 
 .node-rewards-code-row {
