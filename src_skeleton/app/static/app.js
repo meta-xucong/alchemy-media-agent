@@ -1501,6 +1501,7 @@ function bindControls() {
   if (els.v2RemoteSyncBtn) els.v2RemoteSyncBtn.addEventListener("click", () => syncV2Provider("remote"));
   v2StructuredLibrary = globalThis.mountV2StructuredLibrary?.(document.querySelector("[data-v2-library]"), {
     load: () => loadV2RequestWithTimeout("/structured-templates", v2TemplateBootstrapTimeoutMs),
+    loadReferences: () => loadV2RequestWithTimeout("/structured-templates/references", v2TemplateBootstrapTimeoutMs),
     select: (item) => selectV2Template(item.case_id, item),
     getSelected: () => v2State.selectedTemplateId,
     onLegacy: () => renderV2Templates(v2State.visibleTemplates),
@@ -16044,6 +16045,7 @@ function renderV2Templates(templates) {
     preview.className = "v2-template-preview";
     if (template.preview_url) {
       preview.type = "button";
+      globalThis.markV2CasePreview?.(preview, template.title || "案例");
       const fullImageUrl = v2CasePreviewUrl(template.preview_url, template.index_version);
       const image = document.createElement("img");
       const thumbnailImageUrl = v2CaseThumbnailUrl(template.preview_url, "grid", template.index_version) || fullImageUrl;
@@ -16057,7 +16059,7 @@ function renderV2Templates(templates) {
       preview.appendChild(image);
       preview.addEventListener("click", () => openV2CasePreview(template, fullImageUrl));
     } else {
-      preview.textContent = "Case";
+      preview.textContent = "暂无预览";
     }
 
     const body = document.createElement("div");

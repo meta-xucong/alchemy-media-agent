@@ -181,7 +181,7 @@ jobs:
         working-directory: custom_media_agent_2_0
         env:
           PYTHONPATH: .
-        run: python -m pytest -q tests/test_veyra_auth.py tests/test_image_job_owner_isolation.py tests/test_bridge_cache_retention.py tests/test_render_bridge_primary*.py tests/test_claude_*.py tests/test_unified_llm_gateway_failover.py tests/test_prompt_canvas_authority.py tests/test_*_exact_canvas.py
+        run: python -m pytest -q tests/test_veyra_auth.py tests/test_image_job_owner_isolation.py tests/test_bridge_cache_retention.py tests/test_render_bridge_primary*.py tests/test_claude_*.py tests/test_unified_llm_gateway_failover.py tests/test_prompt_canvas_authority.py tests/test_*_exact_canvas.py tests/test_structured_templates.py
 
   primary-wire:
     runs-on: ubuntu-latest
@@ -238,13 +238,13 @@ jobs:
         with:
           python-version: "3.12"
       - name: Install pinned browser fixture dependencies
-        run: python -m pip install pytest==8.3.3 Pillow==12.3.0 playwright==1.62.0
+        run: python -m pip install pytest==8.3.3 pydantic==2.13.4 Pillow==12.3.0 playwright==1.62.0
       - name: Install Chromium
         run: python -m playwright install --with-deps chromium
       - name: Verify shipped preview UI with synthetic intercepted API only
         run: >-
           BRIDGE_UI_SCREENSHOT_DIR=${{ runner.temp }}/render-bridge-admin-screenshots
-          python -m pytest -q tests/browser/test_render_bridge_preview_ui.py tests/browser/test_render_bridge_admin_ui.py tests/browser/test_render_bridge_v3_trial_ui.py tests/browser/test_node_reward_redemption_ui.py
+          python -m pytest -q tests/browser/test_render_bridge_preview_ui.py tests/browser/test_render_bridge_admin_ui.py tests/browser/test_render_bridge_v3_trial_ui.py tests/browser/test_node_reward_redemption_ui.py tests/browser/test_v2_structured_library_ui.py
           --junitxml=${{ runner.temp }}/render-bridge-browser.xml
       - uses: actions/upload-artifact@v4
         if: always()

@@ -1,4 +1,4 @@
-import { caseThumbnail, countLimits, formats, initialDraft, intensities, isCatalog, labFamilies, labFreshness, labIntent, labModes, labPath, labQualities, products, qualities, ratios, selectionParameters, supportsRatio, transformModes, updateDraft, v3ProjectsPath, v3ProjectSettings, variationModes } from "./codex-workbench-state.mjs?v=4";
+import { caseThumbnail, countLimits, formats, initialDraft, intensities, isCatalog, labFamilies, labFreshness, labIntent, labModes, labPath, labQualities, products, qualities, ratios, selectionParameters, supportsRatio, transformModes, updateDraft, v3ProjectsPath, v3ProjectSettings, variationModes } from "./codex-workbench-state.mjs?v=5";
 
 const el = (id) => document.getElementById(id);
 const workbenchPanel = globalThis.alchemyWorkbenchPanel;
@@ -48,6 +48,7 @@ let styles = new Map();
 let limits = { maxSelectedStyles: 8, maxImagesPerStyle: 4, maxTotalImages: 12 };
 let draft = initialDraft();
 let catalog = [];
+let catalogProduct;
 let labCatalog = null;
 let catalogSequence = 0;
 let nextCursor = null;
@@ -95,11 +96,13 @@ async function api(path, options) {
 
 const structuredLibrary = globalThis.mountV2StructuredLibrary?.(el("library"), {
   load: () => api("/api/v2/structured-templates"),
+  loadReferences: () => api("/api/v2/structured-templates/references"),
   select: (item) => {
     caseNames.set(item.case_id, item.title);
     handleDraft({ case_id: item.case_id });
   },
   getSelected: () => draft.case_id,
+  onLegacy: () => { if (catalogProduct !== "v2") reload(); },
   openSource: workbenchPanel?.openSource,
 });
 
@@ -221,7 +224,13 @@ function renderDraft() {
     el("v3-create").textContent = "新建项目 · 复制草稿";
   }
   for (const button of el("catalog").querySelectorAll("[data-id]")) {
-    button.setAttribute("aria-pressed", String(lab ? draft.style_ids.includes(button.dataset.id) : button.dataset.id === draft.case_id));
+    const selected = lab ? draft.style_ids.includes(button.dataset.id) : button.dataset.id === draft.case_id;
+    button.setAttribute("aria-pressed", String(selected));
+    if (button.classList.contains("v2-workbench-select")) {
+      button.textContent = selected ? "已选用" : "选用";
+      button.setAttribute("aria-label", (selected ? "取消选用 " : "选用 ") + caseNames.get(button.dataset.id));
+      button.closest(".card").classList.toggle("case-selected", selected);
+    }
   }
 }
 
@@ -271,7 +280,13 @@ async function loadCatalog({ append = false, semantic = false } = {}) {
   const product = draft.product;
   if (!isCatalog(product)) return [];
   const query = el("query").value.trim();
-  if (!append) { catalog = []; nextCursor = null; nextLocalPage = []; renderCatalog(); }
+  if (!append) {
+    catalogProduct = null;
+    catalog = [];
+    nextCursor = null;
+    nextLocalPage = [];
+    renderCatalog();
+  }
   el("more").disabled = true;
   el("catalog-notice").textContent = "正在读取目录…";
   try {
@@ -310,8 +325,10 @@ async function loadCatalog({ append = false, semantic = false } = {}) {
     catalog = [...catalog, ...items.map((item) => {
       if (product === "lab") return labCatalogItem(item);
       caseNames.set(item.case_id, item.title);
-      return { id: item.case_id, title: item.title, description: item.category, image: caseThumbnail(item.preview_url) };
+      return { id: item.case_id, title: item.title, description: item.category,
+        image: caseThumbnail(item.preview_url), preview: caseThumbnail(item.preview_url, "preview") };
     })];
+    catalogProduct = product;
     nextCursor = cursor;
     nextLocalPage = remaining;
     el("catalog-notice").textContent = catalogMessage || (catalog.length ? "" : "未找到匹配结果。");
@@ -431,12 +448,73 @@ function renderLabSelection(ids) {
   }));
 }
 
+async function openWorkbenchCasePreview(item, thumbnail) {
+  const visual = make("figure");
+  visual.className = "sv2-preview-photo";
+  const image = make("img");
+  const status = make("figcaption", "正在加载大图…");
+  status.setAttribute("role", "status");
+  image.alt = item.title;
+  image.hidden = !thumbnail;
+  if (thumbnail) image.src = thumbnail;
+  visual.append(image, status);
+  const dialog = globalThis.openV2LibraryPreview({ title: item.title, visual });
+  let objectUrl;
+  dialog.addEventListener("close", () => {
+    if (objectUrl) URL.revokeObjectURL(objectUrl);
+  }, { once: true });
+  try {
+    if (workbenchPanel) {
+      const source = await readPanelImage(item.preview);
+      if (!dialog.open) return;
+      image.src = source;
+    } else {
+      const response = await request(item.preview);
+      const blob = await response.blob();
+      if (!dialog.open) return;
+      if (!blob.type.startsWith("image/")) throw new Error("Unexpected preview type");
+      objectUrl = URL.createObjectURL(blob);
+      image.src = objectUrl;
+    }
+    await image.decode();
+    image.hidden = false;
+    status.textContent = "";
+  } catch {
+    if (thumbnail) image.src = thumbnail;
+    status.textContent = "大图暂时无法加载。";
+  }
+}
+
+function renderCaseCard(item) {
+  const card = make("article");
+  card.className = "card v2-workbench-card";
+  if (item.preview) {
+    const preview = make("button");
+    preview.type = "button";
+    preview.className = "v2-workbench-preview";
+    globalThis.markV2CasePreview(preview, item.title);
+    const thumbnail = addImageOrPlaceholder(preview, item);
+    preview.addEventListener("click", () => void openWorkbenchCasePreview(item, thumbnail?.getAttribute("src")));
+    card.append(preview);
+  } else {
+    card.append(makePlaceholder());
+  }
+  const choose = make("button", "选用");
+  choose.type = "button";
+  choose.className = "v2-workbench-select";
+  choose.dataset.id = item.id;
+  choose.addEventListener("click", () => handleDraft({ case_id: draft.case_id === item.id ? null : item.id }));
+  card.append(make("strong", item.title), choose);
+  return card;
+}
+
 function renderCatalog() {
   thumbnailObserver?.disconnect();
   for (const image of el("catalog").querySelectorAll("img[data-object-url]")) {
     URL.revokeObjectURL(image.dataset.objectUrl);
   }
   el("catalog").replaceChildren(...catalog.map((item) => {
+    if (draft.product === "v2") return renderCaseCard(item);
     const card = make("button");
     card.type = "button";
     card.className = "card";
@@ -447,8 +525,7 @@ function renderCatalog() {
     card.append(make("strong", item.title), make("small", description));
     card.addEventListener("click", () => {
       try {
-        if (draft.product === "v2") setDraft({ case_id: draft.case_id === item.id ? null : item.id });
-        else setDraft({ style_ids: draft.style_ids.includes(item.id) ? draft.style_ids.filter((id) => id !== item.id) : [...draft.style_ids, item.id] });
+        setDraft({ style_ids: draft.style_ids.includes(item.id) ? draft.style_ids.filter((id) => id !== item.id) : [...draft.style_ids, item.id] });
       } catch (error) { el("run-notice").textContent = error.message; }
     });
     return card;
@@ -531,7 +608,10 @@ if (typeof context?.registerTool === "function") {
     context.registerTool({ name, description, inputSchema, execute, annotations: { readOnlyHint } });
   };
   register("alchemy_read_draft", "Read the current product draft and its parameters. Does not submit.", schema(), async () => snapshot(), true);
-  register("alchemy_find_cards", "Search the visible V2 case or LAB style catalog. Returns IDs, names and thumbnails; updates the visible search.", schema({ query: textSchema }, ["query"]), async ({ query }) => {
+  register("alchemy_find_cards", "Search the active V2 library or LAB style catalog. Original references include source links; only usable templates have a template ID.", schema({ query: textSchema }, ["query"]), async ({ query }) => {
+    if (draft.product === "v2" && structuredLibrary?.isActive()) {
+      return { product: "v2", library: "structured", cards: await structuredLibrary.search(query) };
+    }
     el("query").value = query;
     return { product: draft.product, cards: await loadCatalog({ semantic: true }) };
   }, false);
@@ -572,7 +652,7 @@ function handleDraft(patch) {
 }
 const reload = (options) => { void loadCatalog(options).catch(() => {}); };
 function reloadMode() {
-  if (isCatalog(draft.product)) reload();
+  if (isCatalog(draft.product) && !(draft.product === "v2" && structuredLibrary?.isActive())) reload();
   else {
     catalogSequence++;
     if (draft.product === "v3") void loadProjects().catch(() => {});

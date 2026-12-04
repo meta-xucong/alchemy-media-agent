@@ -62,7 +62,7 @@ from app.services.media_acceleration import signed_output_url as signed_v2_outpu
 from app.services.revision import RevisionSourceError, build_revision_request
 from app.services.resource_sync import get_sync_run, list_resource_providers, sync_resource_provider
 from app.services.resource_sync_scheduler import ResourceSyncScheduler
-from app.services.structured_templates import structured_template_catalog
+from app.services.structured_templates import structured_case_references, structured_template_catalog
 from app.services.runtime_model_settings import (
     apply_persisted_runtime_model_settings,
     get_runtime_model_settings,
@@ -926,7 +926,17 @@ def structured_templates(request: Request, authorization: str = Header(default="
     _require_veyra_user_if_enabled(request, authorization)
     catalog = structured_template_catalog()
     return _cacheable_template_response(
-        f"template:structured:{catalog['index_version']}", lambda: catalog, if_none_match=if_none_match,
+        f"template:structured:{catalog['index_version']}:{structured_case_references()['index_version']}",
+        lambda: catalog, if_none_match=if_none_match,
+    )
+
+
+@app.get("/api/v2/structured-templates/references")
+def structured_references(request: Request, authorization: str = Header(default=""), if_none_match: str = Header(default="")):
+    _require_veyra_user_if_enabled(request, authorization)
+    catalog = structured_case_references()
+    return _cacheable_template_response(
+        f"template:structured:references:{catalog['index_version']}", lambda: catalog, if_none_match=if_none_match,
     )
 
 

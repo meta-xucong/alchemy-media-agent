@@ -2076,27 +2076,6 @@ body.h5-simplified .mobile-v2-home-results {
   border-color: rgba(116, 130, 105, 0.52);
 }
 
-.v2-template-card:focus-visible {
-  outline: 2px solid rgba(125, 139, 111, 0.76);
-  outline-offset: 2px;
-}
-
-.v2-template-actions {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  gap: 7px;
-  align-items: center;
-}
-
-.v2-template-actions .button {
-  width: 100%;
-}
-
-.v2-template-actions .button.ghost {
-  min-width: 58px;
-  width: auto;
-}
-
 .output-preview,
 .v2-template-preview,
 .v2-live-preview,

@@ -24,6 +24,7 @@ from app.services.ids import new_id
 from app.services.poster_layout import poster_layout_requirements
 from app.services.prompting import compose_prompt_plan, summarize_intent, summaries_from_cases
 from app.services.safety import run_safety_check
+from app.services.structured_templates import CASE_PREFIX as STRUCTURED_CASE_PREFIX
 from app.services import task_queue
 from app.services.task_queue import update_task_snapshot
 
@@ -246,32 +247,29 @@ class CreativeManagerRuntime:
             status="retrieving_cases",
             mode=fallback_mode,
             case_retrieval_plan=fallback_retrieval_plan,
-            next_actions=["Matching local provider cases and preparing uploaded assets."],
+            next_actions=[
+                "Preparing the selected template and uploaded assets." if template_locked
+                else "Matching local provider cases and preparing uploaded assets."
+            ],
         )
         poster_layout = frozenset() if request.template_case_id else poster_layout_requirements(request.user_prompt)
-        candidate_summaries = self._retrieve_candidate_summaries(
-            fallback_retrieval_plan, limit=max(4, fallback_retrieval_plan.limit), poster_layout=poster_layout,
-        )
-        if not candidate_summaries:
-            for relaxed_plan in self._relaxed_retrieval_plans(fallback_retrieval_plan, asset_context=asset_context):
-                relaxed_summaries = self._retrieve_candidate_summaries(
-                    relaxed_plan, limit=max(4, relaxed_plan.limit), poster_layout=poster_layout,
-                )
-                if relaxed_summaries:
-                    fallback_retrieval_plan = relaxed_plan
-                    candidate_summaries = relaxed_summaries
-                    break
-        candidate_summaries = self._prioritize_template_summary(candidate_summaries, request.template_case_id)
-        candidate_case_details = self._hydrate_template_and_candidates(
-            request.template_case_id,
-            candidate_summaries,
-            limit=max(4, fallback_retrieval_plan.limit),
-        )
-        orchestrator_candidate_summaries = candidate_summaries
-        orchestrator_candidate_details = candidate_case_details
-        if template_locked and template_case:
+        if template_case is not None:
             orchestrator_candidate_summaries = summaries_from_cases([template_case])
             orchestrator_candidate_details = [template_case]
+        else:
+            orchestrator_candidate_summaries = self._retrieve_candidate_summaries(
+                fallback_retrieval_plan, limit=max(4, fallback_retrieval_plan.limit), poster_layout=poster_layout,
+            )
+            if not orchestrator_candidate_summaries:
+                for relaxed_plan in self._relaxed_retrieval_plans(fallback_retrieval_plan, asset_context=asset_context):
+                    relaxed_summaries = self._retrieve_candidate_summaries(
+                        relaxed_plan, limit=max(4, relaxed_plan.limit), poster_layout=poster_layout,
+                    )
+                    if relaxed_summaries:
+                        fallback_retrieval_plan = relaxed_plan
+                        orchestrator_candidate_summaries = relaxed_summaries
+                        break
+            orchestrator_candidate_details = self._hydrate_cases(orchestrator_candidate_summaries)
         self._save_run_stage(
             request,
             run_id=run_id,
@@ -342,6 +340,8 @@ class CreativeManagerRuntime:
         else:
             full_case_ids: set[str] = set()
             for case_id in orchestrator_decision.selected_case_ids:
+                if case_id.startswith(STRUCTURED_CASE_PREFIX):
+                    continue
                 case = get_prompt_case(case_id)
                 if case and case.case_id not in full_case_ids:
                     full_cases.append(case)
@@ -669,35 +669,6 @@ class CreativeManagerRuntime:
         if mode:
             return "commercial poster product visual premium composition"
         return ""
-
-    def _prioritize_template_summary(self, summaries, template_case_id: str | None):
-        if not template_case_id:
-            return summaries
-        template_summary = next((item for item in summaries if item.case_id == template_case_id), None)
-        if not template_summary:
-            template = get_prompt_case(template_case_id)
-            if template:
-                template_summary = summaries_from_cases([template])[0]
-        if not template_summary:
-            return summaries
-        template_summary = template_summary.model_copy(
-            update={"why_selected": "Hand-selected template; highest-priority visual anchor."}
-        )
-        return [template_summary, *[item for item in summaries if item.case_id != template_case_id]]
-
-    def _hydrate_template_and_candidates(self, template_case_id: str | None, summaries, *, limit: int):
-        cases = []
-        if template_case_id:
-            template = get_prompt_case(template_case_id)
-            if template:
-                cases.append(template)
-        for summary in summaries:
-            if len(cases) >= limit:
-                break
-            case = get_prompt_case(summary.case_id)
-            if case and case.case_id not in {item.case_id for item in cases}:
-                cases.append(case)
-        return cases
 
     def _hydrate_cases(self, summaries):
         cases = []

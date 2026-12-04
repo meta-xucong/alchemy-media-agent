@@ -61,7 +61,10 @@ def headers(token="session-a", *, write=False):
 
 def test_workbench_grant_is_single_use_scoped_and_revocable(native, monkeypatch):
     async def v2_catalog(path, request):
-        assert path in {"templates/page", "case-thumbnails/grid/images/a/b.jpg"}
+        assert path in {
+            "templates/page", "structured-templates/references",
+            "case-thumbnails/grid/images/a/b.jpg", "case-thumbnails/preview/images/a/b.jpg",
+        }
         assert request.state.alchemy_api_user_id == 101
         assert request.state.alchemy_api_key_surfaces == ["v2"]
         assert not request.state.alchemy_api_user_is_admin
@@ -84,6 +87,9 @@ def test_workbench_grant_is_single_use_scoped_and_revocable(native, monkeypatch)
     lease_headers = headers(exchanged.json()["access"])
     assert native.client.get("/api/v2/templates/page", headers=lease_headers).status_code == 200
     assert native.client.get("/api/v2/case-thumbnails/grid/images/a/b.jpg", headers=lease_headers).status_code == 200
+    assert native.client.get("/api/v2/case-thumbnails/preview/images/a/b.jpg", headers=lease_headers).status_code == 200
+    assert native.client.get("/api/v2/structured-templates/references", headers=lease_headers).status_code == 200
+    assert native.client.post("/api/v2/structured-templates/references", headers=lease_headers, json={}).status_code == 403
     assert native.client.get("/api/lab/rare-style-explorer/styles", headers=lease_headers).status_code == 403
     assert native.client.post("/api/lab/rare-style-explorer/styles/search", headers=lease_headers, json={"query_text": "chrome"}).status_code == 403
     assert native.client.get("/api/v3/creative-agent/workbench-projects", headers=lease_headers).status_code == 403

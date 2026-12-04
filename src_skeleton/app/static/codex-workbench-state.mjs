@@ -108,11 +108,12 @@ export function selectionParameters(draft) {
     ...(draft.seed !== null ? { seed: draft.seed } : {}) };
 }
 
-export function caseThumbnail(raw) {
+export function caseThumbnail(raw, variant = "grid") {
   const value = String(raw || "");
   const local = "/api/v2/case-thumbnails/";
   const github = "https://raw.githubusercontent.com/EvoLinkAI/awesome-gpt-image-2-API-and-Prompts/";
   const path = value.startsWith(local) ? value.slice(local.length).replace(/^(grid|preview)\//, "")
     : value.startsWith(github) ? value.slice(github.length).replace(/^[^/]+\//, "") : "";
-  return /^images\/[A-Za-z0-9_-]+\/[A-Za-z0-9_.-]+$/.test(path) ? local + "grid/" + path : "";
+  if (!/^images\/[A-Za-z0-9_-]+\/[A-Za-z0-9_.-]+$/.test(path)) return "";
+  return local + (variant === "preview" ? "preview/" : "grid/") + path;
 }
