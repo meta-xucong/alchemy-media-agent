@@ -2405,7 +2405,9 @@ def test_mobile_h5_app_is_served_independently():
     assert "高级版" in h5.text
     assert "继续修改" in h5.text
     assert "模型与 API" in h5.text
-    assert "案例展示区" in h5.text
+    assert "data-v2-library-tabs" in h5.text
+    assert "data-v2-legacy-library" in h5.text
+    assert "data-v2-structured-library" in h5.text
     assert "AI Agent 生图区" in h5.text
     assert "外接 Provider" not in h5.text
     assert "06 / Model Status" in h5.text
@@ -2444,8 +2446,7 @@ def test_mobile_h5_app_is_served_independently():
     assert "lab-reference-list" in mobile_styles.text
     assert ".lab-card-grid" in mobile_styles.text
     assert ".lab-favorite-btn.active" in mobile_styles.text
-    assert "v2-template-actions" in mobile_styles.text
-    assert ".v2-template-card:focus-visible" in mobile_styles.text
+    assert ".v2-template-preview" in mobile_styles.text
     assert ".mobile-entry-card" in mobile_styles.text
     assert "max-width: 108px" in mobile_styles.text
     assert ".module-tabs .tab.lab-tab" in mobile_styles.text
@@ -2550,7 +2551,7 @@ def test_mobile_h5_app_is_served_independently():
     assert "自动画幅" in mobile_script.text
     assert "card.dataset.v2TemplateId" in mobile_script.text
     assert "selectTemplate();" in mobile_script.text
-    assert "data-v2-preview-action" in mobile_script.text
+    assert "markV2CasePreview" in mobile_script.text
     assert "选择模板" in mobile_script.text
     assert "function v2RequestedImageProvider" in mobile_script.text
     assert "const imageProvider = v2RequestedImageProvider(v2State.modelSettings || {})" in mobile_script.text
