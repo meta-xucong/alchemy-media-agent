@@ -6,8 +6,10 @@
   <meta name="referrer" content="no-referrer">
   <title>Alchemy · 生图工作台</title>
   <link rel="stylesheet" href="/static/codex-workbench.css?v=__CODEX_WORKBENCH_CSS_VERSION__">
+  <link rel="stylesheet" href="/static/v2-structured-library.css?v=__V2_STRUCTURED_CSS_VERSION__">
   <script src="/static/alchemy-logo.js?v=__ALCHEMY_LOGO_JS_VERSION__" defer></script>
   <script src="/static/lab-quantity.js?v=__LAB_QUANTITY_JS_VERSION__" defer></script>
+  <script src="/static/v2-structured-library.js?v=__V2_STRUCTURED_JS_VERSION__" defer></script>
   <script type="module" src="/static/codex-workbench.mjs?v=__CODEX_WORKBENCH_JS_VERSION__"></script>
 </head>
 <body>
@@ -35,12 +37,16 @@
       <p>在 Codex 会话里说「打开 Alchemy 生图工作台」，使用已配置的 API Key 连接。</p>
     </section>
     <div id="workspace" class="workspace" hidden>
-      <section id="library" class="library" aria-labelledby="library-title">
+        <section id="library" class="library" aria-labelledby="library-title" data-v2-library>
         <h2 id="library-title">案例库</h2>
+          <div class="sv2-tabs" data-v2-library-tabs hidden></div>
+          <div data-v2-legacy-library>
         <form id="search"><label class="sr-only" for="query">搜索目录</label><input id="query" type="search" placeholder="搜索名称、用途或风格"><button>搜索</button></form>
         <p id="catalog-notice" role="status"></p>
         <div id="catalog" class="cards"></div>
         <button id="more" type="button" hidden>加载更多</button>
+          </div>
+          <div data-v2-structured-library hidden></div>
       </section>
       <section class="draft" aria-labelledby="draft-title">
         <h2 id="draft-title">本次选型</h2>
@@ -102,7 +108,7 @@
             </div>
           </details>
           <p id="total"></p>
-          <button id="import" class="primary" type="submit">带到 Codex</button>
+          <button id="import" class="primary" type="button">带到 Codex</button>
           <div id="v3-import-actions" hidden>
             <button id="v3-continue" class="primary" type="submit" value="continue" disabled>继续所选项目 · 带到 Codex</button>
             <button id="v3-create" type="submit" value="create">新建项目 · 带到 Codex</button>

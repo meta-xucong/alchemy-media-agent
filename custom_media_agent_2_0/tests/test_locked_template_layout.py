@@ -24,6 +24,7 @@ def template() -> PromptCase:
         provider_id="test",
         index_version="test",
         source_url="https://example.test/case",
+        visual_features={"template_layout_regions": ["untrusted upstream metadata"]},
         raw_prompt=json.dumps({
             "product": {"name": "Old Brand", "description": "hero product " * 65},
             "layout": {"sections": [

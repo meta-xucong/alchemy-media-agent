@@ -62,6 +62,7 @@ from app.services.media_acceleration import signed_output_url as signed_v2_outpu
 from app.services.revision import RevisionSourceError, build_revision_request
 from app.services.resource_sync import get_sync_run, list_resource_providers, sync_resource_provider
 from app.services.resource_sync_scheduler import ResourceSyncScheduler
+from app.services.structured_templates import structured_template_catalog
 from app.services.runtime_model_settings import (
     apply_persisted_runtime_model_settings,
     get_runtime_model_settings,
@@ -918,6 +919,15 @@ def templates(
 ):
     _require_veyra_user_if_enabled(request, authorization)
     return {"templates": list_templates(category=category, use_case=use_case, limit=limit)}
+
+
+@app.get("/api/v2/structured-templates")
+def structured_templates(request: Request, authorization: str = Header(default=""), if_none_match: str = Header(default="")):
+    _require_veyra_user_if_enabled(request, authorization)
+    catalog = structured_template_catalog()
+    return _cacheable_template_response(
+        f"template:structured:{catalog['index_version']}", lambda: catalog, if_none_match=if_none_match,
+    )
 
 
 @app.get("/api/v2/templates/index")

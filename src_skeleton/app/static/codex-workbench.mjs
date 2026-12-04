@@ -93,6 +93,16 @@ async function api(path, options) {
   return (await request(path, options)).json();
 }
 
+const structuredLibrary = globalThis.mountV2StructuredLibrary?.(el("library"), {
+  load: () => api("/api/v2/structured-templates"),
+  select: (item) => {
+    caseNames.set(item.case_id, item.title);
+    handleDraft({ case_id: item.case_id });
+  },
+  getSelected: () => draft.case_id,
+  openSource: workbenchPanel?.openSource,
+});
+
 async function connect() {
   const ticket = new URLSearchParams(location.hash.slice(1)).get("ticket");
   if (location.hash) history.replaceState(null, "", location.pathname + location.search);
@@ -158,7 +168,9 @@ function renderDraft() {
   const lab = product === "lab";
   const v3 = product === "v3";
   for (const button of modeButtons) button.setAttribute("aria-pressed", String(button.dataset.product === draft.product));
-  el("library-title").textContent = lab ? "风格库" : "案例库";
+  el("library-title").textContent = lab ? "风格库" : "选模板";
+  structuredLibrary?.setAvailable(product === "v2");
+  structuredLibrary?.refreshSelection();
   el("search").querySelector("button").textContent = lab ? "智能匹配" : "匹配案例";
   el("workspace").dataset.workbenchProduct = product;
   el("library").hidden = !isCatalog(product);
@@ -580,8 +592,12 @@ for (const field of settingFields) field.addEventListener(field.type === "text" 
     ? (key === "seed" && !field.value ? null : Number(field.value)) : field.value;
   handleDraft({ [key]: value });
 });
+const stageSelection = (action) => {
+  void importSelection(action).catch((error) => { el("run-notice").textContent = error.message; });
+};
+el("import").addEventListener("click", () => stageSelection());
 el("generation").addEventListener("submit", (event) => {
   event.preventDefault();
-  void importSelection(event.submitter?.value).catch((error) => { el("run-notice").textContent = error.message; });
+  stageSelection(event.submitter?.value);
 });
 void connect();

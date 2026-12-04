@@ -26,6 +26,7 @@ def main() -> None:
     static = ROOT / "src_skeleton" / "app" / "static"
     for filename in (
         "codex-workbench.html", "codex-workbench.css", "codex-workbench.mjs", "codex-workbench-state.mjs", "lab-quantity.js",
+        "v2-structured-library.js", "v2-structured-library.css",
         "alchemy-logo.js",
         "codex-lab-chrome-v1.jpg", "codex-lab-copper-v1.jpg", "codex-lab-lacquer-v1.jpg",
     ):

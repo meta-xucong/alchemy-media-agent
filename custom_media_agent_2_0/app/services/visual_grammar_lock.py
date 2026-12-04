@@ -7,6 +7,7 @@ from typing import Any
 from app.schemas import CreativeOrchestratorDecision, PromptCase
 from app.services.ids import new_id
 from app.services.poster_layout import is_poster_request, requests_blank_poster_qr_space
+from app.services.structured_templates import PROVIDER_ID as STRUCTURED_PROVIDER_ID
 from app.services.visual_signals import build_case_visual_signals
 
 
@@ -164,7 +165,11 @@ def build_visual_grammar_contract(
     }
     template_lock = (asset_context or {}).get("template_lock_contract") or {}
     if explicit_template and template_lock.get("locked_case_id") == primary.case_id:
-        regions = _template_layout_regions(primary.raw_prompt)
+        regions = (
+            primary.visual_features["template_layout_regions"]
+            if primary.provider_id == STRUCTURED_PROVIDER_ID
+            else _template_layout_regions(primary.raw_prompt)
+        )
         if regions:
             contract["template_layout_regions"] = regions
     return contract
