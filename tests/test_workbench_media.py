@@ -63,6 +63,10 @@ class WorkbenchMediaTests(unittest.TestCase):
         self.assertIn('id="import"', resource["text"])
         self.assertIn("globalThis.fitAlchemyLabQuantities = function", resource["text"])
         self.assertNotIn('src="/static/lab-quantity.js', resource["text"])
+        self.assertIn("globalThis.mountV2StructuredLibrary", resource["text"])
+        self.assertIn("data-v2-structured-library", resource["text"])
+        self.assertIn(".sv2-diagram", resource["text"])
+        self.assertNotIn("__V2_STRUCTURED_", resource["text"])
         self.assertIn('data-workbench-theme-choice="light"', resource["text"])
         self.assertIn('data-workbench-theme-choice="dark"', resource["text"])
         self.assertIn("--orbit-center-x: 56%;", resource["text"])
@@ -82,6 +86,16 @@ class WorkbenchMediaTests(unittest.TestCase):
             ):
                 with self.subTest(path=path), self.assertRaises(VersionedToolError):
                     read_panel_catalog(self.tools, {"path": path})
+            fetch.assert_not_called()
+
+    def test_workbench_panel_reads_structured_templates_without_opening_write_routes(self):
+        path = "/api/v2/structured-templates"
+        with patch.object(self.tools, "_request", return_value={"total": 66}) as fetch:
+            self.assertEqual(read_panel_catalog(self.tools, {"path": path}), {"total": 66})
+            fetch.assert_called_once_with("GET", path)
+            fetch.reset_mock()
+            with self.assertRaises(VersionedToolError):
+                read_panel_catalog(self.tools, {"path": path, "body": {"template_case_id": "case_structured_532"}})
             fetch.assert_not_called()
 
     def test_installer_lab_history_forwards_offset_and_keeps_the_default_first_page(self):

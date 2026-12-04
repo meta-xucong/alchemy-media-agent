@@ -37,6 +37,7 @@ const v3ProjectFetchLimit = v3ProjectHomePageSize;
 const v3HomePreviewRequestTimeoutMs = 30000;
 const v3ProjectCacheLimit = 80;
 const v2TemplatePageSize = 16;
+let v2StructuredLibrary = null;
 const v2TemplateEagerImageCount = 6;
 const v2HistoryPageSize = 24;
 const v2HistoryFetchPageSize = 24;
@@ -1498,6 +1499,12 @@ function bindControls() {
   }
   if (els.v2SeedSyncBtn) els.v2SeedSyncBtn.addEventListener("click", () => syncV2Provider("seed"));
   if (els.v2RemoteSyncBtn) els.v2RemoteSyncBtn.addEventListener("click", () => syncV2Provider("remote"));
+  v2StructuredLibrary = globalThis.mountV2StructuredLibrary?.(document.querySelector("[data-v2-library]"), {
+    load: () => loadV2RequestWithTimeout("/structured-templates", v2TemplateBootstrapTimeoutMs),
+    select: (item) => selectV2Template(item.case_id, item),
+    getSelected: () => v2State.selectedTemplateId,
+    onLegacy: () => renderV2Templates(v2State.visibleTemplates),
+  });
   if (els.v2TemplateSearchBtn) els.v2TemplateSearchBtn.addEventListener("click", searchV2Templates);
   if (els.v2TemplateSearch) {
     els.v2TemplateSearch.addEventListener("keydown", (event) => {
@@ -14652,7 +14659,7 @@ function restoreV2Context(snapshot) {
   restoreInput(els.v2AssetNotesInput, snapshot.assetNotes);
   setCheckedByDataset("[data-v2-asset-role]", "v2AssetRole", snapshot.roles);
   els.v2SelectedTemplateLabel.textContent = snapshot.selectedTemplateId
-    ? `模板：${v2State.templates.find((item) => item.case_id === snapshot.selectedTemplateId)?.title || snapshot.selectedTemplateId}`
+    ? `模板：${findV2TemplateInCache(snapshot.selectedTemplateId)?.title || snapshot.selectedTemplateId}`
     : "未选择模板";
   restorePreview(els.v2AssetPreview, els.v2AssetPreviewLabel, snapshot.assetPreview);
   renderV2Templates(v2State.visibleTemplates);
@@ -16005,6 +16012,7 @@ async function applyV2CaseFacet() {
 }
 
 function renderV2Templates(templates) {
+  if (typeof v2StructuredLibrary !== "undefined") v2StructuredLibrary?.refreshSelection();
   if (activePanelName() !== "v2" || els.v2TemplateGrid?.closest("[hidden]")) return;
   if (!els.v2TemplateGrid) return;
   const mediaEpoch = state.historyAuthEpoch || 0;
@@ -16268,10 +16276,11 @@ function fallbackV2CaseImageToPreview(image, fullImageUrl, preview) {
   }
 }
 
-async function selectV2Template(caseId) {
+async function selectV2Template(caseId, catalogCase = null) {
   clearV2FavoriteReference({ keepNotice: true });
+  if (v2State.selectedTemplateId !== caseId) v2State.selectedTemplateDetail = catalogCase;
   v2State.selectedTemplateId = caseId;
-  const template = v2State.templates.find((item) => item.case_id === caseId);
+  const template = catalogCase || v2State.templates.find((item) => item.case_id === caseId);
   els.v2SelectedTemplateLabel.textContent = template ? `模板：${template.title}` : `模板：${caseId}`;
   renderV2Templates(v2State.visibleTemplates);
   renderV2AssetPanel();
@@ -16279,6 +16288,7 @@ async function selectV2Template(caseId) {
     const detail = await v2Request(`/prompt-cases/${encodeURIComponent(caseId)}`);
     if (v2State.selectedTemplateId !== caseId) return;
     v2State.selectedTemplateDetail = detail;
+    els.v2SelectedTemplateLabel.textContent = `模板：${detail.title || caseId}`;
     hydrateV2TemplateVariables(detail);
     updateV2Notice(`已选择模板：${detail.title || caseId}，可以继续修改定制项。`, "success");
   } catch (error) {
@@ -16302,8 +16312,10 @@ function hydrateV2TemplateVariables(detail) {
   const previousAuto = v2State.templateAutoFields || { subject: "", style: "", useCase: "" };
   const atoms = detail.prompt_atoms || {};
   const subject = v2FriendlyTemplateSubject(atoms.subject);
-  if (els.v2SubjectInput && v2ShouldReplaceTemplateField(els.v2SubjectInput.value)) {
-    els.v2SubjectInput.value = subject;
+  if (els.v2SubjectInput) {
+    const currentSubject = els.v2SubjectInput.value.trim();
+    const canAutofill = subject ? v2ShouldReplaceTemplateField(currentSubject) : currentSubject === previousAuto.subject;
+    if (canAutofill) els.v2SubjectInput.value = subject;
   }
   if (els.v2StyleInput && (!els.v2StyleInput.value.trim() || els.v2StyleInput.value.trim() === previousAuto.style)) {
     els.v2StyleInput.value = "";

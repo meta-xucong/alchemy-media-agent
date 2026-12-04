@@ -45,6 +45,10 @@ function connectWorkbenchPanel(samples) {
 
   return {
     sample: (name) => samples[name] || "",
+    async openSource(url) {
+      await ready;
+      return call("ui/open-link", { url });
+    },
     async request(path, body) {
       await ready;
       const args = body ? { path, body } : { path };

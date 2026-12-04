@@ -34,6 +34,7 @@ _CASE_PATH = re.compile(r"/api/v2/prompt-cases/[A-Za-z0-9][A-Za-z0-9_-]{0,127}")
 _STYLE_PATH = "/api/lab/rare-style-explorer/styles"
 _LAB_SEARCH_PATH = _STYLE_PATH + "/search"
 _V3_PROJECTS_PATH = "/api/v3/creative-agent/workbench-projects"
+_STRUCTURED_TEMPLATES_PATH = "/api/v2/structured-templates"
 _SEARCH_PATH = "/api/v2/prompt-cases/search"
 _MAX_THUMB_BYTES = 2 * 1024 * 1024
 
@@ -55,7 +56,7 @@ def read_panel_catalog(client: VersionedTools, args: dict):
     elif path == "/api/access/capabilities":
         payload = client._request("GET", path)
         return {"surfaces": [mode for mode in ("v1", "v2", "v3", "lab") if mode in payload.get("surfaces", [])]}
-    elif path in {_STYLE_PATH, _V3_PROJECTS_PATH} or _PAGE_PATH.fullmatch(path) or _CASE_PATH.fullmatch(path):
+    elif path in {_STYLE_PATH, _V3_PROJECTS_PATH, _STRUCTURED_TEMPLATES_PATH} or _PAGE_PATH.fullmatch(path) or _CASE_PATH.fullmatch(path):
         return client._request("GET", path)
     elif _THUMB_PATH.fullmatch(path) and path.rsplit("/", 1)[1] not in {".", ".."}:
         return _read_thumbnail(client, path)
@@ -101,6 +102,8 @@ def workbench_panel_html() -> str:
         if logo.name.endswith(".webp")
     ]
     quantity = (assets / "lab-quantity.js").read_text(encoding="utf-8")
+    structured_library = (assets / "v2-structured-library.js").read_text(encoding="utf-8")
+    structured_style = (assets / "v2-structured-library.css").read_text(encoding="utf-8")
     state = (assets / "codex-workbench-state.mjs").read_text(encoding="utf-8").replace("export ", "")
     app = (assets / "codex-workbench.mjs").read_text(encoding="utf-8").split("\n", 1)[1]
     bridge = module.joinpath("workbench_panel_host.js").read_text(encoding="utf-8")
@@ -119,9 +122,11 @@ def workbench_panel_html() -> str:
             f'<script type="module">globalThis.alchemyLogoSources = {json.dumps(logo_sources)};\n{logo_script}</script>',
         )
         .replace('<script src="/static/lab-quantity.js?v=__LAB_QUANTITY_JS_VERSION__" defer></script>', "")
+        .replace('<link rel="stylesheet" href="/static/v2-structured-library.css?v=__V2_STRUCTURED_CSS_VERSION__">', f"<style>{structured_style}</style>")
+        .replace('<script src="/static/v2-structured-library.js?v=__V2_STRUCTURED_JS_VERSION__" defer></script>', "")
         .replace(
             '<script type="module" src="/static/codex-workbench.mjs?v=__CODEX_WORKBENCH_JS_VERSION__"></script>',
-            f'<script type="module">{quantity}\n{bridge}\n{loader}\n{state}\n{app}</script>',
+            f'<script type="module">{quantity}\n{structured_library}\n{bridge}\n{loader}\n{state}\n{app}</script>',
         )
         .replace('<a href="/" class="brand">Alchemy</a>', '<span class="brand">Alchemy</span>')
         .replace("<body>", '<body class="mcp-workbench">', 1)

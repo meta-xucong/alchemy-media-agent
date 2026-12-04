@@ -10,6 +10,10 @@ const staticMime = { ".html": "text/html; charset=utf-8", ".mjs": "text/javascri
 const caseId = "case_example";
 const example = { case_id: caseId, title: "Matcha Granola Ad Poster", category: "ad-creative",
   preview_url: "/api/v2/case-thumbnails/images/fixture/output.jpg", is_active: true };
+const structuredExample = { case_id: "case_structured_fixture", title: "Main picture and product details",
+  purpose: "Independent fixture layout", replaceable: ["Product"], palette: "jade",
+  regions: [{ label: "Product", box: [1, 1, 8, 12], kind: "hero" }, { label: "Details", box: [9, 1, 4, 12], kind: "text" }],
+  source_url: "https://example.test/catalog-source" };
 const v2Image = await readFile(join(assets, "codex-lab-chrome-v1.jpg"));
 const labImage = await readFile(join(assets, "codex-lab-copper-v1.jpg"));
 const styles = [
@@ -40,7 +44,8 @@ const routes = async (req, res) => {
     for await (const chunk of req) body += chunk.toString("utf8");
     return JSON.parse(body);
   };
-  if (path === "/codex-workbench" || path === "/static/lab-quantity.js" || /^\/static\/codex-[a-z.0-9-]+$/.test(path)) {
+  if (path === "/codex-workbench" || path === "/static/lab-quantity.js" || /^\/static\/codex-[a-z.0-9-]+$/.test(path)
+      || path === "/static/v2-structured-library.js" || path === "/static/v2-structured-library.css") {
     const file = path === "/codex-workbench" ? "codex-workbench.html" : path.split("/").at(-1);
     return res.writeHead(200, { "Content-Type": staticMime[extname(file)] }).end(await readFile(join(assets, file)));
   }
@@ -50,10 +55,12 @@ const routes = async (req, res) => {
   }
   const key = req.headers["idempotency-key"];
   const catalog = path.startsWith("/api/v2/templates/") || path.startsWith("/api/v2/prompt-cases/")
-    || path.startsWith("/api/v2/case-thumbnails/") || path === labPrefix + "/styles";
+    || path.startsWith("/api/v2/case-thumbnails/") || path === "/api/v2/structured-templates" || path === labPrefix + "/styles";
   if (catalog && req.headers.authorization !== "Bearer " + grant) return json({ error: "catalog_grant_required" }, 401);
   if (!catalog && req.headers.authorization === "Bearer " + grant) return json({ error: "read_only" }, 403);
   if (path === "/api/v2/templates/page") return json({ items: [example], next_cursor: null });
+  if (path === "/api/v2/structured-templates") return json({ total: 1, groups: [{ id: "fixture-layout",
+    title: "Product", section: "Commerce", description: "A two-region fixture", cases: [structuredExample] }] });
   if (path === "/api/v2/prompt-cases/search") return json({ cases: [example] });
   if (path === "/api/v2/prompt-cases/" + caseId) return json(example);
   if (path.startsWith("/api/v2/case-thumbnails/")) return image(v2Image);

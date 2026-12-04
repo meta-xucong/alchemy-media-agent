@@ -15,6 +15,7 @@ from app.repositories import repository
 from app.schemas import CaseProfile, PromptCase, PromptCaseSummary, SearchPromptCasesRequest, SearchPromptCasesResponse
 from app.services.bootstrap import bootstrap_v2_repository
 from app.services.poster_layout import case_supports_poster_layout
+from app.services.structured_templates import CASE_PREFIX, get_structured_case
 from app.services.visual_signals import build_case_visual_signals
 
 
@@ -870,6 +871,8 @@ def _cursor_offset(cursor: str | None) -> int:
 
 
 def get_prompt_case(case_id: str) -> PromptCase | None:
+    if case_id.startswith(CASE_PREFIX):
+        return get_structured_case(case_id)
     bootstrap_v2_repository(seed_cases=True)
     return repository.get_case(case_id)
 

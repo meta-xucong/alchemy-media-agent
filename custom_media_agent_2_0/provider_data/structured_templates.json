@@ -1,0 +1,1288 @@
+{
+  "index_version": "alchemy-structured-v1",
+  "source_revision": "0999cbfa1f860086db384602ee5ee5485671cb58",
+  "compared_v2_index": "github_evolinkai_gpt_image_cases:github-6e43af921761",
+  "groups": [
+    {
+      "id": "ui-screenshot-system",
+      "title": "界面视觉稿",
+      "section": "界面与信息图",
+      "category": "ui",
+      "description": "网页、应用与工具的界面概念",
+      "style_tags": ["ui","minimal"],
+      "use_case_tags": ["ui"],
+      "cases": [
+        {
+          "upstream_id": 261,
+          "title": "移动工具首页",
+          "purpose": "用完整首屏展示一次输入和对应结果。",
+          "finish": "深色画布，优先呈现输入框和主操作。",
+          "replaceable": ["产品名","输入项","结果卡","按钮"],
+          "palette": "violet",
+          "rights": "alchemy_original_layout",
+          "regions": [
+            {"label":"应用栏","role":"typography and information · 应用栏","kind":"text","box":[3,1,8,2]},
+            {"label":"主要输入","role":"primary visual · 主要输入","kind":"hero","box":[3,3,8,3]},
+            {"label":"结果区","role":"editorial detail · 结果区","kind":"support","box":[3,6,8,5]},
+            {"label":"底部操作","role":"supporting visual · 底部操作","kind":"accent","box":[3,11,8,2]}
+          ]
+        },
+        {
+          "upstream_id": 135,
+          "title": "桌面产品落地页",
+          "purpose": "双栏介绍产品价值并展示实物。",
+          "finish": "浅色界面，导航克制，文案和主物对齐。",
+          "replaceable": ["栏目","商品","标题","行动按钮"],
+          "palette": "blue",
+          "rights": "alchemy_original_layout",
+          "regions": [
+            {"label":"顶部导航","role":"typography and information · 顶部导航","kind":"text","box":[1,1,12,2]},
+            {"label":"标题介绍","role":"typography and information · 标题介绍","kind":"text","box":[1,3,5,5]},
+            {"label":"行动按钮","role":"supporting visual · 行动按钮","kind":"accent","box":[1,8,5,2]},
+            {"label":"产品展示","role":"primary visual · 产品展示","kind":"hero","box":[6,3,7,8]},
+            {"label":"功能摘要","role":"editorial detail · 功能摘要","kind":"support","box":[1,11,12,2]}
+          ]
+        },
+        {
+          "upstream_id": 156,
+          "title": "移动活动直播页",
+          "purpose": "让活动画面、消息与操作入口各有位置。",
+          "finish": "主画面突出，标题和操作易读。",
+          "replaceable": ["主画面","活动主题","时间","入口说明"],
+          "palette": "rose",
+          "rights": "alchemy_original_layout",
+          "regions": [
+            {"label":"活动身份","role":"typography and information · 活动身份","kind":"text","box":[2,1,9,2]},
+            {"label":"直播主画面","role":"primary visual · 直播主画面","kind":"hero","box":[2,3,9,6]},
+            {"label":"活动消息","role":"editorial detail · 活动消息","kind":"support","box":[2,9,5,2]},
+            {"label":"查看入口","role":"supporting visual · 查看入口","kind":"accent","box":[7,9,4,2]},
+            {"label":"底部说明","role":"typography and information · 底部说明","kind":"text","box":[2,11,9,2]}
+          ]
+        }
+      ]
+    },
+    {
+      "id": "infographic-engine",
+      "title": "信息图排版",
+      "section": "界面与信息图",
+      "category": "ui",
+      "description": "路线、结构和条件对照",
+      "style_tags": ["typography","editorial"],
+      "use_case_tags": ["infographic"],
+      "cases": [
+        {
+          "upstream_id": 469,
+          "title": "展馆路线导览",
+          "purpose": "用编号带读者从入口经过展区直到出口。",
+          "finish": "大块地图清晰，图例与路线有统一编码。",
+          "replaceable": ["场地","路线","展区","图例"],
+          "palette": "jade",
+          "rights": "alchemy_original_layout",
+          "regions": [
+            {"label":"展馆标题","role":"typography and information · 展馆标题","kind":"text","box":[1,1,12,2]},
+            {"label":"路线图","role":"primary visual · 路线图","kind":"hero","box":[1,3,8,10]},
+            {"label":"入口","role":"process panel · 入口","kind":"support","box":[9,3,4,3]},
+            {"label":"重点展区","role":"process panel · 重点展区","kind":"support","box":[9,6,4,4]},
+            {"label":"路线图例","role":"typography and information · 路线图例","kind":"text","box":[9,10,4,3]}
+          ]
+        },
+        {
+          "upstream_id": 407,
+          "title": "器物结构解说板",
+          "purpose": "以中心主体和四侧注释解释各部分作用。",
+          "finish": "注释尾端定位准确，原创对象和标注统一。",
+          "replaceable": ["主体","部件","说明"],
+          "palette": "blue",
+          "rights": "alchemy_original_layout",
+          "regions": [
+            {"label":"器物名称","role":"typography and information · 器物名称","kind":"text","box":[1,1,12,2]},
+            {"label":"左侧部件","role":"editorial detail · 左侧部件","kind":"support","box":[1,3,3,4]},
+            {"label":"中心结构","role":"primary visual · 中心结构","kind":"hero","box":[4,3,6,8]},
+            {"label":"右侧部件","role":"editorial detail · 右侧部件","kind":"support","box":[10,3,3,4]},
+            {"label":"左下局部","role":"editorial detail · 左下局部","kind":"support","box":[1,7,3,4]},
+            {"label":"右下局部","role":"editorial detail · 右下局部","kind":"support","box":[10,7,3,4]},
+            {"label":"读图说明","role":"typography and information · 读图说明","kind":"text","box":[1,11,12,2]}
+          ]
+        },
+        {
+          "upstream_id": 341,
+          "title": "概念场景对照表",
+          "purpose": "并排比较三种条件，底部给出总结。",
+          "finish": "同样阅读层级和字号，结论独立。",
+          "replaceable": ["问题","三组条件","结论"],
+          "palette": "sand",
+          "rights": "alchemy_original_layout",
+          "regions": [
+            {"label":"问题","role":"typography and information · 问题","kind":"text","box":[1,1,12,2]},
+            {"label":"条件甲","role":"editorial detail · 条件甲","kind":"support","box":[1,3,4,8]},
+            {"label":"条件乙","role":"primary visual · 条件乙","kind":"hero","box":[5,3,4,8]},
+            {"label":"条件丙","role":"editorial detail · 条件丙","kind":"support","box":[9,3,4,8]},
+            {"label":"结论","role":"typography and information · 结论","kind":"text","box":[1,11,12,2]}
+          ]
+        }
+      ]
+    },
+    {
+      "id": "scientific-scale-diagram",
+      "title": "科学尺度放大图",
+      "section": "界面与信息图",
+      "category": "comparison",
+      "description": "从整体到局部展示观察层级",
+      "style_tags": ["editorial"],
+      "use_case_tags": ["infographic"],
+      "cases": [
+        {
+          "upstream_id": 380,
+          "title": "四级观察尺度",
+          "purpose": "用连续观察窗展示同一材料由宏观到微观。",
+          "finish": "每窗使用用户提供的比例尺，放大顺序可追踪。",
+          "replaceable": ["观察对象","观察级别","比例尺"],
+          "palette": "blue",
+          "rights": "alchemy_original_layout",
+          "regions": [
+            {"label":"尺度主题","role":"typography and information · 尺度主题","kind":"text","box":[1,1,12,2]},
+            {"label":"整体","role":"editorial detail · 整体","kind":"support","box":[1,3,3,7]},
+            {"label":"局部","role":"editorial detail · 局部","kind":"support","box":[4,3,3,7]},
+            {"label":"显微","role":"primary visual · 显微","kind":"hero","box":[7,3,3,7]},
+            {"label":"外形细部","role":"supporting visual · 外形细部","kind":"accent","box":[10,3,3,7]},
+            {"label":"比例说明","role":"typography and information · 比例说明","kind":"text","box":[1,10,12,3]}
+          ]
+        },
+        {
+          "upstream_id": 218,
+          "title": "整体与观察窗",
+          "purpose": "由总体视图引出两个不同层级的放大窗。",
+          "finish": "以引线指明取样位置，整体和细节质感一致。",
+          "replaceable": ["对象","取样位","两处细节描述"],
+          "palette": "jade",
+          "rights": "alchemy_original_layout",
+          "regions": [
+            {"label":"物体标题","role":"typography and information · 物体标题","kind":"text","box":[1,1,12,2]},
+            {"label":"整体示意","role":"primary visual · 整体示意","kind":"hero","box":[1,3,8,10]},
+            {"label":"表层放大","role":"editorial detail · 表层放大","kind":"support","box":[9,3,4,5]},
+            {"label":"内层放大","role":"supporting visual · 内层放大","kind":"accent","box":[9,8,4,5]}
+          ]
+        },
+        {
+          "upstream_id": 72,
+          "title": "纵向截面解析",
+          "purpose": "一幅竖向剖面并排对照上下段细节。",
+          "finish": "理性线条，图注保持留白。",
+          "replaceable": ["剖面主体","观察层级","尺寸"],
+          "palette": "violet",
+          "rights": "alchemy_original_layout",
+          "regions": [
+            {"label":"纵向剖面","role":"primary visual · 纵向剖面","kind":"hero","box":[1,1,5,12]},
+            {"label":"剖面解释","role":"typography and information · 剖面解释","kind":"text","box":[6,1,7,2]},
+            {"label":"上段放大","role":"editorial detail · 上段放大","kind":"support","box":[6,3,7,4]},
+            {"label":"下段放大","role":"supporting visual · 下段放大","kind":"accent","box":[6,7,7,4]},
+            {"label":"比例单位","role":"typography and information · 比例单位","kind":"text","box":[6,11,7,2]}
+          ]
+        }
+      ]
+    },
+    {
+      "id": "poster-layout-system",
+      "title": "海报版式",
+      "section": "海报与排版",
+      "category": "poster",
+      "description": "活动题名、画面和关键信息",
+      "style_tags": ["poster","typography"],
+      "use_case_tags": ["poster","commercial"],
+      "cases": [
+        {
+          "upstream_id": 345,
+          "title": "剪纸叠层展览海报",
+          "purpose": "主图配合纸片层次呈现展览与票务。",
+          "finish": "原创剪纸色块，主体与票务分离。",
+          "replaceable": ["活动主图","展名","日期地点","票务"],
+          "palette": "rose",
+          "rights": "alchemy_original_layout",
+          "regions": [
+            {"label":"活动名","role":"typography and information · 活动名","kind":"text","box":[1,1,12,3]},
+            {"label":"纸片装饰","role":"supporting visual · 纸片装饰","kind":"accent","box":[1,4,3,6]},
+            {"label":"中心视觉","role":"primary visual · 中心视觉","kind":"hero","box":[4,4,9,6]},
+            {"label":"展期地点","role":"typography and information · 展期地点","kind":"text","box":[1,10,8,3]},
+            {"label":"票务","role":"editorial detail · 票务","kind":"support","box":[9,10,4,3]}
+          ]
+        },
+        {
+          "upstream_id": 526,
+          "title": "剧场光束活动海报",
+          "purpose": "光束与活动信息在同一画面内分层。",
+          "finish": "低调底色，灯光产生方向感，文字区域清晰。",
+          "replaceable": ["舞台主题","节目","时间和地点"],
+          "palette": "violet",
+          "rights": "alchemy_original_layout",
+          "regions": [
+            {"label":"舞台光面","role":"primary visual · 舞台光面","kind":"hero","box":[1,1,12,7]},
+            {"label":"活动名","role":"typography and information · 活动名","kind":"text","box":[1,8,7,5]},
+            {"label":"演出日期","role":"editorial detail · 演出日期","kind":"support","box":[8,8,5,3]},
+            {"label":"地点","role":"supporting visual · 地点","kind":"accent","box":[8,11,5,2]}
+          ]
+        },
+        {
+          "upstream_id": 527,
+          "title": "旅行票券主题海报",
+          "purpose": "票券信息与立体风景并排。",
+          "finish": "原创风景与纸艺层次，票面文本留足空白。",
+          "replaceable": ["目的地","风景","行程","时间"],
+          "palette": "sand",
+          "rights": "alchemy_original_layout",
+          "regions": [
+            {"label":"票券信息","role":"typography and information · 票券信息","kind":"text","box":[1,1,4,9]},
+            {"label":"目的地景窗","role":"primary visual · 目的地景窗","kind":"hero","box":[5,1,8,9]},
+            {"label":"行程摘要","role":"editorial detail · 行程摘要","kind":"support","box":[1,10,6,3]},
+            {"label":"时间地点","role":"supporting visual · 时间地点","kind":"accent","box":[7,10,6,3]}
+          ]
+        }
+      ]
+    },
+    {
+      "id": "sports-campaign-poster",
+      "title": "运动商业海报",
+      "section": "海报与排版",
+      "category": "poster",
+      "description": "动作、装备和活动文案",
+      "style_tags": ["poster","editorial"],
+      "use_case_tags": ["poster","commercial"],
+      "cases": [
+        {
+          "upstream_id": 349,
+          "title": "运动三联广告图",
+          "purpose": "组合人物主图、动作特写和装备细节。",
+          "finish": "人物与装备保持一致，三个镜头采用统一光线。",
+          "replaceable": ["项目","人物","装备","口号"],
+          "palette": "blue",
+          "rights": "alchemy_original_layout",
+          "regions": [
+            {"label":"系列标题","role":"typography and information · 系列标题","kind":"text","box":[1,1,12,2]},
+            {"label":"动作主图","role":"primary visual · 动作主图","kind":"hero","box":[1,3,7,10]},
+            {"label":"动作特写","role":"editorial detail · 动作特写","kind":"support","box":[8,3,5,5]},
+            {"label":"装备细节","role":"supporting visual · 装备细节","kind":"accent","box":[8,8,5,5]}
+          ]
+        },
+        {
+          "upstream_id": 351,
+          "title": "力量训练单幅广告",
+          "purpose": "用一个标志性训练动作和标题承接主题。",
+          "finish": "动作和器材比例可信，明暗对比引导焦点。",
+          "replaceable": ["训练主题","道具","标题","活动信息"],
+          "palette": "rose",
+          "rights": "alchemy_original_layout",
+          "regions": [
+            {"label":"训练标题","role":"typography and information · 训练标题","kind":"text","box":[1,1,5,7]},
+            {"label":"运动姿态","role":"primary visual · 运动姿态","kind":"hero","box":[6,1,7,7]},
+            {"label":"器材剪影","role":"supporting visual · 器材剪影","kind":"accent","box":[1,8,12,3]},
+            {"label":"活动信息","role":"editorial detail · 活动信息","kind":"support","box":[1,11,12,2]}
+          ]
+        },
+        {
+          "upstream_id": 316,
+          "title": "动势分层赛事海报",
+          "purpose": "用具有方向性的姿势和动线烘托赛事。",
+          "finish": "主体清晰，侧栏动线克制，号码与日期易读。",
+          "replaceable": ["赛事名称","运动员","配色","时间"],
+          "palette": "jade",
+          "rights": "alchemy_original_layout",
+          "regions": [
+            {"label":"动势线","role":"supporting visual · 动势线","kind":"accent","box":[1,1,3,8]},
+            {"label":"赛事人物","role":"primary visual · 赛事人物","kind":"hero","box":[4,1,9,8]},
+            {"label":"赛事标题","role":"typography and information · 赛事标题","kind":"text","box":[1,9,9,4]},
+            {"label":"时间号码","role":"editorial detail · 时间号码","kind":"support","box":[10,9,3,4]}
+          ]
+        }
+      ]
+    },
+    {
+      "id": "conceptual-typography-poster",
+      "title": "概念字体海报",
+      "section": "海报与排版",
+      "category": "poster",
+      "description": "以字形组织主要视觉",
+      "style_tags": ["poster","typography"],
+      "use_case_tags": ["poster","editorial"],
+      "cases": [
+        {
+          "upstream_id": 355,
+          "title": "字形主视觉海报",
+          "purpose": "大标题与少量图形表达单一概念。",
+          "finish": "局部字形变形服务含义，正文保留空白。",
+          "replaceable": ["主标题","语义图形","解释"],
+          "palette": "blue",
+          "rights": "alchemy_original_layout",
+          "regions": [
+            {"label":"引题","role":"typography and information · 引题","kind":"text","box":[1,1,12,2]},
+            {"label":"主字形","role":"primary visual · 主字形","kind":"hero","box":[1,3,10,8]},
+            {"label":"点题图形","role":"supporting visual · 点题图形","kind":"accent","box":[11,3,2,8]},
+            {"label":"说明","role":"typography and information · 说明","kind":"text","box":[1,11,12,2]}
+          ]
+        },
+        {
+          "upstream_id": 511,
+          "title": "景观嵌字海报",
+          "purpose": "把目的地特征放进字形轮廓。",
+          "finish": "使用原创轮廓，字内风景与字体识别并重。",
+          "replaceable": ["城市名","地标","游览摘要"],
+          "palette": "sand",
+          "rights": "alchemy_original_layout",
+          "regions": [
+            {"label":"景观嵌字","role":"primary visual · 景观嵌字","kind":"hero","box":[1,1,12,7]},
+            {"label":"城市信息","role":"typography and information · 城市信息","kind":"text","box":[1,8,6,5]},
+            {"label":"路线名胜","role":"editorial detail · 路线名胜","kind":"support","box":[7,8,6,5]}
+          ]
+        },
+        {
+          "upstream_id": 231,
+          "title": "笔势留白海报",
+          "purpose": "用竖向书写节奏安排短句与落款。",
+          "finish": "原创字形，着墨和留白错落。",
+          "replaceable": ["短句","笔触","署名"],
+          "palette": "rose",
+          "rights": "alchemy_original_layout",
+          "regions": [
+            {"label":"左侧留白","role":"editorial detail · 左侧留白","kind":"support","box":[1,1,3,12]},
+            {"label":"书写主轴","role":"primary visual · 书写主轴","kind":"hero","box":[4,1,7,9]},
+            {"label":"笔势边缘","role":"supporting visual · 笔势边缘","kind":"accent","box":[11,1,2,9]},
+            {"label":"落款","role":"typography and information · 落款","kind":"text","box":[4,10,9,3]}
+          ]
+        }
+      ]
+    },
+    {
+      "id": "ink-double-exposure-poster",
+      "title": "双重曝光海报",
+      "section": "海报与排版",
+      "category": "poster",
+      "description": "轮廓、叠景和留白",
+      "style_tags": ["poster","editorial"],
+      "use_case_tags": ["poster"],
+      "cases": [
+        {
+          "upstream_id": 359,
+          "title": "人物轮廓与山雾",
+          "purpose": "组合人物大轮廓、雾幕和另一层小尺度主体。",
+          "finish": "原创人物与墨色景观，浓淡有序，前后轮廓可分。",
+          "replaceable": ["人物","环境","主题"],
+          "palette": "jade",
+          "rights": "alchemy_original_layout",
+          "regions": [
+            {"label":"大轮廓","role":"primary visual · 大轮廓","kind":"hero","box":[1,1,12,5]},
+            {"label":"薄雾层","role":"supporting visual · 薄雾层","kind":"accent","box":[1,6,9,4]},
+            {"label":"等身像","role":"editorial detail · 等身像","kind":"support","box":[10,6,3,4]},
+            {"label":"标题留白","role":"typography and information · 标题留白","kind":"text","box":[1,10,12,3]}
+          ]
+        },
+        {
+          "upstream_id": 314,
+          "title": "侧影叠入城市",
+          "purpose": "将天际线叠入人物轮廓区域。",
+          "finish": "现代双色光，边界清楚，题名保持高可读性。",
+          "replaceable": ["侧影","城市","颜色","题名"],
+          "palette": "violet",
+          "rights": "alchemy_original_layout",
+          "regions": [
+            {"label":"侧影大区","role":"primary visual · 侧影大区","kind":"hero","box":[1,1,7,10]},
+            {"label":"城市光影","role":"supporting visual · 城市光影","kind":"accent","box":[8,1,5,7]},
+            {"label":"轮廓边线","role":"editorial detail · 轮廓边线","kind":"support","box":[8,8,5,3]},
+            {"label":"片名","role":"typography and information · 片名","kind":"text","box":[1,11,12,2]}
+          ]
+        },
+        {
+          "upstream_id": 195,
+          "title": "写实主体与水墨扩散",
+          "purpose": "让可辨认的主体向抽象墨色背景过渡。",
+          "finish": "写实表面与墨色边缘层次分明。",
+          "replaceable": ["主体","墨色环境","文字"],
+          "palette": "sand",
+          "rights": "alchemy_original_layout",
+          "regions": [
+            {"label":"远景墨层","role":"supporting visual · 远景墨层","kind":"accent","box":[1,1,12,3]},
+            {"label":"扩散纹理","role":"editorial detail · 扩散纹理","kind":"support","box":[1,4,3,9]},
+            {"label":"写实主体","role":"primary visual · 写实主体","kind":"hero","box":[4,4,6,9]},
+            {"label":"题字留白","role":"typography and information · 题字留白","kind":"text","box":[10,4,3,9]}
+          ]
+        }
+      ]
+    },
+    {
+      "id": "nature-science-poster",
+      "title": "自然科普图卡",
+      "section": "海报与排版",
+      "category": "poster",
+      "description": "标本、词汇与自然观察",
+      "style_tags": ["poster","editorial"],
+      "use_case_tags": ["poster","infographic"],
+      "cases": [
+        {
+          "upstream_id": 339,
+          "title": "自然标本观察海报",
+          "purpose": "集中展示单一标本及少量观察信息。",
+          "finish": "背景浅净，数字和单位以用户资料为准。",
+          "replaceable": ["标本","观察要点","测量信息"],
+          "palette": "jade",
+          "rights": "alchemy_original_layout",
+          "regions": [
+            {"label":"标本名","role":"typography and information · 标本名","kind":"text","box":[1,1,12,2]},
+            {"label":"标本大图","role":"primary visual · 标本大图","kind":"hero","box":[1,3,12,7]},
+            {"label":"观察要点","role":"editorial detail · 观察要点","kind":"support","box":[1,10,7,3]},
+            {"label":"资料栏","role":"typography and information · 资料栏","kind":"text","box":[8,10,5,3]}
+          ]
+        },
+        {
+          "upstream_id": 544,
+          "title": "幼儿单词图卡",
+          "purpose": "用完整对象和局部示意解释一个词。",
+          "finish": "儿童友好配色，字大易读，标注指向清楚。",
+          "replaceable": ["词条","物体","部件","标签"],
+          "palette": "blue",
+          "rights": "alchemy_original_layout",
+          "regions": [
+            {"label":"主词","role":"typography and information · 主词","kind":"text","box":[1,1,12,2]},
+            {"label":"完整对象","role":"primary visual · 完整对象","kind":"hero","box":[1,3,8,7]},
+            {"label":"部件特写","role":"supporting visual · 部件特写","kind":"accent","box":[9,3,4,7]},
+            {"label":"读音释义","role":"typography and information · 读音释义","kind":"text","box":[1,10,8,3]},
+            {"label":"部件名","role":"editorial detail · 部件名","kind":"support","box":[9,10,4,3]}
+          ]
+        },
+        {
+          "upstream_id": 432,
+          "title": "水域上下层观察",
+          "purpose": "对照水面与水下栖息环境，补充观察记录。",
+          "finish": "水线清楚，上下层色调有区别，保留观察标签。",
+          "replaceable": ["水域","环境","记录"],
+          "palette": "violet",
+          "rights": "alchemy_original_layout",
+          "regions": [
+            {"label":"地点主题","role":"typography and information · 地点主题","kind":"text","box":[1,1,12,2]},
+            {"label":"水面以上","role":"editorial detail · 水面以上","kind":"support","box":[1,3,9,4]},
+            {"label":"水面以下","role":"primary visual · 水面以下","kind":"hero","box":[1,7,9,6]},
+            {"label":"观察记录","role":"typography and information · 观察记录","kind":"text","box":[10,3,3,10]}
+          ]
+        }
+      ]
+    },
+    {
+      "id": "product-commerce-visual",
+      "title": "商品商业视觉",
+      "section": "商品与品牌",
+      "category": "ecommerce",
+      "description": "商品、渠道、场景和卖点",
+      "style_tags": ["poster","brand-visual"],
+      "use_case_tags": ["ecommerce","commercial"],
+      "cases": [
+        {
+          "upstream_id": 532,
+          "title": "六格商品故事",
+          "purpose": "用两列三行讲清商品亮相、使用与购买场景。",
+          "finish": "六格从左到右、由上至下阅读。每格商品外形和包装保持一致，视角与道具可变。",
+          "replaceable": ["商品","场景","卖点","品牌文字"],
+          "palette": "sand",
+          "rights": "alchemy_original_layout",
+          "regions": [
+            {"label":"第一格 亮相","role":"storyboard panel · 第一格 亮相","kind":"support","box":[1,1,6,4]},
+            {"label":"第二格 场景","role":"storyboard panel · 第二格 场景","kind":"support","box":[7,1,6,4]},
+            {"label":"第三格 使用","role":"storyboard panel · 第三格 使用","kind":"support","box":[1,5,6,4]},
+            {"label":"第四格 卖点","role":"storyboard panel · 第四格 卖点","kind":"support","box":[7,5,6,4]},
+            {"label":"第五格 细节","role":"storyboard panel · 第五格 细节","kind":"support","box":[1,9,6,4]},
+            {"label":"第六格 收尾","role":"storyboard panel · 第六格 收尾","kind":"support","box":[7,9,6,4]}
+          ]
+        },
+        {
+          "upstream_id": 470,
+          "title": "门店异形展架",
+          "purpose": "给门店展架安排商品、远读招牌和购买信息。",
+          "finish": "轮廓提取自产品几何特征，文字与外形形成清楚层次。",
+          "replaceable": ["商品外形","门店名","价格或规则","地点"],
+          "palette": "jade",
+          "rights": "alchemy_original_layout",
+          "regions": [
+            {"label":"门店与标题","role":"typography and information · 门店与标题","kind":"text","box":[2,1,10,2]},
+            {"label":"商品外形","role":"primary visual · 商品外形","kind":"hero","box":[1,3,8,7]},
+            {"label":"主要卖点","role":"supporting visual · 主要卖点","kind":"accent","box":[9,4,4,3]},
+            {"label":"规格亮点","role":"editorial detail · 规格亮点","kind":"support","box":[9,7,4,3]},
+            {"label":"价格活动","role":"typography and information · 价格活动","kind":"text","box":[2,10,10,3]}
+          ]
+        },
+        {
+          "upstream_id": 485,
+          "title": "服饰主图与细节目录",
+          "purpose": "在一张画面里展示上身、材质和配色。",
+          "finish": "上身图保留轮廓，细节图与主图款式一致。",
+          "replaceable": ["服饰款式","模特或商品图","配色","型号"],
+          "palette": "rose",
+          "rights": "alchemy_original_layout",
+          "regions": [
+            {"label":"上身主图","role":"primary visual · 上身主图","kind":"hero","box":[1,1,8,10]},
+            {"label":"面料特写","role":"editorial detail · 面料特写","kind":"support","box":[9,1,4,4]},
+            {"label":"样式搭配","role":"supporting visual · 样式搭配","kind":"accent","box":[9,5,4,3]},
+            {"label":"配色","role":"editorial detail · 配色","kind":"support","box":[9,8,4,3]},
+            {"label":"款式信息","role":"typography and information · 款式信息","kind":"text","box":[1,11,12,2]}
+          ]
+        }
+      ]
+    },
+    {
+      "id": "personalized-beauty-report",
+      "title": "美妆选择报告",
+      "section": "商品与品牌",
+      "category": "comparison",
+      "description": "偏好、试色和造型对照",
+      "style_tags": ["editorial","brand-visual"],
+      "use_case_tags": ["ecommerce","infographic"],
+      "cases": [
+        {
+          "upstream_id": 353,
+          "title": "唇色试色推荐卡",
+          "purpose": "并排比较色卡、场合及妆效。",
+          "finish": "采用虚构或自有产品，评价限定在所示色彩和妆效。",
+          "replaceable": ["偏好","色样","场合","产品"],
+          "palette": "rose",
+          "rights": "alchemy_original_layout",
+          "regions": [
+            {"label":"妆容主题","role":"typography and information · 妆容主题","kind":"text","box":[1,1,12,2]},
+            {"label":"偏好资料","role":"editorial detail · 偏好资料","kind":"support","box":[1,3,4,5]},
+            {"label":"唇色条带","role":"primary visual · 唇色条带","kind":"hero","box":[5,3,8,5]},
+            {"label":"色号对照","role":"editorial detail · 色号对照","kind":"support","box":[1,8,7,5]},
+            {"label":"适用场合","role":"supporting visual · 适用场合","kind":"accent","box":[8,8,5,5]}
+          ]
+        },
+        {
+          "upstream_id": 364,
+          "title": "个人配色档案",
+          "purpose": "以参照图与色卡展示配色和应用场景。",
+          "finish": "强调可见的冷暖明度，使用授权人物或虚构示例。",
+          "replaceable": ["参照图","候选色","搭配场景"],
+          "palette": "violet",
+          "rights": "alchemy_original_layout",
+          "regions": [
+            {"label":"参照形象","role":"primary visual · 参照形象","kind":"hero","box":[1,1,5,9]},
+            {"label":"主题配色","role":"supporting visual · 主题配色","kind":"accent","box":[6,1,7,4]},
+            {"label":"场合对照","role":"editorial detail · 场合对照","kind":"support","box":[6,5,7,5]},
+            {"label":"搭配提示","role":"typography and information · 搭配提示","kind":"text","box":[1,10,12,3]}
+          ]
+        },
+        {
+          "upstream_id": 360,
+          "title": "发型对照建议页",
+          "purpose": "同倍率并排对照三种造型。",
+          "finish": "参照需求与样图分栏，始终保持同一身份和视角。",
+          "replaceable": ["参考主体","发长","造型","偏好"],
+          "palette": "sand",
+          "rights": "alchemy_original_layout",
+          "regions": [
+            {"label":"选择主题","role":"typography and information · 选择主题","kind":"text","box":[1,1,12,2]},
+            {"label":"需求侧栏","role":"editorial detail · 需求侧栏","kind":"support","box":[1,3,3,10]},
+            {"label":"样式甲","role":"primary visual · 样式甲","kind":"hero","box":[4,3,3,7]},
+            {"label":"样式乙","role":"primary visual · 样式乙","kind":"hero","box":[7,3,3,7]},
+            {"label":"样式丙","role":"primary visual · 样式丙","kind":"hero","box":[10,3,3,7]},
+            {"label":"对照说明","role":"typography and information · 对照说明","kind":"text","box":[4,10,9,3]}
+          ]
+        }
+      ]
+    },
+    {
+      "id": "brand-identity-package",
+      "title": "品牌识别规范",
+      "section": "商品与品牌",
+      "category": "ad-creative",
+      "description": "标识规范、方向提案和原创角色",
+      "style_tags": ["brand-visual","typography"],
+      "use_case_tags": ["brand-visual","commercial"],
+      "cases": [
+        {
+          "upstream_id": 133,
+          "title": "标识构造规范页",
+          "purpose": "展示核心标志的网格、净空和色彩。",
+          "finish": "采用原创或授权标识，网格线保持次要层级。",
+          "replaceable": ["标识","网格","色值","净空要求"],
+          "palette": "blue",
+          "rights": "alchemy_original_layout",
+          "regions": [
+            {"label":"标志构造","role":"primary visual · 标志构造","kind":"hero","box":[1,1,7,9]},
+            {"label":"净空规则","role":"editorial detail · 净空规则","kind":"support","box":[8,1,5,4]},
+            {"label":"安全尺寸","role":"supporting visual · 安全尺寸","kind":"accent","box":[8,5,5,5]},
+            {"label":"颜色规范","role":"typography and information · 颜色规范","kind":"text","box":[1,10,12,3]}
+          ]
+        },
+        {
+          "upstream_id": 354,
+          "title": "三案品牌概念提案",
+          "purpose": "并排比较三个原创标志构想。",
+          "finish": "每栏信息层级一致，字号和色样各自对应。",
+          "replaceable": ["品牌名","三种方向","字形","颜色"],
+          "palette": "violet",
+          "rights": "alchemy_original_layout",
+          "regions": [
+            {"label":"品牌命题","role":"typography and information · 品牌命题","kind":"text","box":[1,1,12,2]},
+            {"label":"标志甲","role":"primary visual · 标志甲","kind":"hero","box":[1,3,4,6]},
+            {"label":"标志乙","role":"primary visual · 标志乙","kind":"hero","box":[5,3,4,6]},
+            {"label":"标志丙","role":"primary visual · 标志丙","kind":"hero","box":[9,3,4,6]},
+            {"label":"色彩字形","role":"typography and information · 色彩字形","kind":"text","box":[1,9,12,4]}
+          ]
+        },
+        {
+          "upstream_id": 379,
+          "title": "吉祥物表情规范",
+          "purpose": "以中心形象和应用片段说明品牌人格。",
+          "finish": "统一原创角色比例，动作可辨，文字配合指定语气。",
+          "replaceable": ["角色","动作","颜色","语气"],
+          "palette": "jade",
+          "rights": "alchemy_original_layout",
+          "regions": [
+            {"label":"品牌语气","role":"typography and information · 品牌语气","kind":"text","box":[1,1,12,2]},
+            {"label":"动作应用","role":"editorial detail · 动作应用","kind":"support","box":[1,3,4,6]},
+            {"label":"形象主图","role":"primary visual · 形象主图","kind":"hero","box":[5,3,8,6]},
+            {"label":"口吻图例","role":"supporting visual · 口吻图例","kind":"accent","box":[1,9,4,4]},
+            {"label":"表情规范","role":"editorial detail · 表情规范","kind":"support","box":[5,9,8,4]}
+          ]
+        }
+      ]
+    },
+    {
+      "id": "brand-touchpoint-board",
+      "title": "品牌触点视觉板",
+      "section": "商品与品牌",
+      "category": "ad-creative",
+      "description": "跨媒介、包装和消费场景",
+      "style_tags": ["brand-visual","editorial"],
+      "use_case_tags": ["brand-visual","ecommerce"],
+      "cases": [
+        {
+          "upstream_id": 362,
+          "title": "品牌场景与触点板",
+          "purpose": "同时展示主使用场景、包装和不同接触渠道。",
+          "finish": "统一自有品牌色和材质，触点之间保留层级。",
+          "replaceable": ["品牌","商品","地点","触点材料"],
+          "palette": "jade",
+          "rights": "alchemy_original_layout",
+          "regions": [
+            {"label":"品牌主题","role":"typography and information · 品牌主题","kind":"text","box":[1,1,12,2]},
+            {"label":"核心消费场景","role":"primary visual · 核心消费场景","kind":"hero","box":[1,3,8,7]},
+            {"label":"包装应用","role":"editorial detail · 包装应用","kind":"support","box":[9,3,4,4]},
+            {"label":"纸品","role":"supporting visual · 纸品","kind":"accent","box":[9,7,4,3]},
+            {"label":"线上渠道","role":"editorial detail · 线上渠道","kind":"support","box":[1,10,6,3]},
+            {"label":"触点摘要","role":"typography and information · 触点摘要","kind":"text","box":[7,10,6,3]}
+          ]
+        },
+        {
+          "upstream_id": 342,
+          "title": "四季包装陈列",
+          "purpose": "同一外形的包装在四种季节光线中出现。",
+          "finish": "包装身份统一，环境布景、色光和道具对应季节。",
+          "replaceable": ["包装","四季道具","品牌色"],
+          "palette": "sand",
+          "rights": "alchemy_original_layout",
+          "regions": [
+            {"label":"春日环境","role":"primary visual · 春日环境","kind":"hero","box":[1,1,6,6]},
+            {"label":"夏日环境","role":"primary visual · 夏日环境","kind":"hero","box":[7,1,6,6]},
+            {"label":"秋日环境","role":"primary visual · 秋日环境","kind":"hero","box":[1,7,6,6]},
+            {"label":"冬日环境","role":"primary visual · 冬日环境","kind":"hero","box":[7,7,6,6]}
+          ]
+        },
+        {
+          "upstream_id": 386,
+          "title": "三种媒介裁幅提案",
+          "purpose": "展示同一创意在横幅、方图和竖屏上的安排。",
+          "finish": "保持主商品和识别系统，内容重排适配各渠道。",
+          "replaceable": ["商品","活动文案","配色","媒体尺寸"],
+          "palette": "rose",
+          "rights": "alchemy_original_layout",
+          "regions": [
+            {"label":"活动主题","role":"typography and information · 活动主题","kind":"text","box":[1,1,12,2]},
+            {"label":"横幅样式","role":"primary visual · 横幅样式","kind":"hero","box":[1,3,8,4]},
+            {"label":"方图样式","role":"editorial detail · 方图样式","kind":"support","box":[1,7,8,6]},
+            {"label":"竖屏样式","role":"supporting visual · 竖屏样式","kind":"accent","box":[9,3,4,10]}
+          ]
+        }
+      ]
+    },
+    {
+      "id": "architecture-space",
+      "title": "建筑与空间",
+      "section": "空间与摄影",
+      "category": "comparison",
+      "description": "空间多角度、剖面和动线",
+      "style_tags": ["photorealistic","editorial"],
+      "use_case_tags": ["infographic"],
+      "cases": [
+        {
+          "upstream_id": 381,
+          "title": "室内空间参考板",
+          "purpose": "用主机位和两个辅角度呈现同一房间。",
+          "finish": "空间关系一致，材质与光线可以沿机位对读。",
+          "replaceable": ["房型","风格","材质","软装"],
+          "palette": "sand",
+          "rights": "alchemy_original_layout",
+          "regions": [
+            {"label":"空间主机位","role":"primary visual · 空间主机位","kind":"hero","box":[1,1,8,8]},
+            {"label":"辅角度甲","role":"editorial detail · 辅角度甲","kind":"support","box":[9,1,4,4]},
+            {"label":"辅角度乙","role":"editorial detail · 辅角度乙","kind":"support","box":[9,5,4,4]},
+            {"label":"材质与细节","role":"supporting visual · 材质与细节","kind":"accent","box":[1,9,12,4]}
+          ]
+        },
+        {
+          "upstream_id": 211,
+          "title": "建筑构件拆解板",
+          "purpose": "用中轴组织构件分层与对应注释。",
+          "finish": "层次和支撑关系按用户资料表现，描述文字清楚。",
+          "replaceable": ["建筑","构件","尺寸","装配关系"],
+          "palette": "jade",
+          "rights": "alchemy_original_layout",
+          "regions": [
+            {"label":"建筑名称","role":"typography and information · 建筑名称","kind":"text","box":[1,1,12,2]},
+            {"label":"构件顺序","role":"editorial detail · 构件顺序","kind":"support","box":[1,3,3,10]},
+            {"label":"中轴拆解","role":"primary visual · 中轴拆解","kind":"hero","box":[4,3,6,10]},
+            {"label":"装配说明","role":"editorial detail · 装配说明","kind":"support","box":[10,3,3,7]},
+            {"label":"比例","role":"supporting visual · 比例","kind":"accent","box":[10,10,3,3]}
+          ]
+        },
+        {
+          "upstream_id": 369,
+          "title": "街区出行平面图",
+          "purpose": "用路线串联街区入口、地标与公共空间。",
+          "finish": "俯视方向统一，路径和地标符号清晰。",
+          "replaceable": ["地点","路线","地标","图例"],
+          "palette": "blue",
+          "rights": "alchemy_original_layout",
+          "regions": [
+            {"label":"街区导览","role":"typography and information · 街区导览","kind":"text","box":[1,1,12,2]},
+            {"label":"街区平面","role":"primary visual · 街区平面","kind":"hero","box":[1,3,9,8]},
+            {"label":"图例","role":"editorial detail · 图例","kind":"support","box":[10,3,3,8]},
+            {"label":"路线说明","role":"supporting visual · 路线说明","kind":"accent","box":[1,11,12,2]}
+          ]
+        }
+      ]
+    },
+    {
+      "id": "realistic-photography",
+      "title": "写实摄影",
+      "section": "空间与摄影",
+      "category": "portrait",
+      "description": "叙事光源、平视与俯拍构图",
+      "style_tags": ["photorealistic","cinematic"],
+      "use_case_tags": ["portrait"],
+      "cases": [
+        {
+          "upstream_id": 450,
+          "title": "低光静物中景",
+          "purpose": "借一处暖光描绘主体表面和邻近环境。",
+          "finish": "保持自然暗部，光源有明确位置，材料反射不过度。",
+          "replaceable": ["静物","暖光源","氛围"],
+          "palette": "sand",
+          "rights": "alchemy_original_layout",
+          "regions": [
+            {"label":"暗部背景","role":"editorial detail · 暗部背景","kind":"support","box":[1,1,12,3]},
+            {"label":"暖光侧缘","role":"supporting visual · 暖光侧缘","kind":"accent","box":[1,4,3,9]},
+            {"label":"近景主体","role":"primary visual · 近景主体","kind":"hero","box":[4,4,9,9]}
+          ]
+        },
+        {
+          "upstream_id": 472,
+          "title": "通勤站台纪实构图",
+          "purpose": "用静态主体和移动背景交代通勤空间。",
+          "finish": "平视视角，阴影和晨光一致，主体清晰。",
+          "replaceable": ["公共空间","通勤主题","时间"],
+          "palette": "blue",
+          "rights": "alchemy_original_layout",
+          "regions": [
+            {"label":"站台纵深","role":"editorial detail · 站台纵深","kind":"support","box":[1,1,12,4]},
+            {"label":"静态主体","role":"primary visual · 静态主体","kind":"hero","box":[1,5,7,6]},
+            {"label":"移动背景","role":"supporting visual · 移动背景","kind":"accent","box":[8,5,5,6]},
+            {"label":"地面前景","role":"editorial detail · 地面前景","kind":"support","box":[1,11,12,2]}
+          ]
+        },
+        {
+          "upstream_id": 508,
+          "title": "斑驳光影的俯拍",
+          "purpose": "用上方视角、中心互动和光斑画出自然场景。",
+          "finish": "暖青自然光，保留真实皮毛或物件纹理。",
+          "replaceable": ["主体","地面","叶影或前景"],
+          "palette": "jade",
+          "rights": "alchemy_original_layout",
+          "regions": [
+            {"label":"场地纹理","role":"editorial detail · 场地纹理","kind":"support","box":[1,1,8,3]},
+            {"label":"斑驳光影","role":"supporting visual · 斑驳光影","kind":"accent","box":[9,1,4,3]},
+            {"label":"中心互动","role":"primary visual · 中心互动","kind":"hero","box":[1,4,12,7]},
+            {"label":"近景边缘","role":"supporting visual · 近景边缘","kind":"accent","box":[1,11,12,2]}
+          ]
+        }
+      ]
+    },
+    {
+      "id": "street-accident-moment",
+      "title": "街头纪实瞬间",
+      "section": "空间与摄影",
+      "category": "portrait",
+      "description": "轻微日常插曲的随手记录",
+      "style_tags": ["photorealistic","editorial"],
+      "use_case_tags": ["portrait"],
+      "cases": [
+        {
+          "upstream_id": 376,
+          "title": "低头视角街头照片",
+          "purpose": "在地面与手边记录一个无伤害的日常小插曲。",
+          "finish": "保留自然路面纹理、轻量运动感和生活光。",
+          "replaceable": ["地点","物件","光线"],
+          "palette": "jade",
+          "rights": "alchemy_original_layout",
+          "regions": [
+            {"label":"环境边缘","role":"editorial detail · 环境边缘","kind":"support","box":[1,1,12,4]},
+            {"label":"地面主事件","role":"primary visual · 地面主事件","kind":"hero","box":[1,5,8,6]},
+            {"label":"随身物件","role":"supporting visual · 随身物件","kind":"accent","box":[9,5,4,6]},
+            {"label":"路面近景","role":"editorial detail · 路面近景","kind":"support","box":[1,11,12,2]}
+          ]
+        },
+        {
+          "upstream_id": 466,
+          "title": "市集动态抓拍",
+          "purpose": "用侧后方视角描述日常移动和市集层次。",
+          "finish": "市集环境保留少量虚焦，人物或宠物的动向容易判断。",
+          "replaceable": ["移动主体","市集道具","时间"],
+          "palette": "sand",
+          "rights": "alchemy_original_layout",
+          "regions": [
+            {"label":"市集远景","role":"editorial detail · 市集远景","kind":"support","box":[1,1,12,3]},
+            {"label":"近处摊位","role":"supporting visual · 近处摊位","kind":"accent","box":[1,4,4,9]},
+            {"label":"移动主体","role":"primary visual · 移动主体","kind":"hero","box":[5,4,8,7]},
+            {"label":"方向线索","role":"editorial detail · 方向线索","kind":"support","box":[5,11,8,2]}
+          ]
+        },
+        {
+          "upstream_id": 383,
+          "title": "手边物件纪实特写",
+          "purpose": "用局部裁切和环境光记录眼前一个日常动作。",
+          "finish": "细节自然，边缘不过度锐化，光色简单。",
+          "replaceable": ["动作","手边物件","环境"],
+          "palette": "rose",
+          "rights": "alchemy_original_layout",
+          "regions": [
+            {"label":"环境侧缘","role":"editorial detail · 环境侧缘","kind":"support","box":[1,1,4,9]},
+            {"label":"近处动作","role":"primary visual · 近处动作","kind":"hero","box":[5,1,8,9]},
+            {"label":"周围材质","role":"supporting visual · 周围材质","kind":"accent","box":[1,10,12,3]}
+          ]
+        }
+      ]
+    },
+    {
+      "id": "illustration-art-style",
+      "title": "插画与艺术表达",
+      "section": "角色与叙事",
+      "category": "poster",
+      "description": "纤维、水彩和纸艺等表现",
+      "style_tags": ["editorial"],
+      "use_case_tags": ["poster"],
+      "cases": [
+        {
+          "upstream_id": 346,
+          "title": "纤维植物主题插画",
+          "purpose": "通过枝条动线串联主造型和质感特写。",
+          "finish": "原创剪影、可见纤维层次，保留大片背景空白。",
+          "replaceable": ["植物","原创主造型","色系"],
+          "palette": "jade",
+          "rights": "alchemy_original_layout",
+          "regions": [
+            {"label":"浅背景","role":"editorial detail · 浅背景","kind":"support","box":[1,1,12,3]},
+            {"label":"纤维主形","role":"primary visual · 纤维主形","kind":"hero","box":[1,4,8,9]},
+            {"label":"质感细部","role":"supporting visual · 质感细部","kind":"accent","box":[9,4,4,5]},
+            {"label":"枝叶辅助","role":"editorial detail · 枝叶辅助","kind":"support","box":[9,9,4,4]}
+          ]
+        },
+        {
+          "upstream_id": 523,
+          "title": "三层水彩景观",
+          "purpose": "按前中远景组织一个原创户外场景。",
+          "finish": "背景用柔和水色，中近景线条体现结构。",
+          "replaceable": ["环境","主要地标","前景","水彩色调"],
+          "palette": "blue",
+          "rights": "alchemy_original_layout",
+          "regions": [
+            {"label":"天空远景","role":"editorial detail · 天空远景","kind":"support","box":[1,1,12,3]},
+            {"label":"地标中景","role":"primary visual · 地标中景","kind":"hero","box":[1,4,12,5]},
+            {"label":"前景引导","role":"supporting visual · 前景引导","kind":"accent","box":[1,9,12,4]}
+          ]
+        },
+        {
+          "upstream_id": 479,
+          "title": "纸艺叠层插画",
+          "purpose": "用可辨读的前后纸片表达同一个原创主题。",
+          "finish": "层与层之间留接触阴影，裁切边缘干净。",
+          "replaceable": ["图案主题","前景层","点缀色"],
+          "palette": "rose",
+          "rights": "alchemy_original_layout",
+          "regions": [
+            {"label":"远层底纸","role":"editorial detail · 远层底纸","kind":"support","box":[1,1,8,3]},
+            {"label":"造型点缀","role":"supporting visual · 造型点缀","kind":"accent","box":[9,1,4,7]},
+            {"label":"剪纸主物","role":"primary visual · 剪纸主物","kind":"hero","box":[1,4,8,7]},
+            {"label":"近层纸边","role":"editorial detail · 近层纸边","kind":"support","box":[1,11,12,2]}
+          ]
+        }
+      ]
+    },
+    {
+      "id": "character-design-sheet",
+      "title": "角色设定表",
+      "section": "角色与叙事",
+      "category": "character",
+      "description": "外形、表情与动作参考",
+      "style_tags": ["character","editorial"],
+      "use_case_tags": ["character"],
+      "cases": [
+        {
+          "upstream_id": 372,
+          "title": "头像表情和动作设定",
+          "purpose": "围绕原创角色头像分别交代表情和动作。",
+          "finish": "色彩和比例统一，表情差异清晰。",
+          "replaceable": ["角色形象","表情","道具","动作"],
+          "palette": "rose",
+          "rights": "alchemy_original_layout",
+          "regions": [
+            {"label":"角色名","role":"typography and information · 角色名","kind":"text","box":[1,1,12,2]},
+            {"label":"主头像","role":"primary visual · 主头像","kind":"hero","box":[1,3,6,7]},
+            {"label":"表情参考","role":"editorial detail · 表情参考","kind":"support","box":[7,3,6,4]},
+            {"label":"动作参考","role":"supporting visual · 动作参考","kind":"accent","box":[7,7,6,3]},
+            {"label":"道具色表","role":"editorial detail · 道具色表","kind":"support","box":[1,10,12,3]}
+          ]
+        },
+        {
+          "upstream_id": 439,
+          "title": "角色三视图设定",
+          "purpose": "以同一尺度展示正、侧、后视和衣着细节。",
+          "finish": "虚构或授权角色，视图全身同尺，不混入透视变化。",
+          "replaceable": ["外形","服装","配件","颜色"],
+          "palette": "violet",
+          "rights": "alchemy_original_layout",
+          "regions": [
+            {"label":"角色识别","role":"typography and information · 角色识别","kind":"text","box":[1,1,12,2]},
+            {"label":"正面","role":"primary visual · 正面","kind":"hero","box":[1,3,4,8]},
+            {"label":"侧面","role":"primary visual · 侧面","kind":"hero","box":[5,3,4,8]},
+            {"label":"背面","role":"primary visual · 背面","kind":"hero","box":[9,3,4,8]},
+            {"label":"服装配件","role":"editorial detail · 服装配件","kind":"support","box":[1,11,12,2]}
+          ]
+        },
+        {
+          "upstream_id": 347,
+          "title": "十六格动作设定",
+          "purpose": "把同一角色的运动拆成四行四列的时间序列。",
+          "finish": "保持角色比例和画幅，动作由小幅变化逐帧推进。",
+          "replaceable": ["角色","顺序","动作","表达强度"],
+          "palette": "blue",
+          "rights": "alchemy_original_layout",
+          "regions": [
+            {"label":"动作1","role":"storyboard panel · 动作1","kind":"support","box":[1,1,3,3]},
+            {"label":"动作2","role":"storyboard panel · 动作2","kind":"support","box":[4,1,3,3]},
+            {"label":"动作3","role":"storyboard panel · 动作3","kind":"support","box":[7,1,3,3]},
+            {"label":"动作4","role":"storyboard panel · 动作4","kind":"support","box":[10,1,3,3]},
+            {"label":"动作5","role":"storyboard panel · 动作5","kind":"support","box":[1,4,3,3]},
+            {"label":"动作6","role":"storyboard panel · 动作6","kind":"support","box":[4,4,3,3]},
+            {"label":"动作7","role":"storyboard panel · 动作7","kind":"support","box":[7,4,3,3]},
+            {"label":"动作8","role":"storyboard panel · 动作8","kind":"support","box":[10,4,3,3]},
+            {"label":"动作9","role":"storyboard panel · 动作9","kind":"support","box":[1,7,3,3]},
+            {"label":"动作10","role":"storyboard panel · 动作10","kind":"support","box":[4,7,3,3]},
+            {"label":"动作11","role":"storyboard panel · 动作11","kind":"support","box":[7,7,3,3]},
+            {"label":"动作12","role":"storyboard panel · 动作12","kind":"support","box":[10,7,3,3]},
+            {"label":"动作13","role":"storyboard panel · 动作13","kind":"support","box":[1,10,3,3]},
+            {"label":"动作14","role":"storyboard panel · 动作14","kind":"support","box":[4,10,3,3]},
+            {"label":"动作15","role":"storyboard panel · 动作15","kind":"support","box":[7,10,3,3]},
+            {"label":"动作16","role":"storyboard panel · 动作16","kind":"support","box":[10,10,3,3]}
+          ]
+        }
+      ]
+    },
+    {
+      "id": "3d-collectible-toy",
+      "title": "3D 收藏玩具",
+      "section": "角色与叙事",
+      "category": "character",
+      "description": "独立摆件、配件和包装预览",
+      "style_tags": ["character","brand-visual"],
+      "use_case_tags": ["character","ecommerce"],
+      "cases": [
+        {
+          "upstream_id": 378,
+          "title": "原创公仔产品展示",
+          "purpose": "把自有设计形象呈现为带底座的单体摆件。",
+          "finish": "材质和分模边界清楚，照明干净，保留产品留白。",
+          "replaceable": ["原创形象","材质","底座","背景"],
+          "palette": "violet",
+          "rights": "alchemy_original_layout",
+          "regions": [
+            {"label":"顶部留白","role":"editorial detail · 顶部留白","kind":"support","box":[1,1,12,2]},
+            {"label":"公仔全身","role":"primary visual · 公仔全身","kind":"hero","box":[1,3,12,7]},
+            {"label":"实体底座","role":"supporting visual · 实体底座","kind":"accent","box":[1,10,12,3]}
+          ]
+        },
+        {
+          "upstream_id": 365,
+          "title": "收藏玩具发布板",
+          "purpose": "在一张画面同时展示公仔、配件和盒装。",
+          "finish": "配件面向一致，中心产品和包装图对应同一款式。",
+          "replaceable": ["玩具","配件","包装","自有文案"],
+          "palette": "blue",
+          "rights": "alchemy_original_layout",
+          "regions": [
+            {"label":"产品系列","role":"typography and information · 产品系列","kind":"text","box":[1,1,12,2]},
+            {"label":"配件栏","role":"editorial detail · 配件栏","kind":"support","box":[1,3,3,8]},
+            {"label":"主体玩具","role":"primary visual · 主体玩具","kind":"hero","box":[4,3,5,8]},
+            {"label":"盒装预览","role":"supporting visual · 盒装预览","kind":"accent","box":[9,3,4,8]},
+            {"label":"尺寸与材质","role":"typography and information · 尺寸与材质","kind":"text","box":[1,11,12,2]}
+          ]
+        },
+        {
+          "upstream_id": 462,
+          "title": "迷你摆件袋装概念",
+          "purpose": "用袋装主图和散件特写说明内容和比例。",
+          "finish": "原创商品标签，透明包装和小件轮廓容易分辨。",
+          "replaceable": ["小摆件","包装颜色","内容清单"],
+          "palette": "jade",
+          "rights": "alchemy_original_layout",
+          "regions": [
+            {"label":"系列名","role":"typography and information · 系列名","kind":"text","box":[1,1,12,2]},
+            {"label":"袋装主图","role":"primary visual · 袋装主图","kind":"hero","box":[1,3,8,10]},
+            {"label":"散件特写","role":"editorial detail · 散件特写","kind":"support","box":[9,3,4,6]},
+            {"label":"比例和材质","role":"supporting visual · 比例和材质","kind":"accent","box":[9,9,4,4]}
+          ]
+        }
+      ]
+    },
+    {
+      "id": "scene-storytelling",
+      "title": "场景叙事与分镜",
+      "section": "角色与叙事",
+      "category": "ad-creative",
+      "description": "用镜头顺序组织情节和流程",
+      "style_tags": ["storyboard","editorial"],
+      "use_case_tags": ["storyboard"],
+      "cases": [
+        {
+          "upstream_id": 550,
+          "title": "短片场景设定板",
+          "purpose": "上方介绍场景和角色，下方展示连续动作。",
+          "finish": "地点和人物造型贯穿，镜头位置服务同一段情节。",
+          "replaceable": ["原创故事","人物","场景","动作顺序"],
+          "palette": "violet",
+          "rights": "alchemy_original_layout",
+          "regions": [
+            {"label":"片段名称","role":"typography and information · 片段名称","kind":"text","box":[1,1,12,2]},
+            {"label":"场景设定","role":"primary visual · 场景设定","kind":"hero","box":[1,3,7,4]},
+            {"label":"角色设定","role":"editorial detail · 角色设定","kind":"support","box":[8,3,5,4]},
+            {"label":"镜头一","role":"storyboard panel · 镜头一","kind":"support","box":[1,7,4,6]},
+            {"label":"镜头二","role":"storyboard panel · 镜头二","kind":"support","box":[5,7,4,6]},
+            {"label":"镜头三","role":"storyboard panel · 镜头三","kind":"support","box":[9,7,4,6]}
+          ]
+        },
+        {
+          "upstream_id": 419,
+          "title": "六镜工序分镜",
+          "purpose": "按六个动作阶段记录一项手作工序。",
+          "finish": "同场景光线和机位逻辑，使用用户给出的步骤。",
+          "replaceable": ["工序","主体","阶段说明","环境"],
+          "palette": "sand",
+          "rights": "alchemy_original_layout",
+          "regions": [
+            {"label":"工序标题","role":"typography and information · 工序标题","kind":"text","box":[1,1,12,2]},
+            {"label":"准备","role":"storyboard panel · 准备","kind":"support","box":[1,3,4,4]},
+            {"label":"步骤二","role":"storyboard panel · 步骤二","kind":"support","box":[5,3,4,4]},
+            {"label":"步骤三","role":"storyboard panel · 步骤三","kind":"support","box":[9,3,4,4]},
+            {"label":"步骤四","role":"storyboard panel · 步骤四","kind":"support","box":[1,7,4,4]},
+            {"label":"步骤五","role":"storyboard panel · 步骤五","kind":"support","box":[5,7,4,4]},
+            {"label":"完成","role":"storyboard panel · 完成","kind":"support","box":[9,7,4,4]},
+            {"label":"操作提示","role":"typography and information · 操作提示","kind":"text","box":[1,11,12,2]}
+          ]
+        },
+        {
+          "upstream_id": 390,
+          "title": "微缩世界三层叙事",
+          "purpose": "以远景地标、中景活动和近景材质描述一个世界。",
+          "finish": "统一手工材质和透视缩尺，图中道路连贯。",
+          "replaceable": ["世界主题","人物","地标","材质"],
+          "palette": "jade",
+          "rights": "alchemy_original_layout",
+          "regions": [
+            {"label":"远景地标","role":"editorial detail · 远景地标","kind":"support","box":[1,1,12,3]},
+            {"label":"中景活动","role":"primary visual · 中景活动","kind":"hero","box":[1,4,8,6]},
+            {"label":"路径细节","role":"supporting visual · 路径细节","kind":"accent","box":[9,4,4,6]},
+            {"label":"近景材质","role":"editorial detail · 近景材质","kind":"support","box":[1,10,12,3]}
+          ]
+        }
+      ]
+    },
+    {
+      "id": "history-classical-themes",
+      "title": "历史与古典题材",
+      "section": "角色与叙事",
+      "category": "poster",
+      "description": "长卷、书写与历史导览",
+      "style_tags": ["editorial"],
+      "use_case_tags": ["poster","infographic"],
+      "cases": [
+        {
+          "upstream_id": 206,
+          "title": "横卷连续叙事",
+          "purpose": "用横向连续场景表现原创故事的三个阶段。",
+          "finish": "以桥、云或树林分隔场次，保持同一绘制质感。",
+          "replaceable": ["人物","时期","故事","环境"],
+          "palette": "sand",
+          "rights": "alchemy_original_layout",
+          "regions": [
+            {"label":"画卷题名","role":"typography and information · 画卷题名","kind":"text","box":[1,1,12,2]},
+            {"label":"序景","role":"storyboard panel · 序景","kind":"support","box":[1,3,3,10]},
+            {"label":"中心情节","role":"primary visual · 中心情节","kind":"hero","box":[4,3,5,10]},
+            {"label":"末段场景","role":"storyboard panel · 末段场景","kind":"support","box":[9,3,4,10]}
+          ]
+        },
+        {
+          "upstream_id": 232,
+          "title": "书写文本与远景",
+          "purpose": "让书写正文与背景远景、落款共同成幅。",
+          "finish": "原创或用户提供的文字，读序明确，保持纸面和墨色层次。",
+          "replaceable": ["标题","正文","背景","落款"],
+          "palette": "jade",
+          "rights": "alchemy_original_layout",
+          "regions": [
+            {"label":"远山","role":"editorial detail · 远山","kind":"support","box":[1,1,12,3]},
+            {"label":"题头区","role":"typography and information · 题头区","kind":"text","box":[1,4,4,7]},
+            {"label":"正文区","role":"primary visual · 正文区","kind":"hero","box":[5,4,8,7]},
+            {"label":"落款","role":"supporting visual · 落款","kind":"accent","box":[1,11,12,2]}
+          ]
+        },
+        {
+          "upstream_id": 456,
+          "title": "历史线索四区图",
+          "purpose": "把器物、地点和文字证据排成相互解释的四区。",
+          "finish": "历史事实来自用户资料，标注和日期比装饰优先。",
+          "replaceable": ["地点","器物","线索","年代"],
+          "palette": "blue",
+          "rights": "alchemy_original_layout",
+          "regions": [
+            {"label":"历史地点","role":"primary visual · 历史地点","kind":"hero","box":[1,1,6,6]},
+            {"label":"器物观察","role":"editorial detail · 器物观察","kind":"support","box":[7,1,6,6]},
+            {"label":"空间平面","role":"supporting visual · 空间平面","kind":"accent","box":[1,7,6,6]},
+            {"label":"时间与来源","role":"typography and information · 时间与来源","kind":"text","box":[7,7,6,6]}
+          ]
+        }
+      ]
+    },
+    {
+      "id": "document-publishing",
+      "title": "文档与出版版式",
+      "section": "文档与产品概念",
+      "category": "poster",
+      "description": "画册、手账和跨页内容",
+      "style_tags": ["typography","editorial"],
+      "use_case_tags": ["editorial","commercial"],
+      "cases": [
+        {
+          "upstream_id": 453,
+          "title": "企业画册视觉提案",
+          "purpose": "同屏呈现封面、目录、技术跨页和案例索引。",
+          "finish": "统一字号、留白与页码规则，以虚构品牌或授权素材展示。",
+          "replaceable": ["企业名","主题","设备或产品","案例文案"],
+          "palette": "blue",
+          "rights": "alchemy_original_layout",
+          "regions": [
+            {"label":"画册主题","role":"typography and information · 画册主题","kind":"text","box":[1,1,12,2]},
+            {"label":"封面","role":"primary visual · 封面","kind":"hero","box":[1,3,4,10]},
+            {"label":"目录","role":"editorial detail · 目录","kind":"support","box":[5,3,4,4]},
+            {"label":"技术信息","role":"supporting visual · 技术信息","kind":"accent","box":[9,3,4,4]},
+            {"label":"跨页样本","role":"primary visual · 跨页样本","kind":"hero","box":[5,7,6,6]},
+            {"label":"案例索引","role":"editorial detail · 案例索引","kind":"support","box":[11,7,2,6]}
+          ]
+        },
+        {
+          "upstream_id": 546,
+          "title": "旅行手账双栏页",
+          "purpose": "并排呈现场景照片和一则图文手账。",
+          "finish": "左侧保留实景氛围，右侧采用原创手绘和短句。",
+          "replaceable": ["实景图","插画主题","时间","地点"],
+          "palette": "sand",
+          "rights": "alchemy_original_layout",
+          "regions": [
+            {"label":"环境照片","role":"primary visual · 环境照片","kind":"hero","box":[1,1,6,10]},
+            {"label":"手账标题","role":"typography and information · 手账标题","kind":"text","box":[7,1,6,3]},
+            {"label":"手绘与记事","role":"supporting visual · 手绘与记事","kind":"accent","box":[7,4,6,7]},
+            {"label":"时间出处","role":"editorial detail · 时间出处","kind":"support","box":[1,11,12,2]}
+          ]
+        },
+        {
+          "upstream_id": 297,
+          "title": "食材与步骤跨页",
+          "purpose": "在一侧列出食材用量，另一侧呈现编号步骤。",
+          "finish": "内容按用户文字准确排列，图像留白服务阅读。",
+          "replaceable": ["食材","用量","步骤","菜名"],
+          "palette": "rose",
+          "rights": "alchemy_original_layout",
+          "regions": [
+            {"label":"作品题名","role":"typography and information · 作品题名","kind":"text","box":[1,1,12,2]},
+            {"label":"食材图","role":"primary visual · 食材图","kind":"hero","box":[1,3,5,7]},
+            {"label":"用量","role":"typography and information · 用量","kind":"text","box":[1,10,5,3]},
+            {"label":"步骤甲","role":"process panel · 步骤甲","kind":"support","box":[6,3,7,3]},
+            {"label":"步骤乙","role":"process panel · 步骤乙","kind":"support","box":[6,6,7,4]},
+            {"label":"步骤丙","role":"process panel · 步骤丙","kind":"support","box":[6,10,7,3]}
+          ]
+        }
+      ]
+    },
+    {
+      "id": "concept-product-breakdown",
+      "title": "概念产品拆解",
+      "section": "文档与产品概念",
+      "category": "ecommerce",
+      "description": "结构、包装和研发阶段的视觉说明",
+      "style_tags": ["editorial","brand-visual"],
+      "use_case_tags": ["ecommerce","infographic"],
+      "cases": [
+        {
+          "upstream_id": 443,
+          "title": "食物成分爆炸图",
+          "purpose": "按垂直层级呈现部件，并把说明对齐对应层。",
+          "finish": "材料外观与顺序符合用户资料，右侧注释逐项对位。",
+          "replaceable": ["食品主体","分层部件","说明"],
+          "palette": "sand",
+          "rights": "alchemy_original_layout",
+          "regions": [
+            {"label":"食品题名","role":"typography and information · 食品题名","kind":"text","box":[1,1,12,2]},
+            {"label":"上部成分","role":"primary visual · 上部成分","kind":"hero","box":[1,3,8,3]},
+            {"label":"上层注记","role":"typography and information · 上层注记","kind":"text","box":[9,3,4,3]},
+            {"label":"主要成分","role":"editorial detail · 主要成分","kind":"support","box":[1,6,8,4]},
+            {"label":"中层注记","role":"typography and information · 中层注记","kind":"text","box":[9,6,4,4]},
+            {"label":"承托成分","role":"editorial detail · 承托成分","kind":"support","box":[1,10,8,3]},
+            {"label":"底层注记","role":"typography and information · 底层注记","kind":"text","box":[9,10,4,3]}
+          ]
+        },
+        {
+          "upstream_id": 475,
+          "title": "包装外形概念板",
+          "purpose": "并列呈现包装主图、外形变体和结构初稿。",
+          "finish": "使用虚构或自有形象，尺寸按用户输入，图面用于概念沟通。",
+          "replaceable": ["包装","配色","初拟尺寸","饰件"],
+          "palette": "jade",
+          "rights": "alchemy_original_layout",
+          "regions": [
+            {"label":"包装概念","role":"typography and information · 包装概念","kind":"text","box":[1,1,12,2]},
+            {"label":"包装主视图","role":"primary visual · 包装主视图","kind":"hero","box":[1,3,7,8]},
+            {"label":"外形变体","role":"editorial detail · 外形变体","kind":"support","box":[8,3,5,5]},
+            {"label":"展开结构","role":"supporting visual · 展开结构","kind":"accent","box":[8,8,5,3]},
+            {"label":"尺寸备注","role":"typography and information · 尺寸备注","kind":"text","box":[1,11,12,2]}
+          ]
+        },
+        {
+          "upstream_id": 370,
+          "title": "产品研发阶段板",
+          "purpose": "从观察和草模推进到最终外形与小结。",
+          "finish": "图像排布按研发顺序，虚构数据使用定性标注。",
+          "replaceable": ["产品","观察结果","草图","外观"],
+          "palette": "violet",
+          "rights": "alchemy_original_layout",
+          "regions": [
+            {"label":"研发主题","role":"typography and information · 研发主题","kind":"text","box":[1,1,12,2]},
+            {"label":"使用观察","role":"editorial detail · 使用观察","kind":"support","box":[1,3,3,8]},
+            {"label":"草模演进","role":"process panel · 草模演进","kind":"support","box":[4,3,4,8]},
+            {"label":"最终外形","role":"primary visual · 最终外形","kind":"hero","box":[8,3,5,8]},
+            {"label":"验证摘要","role":"typography and information · 验证摘要","kind":"text","box":[1,11,12,2]}
+          ]
+        }
+      ]
+    }
+  ]
+}

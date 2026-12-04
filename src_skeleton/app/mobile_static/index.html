@@ -11,6 +11,7 @@
     <title>Verya Alchemy H5</title>
     <link rel="stylesheet" href="/mobile-static/mobile.css?v=__MOBILE_STYLES_VERSION__" />
     <link rel="stylesheet" href="/static/alchemy-appearance.css?v=__ALCHEMY_APPEARANCE_CSS_VERSION__" />
+    <link rel="stylesheet" href="/static/v2-structured-library.css?v=__V2_STRUCTURED_CSS_VERSION__" />
     <script src="/static/alchemy-appearance.js?v=__ALCHEMY_APPEARANCE_JS_VERSION__"></script>
     <script src="/static/alchemy-logo.js?v=__ALCHEMY_LOGO_JS_VERSION__" defer></script>
   </head>
@@ -606,15 +607,17 @@
               </div>
             </section>
 
-            <section class="panel flow-section v2-case-area" data-mode-area="v2-professional">
+            <section class="panel flow-section v2-case-area" data-mode-area="v2-professional" data-v2-library>
               <div class="panel-head section-title">
                 <div>
                   <p class="eyebrow">01 / Case Gallery</p>
                   <h3>案例展示区</h3>
                 </div>
-                <span id="v2TemplateCount" class="state-pill">0</span>
+                <span id="v2TemplateCount" class="state-pill" data-v2-legacy-count>0</span>
               </div>
 
+              <div class="sv2-tabs" data-v2-library-tabs hidden></div>
+              <div data-v2-legacy-library>
               <div class="v2-filter-row">
                 <label class="field">
                   <span>模糊搜索</span>
@@ -630,6 +633,8 @@
 
               <div id="v2CaseFacetBar" class="v2-facet-bar" aria-label="案例标签过滤"></div>
               <div id="v2TemplateGrid" class="v2-template-grid empty-v2-list" aria-live="polite"></div>
+              </div>
+              <div data-v2-structured-library hidden></div>
             </section>
 
             <section class="panel flow-section v2-agent-area" data-mode-area="v2-professional">
@@ -1843,6 +1848,7 @@
 
     <script src="/static/continuity-anchor.js?v=__CONTINUITY_ANCHOR_VERSION__" defer></script>
     <script src="/static/lab-quantity.js?v=__LAB_QUANTITY_JS_VERSION__" defer></script>
+    <script src="/static/v2-structured-library.js?v=__V2_STRUCTURED_JS_VERSION__" defer></script>
     <script src="/mobile-static/mobile.js?v=__MOBILE_APP_VERSION__" defer></script>
     <script src="/static/account-access.js?v=__ACCOUNT_ACCESS_VERSION__" defer></script><script src="/static/node-rewards.js?v=__NODE_REWARDS_VERSION__" defer></script>
   </body>
