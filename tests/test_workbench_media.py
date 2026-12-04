@@ -81,6 +81,7 @@ class WorkbenchMediaTests(unittest.TestCase):
             for path in (
                 "/api/v2/creative/runs/async", "/api/lab/rare-style-explorer/sessions",
                 "/api/access/keys", "/api/v2/case-thumbnails/grid/images/a/..",
+                "/api/v2/case-thumbnails/preview/images/a/..", "/api/v2/structured-templates/references/extra",
                 "/api/v3/creative-agent/projects", "/api/v3/creative-agent/workbench-projects?limit=99",
                 "/static/lab-style-samples/M004-0123456789ab.png", "/static/lab-style-samples/../app.js",
             ):
@@ -89,14 +90,24 @@ class WorkbenchMediaTests(unittest.TestCase):
             fetch.assert_not_called()
 
     def test_workbench_panel_reads_structured_templates_without_opening_write_routes(self):
-        path = "/api/v2/structured-templates"
-        with patch.object(self.tools, "_request", return_value={"total": 66}) as fetch:
-            self.assertEqual(read_panel_catalog(self.tools, {"path": path}), {"total": 66})
-            fetch.assert_called_once_with("GET", path)
-            fetch.reset_mock()
-            with self.assertRaises(VersionedToolError):
-                read_panel_catalog(self.tools, {"path": path, "body": {"template_case_id": "case_structured_532"}})
-            fetch.assert_not_called()
+        for suffix, total in (("", 66), ("/references", 453)):
+            path = "/api/v2/structured-templates" + suffix
+            with patch.object(self.tools, "_request", return_value={"total": total}) as fetch:
+                self.assertEqual(read_panel_catalog(self.tools, {"path": path}), {"total": total})
+                fetch.assert_called_once_with("GET", path)
+                fetch.reset_mock()
+                with self.assertRaises(VersionedToolError):
+                    read_panel_catalog(self.tools, {"path": path, "body": {"template_case_id": "case_structured_532"}})
+                fetch.assert_not_called()
+
+    def test_v2_case_preview_is_bounded_and_authenticated(self):
+        path = "/api/v2/case-thumbnails/preview/images/poster/001.jpg"
+        with patch.object(self.opener, "open", return_value=MediaResponse(WEBP, "image/webp")) as request:
+            result = read_panel_catalog(self.tools, {"path": path})
+            self.assertEqual(base64.b64decode(result["image_base64"]), WEBP)
+            fetched = request.call_args.args[0]
+            self.assertEqual(fetched.full_url, "https://alchemy.example" + path)
+            self.assertEqual(fetched.get_header("Authorization"), "Bearer test-key")
 
     def test_installer_lab_history_forwards_offset_and_keeps_the_default_first_page(self):
         name = "alchemy_lab_list_history"

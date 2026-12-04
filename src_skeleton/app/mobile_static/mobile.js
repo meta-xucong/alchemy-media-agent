@@ -1138,6 +1138,7 @@ function bindControls() {
   if (els.v2RemoteSyncBtn) els.v2RemoteSyncBtn.addEventListener("click", () => syncV2Provider("remote"));
   v2StructuredLibrary = globalThis.mountV2StructuredLibrary?.(document.querySelector("[data-v2-library]"), {
     load: () => loadV2RequestWithTimeout("/structured-templates", v2TemplateBootstrapTimeoutMs),
+    loadReferences: () => loadV2RequestWithTimeout("/structured-templates/references", v2TemplateBootstrapTimeoutMs),
     select: (item) => selectV2Template(item.case_id, item),
     getSelected: () => v2State.selectedTemplateId,
     onLegacy: () => renderV2Templates(v2State.visibleTemplates),
@@ -1373,7 +1374,10 @@ function bindControls() {
   }
   window.addEventListener("keydown", (event) => {
     if (event.key === "Escape" && !els.sampleGuideModal.hidden) closeSampleGuide();
-    if (event.key === "Escape" && !els.imageLightbox.hidden) closeImageLightbox();
+    if (event.key === "Escape" && !els.imageLightbox.hidden) {
+      closeImageLightbox();
+      return;
+    }
     if (event.key === "Escape" && els.favoritePickerModal && !els.favoritePickerModal.hidden) closeFavoritePicker();
     if (event.key === "Escape" && els.v2FavoriteReferenceModal && !els.v2FavoriteReferenceModal.hidden) closeV2FavoriteReferencePicker();
     if (event.key === "Escape" && document.body.dataset.mobileActiveSurface) closeMobileSurface();
@@ -2859,8 +2863,8 @@ function createMobileV2Architecture(stack) {
 
   createMobileView({
     id: "v2-cases",
-    title: "案例模板",
-    eyebrow: "Case Gallery",
+    title: "选模板",
+    eyebrow: "",
     footerLabel: "返回工作台",
     targets: [caseArea].filter(Boolean),
   });
@@ -3088,7 +3092,7 @@ function createMobileView({ id, title, eyebrow, footerLabel, targets }) {
     <header class="mobile-view-head">
       <button class="mobile-back-button" type="button" data-mobile-close aria-label="返回">返回</button>
       <div>
-        <p class="eyebrow">${escapeHtml(eyebrow || "Mobile")}</p>
+        ${eyebrow === "" ? "" : `<p class="eyebrow">${escapeHtml(eyebrow || "Mobile")}</p>`}
         <h3>${escapeHtml(title)}</h3>
       </div>
     </header>
@@ -11189,28 +11193,21 @@ function renderV2Templates(templates) {
     const card = document.createElement("article");
     card.className = `v2-template-card ${template.case_id === v2State.selectedTemplateId ? "selected" : ""}`;
     card.dataset.v2TemplateId = template.case_id || "";
-    card.tabIndex = 0;
-    card.setAttribute("role", "button");
 
     const preview = document.createElement(template.preview_url ? "button" : "div");
     preview.className = "v2-template-preview";
     const isSelected = template.case_id === v2State.selectedTemplateId;
-    card.setAttribute("aria-pressed", String(isSelected));
     const selectTemplate = () => {
       if (isSelected) return;
       selectV2Template(template.case_id);
     };
     card.addEventListener("click", (event) => {
-      if (event.target.closest("[data-v2-preview-action], .button")) return;
-      selectTemplate();
-    });
-    card.addEventListener("keydown", (event) => {
-      if (event.key !== "Enter" && event.key !== " ") return;
-      event.preventDefault();
+      if (event.target.closest("button")) return;
       selectTemplate();
     });
     if (template.preview_url) {
       preview.type = "button";
+      globalThis.markV2CasePreview?.(preview, template.title || "案例");
       const fullImageUrl = v2CasePreviewUrl(template.preview_url, template.index_version);
       const image = document.createElement("img");
       const thumbnailImageUrl = v2CaseThumbnailUrl(template.preview_url, "grid", template.index_version) || fullImageUrl;
@@ -11222,12 +11219,9 @@ function renderV2Templates(templates) {
       image.fetchPriority = index < v2TemplateEagerImageCount ? "high" : "low";
       bindImageWithFallback(image, [thumbnailImageUrl, fullImageUrl], { shouldContinue, emptyAlt: "案例预览暂不可用" });
       preview.appendChild(image);
-      preview.addEventListener("click", (event) => {
-        event.stopPropagation();
-        selectTemplate();
-      });
+      preview.addEventListener("click", () => openV2CasePreview(template, fullImageUrl));
     } else {
-      preview.textContent = "Case";
+      preview.textContent = "暂无预览";
     }
 
     const body = document.createElement("div");
@@ -11274,23 +11268,7 @@ function renderV2Templates(templates) {
       selectTemplate();
     });
 
-    const actions = document.createElement("div");
-    actions.className = "v2-template-actions";
-    actions.appendChild(button);
-    if (template.preview_url) {
-      const previewButton = document.createElement("button");
-      previewButton.className = "button compact ghost";
-      previewButton.type = "button";
-      previewButton.dataset.v2PreviewAction = "true";
-      previewButton.textContent = "预览";
-      previewButton.addEventListener("click", (event) => {
-        event.stopPropagation();
-        openV2CasePreview(template, fullImageUrl);
-      });
-      actions.appendChild(previewButton);
-    }
-
-    body.append(header, summary, tags, actions);
+    body.append(header, summary, tags, button);
     card.append(preview, body);
     els.v2TemplateGrid.appendChild(card);
   });

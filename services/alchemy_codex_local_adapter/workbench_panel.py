@@ -27,7 +27,7 @@ CATALOG_TOOL = {
     "annotations": {"readOnlyHint": True},
     "_meta": {"ui": {"visibility": ["app"]}},
 }
-_THUMB_PATH = re.compile(r"/api/v2/case-thumbnails/grid/images/[A-Za-z0-9_-]+/[A-Za-z0-9_.-]+")
+_THUMB_PATH = re.compile(r"/api/v2/case-thumbnails/(?:grid|preview)/images/[A-Za-z0-9_-]+/[A-Za-z0-9_.-]+")
 _LAB_SAMPLE_PATH = re.compile(r"/static/lab-style-samples/[A-Z][0-9]{3}-[0-9a-f]{12}\.webp")
 _PAGE_PATH = re.compile(r"/api/v2/templates/page\?limit=12(?:&cursor=[A-Za-z0-9_%+.-]{1,1024})?")
 _CASE_PATH = re.compile(r"/api/v2/prompt-cases/[A-Za-z0-9][A-Za-z0-9_-]{0,127}")
@@ -35,6 +35,7 @@ _STYLE_PATH = "/api/lab/rare-style-explorer/styles"
 _LAB_SEARCH_PATH = _STYLE_PATH + "/search"
 _V3_PROJECTS_PATH = "/api/v3/creative-agent/workbench-projects"
 _STRUCTURED_TEMPLATES_PATH = "/api/v2/structured-templates"
+_STRUCTURED_REFERENCES_PATH = _STRUCTURED_TEMPLATES_PATH + "/references"
 _SEARCH_PATH = "/api/v2/prompt-cases/search"
 _MAX_THUMB_BYTES = 2 * 1024 * 1024
 
@@ -56,7 +57,7 @@ def read_panel_catalog(client: VersionedTools, args: dict):
     elif path == "/api/access/capabilities":
         payload = client._request("GET", path)
         return {"surfaces": [mode for mode in ("v1", "v2", "v3", "lab") if mode in payload.get("surfaces", [])]}
-    elif path in {_STYLE_PATH, _V3_PROJECTS_PATH, _STRUCTURED_TEMPLATES_PATH} or _PAGE_PATH.fullmatch(path) or _CASE_PATH.fullmatch(path):
+    elif path in {_STYLE_PATH, _V3_PROJECTS_PATH, _STRUCTURED_TEMPLATES_PATH, _STRUCTURED_REFERENCES_PATH} or _PAGE_PATH.fullmatch(path) or _CASE_PATH.fullmatch(path):
         return client._request("GET", path)
     elif _THUMB_PATH.fullmatch(path) and path.rsplit("/", 1)[1] not in {".", ".."}:
         return _read_thumbnail(client, path)

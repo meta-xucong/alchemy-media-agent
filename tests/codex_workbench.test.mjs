@@ -89,6 +89,8 @@ test("case cards use only the known thumbnail route", () => {
   assert.equal(caseThumbnail("https://raw.githubusercontent.com/EvoLinkAI/awesome-gpt-image-2-API-and-Prompts/main/" + image),
     "/api/v2/case-thumbnails/grid/" + image);
   assert.equal(caseThumbnail("https://unrelated.example/" + image), "");
+  assert.equal(caseThumbnail("/api/v2/case-thumbnails/grid/" + image, "preview"),
+    "/api/v2/case-thumbnails/preview/" + image);
 });
 
 for (const [surface, script] of [
@@ -154,17 +156,26 @@ for (const [product, desktop] of [
 ]) {
   test(product + " imports the selected parameters " + (desktop ? "as a desktop draft" : "from the browser"), async (t) => {
     class Node {
-      constructor() { this.listeners = {}; this.children = []; this.options = []; this.dataset = {}; this.value = ""; this.hidden = false; this.isConnected = true; this.classList = { add() {} }; }
+      constructor() {
+        this.listeners = {}; this.children = []; this.options = []; this.dataset = {}; this.value = "";
+        this.hidden = false; this.isConnected = true; this.className = "";
+        this.classList = { add() {}, toggle() {}, contains: (name) => this.className.split(" ").includes(name) };
+      }
       get selectedOptions() { return this.options.filter((option) => option.value === this.value); }
       addEventListener(name, callback) { this.listeners[name] = callback; }
       setAttribute() {}
-      append(...children) { this.children.push(...children); }
-      replaceChildren(...children) { this.children = children; }
+      append(...children) {
+        for (const child of children) child.parentElement = this;
+        this.children.push(...children);
+      }
+      replaceChildren(...children) { this.children = []; this.append(...children); }
+      closest(selector) {
+        return this.classList.contains(selector.slice(1)) ? this : this.parentElement?.closest(selector);
+      }
       querySelector() { return this.children[0] ?? this; }
       querySelectorAll(selector) {
-        if (selector === "[data-id]") return this.children.filter((node) => node.dataset.id);
-        const images = this.children.flatMap((node) => node.children);
-        return images.filter((node) => selector === "img[data-thumbnail]" ? node.dataset.thumbnail : node.dataset.objectUrl);
+        const key = { "[data-id]": "id", "img[data-thumbnail]": "thumbnail", "img[data-object-url]": "objectUrl" }[selector];
+        return this.children.flatMap((node) => [ ...(node.dataset[key] ? [node] : []), ...node.querySelectorAll(selector) ]);
       }
       click() { this.listeners.click?.({ preventDefault() {} }); }
     }
@@ -182,8 +193,8 @@ for (const [product, desktop] of [
       querySelectorAll: (selector) => selector === "[data-product]" ? buttons : selector === "[data-setting]" ? [] : themeButtons,
       modelContext: { registerTool: (tool) => tools.set(tool.name, tool.execute) } };
     let scrubbed = false;
-    const original = Object.fromEntries(["document", "location", "history", "alchemyWorkbenchPanel", "matchMedia", "Option"].map((field) => [field, globalThis[field]]));
-    Object.assign(globalThis, { document, matchMedia: () => ({ matches: true, addEventListener() {} }),
+    const original = Object.fromEntries(["document", "location", "history", "alchemyWorkbenchPanel", "markV2CasePreview", "matchMedia", "Option"].map((field) => [field, globalThis[field]]));
+    Object.assign(globalThis, { document, markV2CasePreview() {}, matchMedia: () => ({ matches: true, addEventListener() {} }),
       Option: class { constructor(title, value) { this.title = title; this.value = value; } },
       location: { hash: desktop ? "" : "#ticket=one", pathname: "/codex-workbench", search: "" },
       history: { replaceState: (_, __, path) => { assert.equal(path, "/codex-workbench"); scrubbed = true; } } });
@@ -262,7 +273,7 @@ for (const [product, desktop] of [
       assert.ok(!element("workspace").hidden);
       assert.ok(buttons.find((button) => !available.includes(button.dataset.product)).hidden);
       if (desktop && product === "v2") {
-        assert.equal(element("catalog").children[0].children[0].src, "data:image/webp;base64,AQ==");
+        assert.equal(element("catalog").children[0].children[0].children[0].src, "data:image/webp;base64,AQ==");
       }
       if (product === "lab") {
         const [bundled, published, missing] = element("catalog").children.map((card) => card.children[0]);
@@ -278,7 +289,8 @@ for (const [product, desktop] of [
       const click = (action) => element("generation").listeners.submit({
         preventDefault() {}, submitter: action ? { value: action } : undefined,
       });
-      if (isCatalog) element("catalog").children[0].click();
+      if (product === "v2") element("catalog").children[0].children.at(-1).click();
+      if (product === "lab") element("catalog").children[0].click();
       if (product === "lab") {
         assert.equal(element("import").disabled, false);
         assert.match(element("total").textContent, /预计 4 张/);

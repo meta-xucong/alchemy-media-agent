@@ -11,7 +11,23 @@ from app.schemas import LicensePolicy, PromptCase
 CASE_PREFIX = "case_structured_"
 PROVIDER_ID = "alchemy_structured_templates"
 _DATA = Path(__file__).resolve().parents[2] / "provider_data" / "structured_templates.json"
+_REFERENCES = _DATA.with_name("structured_case_references.json")
 _SOURCE = "https://github.com/freestylefly/awesome-gpt-image-2"
+
+
+def _source_url(revision: str, source_id: int) -> str:
+    part = 1 if source_id <= 165 else 2
+    return f"{_SOURCE}/blob/{revision}/docs/gallery-part-{part}.md#case-{source_id}"
+
+
+@lru_cache(maxsize=1)
+def structured_case_references() -> dict[str, Any]:
+    data = json.loads(_REFERENCES.read_text(encoding="utf-8"))
+    references = [
+        {**case, "source_url": _source_url(data["source_revision"], case["source_id"])}
+        for case in data["cases"]
+    ]
+    return {"index_version": data["index_version"], "total": len(references), "cases": references}
 
 
 @lru_cache(maxsize=1)
@@ -28,8 +44,7 @@ def _catalog() -> tuple[dict[str, Any], dict[str, PromptCase]]:
                 continue
             upstream_id = card["upstream_id"]
             case_id = f"{CASE_PREFIX}{upstream_id}"
-            part = 1 if upstream_id <= 165 else 2
-            source_url = f"{_SOURCE}/blob/{revision}/docs/gallery-part-{part}.md#case-{upstream_id}"
+            source_url = _source_url(revision, upstream_id)
             regions = [
                 {"position": _position(region), "role": region["role"]}
                 for region in card["regions"]
@@ -58,6 +73,7 @@ def _catalog() -> tuple[dict[str, Any], dict[str, PromptCase]]:
             )
             published.append({
                 "case_id": case_id,
+                "source_id": upstream_id,
                 "title": card["title"],
                 "purpose": card["purpose"],
                 "replaceable": card["replaceable"],
@@ -83,7 +99,7 @@ def _position(region: dict[str, Any]) -> str:
 
 
 def structured_template_catalog() -> dict[str, Any]:
-    return _catalog()[0]
+    return {**_catalog()[0], "reference_total": structured_case_references()["total"]}
 
 
 def get_structured_case(case_id: str) -> PromptCase | None:
