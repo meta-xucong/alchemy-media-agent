@@ -10104,11 +10104,22 @@ async function createSession({ announce = true } = {}) {
 }
 
 async function startNewSession() {
+  const active = activePanelName();
+  if (active === "v3") {
+    mobileV3State.selectedTemplate = "general_template";
+    if (mobileV3State.workspaceMode !== "standard") setMobileV3WorkspaceMode("standard");
+    normalizeMobileV3HomeSurface();
+    const goalInput = document.querySelector("#mobileV3GoalInput");
+    if (goalInput) {
+      goalInput.value = "";
+      goalInput.focus();
+    }
+    return;
+  }
   const originalText = els.newSessionBtn.textContent;
   els.newSessionBtn.disabled = true;
   els.newSessionBtn.textContent = "创建中";
   showGlobalToast("正在创建新会话。");
-  const active = activePanelName();
   try {
     if (active === "v2") {
       resetV2SessionState();
