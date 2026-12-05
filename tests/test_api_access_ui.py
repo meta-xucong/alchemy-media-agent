@@ -49,6 +49,10 @@ def test_user_create_native_copy_revoke_and_responsive_layout(native,browser,wid
         expect(page.get_by_text("默认永久有效，也可选择有限期限")).to_be_visible()
         expect(page.locator("#createKeyButton")).to_be_enabled()
         expect(page.locator("#keyList .access-key")).to_have_count(0)
+        page.locator("#v2-template-guide summary").click()
+        expect(page.locator("#v2-template-guide pre").nth(1)).to_contain_text("Idempotency-Key: UUID_V4_FOR_THIS_TASK")
+        page.locator("#api-retry-guide summary").click()
+        expect(page.locator("#api-retry-guide")).to_contain_text("idempotency_key")
         page.locator(".access-options summary").click()
         page.select_option("#keyLifetime", "90")
         page.evaluate("document.getElementById('createKeyForm').requestSubmit(); document.getElementById('createKeyForm').requestSubmit();")
@@ -69,6 +73,9 @@ def test_user_create_native_copy_revoke_and_responsive_layout(native,browser,wid
         assert r'title: "API \u751f\u56fe\u793a\u4f8b"' in api_example
         assert "/jobs" in api_example
         assert "auto_generate" in api_example
+        assert api_example.count('headers: { "Idempotency-Key":') == 2
+        assert "randomUUID()" in api_example
+        assert "/planning-operations/" in api_example
         assert "/export" in api_example
         assert "创建项目" in page.evaluate("window.__clipboardValue")
         page.click("#copyMcp")

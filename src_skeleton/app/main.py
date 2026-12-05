@@ -700,17 +700,33 @@ def _v3_payload_with_veyra_owner(payload: dict, user_id: int | None) -> dict:
     return updated
 
 
-def _workbench_submission_id(request: Request) -> str | None:
-    key = request.headers.get("Idempotency-Key")
+_SUBMISSION_KEY_DESCRIPTION = (
+    "Optional UUID v4, generated once per new submission with crypto.randomUUID(). "
+    "Reuse the same key and request body when retrying it."
+)
+_SUBMISSION_KEY_EXAMPLE = "12345678-1234-4123-a123-1234567890ab"
+SubmissionKeyHeader = Annotated[str | None, Header(
+    alias="Idempotency-Key", description=_SUBMISSION_KEY_DESCRIPTION, examples=[_SUBMISSION_KEY_EXAMPLE],
+)]
+
+
+def _workbench_submission_id(key: str | None, *, normalize_case: bool = False) -> str | None:
     if key is None:
         return None
     try:
         value = UUID(key)
-        if value.version != 4 or str(value) != key:
+        if value.version != 4 or str(value) != (key.lower() if normalize_case else key):
             raise ValueError
     except ValueError:
-        raise HTTPException(422, detail={"code": "invalid_submission_id"}) from None
-    return key
+        raise HTTPException(422, detail={
+            "code": "invalid_submission_id",
+            "message": (
+                "Idempotency-Key must be a UUID v4. Generate it once for a new task with crypto.randomUUID() "
+                "or randomUUID() from node:crypto. "
+                "Reuse the same Idempotency-Key and request body when retrying that task."
+            ),
+        }) from None
+    return str(value)
 
 
 def _v3_project_job_payload_with_auto_generate_intent(
@@ -1901,12 +1917,14 @@ async def v3_workbench_projects_endpoint(request: Request, authorization: str = 
 
 
 @app.post("/api/v3/creative-agent/projects")
-async def v3_create_project_endpoint(request: Request, authorization: str = Header(default="")):
+async def v3_create_project_endpoint(
+    request: Request, authorization: str = Header(default=""), idempotency_key: SubmissionKeyHeader = None,
+):
     user_id = _require_veyra_user_if_enabled(request, authorization)
     payload = await _v3_json_payload(request)
     _require_v3_uploaded_assets_visible(request, payload.get("uploaded_asset_ids"), authorization)
     payload = _v3_payload_with_veyra_owner(payload, user_id)
-    submission = _workbench_submission_id(request)
+    submission = _workbench_submission_id(idempotency_key)
     if submission:
         project_id = "project_wb_" + hashlib.sha256(f"{user_id}:{submission}".encode()).hexdigest()[:32]
         return _run_v3_handler(v3_route_handlers.post_projects, payload, project_id=project_id)
@@ -2313,7 +2331,16 @@ async def v3_unbind_continuity_anchor(project_id: str, request: Request, authori
 
 
 @app.post("/api/v3/creative-agent/projects/{project_id}/jobs")
-async def v3_create_project_job_endpoint(project_id: str, request: Request, authorization: str = Header(default="")):
+async def v3_create_project_job_endpoint(
+    project_id: str,
+    request: Request,
+    authorization: str = Header(default=""),
+    idempotency_key: Annotated[str | None, Header(
+        alias="Idempotency-Key",
+        description=f"{_SUBMISSION_KEY_DESCRIPTION} Applied to General Template requests with auto_generate.",
+        examples=[_SUBMISSION_KEY_EXAMPLE],
+    )] = None,
+):
     user_id = _require_v3_project_visible(request, project_id, authorization)
     payload = await _v3_json_payload(request)
     auto_generate_payload = payload.get("auto_generate") if isinstance(payload.get("auto_generate"), dict) else {}
@@ -2331,7 +2358,7 @@ async def v3_create_project_job_endpoint(project_id: str, request: Request, auth
         payload,
         auto_generate_payload if isinstance(auto_generate_payload, dict) else None,
     )
-    submission = _workbench_submission_id(request)
+    submission = _workbench_submission_id(idempotency_key)
     # Preserve the established synchronous Product Job API for explicit
     # programmatic planning calls. Browser creation always carries
     # ``auto_generate`` and therefore receives the durable pre-Job lifecycle
@@ -2731,22 +2758,15 @@ async def create_rare_style_explorer_session(
     body: ExplorationRequest,
     request: Request,
     authorization: str = Header(default=""),
-    idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key")] = None,
+    idempotency_key: SubmissionKeyHeader = None,
 ):
     user_id = _veyra_user_id_from_request(request, authorization)
-    key = idempotency_key
-    if key is not None:
-        try:
-            submission_id = UUID(key)
-            if submission_id.version != 4 or str(submission_id) != key.lower():
-                raise ValueError
-        except ValueError:
-            raise HTTPException(422, detail={"code": "invalid_submission_id"}) from None
+    submission_id = _workbench_submission_id(idempotency_key, normalize_case=True)
     try:
-        if key is None:
+        if submission_id is None:
             session = await create_exploration_session(body, veyra_user_id=user_id)
         else:
-            session = await create_exploration_session(body, veyra_user_id=user_id, submission_id=str(submission_id))
+            session = await create_exploration_session(body, veyra_user_id=user_id, submission_id=submission_id)
     except LabSubmissionConflict as exc:
         raise HTTPException(409, detail={"code": "lab_submission_conflict"}) from exc
     except ValueError as exc:
@@ -3527,9 +3547,14 @@ def _v3_visual_asset_owner_scope(user_id: int | None) -> str:
 
 
 @app.post("/v1/sessions")
-def create_session_endpoint(body: CreateSessionRequest, request: Request, authorization: str = Header(default="")):
+def create_session_endpoint(
+    body: CreateSessionRequest,
+    request: Request,
+    authorization: str = Header(default=""),
+    idempotency_key: SubmissionKeyHeader = None,
+):
     user_id = _require_veyra_user_if_enabled(request, authorization)
-    submission = _workbench_submission_id(request)
+    submission = _workbench_submission_id(idempotency_key)
     session_id = ("ses_wb_" + hashlib.sha256(f"{user_id}:{submission}".encode()).hexdigest()[:32]) if submission else None
     session = create_session(body, veyra_user_id=user_id, **({"session_id": session_id} if session_id else {}))
     return session.model_dump(exclude={"veyra_user_id"})

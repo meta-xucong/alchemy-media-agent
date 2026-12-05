@@ -401,7 +401,10 @@ class CreateImageJobRequest(BaseModel):
     output_compression: int | None = Field(default=None, ge=0, le=100)
     work_intensity: Literal["swift", "balanced", "studio", "atelier"] | None = None
     provider_preference: str | None = None
-    idempotency_key: str | None = None
+    idempotency_key: str | None = Field(
+        default=None,
+        description="Optional task ID. Reuse the same value and request body in the same session to retrieve the original job.",
+    )
 
     @field_validator("prompt")
     @classmethod

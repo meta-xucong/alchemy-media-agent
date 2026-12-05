@@ -48,16 +48,17 @@
     <details id="usageHelp" class="access-card access-help"><summary>第一次使用？只需两步</summary><p>① 创建后保存密钥。② 在调用工具中填入本页的服务地址和密钥。</p><p>已经安装 Alchemy MCP 的用户，可复制「MCP 连接配置」，填入原插件的环境配置；无需更换工具或模型。尚未安装插件，请先按项目的 MCP 安装说明完成一次安装。</p><p>API 密钥可调用授权范围内的产品接口，V2 案例示例见下方。密钥停用后，新请求立即被拒绝；已受理任务沿用原任务流程。</p><label for="serviceAddress">服务地址</label><input id="serviceAddress" readonly><button id="copyAddress" class="access-button secondary" type="button">复制地址</button></details>
     <details id="v2-template-guide" class="access-card access-help">
       <summary>V2 API 指定案例模板</summary>
-      <p>示例使用有 V2 权限的 API 密钥。将下面的 <code>YOUR_API_KEY</code> 换成自己的密钥。</p>
+      <p>示例使用有 V2 权限的 API 密钥。将下面的 <code>YOUR_API_KEY</code> 换成自己的密钥。<a href="https://github.com/meta-xucong/alchemy-media-agent/blob/main/custom_media_agent_2_0_docs/specs/openapi.yaml">V2 OpenAPI 规范</a></p>
       <ol>
         <li>查询可用案例，取 <code>templates</code> 列表里所选案例的 <code>case_id</code>。
           <pre class="access-code"><code>GET /api/v2/templates?limit=24
 Authorization: Bearer YOUR_API_KEY</code></pre>
         </li>
-        <li>将案例 ID 填入 <code>template_case_id</code>，提交一次创意任务。响应中的 <code>run_id</code> 用于查询进度。
+        <li>将案例 ID 填入 <code>template_case_id</code>。每个新任务用 <code>crypto.randomUUID()</code> 生成一次编号，替换 <code>UUID_V4_FOR_THIS_TASK</code>。响应中的 <code>run_id</code> 用于查询进度。
           <pre class="access-code"><code>POST /api/v2/creative/runs/async
 Authorization: Bearer YOUR_API_KEY
 Content-Type: application/json
+Idempotency-Key: UUID_V4_FOR_THIS_TASK
 
 {
   "user_prompt": "为咖啡新品做一张促销海报",
@@ -70,8 +71,17 @@ Content-Type: application/json
 Authorization: Bearer YOUR_API_KEY</code></pre>
         </li>
       </ol>
-      <p>需要在断线后找回提交回执时，首次请求附上 <code>Idempotency-Key</code> 请求头，值为本次操作生成的 UUIDv4。重试使用同一密钥和请求内容，返回原 <code>run_id</code>。同一密钥用于不同内容时返回 <code>409</code>。</p>
+      <p>如果提交超时，重发时沿用同一个 <code>Idempotency-Key</code> 和请求内容，接口会返回原 <code>run_id</code>。同一编号用于不同内容时返回 <code>409</code>，编号格式错误时返回 <code>422</code>。编号可选，需要自动重试的接入应在首次提交时就传入。</p>
       <p>案例无效或已下架时返回 <code>404 template_case_unavailable</code>。直接生图接口 <code>POST /api/v2/image/jobs</code> 收到 <code>template_case_id</code> 时返回 <code>422 template_requires_creative_run</code>，并指向创意任务入口。</p>
+    </details>
+    <details id="api-retry-guide" class="access-card access-help">
+      <summary>V1、V3 和 LAB 提交超时后如何重试</summary>
+      <p>用 <code>crypto.randomUUID()</code> 为每个新操作生成并保存一个编号。重试同一操作时，沿用原编号、参数和路径。拿到回执后，继续查询原任务。</p>
+      <ul>
+        <li><strong>V1</strong> 创建会话时，在 <code>POST /v1/sessions</code> 传入 <code>Idempotency-Key</code>。生图时，在 <code>POST /v1/image/jobs</code> 的 JSON 中传入 <code>idempotency_key</code>，保留原 <code>session_id</code>。用返回的 <code>id</code> 查询原任务。</li>
+        <li><strong>V3</strong> 创建项目和提交生图各用一个 <code>Idempotency-Key</code>。通用模板通过 <code>POST /api/v3/creative-agent/projects/{project_id}/jobs</code> 携带 <code>auto_generate</code> 提交时，重试会找回原规划操作。按返回的 <code>operation_id</code> 查询，拿到 <code>job_id</code> 后跟踪这笔生图。</li>
+        <li><strong>LAB</strong> 在 <code>POST /api/lab/rare-style-explorer/sessions</code> 传入 <code>Idempotency-Key</code>。重试沿用原编号和参数，按返回的 <code>session.id</code> 查询。</li>
+      </ul>
     </details>
   </main>
   <dialog id="secretDialog" class="access-dialog" aria-labelledby="secretTitle">

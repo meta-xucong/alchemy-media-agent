@@ -59,6 +59,49 @@ def headers(token="session-a", *, write=False):
     return {"Authorization": "Bearer " + token, **({"X-Alchemy-UI": "api-access", "Origin": "https://ui.test"} if write else {})}
 
 
+def test_native_idempotency_parameters_describe_the_supported_routes(native):
+    spec = native.main.app.openapi()
+    paths = spec["paths"]
+    for path in ("/v1/sessions", "/api/v3/creative-agent/projects",
+                 "/api/v3/creative-agent/projects/{project_id}/jobs", "/api/lab/rare-style-explorer/sessions"):
+        parameters = paths[path]["post"]["parameters"]
+        key = next(item for item in parameters if item["name"] == "Idempotency-Key")
+        assert key["in"] == "header" and key["required"] is False
+        assert "UUID v4" in key["description"]
+    jobs = spec["components"]["schemas"]["CreateImageJobRequest"]["properties"]
+    assert "same" in jobs["idempotency_key"]["description"]
+
+
+def test_v1_public_image_retry_only_schedules_one_job_with_a_legacy_key(native, tmp_path, monkeypatch):
+    from app.repositories.memory import MemoryRepository
+    from app.services import image_service, session_service
+
+    repository = MemoryRepository(tmp_path / "v1-retry.sqlite3")
+    monkeypatch.setattr(native.main, "repository", repository)
+    monkeypatch.setattr(image_service, "repository", repository)
+    monkeypatch.setattr(session_service, "repository", repository)
+    scheduled = []
+
+    async def simulate_generation(job_id, *_args, **_kwargs):
+        scheduled.append(job_id)
+
+    monkeypatch.setattr(native.main, "run_submitted_image_job", simulate_generation)
+    monkeypatch.setattr(image_service, "_emit_image_events", lambda _job: None)
+    auth = headers(native.store.create(101, "v1-retry", ["v1"])["secret"])
+    session_body = {"project_id": "v1-api-retry"}
+    bad = native.client.post("/v1/sessions", headers={**auth, "Idempotency-Key": "wrong"}, json=session_body)
+    assert bad.status_code == 422 and bad.json()["detail"]["code"] == "invalid_submission_id"
+    assert "crypto.randomUUID()" in bad.json()["detail"]["message"]
+    created = native.client.post("/v1/sessions", headers=auth, json=session_body)
+    assert created.status_code == 200
+    payload = {"session_id": created.json()["id"], "prompt": "Offline retry", "idempotency_key": "legacy-order-123"}
+    first = native.client.post("/v1/image/jobs", headers=auth, json=payload)
+    replay = native.client.post("/v1/image/jobs", headers=auth, json=payload)
+    assert first.status_code == replay.status_code == 200
+    assert replay.json()["id"] == first.json()["id"]
+    assert scheduled == [first.json()["id"]]
+
+
 def test_workbench_grant_is_single_use_scoped_and_revocable(native, monkeypatch):
     async def v2_catalog(path, request):
         assert path in {
@@ -166,11 +209,15 @@ def test_workbench_v3_http_replays_the_original_operation_after_terminal(native,
     owner = {**headers(key), "Idempotency-Key": str(uuid4())}
     base = "/api/v3/creative-agent/projects"
     request = {"user_goal": "A blue poster"}
+    invalid = native.client.post(base, headers={**owner, "Idempotency-Key": "invalid"}, json=request)
+    assert invalid.status_code == 422 and invalid.json()["detail"]["code"] == "invalid_submission_id"
+    assert "crypto.randomUUID()" in invalid.json()["detail"]["message"]
     first = native.client.post(base, headers=owner, json=request)
     assert first.status_code == 200
     project_id = first.json()["project"]["project_id"]
     assert native.client.post(base, headers=owner, json=request).json()["project"]["project_id"] == project_id
     path = f"{base}/{project_id}/jobs"
+    owner = {**owner, "Idempotency-Key": str(uuid4())}
     request = {"user_input": "A blue poster", "auto_generate": {"metadata": {"require_real_images": True}}}
     opened = native.client.post(path, headers=owner, json=request)
     assert opened.status_code == 200
@@ -227,7 +274,9 @@ def test_lab_submission_header_is_optional_for_old_callers_and_injected_for_mcp(
     body = {"idea": "A cup"}
     assert native.client.post(api, headers=auth, json=body).status_code == 200
     invalid = {**auth, "Idempotency-Key": "not-a-uuid"}
-    assert native.client.post(api, headers=invalid, json=body).status_code == 422
+    rejected = native.client.post(api, headers=invalid, json=body)
+    assert rejected.status_code == 422 and rejected.json()["detail"]["code"] == "invalid_submission_id"
+    assert "crypto.randomUUID()" in rejected.json()["detail"]["message"]
     valid = "12345678-1234-4123-a123-1234567890ab"
     assert native.client.post(api, headers={**auth, "Idempotency-Key": valid}, json=body).status_code == 200
     assert calls == [{"veyra_user_id": 101}, {"veyra_user_id": 101, "submission_id": valid}]
