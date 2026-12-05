@@ -64,6 +64,7 @@ def test_workbench_grant_is_single_use_scoped_and_revocable(native, monkeypatch)
         assert path in {
             "templates/page", "structured-templates/references",
             "case-thumbnails/grid/images/a/b.jpg", "case-thumbnails/preview/images/a/b.jpg",
+            "structured-templates/media/0123456789abcdef/532/grid",
         }
         assert request.state.alchemy_api_user_id == 101
         assert request.state.alchemy_api_key_surfaces == ["v2"]
@@ -90,6 +91,10 @@ def test_workbench_grant_is_single_use_scoped_and_revocable(native, monkeypatch)
     assert native.client.get("/api/v2/case-thumbnails/preview/images/a/b.jpg", headers=lease_headers).status_code == 200
     assert native.client.get("/api/v2/structured-templates/references", headers=lease_headers).status_code == 200
     assert native.client.post("/api/v2/structured-templates/references", headers=lease_headers, json={}).status_code == 403
+    gallery_grid = "/api/v2/structured-templates/media/0123456789abcdef/532/grid"
+    assert native.client.get(gallery_grid, headers=lease_headers).status_code == 200
+    assert native.client.get(gallery_grid, headers=headers(no_scope)).status_code == 403
+    assert native.client.post(gallery_grid, headers=lease_headers, json={}).status_code == 403
     assert native.client.get("/api/lab/rare-style-explorer/styles", headers=lease_headers).status_code == 403
     assert native.client.post("/api/lab/rare-style-explorer/styles/search", headers=lease_headers, json={"query_text": "chrome"}).status_code == 403
     assert native.client.get("/api/v3/creative-agent/workbench-projects", headers=lease_headers).status_code == 403

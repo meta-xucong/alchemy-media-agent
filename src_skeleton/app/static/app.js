@@ -1502,6 +1502,7 @@ function bindControls() {
   v2StructuredLibrary = globalThis.mountV2StructuredLibrary?.(document.querySelector("[data-v2-library]"), {
     load: () => loadV2RequestWithTimeout("/structured-templates", v2TemplateBootstrapTimeoutMs),
     loadReferences: () => loadV2RequestWithTimeout("/structured-templates/references", v2TemplateBootstrapTimeoutMs),
+    resolveMedia: (path, options) => resolveAuthenticatedMediaSource(v2MediaUrl(path), options),
     select: (item) => selectV2Template(item.case_id, item),
     getSelected: () => v2State.selectedTemplateId,
     onLegacy: () => renderV2Templates(v2State.visibleTemplates),

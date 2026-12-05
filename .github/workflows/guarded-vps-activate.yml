@@ -762,6 +762,11 @@ jobs:
           [ "$candidate_revision" = "$expected_sha" ] || stop_pre candidate_image_revision_mismatch
           prepare_v2_runtime_for_release "$candidate_release" "$candidate_release/ops/vps-release/v2_runtime_guard.py" || stop_pre candidate_v2_runtime_prepare_failed
           python3 "$candidate_release/ops/vps-release/v2_runtime_guard.py" --release "$candidate_release" --verify || stop_pre candidate_v2_runtime_invalid
+          (
+            cd "$candidate_release/custom_media_agent_2_0"
+            runuser -u alchemy -- env PYTHONDONTWRITEBYTECODE=1 .venv/bin/python \
+              -m scripts.build_structured_case_gallery --storage-dir "$v2_storage" --verify
+          ) || stop_pre candidate_v2_case_gallery_invalid
 
           [ -f "$nginx_config" ] || stop_pre active_nginx_config_missing
           [ -L "$nginx_enabled_config" ] || stop_pre active_nginx_config_link_missing

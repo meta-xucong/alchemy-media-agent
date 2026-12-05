@@ -12,7 +12,7 @@ from uuid import UUID
 from fastapi import FastAPI, Header, HTTPException, Query, Request, Response
 from fastapi.encoders import jsonable_encoder
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse, RedirectResponse
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 
 from app.agents import AGENTS_SDK_AVAILABLE, CreativeManagerRuntime
 from app.config import ensure_runtime_dirs, settings
@@ -62,6 +62,7 @@ from app.services.media_acceleration import signed_output_url as signed_v2_outpu
 from app.services.revision import RevisionSourceError, build_revision_request
 from app.services.resource_sync import get_sync_run, list_resource_providers, sync_resource_provider
 from app.services.resource_sync_scheduler import ResourceSyncScheduler
+from app.services.structured_case_gallery import media_file, reference_payload
 from app.services.structured_templates import structured_case_references, structured_template_catalog
 from app.services.runtime_model_settings import (
     apply_persisted_runtime_model_settings,
@@ -934,9 +935,22 @@ def structured_templates(request: Request, authorization: str = Header(default="
 @app.get("/api/v2/structured-templates/references")
 def structured_references(request: Request, authorization: str = Header(default=""), if_none_match: str = Header(default="")):
     _require_veyra_user_if_enabled(request, authorization)
-    catalog = structured_case_references()
+    catalog = reference_payload(settings.storage_dir)
     return _cacheable_template_response(
-        f"template:structured:references:{catalog['index_version']}", lambda: catalog, if_none_match=if_none_match,
+        f"template:structured:references:{catalog['index_version']}:{catalog['media_version']}",
+        lambda: catalog, if_none_match=if_none_match,
+    )
+
+
+@app.get("/api/v2/structured-templates/media/{version}/{source_id}/{variant}")
+def structured_case_media(version: str, source_id: int, variant: str, request: Request, authorization: str = Header(default="")):
+    _require_veyra_user_if_enabled(request, authorization)
+    path = media_file(settings.storage_dir, version, source_id, variant)
+    if path is None:
+        raise HTTPException(status_code=404, detail={"error_code": "structured_case_media_not_found"})
+    return FileResponse(
+        path, media_type="image/webp",
+        headers={"Cache-Control": "private, max-age=86400, immutable", "Vary": "Authorization, Cookie"},
     )
 
 

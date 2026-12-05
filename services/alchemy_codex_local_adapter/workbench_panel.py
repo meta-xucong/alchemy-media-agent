@@ -36,6 +36,7 @@ _LAB_SEARCH_PATH = _STYLE_PATH + "/search"
 _V3_PROJECTS_PATH = "/api/v3/creative-agent/workbench-projects"
 _STRUCTURED_TEMPLATES_PATH = "/api/v2/structured-templates"
 _STRUCTURED_REFERENCES_PATH = _STRUCTURED_TEMPLATES_PATH + "/references"
+_STRUCTURED_MEDIA_PATH = re.compile(_STRUCTURED_TEMPLATES_PATH + r"/media/[0-9a-f]{16}/[1-9][0-9]*/(?:grid|preview)")
 _SEARCH_PATH = "/api/v2/prompt-cases/search"
 _MAX_THUMB_BYTES = 2 * 1024 * 1024
 
@@ -60,6 +61,8 @@ def read_panel_catalog(client: VersionedTools, args: dict):
     elif path in {_STYLE_PATH, _V3_PROJECTS_PATH, _STRUCTURED_TEMPLATES_PATH, _STRUCTURED_REFERENCES_PATH} or _PAGE_PATH.fullmatch(path) or _CASE_PATH.fullmatch(path):
         return client._request("GET", path)
     elif _THUMB_PATH.fullmatch(path) and path.rsplit("/", 1)[1] not in {".", ".."}:
+        return _read_thumbnail(client, path)
+    elif _STRUCTURED_MEDIA_PATH.fullmatch(path):
         return _read_thumbnail(client, path)
     elif _LAB_SAMPLE_PATH.fullmatch(path):
         return _read_thumbnail(client, path, authenticated=False)

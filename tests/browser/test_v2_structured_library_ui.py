@@ -19,6 +19,7 @@ BUNDLE = APP / "static/downloads/alchemy-api-mcp-v1.zip"
 ORIGIN = "https://v2-catalog.test"
 CATALOG = "/api/v2/structured-templates"
 REFERENCES = CATALOG + "/references"
+GALLERY = CATALOG + "/media/"
 GRID = "/api/v2/case-thumbnails/grid/images/poster/fixture.jpg"
 PREVIEW = "/api/v2/case-thumbnails/preview/images/poster/fixture.jpg"
 PREVIEW_FIXTURE = APP / "static/codex-lab-chrome-v1.jpg"
@@ -43,12 +44,23 @@ def catalog():
 
 
 @pytest.fixture(scope="module")
-def references():
-    return json.loads(subprocess.check_output([
+def gallery(tmp_path_factory):
+    storage = tmp_path_factory.mktemp("structured-case-gallery")
+    payload = json.loads(subprocess.check_output([
         sys.executable, "-c",
-        "import json; from app.services.structured_templates import structured_case_references; "
-        "print(json.dumps(structured_case_references(), ensure_ascii=True))",
+        "import json, sys; from pathlib import Path; "
+        "from scripts.build_structured_case_gallery import prepare_gallery; "
+        "from app.services.structured_case_gallery import reference_payload, media_file; "
+        "storage = Path(sys.argv[1]); prepare_gallery(storage); catalog = reference_payload(storage); "
+        "paths = {row['media'][variant+'_url']: str(media_file(storage, catalog['media_version'], row['source_id'], variant)) "
+        "for row in catalog['cases'] for variant in ('grid', 'preview')}; "
+        "print(json.dumps([catalog, paths], ensure_ascii=True))",
+        str(storage),
     ], cwd=ROOT / "custom_media_agent_2_0"))
+    references, paths = payload
+    assert references["total"] == references["media_total"] == 453 and references["original_total"] == 0
+    assert len(paths) == len(set(paths.values())) == 906
+    return references, paths
 
 
 @pytest.fixture(scope="module")
@@ -65,7 +77,7 @@ def find_case(catalog, case_id):
 
 
 @pytest.mark.parametrize(("path", "width"), [("/?module=v2", 1280), ("/h5?module=v2", 390)])
-def test_web_and_h5_keep_old_library_and_select_structured_case(browser, catalog, references, path, width):
+def test_web_and_h5_keep_old_library_and_select_structured_case(browser, catalog, gallery, path, width):
     context = browser.new_context(
         viewport={"width": width, "height": 850}, is_mobile=width == 390, has_touch=width == 390,
         service_workers="block",
@@ -73,6 +85,7 @@ def test_web_and_h5_keep_old_library_and_select_structured_case(browser, catalog
     context.add_init_script(f"localStorage.setItem('alchemy_veyra_access_token', {json.dumps(KEY)});")
     reads, writes, errors = [], [], []
     selection = find_case(catalog, "case_structured_532")
+    references, gallery_paths = gallery
 
     def route_request(route):
         request = route.request
@@ -117,6 +130,9 @@ def test_web_and_h5_keep_old_library_and_select_structured_case(browser, catalog
             route.fulfill(json=references)
         elif url.path in {GRID, PREVIEW}:
             route.fulfill(path=PREVIEW_FIXTURE, content_type="image/jpeg")
+        elif url.path in gallery_paths:
+            assert request.headers.get("authorization") == f"Bearer {KEY}"
+            route.fulfill(path=gallery_paths[url.path], content_type="image/webp")
         elif url.path.endswith("/" + LEGACY["case_id"]):
             route.fulfill(json=LEGACY)
         elif url.path.endswith("/" + selection["case_id"]):
@@ -188,12 +204,32 @@ def test_web_and_h5_keep_old_library_and_select_structured_case(browser, catalog
         expect(page.locator("[data-structured-case-id='case_structured_532']")).to_have_text("已选用")
         page.get_by_role("button", name="原案例 453").click()
         expect(page.locator(".sv2-reference")).to_have_count(24)
+        page.locator(".sv2-reference").first.evaluate("(card) => { card.dataset.paginationProbe = 'retained'; }")
         page.get_by_role("button", name="加载更多（24/453）").click()
         expect(page.locator(".sv2-reference")).to_have_count(48)
+        expect(page.locator(".sv2-reference").first).to_have_attribute("data-pagination-probe", "retained")
+        if width == 1280:
+            for loaded in range(48, 453, 24):
+                page.get_by_role("button", name=f"加载更多（{loaded}/453）").evaluate("(button) => button.click()")
+            expect(page.locator(".sv2-reference")).to_have_count(453)
+            expect(page.get_by_role("button", name="加载更多")).not_to_be_visible()
+        assert not any(url.startswith(GALLERY) and url.endswith("/preview") for url in reads)
         search = page.get_by_role("searchbox", name="搜索原案例")
+        search.fill(LEGACY["title"])
+        expect(page.locator(".sv2-reference")).to_have_count(0)
         search.fill("#532")
         expect(page.locator(".sv2-reference")).to_have_count(1)
-        page.get_by_role("button", name="看可用版式").click()
+        reference = next(row for row in references["cases"] if row["source_id"] == 532)
+        gallery_zoom = page.get_by_role("dialog", name=reference["title"])
+        trigger = page.get_by_role("button", name="放大预览 " + reference["title"])
+        trigger.scroll_into_view_if_needed()
+        expect(trigger.locator("img")).to_have_js_property("naturalWidth", 512)
+        expect(page.locator(".sv2-reference")).to_contain_text("Alchemy 示意")
+        trigger.click()
+        expect(gallery_zoom.locator("img").last).to_have_js_property("naturalWidth", 1280)
+        expect(gallery_zoom.locator("figcaption")).to_have_text("Alchemy 示意")
+        assert reference["media"]["preview_url"] in reads
+        gallery_zoom.get_by_role("button", name="看可用版式").click()
         expect(zoom).to_be_visible()
         expect(zoom.get_by_role("link", name="查看原案例")).to_have_attribute("href", selection["source_url"])
         zoom.get_by_role("button", name="关闭").click()
@@ -201,8 +237,11 @@ def test_web_and_h5_keep_old_library_and_select_structured_case(browser, catalog
         raw_only = next(row for row in references["cases"] if row["source_id"] not in usable)
         search.fill(f"#{raw_only['source_id']}")
         expect(page.locator(".sv2-reference")).to_have_count(1)
-        expect(page.locator(".sv2-reference a")).to_have_attribute("href", raw_only["source_url"])
-        expect(page.get_by_role("button", name="看可用版式")).to_have_count(0)
+        page.get_by_role("button", name="放大预览 " + raw_only["title"]).click()
+        only = page.get_by_role("dialog", name=raw_only["title"])
+        expect(only.get_by_role("link", name="查看原案例")).to_have_attribute("href", raw_only["source_url"])
+        expect(only.get_by_role("button", name="看可用版式")).to_have_count(0)
+        only.get_by_role("button", name="关闭").click()
         expect(page.locator("#v2TemplateGrid")).not_to_be_visible()
         assert reads.count(REFERENCES) == 1
         assert errors == []
@@ -211,7 +250,9 @@ def test_web_and_h5_keep_old_library_and_select_structured_case(browser, catalog
         context.close()
 
 
-def test_packaged_workbench_brings_structured_id_ratio_and_count_to_draft(browser, catalog, references):
+def test_packaged_workbench_brings_structured_id_ratio_and_count_to_draft(browser, catalog, gallery):
+    references, gallery_paths = gallery
+    reference = next(row for row in references["cases"] if row["source_id"] == 532)
     response = subprocess.check_output([
         sys.executable, "-c",
         "import json; from alchemy_api_mcp.server import dispatch;"
@@ -226,7 +267,7 @@ def test_packaged_workbench_brings_structured_id_ratio_and_count_to_draft(browse
       const legacy = LEGACY_FIXTURE;
       const media = MEDIA_FIXTURE;
       window.receipts = [];
-      addEventListener("message", ({source, data}) => {
+      addEventListener("message", async ({source, data}) => {
         if (source !== document.querySelector("iframe").contentWindow || data?.jsonrpc !== "2.0") return;
         receipts.push(data);
         if (data.id == null) return;
@@ -241,6 +282,9 @@ def test_packaged_workbench_brings_structured_id_ratio_and_count_to_draft(browse
             : path.startsWith("/api/v2/templates/page") ? {items:[legacy]}
             : path === "/api/v2/prompt-cases/search" ? {cases:[legacy]}
             : path.startsWith("/api/v2/case-thumbnails/") ? media
+            : path.startsWith("/api/v2/structured-templates/media/") ? await (await fetch(
+              "/gallery-fixture?" + encodeURIComponent(path)
+            )).json()
             : path === "/api/lab/rare-style-explorer/styles" ? {styles:[]} : null;
           result = payload ? {content:[{type:"text",text:JSON.stringify(payload)}]} : {isError:true};
         } else if (data.method === "ui/message") {
@@ -265,6 +309,13 @@ def test_packaged_workbench_brings_structured_id_ratio_and_count_to_draft(browse
             route.fulfill(body=host, content_type="text/html; charset=utf-8")
         elif path == "/panel":
             route.fulfill(body=packaged_panel, content_type="text/html; charset=utf-8")
+        elif path == "/gallery-fixture":
+            from urllib.parse import unquote
+            media_path = unquote(urlsplit(route.request.url).query)
+            route.fulfill(json={
+                "mime_type": "image/webp",
+                "image_base64": base64.b64encode(Path(gallery_paths[media_path]).read_bytes()).decode("ascii"),
+            })
         else:
             route.abort()
 
@@ -295,9 +346,21 @@ def test_packaged_workbench_brings_structured_id_ratio_and_count_to_draft(browse
         assert page.evaluate("window.receipts.filter(row => row.method === 'tools/call').length") == reads_before_search
         panel.get_by_role("button", name="原案例 453").click()
         expect(panel.locator(".sv2-reference")).to_have_count(24)
+        panel.get_by_role("button", name="加载更多（24/453）").click()
+        expect(panel.locator(".sv2-reference")).to_have_count(48)
+        previously_read = page.evaluate("window.receipts.filter(row => row.method === 'tools/call').map(row => row.params.arguments.path)")
+        assert not any(url.startswith(GALLERY) and url.endswith("/preview") for url in previously_read)
+        assert (panel.locator("body").evaluate(execute_search, LEGACY["title"]))["cards"] == []
         matches = panel.locator("body").evaluate(execute_search, "#532")
         assert [item["template_id"] for item in matches["cards"]] == ["case_structured_532"]
-        panel.get_by_role("button", name="看可用版式").click()
+        trigger = panel.get_by_role("button", name="放大预览 " + reference["title"])
+        trigger.scroll_into_view_if_needed()
+        expect(trigger.locator("img")).to_have_js_property("naturalWidth", 512)
+        trigger.click()
+        gallery_zoom = panel.get_by_role("dialog", name=reference["title"])
+        expect(gallery_zoom.locator("img").last).to_have_js_property("naturalWidth", 1280)
+        expect(gallery_zoom.locator("figcaption")).to_have_text("Alchemy 示意")
+        gallery_zoom.get_by_role("button", name="看可用版式").click()
         zoom = panel.get_by_role("dialog", name="六格商品故事")
         expect(zoom).to_be_visible()
         zoom.get_by_role("link", name="查看原案例").click()
@@ -328,8 +391,9 @@ def test_packaged_workbench_brings_structured_id_ratio_and_count_to_draft(browse
         allowed = {"/api/access/capabilities", CATALOG, REFERENCES, PREVIEW, GRID,
                    "/api/v2/prompt-cases/search", "/api/lab/rare-style-explorer/styles"}
         catalog_calls = page.evaluate("window.receipts.filter(row => row.method === 'tools/call').map(row => row.params.arguments.path)")
-        assert all(path in allowed or path.startswith("/api/v2/templates/page") for path in catalog_calls)
+        assert all(path in allowed or path in gallery_paths or path.startswith("/api/v2/templates/page") for path in catalog_calls)
         assert catalog_calls.count(REFERENCES) == catalog_calls.count(PREVIEW) == 1
+        assert catalog_calls.count(reference["media"]["preview_url"]) == 1
         assert catalog_calls.count("/api/v2/prompt-cases/search") == 1
         assert all("/api/" not in url for url in requests)
         assert errors == []

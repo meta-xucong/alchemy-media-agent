@@ -62,7 +62,7 @@ let staging = false;
 let previewedStyleIds = null;
 const pageSize = 12;
 
-async function request(path, { body, authorize = true } = {}) {
+async function request(path, { body, authorize = true, signal } = {}) {
   if (workbenchPanel) return workbenchPanel.request(path, body);
   const headers = body ? { "Content-Type": "application/json" } : {};
   if (authorize) {
@@ -74,7 +74,7 @@ async function request(path, { body, authorize = true } = {}) {
     method: body ? "POST" : "GET",
     headers,
     body: body ? JSON.stringify(body) : undefined,
-    signal: AbortSignal.timeout(18000),
+    signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(18000)]) : AbortSignal.timeout(18000),
   });
   if (!response.ok) {
     if (response.status === 401) {
@@ -97,6 +97,13 @@ async function api(path, options) {
 const structuredLibrary = globalThis.mountV2StructuredLibrary?.(el("library"), {
   load: () => api("/api/v2/structured-templates"),
   loadReferences: () => api("/api/v2/structured-templates/references"),
+  async resolveMedia(path, { signal }) {
+    if (workbenchPanel) return { url: await readPanelImage(path), objectUrl: false };
+    const response = await request(path, { signal });
+    const blob = await response.blob();
+    if (blob.type !== "image/webp") throw new Error("Unexpected case gallery media type");
+    return { url: URL.createObjectURL(blob), objectUrl: true };
+  },
   select: (item) => {
     caseNames.set(item.case_id, item.title);
     handleDraft({ case_id: item.case_id });
