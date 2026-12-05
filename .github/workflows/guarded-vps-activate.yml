@@ -15,6 +15,10 @@ on:
         description: "Operator-selected minimum free bytes required on every affected data/backup filesystem"
         required: true
         type: string
+      v2_case_source_sha:
+        description: "Optional exact V2 mirror commit to import before checking the case images"
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -53,6 +57,7 @@ jobs:
           EXPECTED_SHA: ${{ inputs.expected_sha }}
           MAINTENANCE_CONFIRMATION: ${{ inputs.maintenance_confirmation }}
           MINIMUM_FREE_BYTES: ${{ inputs.minimum_free_bytes }}
+          V2_CASE_SOURCE_SHA: ${{ inputs.v2_case_source_sha }}
           VPS_HOST: ${{ secrets.VPS_HOST }}
           VPS_USER: ${{ secrets.VPS_USER }}
           VPS_PORT: ${{ secrets.VPS_PORT || '22' }}
@@ -62,16 +67,18 @@ jobs:
           [[ "$MAINTENANCE_CONFIRMATION" == "CUTOVER-PR29" ]]
           [[ "$MINIMUM_FREE_BYTES" =~ ^[1-9][0-9]*$ ]]
           [[ ${#MINIMUM_FREE_BYTES} -le 18 ]]
+          [[ -z "$V2_CASE_SOURCE_SHA" || "$V2_CASE_SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]
           remote="${VPS_USER:-root}@${VPS_HOST}"
           ssh -i ~/.ssh/id_ed25519 -p "$VPS_PORT" \
             -o BatchMode=yes \
             -o StrictHostKeyChecking=accept-new \
-            "$remote" "bash -s -- '$EXPECTED_SHA' '$MINIMUM_FREE_BYTES' CUTOVER-PR29" <<'REMOTE_SCRIPT'
+            "$remote" "bash -s -- '$EXPECTED_SHA' '$MINIMUM_FREE_BYTES' CUTOVER-PR29 '$V2_CASE_SOURCE_SHA'" <<'REMOTE_SCRIPT'
           set -euo pipefail
 
           expected_sha="$1"
           minimum_free_bytes="$2"
           maintenance_confirmation="$3"
+          v2_case_source_sha="$4"
           [ "$maintenance_confirmation" = CUTOVER-PR29 ] || { echo GUARDED_ACTIVATE_STOP=maintenance_confirmation_missing >&2; exit 1; }
           [[ "$minimum_free_bytes" =~ ^[1-9][0-9]*$ ]] || { echo GUARDED_ACTIVATE_STOP=invalid_disk_budget >&2; exit 1; }
           [ "${#minimum_free_bytes}" -le 18 ] || { echo GUARDED_ACTIVATE_STOP=invalid_disk_budget >&2; exit 1; }
@@ -765,11 +772,31 @@ jobs:
           v2_case_snapshots="$(v2_env_value V2_REMOTE_SNAPSHOT_DIR)" || stop_pre v2_case_snapshot_path_ambiguous
           [ -n "$v2_case_snapshots" ] || v2_case_snapshots="$candidate_release/custom_media_agent_2_0/.v2_data/remote_snapshots"
           v2_case_source="$(v2_env_value V2_GITHUB_PROVIDER_SOURCE_URI)" || stop_pre v2_case_source_ambiguous
+          v2_case_source_version=""
+          if [ -n "$v2_case_source_sha" ]; then
+            [[ "$v2_case_source_sha" =~ ^[0-9a-f]{40}$ ]] || stop_pre v2_case_source_revision_invalid
+            if [ -z "$v2_case_source" ]; then
+              v2_case_source="https://github.com/meta-xucong/awesome-gpt-image-2-API-and-Prompts"
+            fi
+            v2_case_source="${v2_case_source%/}"
+            [[ "$v2_case_source" =~ ^https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || stop_pre v2_case_mirror_invalid
+            require_disk_floor "$v2_case_snapshots" || stop_pre v2_case_snapshot_disk_floor_not_met
+            v2_case_source_version="github-${v2_case_source_sha:0:12}"
+            systemd-run --quiet --wait --pipe --collect --uid=alchemy --gid=alchemy \
+              --working-directory="$candidate_release/custom_media_agent_2_0" \
+              --property=EnvironmentFile=/etc/alchemy/alchemy-v2.env \
+              --property=RuntimeMaxSec=300 \
+              /usr/bin/env PYTHONDONTWRITEBYTECODE=1 V2_GITHUB_PROVIDER_SOURCE_URI="$v2_case_source/tree/$v2_case_source_sha" \
+              "$candidate_release/custom_media_agent_2_0/.venv/bin/python" \
+              -m app.workers.resource_sync_worker --mode remote --once --skip-prewarm \
+              || stop_pre candidate_v2_case_mirror_sync_failed
+          fi
           (
             cd "$candidate_release/custom_media_agent_2_0"
             runuser -u alchemy -- env PYTHONDONTWRITEBYTECODE=1 V2_GITHUB_PROVIDER_SOURCE_URI="$v2_case_source" \
               .venv/bin/python -m scripts.verify_local_case_library \
               --database "$v2_data/repository.sqlite3" --snapshot-dir "$v2_case_snapshots" \
+              --source-version "$v2_case_source_version" \
               || exit 1
             runuser -u alchemy -- env PYTHONDONTWRITEBYTECODE=1 .venv/bin/python \
               -m scripts.build_structured_case_gallery --storage-dir "$v2_storage" --verify

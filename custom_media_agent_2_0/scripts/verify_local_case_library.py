@@ -14,6 +14,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--database", required=True, type=Path)
     parser.add_argument("--snapshot-dir", required=True, type=Path)
+    parser.add_argument("--source-version", default="")
     args = parser.parse_args()
     with closing(sqlite3.connect(args.database.resolve().as_uri() + "?mode=ro", uri=True)) as db:
         rows = db.execute(
@@ -24,6 +25,8 @@ def main() -> None:
     versions = {row[0] for row in rows}
     if len(versions) != 1 or not isinstance(rows[0][0], str):
         raise SystemExit("The active V2 case library does not have one snapshot version")
+    if args.source_version and rows[0][0] != f"{EVOLINKAI_PROVIDER_ID}:{args.source_version}":
+        raise SystemExit(f"The active V2 case library did not switch to {args.source_version}")
     result = verify_local_case_media((url for _, url in rows), rows[0][0], args.snapshot_dir, verify_bytes=True)
     print(f"V2_LOCAL_CASE_MEDIA_VERSION={rows[0][0]}")
     print(f"V2_LOCAL_CASE_MEDIA cases={result['cases']} unique_images={result['unique_images']}")

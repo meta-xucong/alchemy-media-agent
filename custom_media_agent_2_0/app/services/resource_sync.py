@@ -110,7 +110,9 @@ def sync_resource_provider(provider_id: str, mode: SyncMode = "auto") -> Provide
                 return repository.save_sync_run(completed)
         source_version, cases, adapter = _load_provider_cases(mode)
         if cases and adapter == "github_archive":
-            verify_local_case_media((case.preview_url for case in cases), source_version, settings.remote_snapshot_dir)
+            verify_local_case_media(
+                (case.preview_url for case in cases), source_version, settings.remote_snapshot_dir, verify_bytes=True,
+            )
     except Exception as exc:
         error_details = describe_sync_error(exc)
         failed = sync_run.model_copy(
