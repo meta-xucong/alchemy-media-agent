@@ -17748,7 +17748,7 @@ function scheduleV3ProtectedMediaFetches() {
     entry.started = true;
     v3ProtectedMediaActive += 1;
     if (entry.preview) v3ProtectedMediaPreviewActive = true;
-    const mediaDeadline = setTimeout(() => entry.controller.abort(), 30000);
+    const mediaDeadline = setTimeout(() => entry.controller.abort(), entry.timeoutMs);
     void (async () => {
       const response = await fetch(entry.url, {
         credentials: "include",
@@ -17778,7 +17778,7 @@ function scheduleV3ProtectedMediaFetches() {
   }
 }
 
-function fetchV3ProtectedMediaBlob(url, signal, { preview = false } = {}) {
+function fetchV3ProtectedMediaBlob(url, signal, { preview = false, timeoutMs = 30000 } = {}) {
   if (signal?.aborted) return Promise.reject(v3AbortError());
   const token = getVeyraToken();
   const key = JSON.stringify([url, token]);
@@ -17802,11 +17802,13 @@ function fetchV3ProtectedMediaBlob(url, signal, { preview = false } = {}) {
       waiters: 0,
       started: false,
       preview,
+      timeoutMs,
     };
     v3ProtectedMediaInflight.set(key, entry);
     v3ProtectedMediaQueue.push(entry);
   }
   if (!preview && !entry.started) entry.preview = false;
+  if (!entry.started) entry.timeoutMs = Math.max(entry.timeoutMs, timeoutMs);
   entry.waiters += 1;
   scheduleV3ProtectedMediaFetches();
   return new Promise((resolve, reject) => {
@@ -17841,14 +17843,14 @@ function fetchV3ProtectedMediaBlob(url, signal, { preview = false } = {}) {
   });
 }
 
-async function resolveAuthenticatedMediaSource(url, { signal = null, v3Queued = true, preview = false } = {}) {
+async function resolveAuthenticatedMediaSource(url, { signal = null, v3Queued = true, preview = false, timeoutMs = 30000 } = {}) {
   const value = String(url || "").trim();
   if (!mediaUrlNeedsAuthenticatedFetch(value)) return { url: value, objectUrl: false };
   const token = getVeyraToken();
   const headers = token ? { Authorization: `Bearer ${token}` } : undefined;
   let blob;
   if (v3Queued) {
-    blob = await fetchV3ProtectedMediaBlob(value, signal, { preview });
+    blob = await fetchV3ProtectedMediaBlob(value, signal, { preview, timeoutMs });
   } else {
     const response = await fetch(value, { credentials: "include", headers, signal: signal || undefined });
     if (!response.ok) {
@@ -18052,7 +18054,46 @@ async function loadV2LightboxSource(display, original, signal) {
   }
 }
 
-function bindProgressiveLightboxImage(image, { displayUrl = "", thumbnailUrl = "", emptyAlt = "图片暂不可用", recoverPreview = false, originalUrl = "" } = {}) {
+function waitForV3PreviewConnection(signal, retryWhileOnline) {
+  if (signal.aborted) return Promise.reject(signal.reason);
+  return new Promise((resolve, reject) => {
+    let timer;
+    const cleanup = () => {
+      window.clearTimeout(timer);
+      window.removeEventListener("online", resume);
+      signal.removeEventListener("abort", cancel);
+    };
+    const resume = () => {
+      if (navigator.onLine === false) return;
+      cleanup();
+      resolve();
+    };
+    const cancel = () => {
+      cleanup();
+      reject(signal.reason);
+    };
+    window.addEventListener("online", resume);
+    signal.addEventListener("abort", cancel, { once: true });
+    if (retryWhileOnline) timer = window.setTimeout(resume, 1000);
+  });
+}
+
+async function loadV3LightboxSource(display, signal) {
+  let retryWhileOnline = true;
+  while (!signal.aborted) {
+    try {
+      return await resolveAuthenticatedMediaSource(display, { signal, preview: true, timeoutMs: 60000 });
+    } catch (error) {
+      if (signal.aborted || !(error.name === "AbortError" || v3TransientReadError(error))) throw error;
+      // One retry for a transient failure while online. Further attempts wait for reconnection.
+      await waitForV3PreviewConnection(signal, retryWhileOnline);
+      retryWhileOnline = false;
+    }
+  }
+  throw signal.reason;
+}
+
+function bindProgressiveLightboxImage(image, { displayUrl = "", thumbnailUrl = "", emptyAlt = "图片暂不可用", recoverPreview = false, recoverV3Preview = false, originalUrl = "" } = {}) {
   if (!image) return;
   lightboxPreviewController?.abort();
   const display = String(displayUrl || "").trim();
@@ -18061,8 +18102,9 @@ function bindProgressiveLightboxImage(image, { displayUrl = "", thumbnailUrl = "
   image.dataset.lightboxLoadToken = token;
   const hasSeparateThumbnail = Boolean(thumbnail && thumbnail !== display);
   const initialUrl = hasSeparateThumbnail ? thumbnail : display;
-  bindImageWithFallback(image, recoverPreview && !hasSeparateThumbnail ? [] : [initialUrl], { emptyAlt, preview: !hasSeparateThumbnail });
-  if (!display || (!hasSeparateThumbnail && !recoverPreview)) {
+  const recover = recoverPreview || recoverV3Preview;
+  bindImageWithFallback(image, recover && !hasSeparateThumbnail ? [] : [initialUrl], { emptyAlt, preview: !hasSeparateThumbnail });
+  if (!display || (!hasSeparateThumbnail && !recover)) {
     image.classList.remove("is-loading-full");
     return;
   }
@@ -18071,9 +18113,11 @@ function bindProgressiveLightboxImage(image, { displayUrl = "", thumbnailUrl = "
   image.classList.add("is-loading-full");
   const preloader = new Image();
   preloader.decoding = "async";
-  const source = recoverPreview
-    ? loadV2LightboxSource(display, originalUrl, controller.signal)
-    : resolveAuthenticatedMediaSource(display, { signal: controller.signal, preview: true });
+  const source = recoverV3Preview
+    ? loadV3LightboxSource(display, controller.signal)
+    : recoverPreview
+      ? loadV2LightboxSource(display, originalUrl, controller.signal)
+      : resolveAuthenticatedMediaSource(display, { signal: controller.signal, preview: true });
   void source.then((resolved) => {
     if (image.dataset.lightboxLoadToken !== token) {
       if (resolved.objectUrl) URL.revokeObjectURL(resolved.url);
@@ -20573,12 +20617,16 @@ function openImageLightbox({ id, title, url, downloadUrl, thumbnailUrl, previewU
   els.lightboxTitle.textContent = title || "图片预览";
   els.lightboxImage.alt = title || "放大预览图";
   els.lightboxImage.dataset.fullUrl = url || "";
+  const originalDownloadUrl = normalizeOriginalDownloadUrl(downloadUrl || url);
+  const v3Output = originalDownloadUrl.match(/^([^?#]*\/api\/v3\/creative-agent\/outputs\/[^/?#]+\/)download([?#].*)?$/);
+  const [, v3OutputBase, v3OutputSuffix = ""] = v3Output || [];
   const displayUrl = v2Preview && previewUrl && previewUrl !== thumbnailUrl ? previewUrl : url;
   bindProgressiveLightboxImage(els.lightboxImage, {
-    displayUrl: displayUrl || previewUrl || thumbnailUrl,
-    thumbnailUrl,
+    displayUrl: v3Output ? v3OutputBase + "preview" + v3OutputSuffix : displayUrl || previewUrl || thumbnailUrl,
+    thumbnailUrl: v3Output ? v3OutputBase + "thumbnail" + v3OutputSuffix : thumbnailUrl,
     emptyAlt: els.lightboxImage.alt,
     recoverPreview: v2Preview,
+    recoverV3Preview: Boolean(v3Output),
     originalUrl: v2Preview ? url : "",
   });
   els.lightboxImage.dataset.shareTitle = title || "Alchemy 生成图片";
@@ -20595,7 +20643,7 @@ function openImageLightbox({ id, title, url, downloadUrl, thumbnailUrl, previewU
   els.lightboxPromptBtn.classList.toggle("available", Boolean(fullPrompt));
   closeLightboxPrompt();
   resetLightboxZoom();
-  bindDownloadLink(els.lightboxDownload, normalizeOriginalDownloadUrl(downloadUrl || url), `${id || "image"}.${format === "jpeg" ? "jpg" : format || "png"}`);
+  bindDownloadLink(els.lightboxDownload, originalDownloadUrl, `${id || "image"}.${format === "jpeg" ? "jpg" : format || "png"}`);
   renderLightboxActions([{ label: "分享", tone: "primary", run: shareCurrentLightboxImage }, ...actions]);
   els.imageLightbox.hidden = false;
   if (typeof els.imageLightbox.showModal === "function" && !els.imageLightbox.open) {
@@ -20867,6 +20915,7 @@ function normalizeOriginalDownloadUrl(url = "") {
   const value = String(url || "").trim();
   if (!value || value === "#") return value;
   return value
+    .replace(/^([^?#]*\/api\/v3\/creative-agent\/outputs\/[^/?#]+\/)(?:thumbnail|preview)(?=[?#]|$)/, "$1download")
     .replace(/\/v1\/outputs\/([^/?#]+)\/(?:thumbnail|preview)(?=([?#]|$))/, "/v1/outputs/$1/download")
     .replace(/\/api\/v2\/image\/history\/([^/?#]+)\/(?:thumbnail|preview)(?=([?#]|$))/, "/api/v2/outputs/$1/download")
     .replace(/\/image\/history\/([^/?#]+)\/(?:thumbnail|preview)(?=([?#]|$))/, "/outputs/$1/download");
