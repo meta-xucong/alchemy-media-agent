@@ -7950,7 +7950,9 @@ function handleMobileV3GalleryPreviewClick(event) {
     || button.classList.contains("review-only")
     || item?.review_only === true
     || item?.metadata?.review_only === true;
-  openMobileV3OutputLightbox(item, { reviewOnly });
+  const thumbnail = button.querySelector("img");
+  const loadedThumbnailUrl = thumbnail?.complete && thumbnail.naturalWidth > 0 ? thumbnail.currentSrc : "";
+  openMobileV3OutputLightbox(item, { reviewOnly, loadedThumbnailUrl });
 }
 
 function mobileV3ReviewImageReason(item) {
@@ -7973,7 +7975,7 @@ function mobileV3ReviewImageReason(item) {
   return String(inspection?.review_reason || issues.join("；") || "仅供复核，不属于正式交付。").trim();
 }
 
-function openMobileV3OutputLightbox(item, { promptOpen = false, reviewOnly = false } = {}) {
+function openMobileV3OutputLightbox(item, { promptOpen = false, reviewOnly = false, loadedThumbnailUrl = "" } = {}) {
   const isReviewOnly = reviewOnly || item?.review_only === true || item?.metadata?.review_only === true;
   openImageLightbox({
     id: mobileV3OutputId(item),
@@ -7981,6 +7983,7 @@ function openMobileV3OutputLightbox(item, { promptOpen = false, reviewOnly = fal
     url: mobileV3FullUrl(item),
     downloadUrl: mobileV3DownloadUrl(item),
     thumbnailUrl: mobileV3ThumbUrl(item),
+    loadedThumbnailUrl,
     previewUrl: mobileV3PreviewUrl(item),
     format: item?.metadata?.format || "png",
     meta: isReviewOnly
@@ -12966,7 +12969,7 @@ async function loadV3LightboxSource(display, signal) {
   throw signal.reason;
 }
 
-function bindProgressiveLightboxImage(image, { displayUrl = "", thumbnailUrl = "", emptyAlt = "图片暂不可用", recoverPreview = false, recoverV3Preview = false, originalUrl = "" } = {}) {
+function bindProgressiveLightboxImage(image, { displayUrl = "", thumbnailUrl = "", loadedThumbnailUrl = "", emptyAlt = "图片暂不可用", recoverPreview = false, recoverV3Preview = false, originalUrl = "" } = {}) {
   if (!image) return;
   lightboxPreviewController?.abort();
   const display = String(displayUrl || "").trim();
@@ -12976,7 +12979,9 @@ function bindProgressiveLightboxImage(image, { displayUrl = "", thumbnailUrl = "
   const hasSeparateThumbnail = Boolean(thumbnail && thumbnail !== display);
   const initialUrl = hasSeparateThumbnail ? thumbnail : display;
   const recover = recoverPreview || recoverV3Preview;
-  bindImageWithFallback(image, recover && !hasSeparateThumbnail ? [] : [initialUrl], { emptyAlt, preview: !hasSeparateThumbnail });
+  // The gallery owns its loaded thumbnail URL. Keep the normal URL as a fallback.
+  const initialCandidates = recover && !hasSeparateThumbnail ? [] : [loadedThumbnailUrl, initialUrl];
+  bindImageWithFallback(image, initialCandidates, { emptyAlt, preview: !hasSeparateThumbnail });
   if (!display || (!hasSeparateThumbnail && !recover)) {
     image.classList.remove("is-loading-full");
     return;
@@ -15594,7 +15599,7 @@ function selectHistoryItem(item, card) {
   showNotice("历史图片已选中，可以在“继续修改”里生成新版本。", "success");
 }
 
-function openImageLightbox({ id, title, url, downloadUrl, thumbnailUrl, previewUrl, v2Preview = false, format, meta, promptText, actions = [] }) {
+function openImageLightbox({ id, title, url, downloadUrl, thumbnailUrl, loadedThumbnailUrl, previewUrl, v2Preview = false, format, meta, promptText, actions = [] }) {
   els.lightboxTitle.textContent = title || "图片预览";
   els.lightboxImage.alt = title || "放大预览图";
   els.lightboxImage.dataset.fullUrl = url || "";
@@ -15607,6 +15612,7 @@ function openImageLightbox({ id, title, url, downloadUrl, thumbnailUrl, previewU
   bindProgressiveLightboxImage(els.lightboxImage, {
     displayUrl: v3PreviewUrl?.href || displayUrl || previewUrl || thumbnailUrl,
     thumbnailUrl: v3Output ? v3OutputBase + "thumbnail" + v3OutputSuffix : thumbnailUrl,
+    loadedThumbnailUrl,
     emptyAlt: els.lightboxImage.alt,
     recoverPreview: v2Preview,
     recoverV3Preview: Boolean(v3Output),

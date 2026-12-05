@@ -113,6 +113,45 @@ def restore_connection(page):
     page.evaluate("() => { window.fixtureOffline = false; window.dispatchEvent(new Event('online')); }")
 
 
+def test_h5_v3_gallery_reuses_loaded_thumbnail_while_preview_recovers(image_page):
+    page, requests, _, _ = image_page(True, "offline")
+    page.evaluate(
+        """item => {
+          const project = {project_id: item.project_id, status: 'active', primary_template_id: 'general_template'};
+          mobileV3State.currentProject = project;
+          mobileV3State.outputs = [item];
+          document.querySelector("#mobileV3ProjectDetail").hidden = false;
+          openMobileSurface('v3-project-detail');
+          renderMobileV3ProjectOutputs(project);
+        }""",
+        ITEM,
+    )
+    tile = page.locator("#mobileV3OutputGrid [data-mobile-v3-gallery-preview]")
+    thumbnail = tile.locator("img")
+    expect(thumbnail).to_have_js_property("naturalWidth", 32, timeout=4000)
+    thumbnail_src = thumbnail.get_attribute("src")
+    assert thumbnail_src.startswith("blob:")
+    assert requests.count(THUMB) == 1
+
+    page.evaluate("window.fixtureOffline = true")
+    with page.expect_event("requestfailed", predicate=lambda request: request.url.endswith(WEBP_PREVIEW), timeout=3500):
+        tile.click(timeout=4500)
+    preview = page.locator("#lightboxImage")
+    expect(preview).to_have_js_property("naturalWidth", 32, timeout=4000)
+    expect(preview).to_have_attribute("src", thumbnail_src)
+    assert requests.count(THUMB) == 1
+    assert requests.count(WEBP_PREVIEW) == 1
+    assert ORIGINAL not in requests
+
+    restore_connection(page)
+    expect(preview).to_have_js_property("naturalWidth", 96, timeout=5000)
+    assert requests.count(WEBP_PREVIEW) == 2
+    assert requests.count(THUMB) == 1
+    assert ORIGINAL not in requests
+    page.locator("#closeImageLightboxBtn").click()
+    assert page.evaluate("src => fetch(src).then(response => response.ok)", thumbnail_src)
+
+
 @pytest.mark.parametrize("mobile", [False, True], ids=["desktop", "h5"])
 @pytest.mark.parametrize("failure", ["timeout", "offline"])
 def test_v3_lightbox_retries_only_preview_and_downloads_original_on_click(image_page, mobile, failure):
