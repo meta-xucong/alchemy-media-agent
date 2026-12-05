@@ -2564,13 +2564,23 @@ async def v3_output_download_endpoint(output_id: str, request: Request, authoriz
 
 
 @app.get("/api/v3/creative-agent/outputs/{output_id}/preview")
-async def v3_output_preview_endpoint(output_id: str, request: Request, authorization: str = Header(default="")):
+async def v3_output_preview_endpoint(
+    output_id: str,
+    request: Request,
+    authorization: str = Header(default=""),
+    format: str = "",
+):
     await _require_v3_output_read_visible(request, output_id, authorization)
-    resolved = v3_output_store.file_for_variant(output_id, "preview")
+    wants_webp = format == "webp"
+    if wants_webp:
+        resolved = await run_in_threadpool(v3_output_store.file_for_browser_preview, output_id)
+    else:
+        resolved = v3_output_store.file_for_variant(output_id, "preview")
     if resolved is None:
         raise HTTPException(status_code=404, detail={"code": "v3_output_not_found", "message": "Generated V3 output preview not found."})
     path, media_type, _filename = resolved
-    return FileResponse(path, media_type=media_type, headers={"Cache-Control": "private, max-age=3600"})
+    cache_control = "private, no-store" if wants_webp and media_type != "image/webp" else "private, max-age=3600"
+    return FileResponse(path, media_type=media_type, headers={"Cache-Control": cache_control})
 
 
 @app.get("/api/v3/creative-agent/outputs/{output_id}/thumbnail")

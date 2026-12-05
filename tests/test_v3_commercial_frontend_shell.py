@@ -2,6 +2,7 @@ import base64
 import hashlib
 from io import BytesIO
 import json
+from pathlib import Path
 import re
 
 import pytest
@@ -1755,7 +1756,7 @@ def test_v3_upload_routes_feed_ecommerce_export_manifest(tmp_path, monkeypatch) 
     assert manifest["source_asset_ids"] == [upload_payload["asset_id"]]
 
 
-def test_v3_output_routes_serve_v3_owned_generated_files(tmp_path) -> None:
+def test_v3_output_routes_serve_v3_owned_generated_files(tmp_path, monkeypatch) -> None:
     from PIL import Image
 
     old_store = app_main.v3_output_store
@@ -1777,6 +1778,19 @@ def test_v3_output_routes_serve_v3_owned_generated_files(tmp_path) -> None:
 
         thumbnail = client.get(record.thumbnail_url)
         preview = client.get(record.preview_url)
+        cached_preview = Path(record.preview_path).with_name("preview-q94.webp")
+        assert not cached_preview.exists()
+        saved_webp = []
+        save_image = Image.Image.save
+
+        def track_webp_save(image, fp, format=None, **options):
+            if format == "WEBP":
+                saved_webp.append(options["quality"])
+            return save_image(image, fp, format, **options)
+
+        monkeypatch.setattr(Image.Image, "save", track_webp_save)
+        webp_preview = client.get(record.preview_url, params={"format": "webp"})
+        cached_render = client.get(record.preview_url, params={"format": "webp"})
         download = client.get(record.download_url)
     finally:
         app_main.v3_output_store = old_store
@@ -1784,6 +1798,7 @@ def test_v3_output_routes_serve_v3_owned_generated_files(tmp_path) -> None:
     for response, mime_type, image_format, max_side in (
         (thumbnail, "image/webp", "WEBP", 512),
         (preview, "image/png", "PNG", 1600),
+        (webp_preview, "image/webp", "WEBP", 1600),
         (download, "image/png", "PNG", 1800),
     ):
         assert response.status_code == 200
@@ -1792,7 +1807,42 @@ def test_v3_output_routes_serve_v3_owned_generated_files(tmp_path) -> None:
             image.load()
             assert image.format == image_format
             assert max(image.size) == max_side
+    with Image.open(BytesIO(preview.content)) as png_image, Image.open(BytesIO(webp_preview.content)) as webp_image:
+        assert webp_image.size == png_image.size
+    assert cached_render.content == webp_preview.content == cached_preview.read_bytes()
+    assert saved_webp == [94]
     assert download.content == base64.b64decode(encoded_image)
+
+
+def test_v3_webp_preview_falls_back_to_png_when_encoding_fails(tmp_path, monkeypatch) -> None:
+    from PIL import Image
+
+    store = V3GeneratedOutputStore(storage_root=tmp_path / "v3_outputs")
+    monkeypatch.setattr(app_main, "v3_output_store", store)
+    record = store.save_base64_output(
+        job_id="job_preview_fallback",
+        candidate_id="candidate_preview_fallback",
+        asset_id="asset_preview_fallback",
+        provider="test_provider",
+        model="test-model",
+        encoded_image=_png_base64(),
+        mime_type="image/png",
+        output_format="png",
+    )
+    preview_path = Path(record.preview_path)
+    before = sorted(path.name for path in preview_path.parent.iterdir())
+
+    def unavailable_encoder(*args, **kwargs):
+        raise OSError("fixture WebP encoder unavailable")
+
+    monkeypatch.setattr(Image.Image, "save", unavailable_encoder)
+    response = TestClient(app).get(record.preview_url, params={"format": "webp"})
+
+    assert response.status_code == 200
+    assert response.headers["content-type"] == "image/png"
+    assert response.headers["cache-control"] == "private, no-store"
+    assert response.content == preview_path.read_bytes()
+    assert sorted(path.name for path in preview_path.parent.iterdir()) == before
 
 
 def test_v3_project_delete_route_removes_project_scoped_files(tmp_path) -> None:

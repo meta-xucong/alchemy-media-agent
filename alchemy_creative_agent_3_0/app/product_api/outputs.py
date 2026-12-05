@@ -594,11 +594,19 @@ class V3GeneratedOutputStore:
         return path, media_type, filename
 
     def file_for_browser_thumbnail(self, output_id: str) -> tuple[Path, str, str] | None:
-        resolved = self.file_for_variant(output_id, "thumbnail")
+        return self._file_for_browser_webp(output_id, "thumbnail", 82)
+
+    def file_for_browser_preview(self, output_id: str) -> tuple[Path, str, str] | None:
+        return self._file_for_browser_webp(output_id, "preview", 94)
+
+    def _file_for_browser_webp(self, output_id: str, variant: str, quality: int) -> tuple[Path, str, str] | None:
+        resolved = self.file_for_variant(output_id, variant)
         if resolved is None:
             return None
         source, _, _ = resolved
-        target = source.with_suffix(".webp")
+        target = source.with_name(f"preview-q{quality}.webp") if variant == "preview" else source.with_suffix(".webp")
+        if not _path_is_within(source.parent, target):
+            return resolved
         temporary = None
         try:
             if not target.is_file() or target.stat().st_mtime_ns < source.stat().st_mtime_ns:
@@ -607,10 +615,10 @@ class V3GeneratedOutputStore:
                 with NamedTemporaryFile(dir=source.parent, delete=False) as stream:
                     temporary = Path(stream.name)
                     with Image.open(source) as image:
-                        image.save(stream, format="WEBP", quality=82)
+                        icc_profile = image.info.get("icc_profile") if variant == "preview" else None
+                        image.save(stream, format="WEBP", quality=quality, icc_profile=icc_profile)
                 temporary.replace(target)
-            if _path_is_within(source.parent, target):
-                return target, "image/webp", f"{output_id}_thumbnail.webp"
+            return target, "image/webp", f"{output_id}_{variant}.webp"
         except (OSError, ValueError):
             return resolved
         finally:
@@ -619,7 +627,6 @@ class V3GeneratedOutputStore:
                     temporary.unlink(missing_ok=True)
                 except OSError:
                     pass
-        return resolved
 
     def verify_canonical_download(
         self,

@@ -20620,9 +20620,11 @@ function openImageLightbox({ id, title, url, downloadUrl, thumbnailUrl, previewU
   const originalDownloadUrl = normalizeOriginalDownloadUrl(downloadUrl || url);
   const v3Output = originalDownloadUrl.match(/^([^?#]*\/api\/v3\/creative-agent\/outputs\/[^/?#]+\/)download([?#].*)?$/);
   const [, v3OutputBase, v3OutputSuffix = ""] = v3Output || [];
+  const v3PreviewUrl = v3Output ? new URL(v3OutputBase + "preview" + v3OutputSuffix, window.location.href) : null;
+  v3PreviewUrl?.searchParams.set("format", "webp");
   const displayUrl = v2Preview && previewUrl && previewUrl !== thumbnailUrl ? previewUrl : url;
   bindProgressiveLightboxImage(els.lightboxImage, {
-    displayUrl: v3Output ? v3OutputBase + "preview" + v3OutputSuffix : displayUrl || previewUrl || thumbnailUrl,
+    displayUrl: v3PreviewUrl?.href || displayUrl || previewUrl || thumbnailUrl,
     thumbnailUrl: v3Output ? v3OutputBase + "thumbnail" + v3OutputSuffix : thumbnailUrl,
     emptyAlt: els.lightboxImage.alt,
     recoverPreview: v2Preview,
