@@ -208,6 +208,23 @@ class WorkbenchMediaTests(unittest.TestCase):
         self.assertEqual([value["type"] for value in both["content"]], ["text", "image", "resource"])
         self.assertEqual(base64.b64decode(both["content"][2]["resource"]["blob"]), PNG)
 
+    def test_v2_poll_returns_confirmed_image_parameter_failure_for_original_run(self):
+        import json
+
+        code = "codex_image_tool_arguments_rejected"
+        message = "Codex 图片工具拒绝了不支持的参数，生图请求未发送。"
+        run = {"run_id": "run_original", "status": "failed", "generation_jobs": [
+            {"outputs": [], "error": {"error_code": "bridge_terminal", "message": message,
+                                      "detail": {"attention_code": code, "private": "omit this"}}}
+        ]}
+        with patch.object(self.opener, "open", return_value=MediaResponse(json.dumps(run).encode(), "application/json")) as fetch:
+            run_result = self.tools.call("alchemy_get_workbench_run", {"product": "v2", "run_id": "run_original"})
+            fetch.assert_called_once()
+            self.assertEqual(fetch.call_args.args[0].get_method(), "GET")
+        self.assertTrue(run_result["terminal"])
+        self.assertEqual(run_result["outputs"], [])
+        self.assertEqual(run_result["error"], {"code": code, "message": message})
+
     def test_v1_format_quality_and_original_job_use_native_parameters(self):
         key = "12345678-1234-4123-a123-1234567890ab"
         args = {"selection": {"selection_id": key, "settings_version": 2, "parameters": {

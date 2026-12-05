@@ -578,9 +578,20 @@ class VersionedTools:
                     outputs.append({"output_id": output_id, "review": asset.get("review")})
         if not isinstance(run_id, str) or not re.fullmatch(_ID, run_id) or expected_id is not None and expected_id != run_id:
             raise VersionedToolError("workbench_run_id_mismatch", outcome_unknown=expected_id is None)
-        return {"product": product, "run_id": run_id, "status": status, "terminal": status in terminal,
-                "selected_ids": [value for value in selected if value],
-                "outputs": [item for item in outputs if re.fullmatch(_ID, item.get("output_id") or "")]}
+        result = {"product": product, "run_id": run_id, "status": status, "terminal": status in terminal,
+                  "selected_ids": [value for value in selected if value],
+                  "outputs": [item for item in outputs if re.fullmatch(_ID, item.get("output_id") or "")]}
+        if product == "v2" and status == "failed":
+            for job in payload.get("generation_jobs", []):
+                error = job.get("error") or {}
+                detail = error.get("detail") or {}
+                code = detail.get("attention_code")
+                message = error.get("message")
+                if (error.get("error_code") == "bridge_terminal" and code == "codex_image_tool_arguments_rejected"
+                        and isinstance(message, str)):
+                    result["error"] = {"code": code, "message": message}
+                    break
+        return result
 
     def call(self, name: str, arguments: Any) -> dict[str, Any]:
         schema = next((item["inputSchema"] for item in VERSIONED_TOOL_SCHEMAS if item["name"] == name), None)

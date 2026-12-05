@@ -136,6 +136,26 @@ def test_pending_resumes_frozen_request_without_mock_or_api(isolated, monkeypatc
     assert isolated.calls[1].prompt == "A blue vase"
 
 
+def test_bridge_confirmed_tool_rejection_is_terminal_and_displays_reason(isolated, monkeypatch):
+    from app.services.queue_worker import _job_retry_directive
+
+    code = "codex_image_tool_arguments_rejected"
+    async def failed(unit):
+        return SimpleNamespace(route="bridge", reason="bridge_primary", state="failed",
+                               image=None, provenance={"attention_code": code})
+    async def forbidden(*args):
+        raise AssertionError("A confirmed Bridge failure must not start a new API request")
+    monkeypatch.setattr(isolated, "resolve", failed)
+    monkeypatch.setattr(generation, "get_v2_image_provider", forbidden)
+    result = asyncio.run(generation.create_image_job(request(count=2), job_id="image-call-arguments-rejected"))
+    assert result.status == "failed" and not result.outputs
+    assert result.error["error_code"] == "bridge_terminal"
+    assert result.error["detail"]["attention_code"] == code
+    assert result.error["message"] == "Codex 图片工具拒绝了不支持的参数，生图请求未发送。"
+    assert _job_retry_directive(result.error) is None
+    assert not isolated.claims
+
+
 def test_legacy_v2_artifacts_ready_task_resumes_by_job_identity_without_sha(tmp_path, monkeypatch):
     from render_bridge_primary import PrimarySettings, PrimaryTransport
 
