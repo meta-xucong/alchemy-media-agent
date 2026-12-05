@@ -11,6 +11,7 @@ import sys
 from urllib.parse import urlsplit
 
 import pytest
+from PIL import Image
 from playwright.sync_api import expect, sync_playwright
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -46,44 +47,29 @@ def catalog():
 @pytest.fixture(scope="module")
 def gallery(tmp_path_factory):
     storage = tmp_path_factory.mktemp("structured-case-gallery")
-    fixture = """
-import io, json, sys, tarfile
-from pathlib import Path
-from PIL import Image
-from scripts import build_structured_case_gallery as builder
-from app.services.structured_case_gallery import reference_payload, media_file
-
-storage = Path(sys.argv[1])
-buffer = io.BytesIO()
-Image.new("RGB", (1150, 650), "#91cbf9").save(buffer, "PNG")
-raw = buffer.getvalue()
-builder.ORIGINALS_DATA = storage / "fixture-originals.json"
-builder.ORIGINALS_DATA.write_text(json.dumps({
-    "532": {"path": "data/images/fixture.png", "git_blob": builder._git_blob_digest(raw), "author": "Fixture Artist"}
-}), encoding="utf-8")
-source = storage / "case-source.tar.gz"
-with tarfile.open(source, "w:gz") as archive:
-    member = tarfile.TarInfo("fixture/data/images/fixture.png")
-    member.size = len(raw)
-    archive.addfile(member, io.BytesIO(raw))
-builder.prepare_gallery(storage, source_archive=source)
-catalog = reference_payload(storage)
-paths = {
-    row["media"][variant + "_url"]: str(media_file(storage, catalog["media_version"], row["source_id"], variant))
-    for row in catalog["cases"] for variant in ("grid", "preview")
-}
-sample = next(row["media"]["sample"] for row in catalog["cases"] if row["source_id"] == 532)
-for key, variant in (("grid_url", "sample-grid"), ("original_url", "original")):
-    paths[sample[key]] = str(media_file(storage, catalog["media_version"], 532, variant))
-print(json.dumps([catalog, paths], ensure_ascii=True))
-"""
-    payload = json.loads(subprocess.check_output([
-        sys.executable, "-c", fixture, str(storage),
+    references = json.loads(subprocess.check_output([
+        sys.executable, "-c",
+        "import json; from app.services.structured_templates import structured_case_references; "
+        "print(json.dumps(structured_case_references(), ensure_ascii=True))",
     ], cwd=ROOT / "custom_media_agent_2_0"))
-    references, paths = payload
-    assert references["total"] == references["media_total"] == 453 and references["original_total"] == 1
-    assert len(paths) == len(set(paths.values())) == 908
-    return references, paths
+    for row in references["cases"]:
+        row["media"] = None
+    sample = {
+        "kind": "original",
+        "author": "Fixture Artist",
+        "grid_url": GALLERY + "aabbccddeeff0011/532/sample-grid",
+        "original_url": GALLERY + "aabbccddeeff0011/532/original",
+    }
+    reference = next(row for row in references["cases"] if row["source_id"] == 532)
+    reference["media"] = {"kind": "illustration", "sample": sample}
+    with Image.new("RGB", (1150, 650), "#91cbf9") as image:
+        image.save(storage / "original.png")
+        image.thumbnail((512, 640))
+        image.save(storage / "sample-grid.webp")
+    return references, {
+        sample["grid_url"]: str(storage / "sample-grid.webp"),
+        sample["original_url"]: str(storage / "original.png"),
+    }
 
 
 @pytest.fixture(scope="module")
@@ -108,7 +94,10 @@ def test_web_and_h5_keep_old_library_and_select_structured_case(browser, catalog
     context.add_init_script(f"localStorage.setItem('alchemy_veyra_access_token', {json.dumps(KEY)});")
     reads, writes, errors = [], [], []
     selection = find_case(catalog, "case_structured_532")
+    new_case = find_case(catalog, "case_structured_340")
     references, gallery_paths = gallery
+    sample = next(item["media"]["sample"] for item in references["cases"] if item["source_id"] == 532)
+    held_thumbnails = []
 
     def route_request(route):
         request = route.request
@@ -155,12 +144,16 @@ def test_web_and_h5_keep_old_library_and_select_structured_case(browser, catalog
             route.fulfill(path=PREVIEW_FIXTURE, content_type="image/jpeg")
         elif url.path in gallery_paths:
             assert request.headers.get("authorization") == f"Bearer {KEY}"
+            if width == 1280 and url.path == sample["grid_url"]:
+                held_thumbnails.append(route)
+                return
             image_file = gallery_paths[url.path]
             route.fulfill(path=image_file, content_type=mimetypes.guess_type(image_file)[0] or "image/webp")
         elif url.path.endswith("/" + LEGACY["case_id"]):
             route.fulfill(json=LEGACY)
-        elif url.path.endswith("/" + selection["case_id"]):
-            route.fulfill(json={**selection, "prompt_atoms": {}, "is_active": True})
+        elif url.path.endswith(("/" + selection["case_id"], "/" + new_case["case_id"])):
+            case = selection if url.path.endswith("/" + selection["case_id"]) else new_case
+            route.fulfill(json={**case, "prompt_atoms": {}, "is_active": True})
         elif "/history" in url.path:
             route.fulfill(json={"items": [], "total": 0})
         else:
@@ -193,108 +186,85 @@ def test_web_and_h5_keep_old_library_and_select_structured_case(browser, catalog
         old.click()
         expect(page.locator("#v2TemplateGrid")).to_contain_text(LEGACY["title"])
         new.click()
-        expect(page.get_by_role("button", name="可用模板 66")).to_be_visible()
-        expect(page.locator(".sv2-card")).to_have_count(12)
-        page.get_by_role("button", name="加载更多（12/66）").click()
-        expect(page.locator(".sv2-card")).to_have_count(24)
-        page.get_by_role("combobox", name="按模板用途筛选").select_option("product-commerce-visual")
-        expect(page.locator(".sv2-card")).to_have_count(3)
-        page.get_by_role("searchbox", name="搜索版式").fill("六格商品")
-        expect(page.locator(".sv2-card")).to_have_count(1)
-        assert REFERENCES not in reads
-        preview_button = page.get_by_role("button", name="放大预览 六格商品故事")
-        preview_button.click()
-        zoom = page.get_by_role("dialog", name="六格商品故事")
-        expect(zoom).to_be_visible()
-        expect(zoom.get_by_text("可替换", exact=True)).to_be_visible()
-        expect(page.locator("#v2SelectedTemplateLabel")).to_contain_text(LEGACY["title"])
-        page.keyboard.press("Escape")
-        expect(zoom).not_to_be_visible()
-        expect(preview_button).to_be_focused()
-        preview_button.click()
-        subject = page.locator("#v2SubjectInput")
-        subject.evaluate("(field) => { field.value = 'Herbal soda'; }")
-        zoom.get_by_role("button", name="选用 六格商品故事").click()
-        expect(zoom).not_to_be_visible()
-        expect(page.locator("#v2SelectedTemplateLabel")).to_contain_text(selection["title"])
-        expect(page.locator("#v2NoticeBar")).to_contain_text(selection["title"])
-        expect(subject).to_have_value("Herbal soda")
-        if width == 390:
-            expect(page.locator("#mobileV2TemplateSummary")).to_contain_text(selection["title"])
-        old.click()
-        expect(page.locator("#v2TemplateGrid")).to_contain_text(LEGACY["title"])
-        expect(page.locator("#v2SelectedTemplateLabel")).to_contain_text(selection["title"])
-        new.click()
-        expect(page.locator("[data-structured-case-id='case_structured_532']")).to_have_text("已选用")
-        page.get_by_role("button", name="原案例 453").click()
-        expect(page.locator(".sv2-reference")).to_have_count(24)
-        page.locator(".sv2-reference").first.evaluate("(card) => { card.dataset.paginationProbe = 'retained'; }")
-        page.get_by_role("button", name="加载更多（24/453）").click()
-        expect(page.locator(".sv2-reference")).to_have_count(48)
-        expect(page.locator(".sv2-reference").first).to_have_attribute("data-pagination-probe", "retained")
+        cards = page.locator(".sv2-card")
+        expect(cards).to_have_count(24)
+        expect(page.get_by_role("group", name="浏览方式")).to_have_count(0)
+        for label in ("展示样图", "显示示意图", "可用模板", "原案例"):
+            expect(page.get_by_role("button", name=label, exact=True)).to_have_count(0)
+        cards.first.evaluate("(card) => { card.dataset.paginationProbe = 'retained'; }")
+        page.get_by_role("button", name="加载更多（24/453）").evaluate("(button) => button.click()")
+        expect(cards).to_have_count(48)
+        expect(cards.first).to_have_attribute("data-pagination-probe", "retained")
         if width == 1280:
             for loaded in range(48, 453, 24):
                 page.get_by_role("button", name=f"加载更多（{loaded}/453）").evaluate("(button) => button.click()")
-            expect(page.locator(".sv2-reference")).to_have_count(453)
+            expect(cards).to_have_count(453)
             expect(page.get_by_role("button", name="加载更多")).not_to_be_visible()
-        assert not any(url.startswith(GALLERY) and url.endswith("/preview") for url in reads)
-        search = page.get_by_role("searchbox", name="搜索原案例")
+        assert not any(path.startswith(GALLERY) for path in reads)
+
+        search = page.get_by_role("searchbox", name="搜索结构化模板")
         search.fill(LEGACY["title"])
-        expect(page.locator(".sv2-reference")).to_have_count(0)
-        search.fill("#532")
-        expect(page.locator(".sv2-reference")).to_have_count(1)
-        reference = next(row for row in references["cases"] if row["source_id"] == 532)
-        gallery_zoom = page.get_by_role("dialog", name=reference["title"])
-        trigger = page.get_by_role("button", name="放大预览 " + reference["title"])
-        trigger.scroll_into_view_if_needed()
-        expect(trigger.locator("img")).to_have_js_property("naturalWidth", 512)
-        expect(page.locator(".sv2-reference")).to_contain_text("Alchemy 示意")
-        trigger.click()
-        expect(gallery_zoom.locator("img").last).to_have_js_property("naturalWidth", 1280)
-        expect(gallery_zoom.locator("figcaption")).to_have_text("Alchemy 示意")
-        assert reference["media"]["preview_url"] in reads
-        gallery_zoom.get_by_role("button", name="看可用版式").click()
-        expect(zoom).to_be_visible()
-        expect(zoom.get_by_role("link", name="查看原案例")).to_have_attribute("href", selection["source_url"])
-        zoom.get_by_role("button", name="关闭").click()
-        sample = reference["media"]["sample"]
-        assert sample["grid_url"] not in reads and sample["original_url"] not in reads
-        page.get_by_role("button", name="展示样图").click()
-        trigger.scroll_into_view_if_needed()
-        expect(trigger.locator("img")).to_have_js_property("naturalWidth", 512)
-        expect(page.locator(".sv2-reference")).to_contain_text("原样图")
-        assert sample["grid_url"] in reads and sample["original_url"] not in reads
-        trigger.click()
-        expect(gallery_zoom.locator("img").last).to_have_js_property("naturalWidth", 1150)
-        expect(gallery_zoom.locator("figcaption")).to_contain_text("Fixture Artist")
-        gallery_zoom.get_by_role("button", name="关闭").click()
-        assert reads.count(sample["original_url"]) == 1
-        page.get_by_role("button", name="显示示意图").click()
-        expect(search).to_have_value("#532")
-        expect(page.locator(".sv2-reference")).to_contain_text("Alchemy 示意")
-        usable = {item["source_id"] for group in catalog["groups"] for item in group["cases"]}
-        raw_only = next(row for row in references["cases"] if row["source_id"] not in usable)
-        search.fill(f"#{raw_only['source_id']}")
-        expect(page.locator(".sv2-reference")).to_have_count(1)
-        page.get_by_role("button", name="放大预览 " + raw_only["title"]).click()
-        only = page.get_by_role("dialog", name=raw_only["title"])
-        expect(only.get_by_role("link", name="查看原案例")).to_have_attribute("href", raw_only["source_url"])
-        expect(only.get_by_role("button", name="看可用版式")).to_have_count(0)
-        only.get_by_role("button", name="关闭").click()
-        page.get_by_role("button", name="可用模板 66").click()
-        page.get_by_role("searchbox", name="搜索版式").fill("六格商品")
-        expect(preview_button.locator(".sv2-diagram")).to_be_visible()
-        page.get_by_role("button", name="展示样图").click()
-        preview_button.scroll_into_view_if_needed()
-        expect(preview_button.locator("img")).to_have_js_property("naturalWidth", 512)
-        assert reads.count(sample["original_url"]) == 1
-        preview_button.click()
-        expect(zoom.locator("img").last).to_have_js_property("naturalWidth", 1150)
-        expect(zoom.get_by_text("可替换", exact=True)).to_be_visible()
-        zoom.get_by_role("button", name="关闭").click()
-        expect(page.locator("#v2SelectedTemplateLabel")).to_contain_text(selection["title"])
-        expect(page.locator("#v2TemplateGrid")).not_to_be_visible()
+        expect(cards).to_have_count(0)
+        facet = page.get_by_role("combobox", name="按模板用途筛选")
+        facet.select_option("product-commerce-visual")
+        search.fill("六宫格柠檬饮料微缩广告")
+        expect(cards).to_have_count(1)
         assert reads.count(REFERENCES) == 1
+        trigger = page.get_by_role("button", name="放大预览 六格商品故事")
+        expect(trigger.locator(".sv2-diagram")).to_be_visible()
+        expect(trigger.locator("img")).not_to_be_visible()
+        if width == 1280:
+            with page.expect_request(lambda request: urlsplit(request.url).path == sample["grid_url"]):
+                trigger.hover()
+            assert sample["original_url"] not in reads
+            search.hover()
+            assert len(held_thumbnails) == 1
+            held_thumbnails.pop().fulfill(path=gallery_paths[sample["grid_url"]], content_type="image/webp")
+            expect(trigger.locator("img")).to_have_js_property("naturalWidth", 512)
+            expect(trigger.locator(".sv2-diagram")).to_be_visible()
+            expect(trigger.locator("img")).not_to_be_visible()
+            trigger.hover()
+            expect(trigger.locator("img")).to_be_visible()
+            expect(trigger.locator(".sv2-diagram")).not_to_be_visible()
+            assert reads.count(sample["grid_url"]) == 1
+            search.hover()
+            expect(trigger.locator(".sv2-diagram")).to_be_visible()
+            assert sample["original_url"] not in reads
+            trigger.click()
+        else:
+            trigger.tap()
+            assert sample["grid_url"] not in reads
+        zoom = page.get_by_role("dialog", name="六格商品故事")
+        expect(zoom.locator("img").last).to_have_js_property("naturalWidth", 1150)
+        expect(zoom.locator("figcaption")).to_contain_text("Fixture Artist")
+        expect(zoom.get_by_text("可替换", exact=True)).to_be_visible()
+        expect(zoom.get_by_role("link", name="查看原案例")).to_have_attribute("href", selection["source_url"])
+        expect(page.locator("#v2SelectedTemplateLabel")).to_contain_text(LEGACY["title"])
+        if width == 390:
+            zoom.locator("[data-structured-case-id]").click()
+            expect(zoom).not_to_be_visible()
+            expect(cards.locator("[data-structured-case-id]")).to_be_disabled()
+        else:
+            zoom.get_by_role("button", name="关闭").click()
+        assert reads.count(sample["original_url"]) == 1
+
+        facet.select_option("")
+        search.fill("#340")
+        expect(cards).to_have_count(1)
+        expect(cards.locator("h4")).to_have_text(new_case["title"])
+        subject = page.locator("#v2SubjectInput")
+        subject.evaluate("(field) => { field.value = 'Herbal soda'; }")
+        cards.get_by_role("button", name=f"选用 {new_case['title']}").click()
+        expect(page.locator("#v2SelectedTemplateLabel")).to_contain_text(new_case["title"])
+        expect(subject).to_have_value("Herbal soda")
+        if width == 390:
+            expect(page.locator("#mobileV2TemplateSummary")).to_contain_text(new_case["title"])
+        old.click()
+        expect(page.locator("#v2TemplateGrid")).to_contain_text(LEGACY["title"])
+        expect(page.locator("#v2SelectedTemplateLabel")).to_contain_text(new_case["title"])
+        new.click()
+        expect(search).to_have_value("#340")
+        expect(page.locator("[data-structured-case-id='case_structured_340']")).to_have_text("已选用")
         assert errors == []
         assert writes == []
     finally:
@@ -391,57 +361,44 @@ def test_packaged_workbench_brings_structured_id_ratio_and_count_to_draft(browse
         panel.get_by_role("button", name="选用 " + LEGACY["title"]).click()
         expect(panel.locator("#selected")).to_contain_text(LEGACY["title"])
         panel.get_by_role("tab", name="结构化模板").click()
-        expect(panel.get_by_role("button", name="可用模板 66")).to_be_visible()
-        reads_before_search = page.evaluate("window.receipts.filter(row => row.method === 'tools/call').length")
-        matches = panel.locator("body").evaluate(execute_search, "六格商品")
-        assert matches["library"] == "structured" and [item["id"] for item in matches["cards"]] == ["case_structured_532"]
-        assert page.evaluate("window.receipts.filter(row => row.method === 'tools/call').length") == reads_before_search
-        panel.get_by_role("button", name="原案例 453").click()
-        expect(panel.locator(".sv2-reference")).to_have_count(24)
-        panel.get_by_role("button", name="加载更多（24/453）").click()
-        expect(panel.locator(".sv2-reference")).to_have_count(48)
-        previously_read = page.evaluate("window.receipts.filter(row => row.method === 'tools/call').map(row => row.params.arguments.path)")
-        assert not any(url.startswith(GALLERY) and url.endswith("/preview") for url in previously_read)
+        cards = panel.locator(".sv2-card")
+        expect(cards).to_have_count(24)
+        expect(panel.get_by_role("group", name="浏览方式")).to_have_count(0)
+        panel.get_by_role("button", name="加载更多（24/453）").evaluate("(button) => button.click()")
+        expect(cards).to_have_count(48)
+        receipt_paths = "window.receipts.filter(row => row.method === 'tools/call').map(row => row.params.arguments.path)"
+        assert not any(path.startswith(GALLERY) for path in page.evaluate(receipt_paths))
         assert (panel.locator("body").evaluate(execute_search, LEGACY["title"]))["cards"] == []
-        matches = panel.locator("body").evaluate(execute_search, "#532")
-        assert [item["template_id"] for item in matches["cards"]] == ["case_structured_532"]
-        trigger = panel.get_by_role("button", name="放大预览 " + reference["title"])
-        trigger.scroll_into_view_if_needed()
+        matches = panel.locator("body").evaluate(execute_search, reference["title"])
+        assert [item["id"] for item in matches["cards"]] == ["case_structured_532"]
+        assert matches["cards"][0]["source_id"] == 532
+        search = panel.get_by_role("searchbox", name="搜索结构化模板")
+        trigger = panel.get_by_role("button", name="放大预览 六格商品故事")
+        sample = reference["media"]["sample"]
+        expect(trigger.locator(".sv2-diagram")).to_be_visible()
+        trigger.hover()
         expect(trigger.locator("img")).to_have_js_property("naturalWidth", 512)
+        expect(trigger.locator("img")).to_be_visible()
+        assert sample["original_url"] not in page.evaluate(receipt_paths)
+        search.hover()
+        expect(trigger.locator(".sv2-diagram")).to_be_visible()
         trigger.click()
-        gallery_zoom = panel.get_by_role("dialog", name=reference["title"])
-        expect(gallery_zoom.locator("img").last).to_have_js_property("naturalWidth", 1280)
-        expect(gallery_zoom.locator("figcaption")).to_have_text("Alchemy 示意")
-        gallery_zoom.get_by_role("button", name="看可用版式").click()
         zoom = panel.get_by_role("dialog", name="六格商品故事")
-        expect(zoom).to_be_visible()
+        expect(zoom.locator("img").last).to_have_js_property("naturalWidth", 1150)
+        expect(zoom.locator("figcaption")).to_contain_text("Fixture Artist")
+        expect(panel.locator("#selected")).to_contain_text(LEGACY["title"])
         zoom.get_by_role("link", name="查看原案例").click()
         page.wait_for_function("window.receipts.some(row => row.method === 'ui/open-link')")
         opened = page.evaluate("window.receipts.find(row => row.method === 'ui/open-link').params.url")
         assert opened == find_case(catalog, "case_structured_532")["source_url"]
-        zoom.get_by_role("button", name="选用 六格商品故事").click()
-        expect(panel.locator("#selected")).to_contain_text("六格商品故事")
-        sample = reference["media"]["sample"]
-        receipt_paths = "window.receipts.filter(row => row.method === 'tools/call').map(row => row.params.arguments.path)"
-        assert sample["grid_url"] not in page.evaluate(receipt_paths)
-        assert sample["original_url"] not in page.evaluate(receipt_paths)
-        panel.get_by_role("button", name="展示样图").click()
-        trigger.scroll_into_view_if_needed()
-        expect(trigger.locator("img")).to_have_js_property("naturalWidth", 512)
-        assert sample["grid_url"] in page.evaluate(receipt_paths)
-        assert sample["original_url"] not in page.evaluate(receipt_paths)
-        trigger.click()
-        expect(gallery_zoom.locator("img").last).to_have_js_property("naturalWidth", 1150)
-        gallery_zoom.get_by_role("button", name="关闭").click()
+        zoom.get_by_role("button", name="关闭").click()
         assert page.evaluate(receipt_paths).count(sample["original_url"]) == 1
-        panel.get_by_role("button", name="显示示意图").click()
-        panel.locator('[data-product="lab"]').click()
-        expect(panel.get_by_role("tab", name="结构化模板")).not_to_be_visible()
-        expect(panel.locator("#search")).to_be_visible()
-        panel.locator('[data-product="v2"]').click()
-        panel.get_by_role("button", name="可用模板 66").click()
-        panel.get_by_role("searchbox", name="搜索版式").fill("六格商品")
-        expect(panel.locator('[data-structured-case-id="case_structured_532"]')).to_have_text("已选用")
+
+        new_case = find_case(catalog, "case_structured_340")
+        matches = panel.locator("body").evaluate(execute_search, "#340")
+        assert [card["id"] for card in matches["cards"]] == ["case_structured_340"]
+        cards.get_by_role("button", name=f"选用 {new_case['title']}").click()
+        expect(panel.locator("#selected")).to_contain_text(new_case["title"])
         panel.locator("#ratio").select_option("2:3")
         panel.locator("#count").fill("2")
         panel.locator("#count").blur()
@@ -452,14 +409,15 @@ def test_packaged_workbench_brings_structured_id_ratio_and_count_to_draft(browse
         assert len(messages) == 1
         assert messages[0]["params"]["_meta"]["openai/message"] == {"target": "active", "send": False}
         parameters = json.loads(page.locator("#composer").input_value().split("\n")[-1])["parameters"]
-        assert parameters["template_case_id"] == "case_structured_532"
+        assert parameters["template_case_id"] == "case_structured_340"
         assert parameters["aspect_ratio"] == "2:3" and parameters["count"] == 2
         allowed = {"/api/access/capabilities", CATALOG, REFERENCES, PREVIEW, GRID,
                    "/api/v2/prompt-cases/search", "/api/lab/rare-style-explorer/styles"}
         catalog_calls = page.evaluate(receipt_paths)
-        assert all(path in allowed or path in gallery_paths or path.startswith("/api/v2/templates/page") for path in catalog_calls)
+        assert all(path in allowed or path in {sample["grid_url"], sample["original_url"]}
+                   or path.startswith("/api/v2/templates/page") for path in catalog_calls)
         assert catalog_calls.count(REFERENCES) == catalog_calls.count(PREVIEW) == 1
-        assert catalog_calls.count(reference["media"]["preview_url"]) == 1
+        assert catalog_calls.count(sample["grid_url"]) == catalog_calls.count(sample["original_url"]) == 1
         assert catalog_calls.count("/api/v2/prompt-cases/search") == 1
         assert all("/api/" not in url for url in requests)
         assert errors == []
