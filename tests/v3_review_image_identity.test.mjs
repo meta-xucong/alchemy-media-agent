@@ -213,6 +213,7 @@ test("mobile candidate-only review card opens its bound item as non-delivery wit
   const button = {
     dataset: { mobileV3GalleryPreview: item.output_id, mobileV3ReviewOnly: "true" },
     classList: { contains: () => false },
+    querySelector: () => null,
     __mobileV3OutputItem: item,
   };
   let defaultPrevented = false;
@@ -226,6 +227,7 @@ test("mobile candidate-only review card opens its bound item as non-delivery wit
   assert.equal(defaultPrevented, true);
   assert.equal(propagationStopped, true);
   assert.equal(context.lastLightboxOptions.id, item.output_id);
+  assert.equal(context.lastLightboxOptions.loadedThumbnailUrl, "");
   assert.equal(context.lastLightboxOptions.title, "复核图 · 非正式交付");
   assert.match(context.lastLightboxOptions.meta, /Candidate-only review reason\./);
   assert.match(context.lastLightboxOptions.meta, /仅供复核，不属于正式交付/);
