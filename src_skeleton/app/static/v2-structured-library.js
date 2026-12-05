@@ -21,6 +21,30 @@
     button.setAttribute("aria-haspopup", "dialog");
   }
 
+  function makeV2GalleryCard(preview, title, choice) {
+    const card = element("article", "v2-gallery-card");
+    preview.classList.add("v2-gallery-preview");
+    const caption = element("div", "v2-gallery-caption");
+    const label = element("h4", "v2-gallery-title", title);
+    label.title = title;
+    caption.append(label, choice);
+    card.append(preview, caption);
+    return card;
+  }
+
+  function syncV2GalleryChoice(choice, title, selected, canClear = false) {
+    if (!choice.classList.contains("v2-gallery-select")) {
+      choice.classList.add("v2-gallery-select");
+      choice.replaceChildren(element("span", "v2-gallery-choice-label"));
+    }
+    const action = selected ? (canClear ? "取消选用" : "已选用") : "选用";
+    choice.firstElementChild.textContent = selected ? "已选用" : "选用";
+    choice.disabled = selected && !canClear;
+    choice.setAttribute("aria-pressed", String(selected));
+    choice.setAttribute("aria-label", action + " " + title);
+    choice.title = action;
+  }
+
   function openV2LibraryPreview({ title, visual, purpose, actions }) {
     const dialog = element("dialog", "sv2-dialog");
     const heading = element("h2", "", title);
@@ -74,6 +98,36 @@
     let references;
     let referencesRequest;
     let gallery = new AbortController();
+    const pendingIllustrations = new Set();
+    let activeIllustrations = 0;
+    const illustrationObserver = typeof IntersectionObserver === "function" ? new IntersectionObserver((entries) => {
+      for (const { target, isIntersecting } of entries) {
+        if (isIntersecting) pendingIllustrations.add(target);
+        else pendingIllustrations.delete(target);
+      }
+      loadVisibleIllustrations();
+    }, { rootMargin: "120px" }) : null;
+
+    function loadVisibleIllustrations() {
+      if (!available || active !== "structured") return;
+      const signal = gallery.signal;
+      for (const preview of pendingIllustrations) {
+        if (activeIllustrations >= 2) break;
+        pendingIllustrations.delete(preview);
+        illustrationObserver?.unobserve(preview);
+        if (!preview.isConnected) continue;
+        activeIllustrations += 1;
+        void ensureReferences().then(async (sources) => {
+          const path = sources.get(Number(preview.dataset.illustrationSource))?.media?.grid_url;
+          if (!path) return;
+          const image = preview.querySelector(".sv2-illustration");
+          if (await loadPhoto(image, path, { signal })) preview.setAttribute("data-illustrated", "");
+        }).catch(() => {}).finally(() => {
+          activeIllustrations -= 1;
+          loadVisibleIllustrations();
+        });
+      }
+    }
 
     async function loadPhoto(image, path, { signal, preview = false }) {
       if (signal.aborted) return false;
@@ -179,6 +233,7 @@
       if (next === "structured") {
         void ensureCatalog().catch(() => {});
         void ensureReferences().catch(() => {});
+        loadVisibleIllustrations();
       } else onLegacy?.();
     }
 
@@ -263,13 +318,20 @@
     }
 
     function showCase(item) {
-      const card = element("article", "sv2-card");
+      const illustration = element("img", "sv2-illustration");
+      illustration.alt = "";
+      illustration.hidden = true;
       const thumb = element("img", "sv2-sample-thumb");
       thumb.alt = "";
       thumb.hidden = true;
-      const trigger = button("", "sv2-visual", () => openPhoto(item, thumb));
+      const trigger = button("", "sv2-visual", () => openPhoto(item, thumb.hidden ? illustration : thumb));
       markV2CasePreview(trigger, item.title);
-      trigger.append(diagram(item), thumb);
+      trigger.dataset.illustrationSource = item.source_id;
+      const layout = diagram(item);
+      layout.setAttribute("aria-hidden", "true");
+      trigger.append(layout, illustration, thumb);
+      const card = makeV2GalleryCard(trigger, item.title, choose(item));
+      card.classList.add("sv2-card");
 
       const signal = gallery.signal;
       let hovered = false;
@@ -302,21 +364,18 @@
         showThumbnail();
       });
 
-      const body = element("div", "sv2-card-body");
-      body.append(element("h4", "", item.title), choose(item));
-      card.append(trigger, body);
       return card;
     }
 
-    async function openPhoto(item, thumb) {
+    async function openPhoto(item, preview) {
       const figure = element("figure", "sv2-preview-photo");
       const image = element("img");
       image.alt = `${item.title} · 原样图`;
       image.hidden = true;
-      const fallback = thumb.hidden ? diagram(item) : element("img");
-      if (!thumb.hidden) {
-        fallback.alt = image.alt;
-        fallback.src = thumb.src;
+      const fallback = preview.hidden ? diagram(item) : element("img");
+      if (!preview.hidden) {
+        fallback.alt = item.title;
+        fallback.src = preview.src;
       }
       const info = element("span", "sv2-image-state", "正在加载大图…");
       const caption = element("figcaption");
@@ -352,10 +411,8 @@
       const id = getSelected();
       for (const use of content.querySelectorAll("[data-structured-case-id]")) {
         const selected = use.dataset.structuredCaseId === id;
-        use.disabled = selected;
-        use.textContent = selected ? "已选用" : "选用";
         const card = use.closest(".sv2-card");
-        use.setAttribute("aria-label", `${use.textContent} ${card.querySelector("h4").textContent}`);
+        syncV2GalleryChoice(use, card.querySelector(".v2-gallery-title").textContent, selected);
         card.classList.toggle("sv2-selected", selected);
       }
     }
@@ -378,6 +435,8 @@
       if (!append) {
         gallery.abort();
         gallery = new AbortController();
+        illustrationObserver?.disconnect();
+        pendingIllustrations.clear();
         for (const image of content.querySelectorAll("[data-gallery-object]")) releasePhoto(image);
         content.replaceChildren();
       }
@@ -393,10 +452,16 @@
         : query.value.trim() || facet.value ? `找到 ${matches.length} 项` : "";
       let list = content.firstElementChild;
       if (!list) {
-        list = element("div", "sv2-cards");
+        list = element("div", "v2-gallery-grid");
         content.append(list);
       }
-      for (const { item } of matches.slice(list.children.length, limit)) list.append(showCase(item));
+      for (const { item } of matches.slice(list.children.length, limit)) {
+        const card = showCase(item);
+        list.append(card);
+        if (illustrationObserver) illustrationObserver.observe(card.firstElementChild);
+        else pendingIllustrations.add(card.firstElementChild);
+      }
+      loadVisibleIllustrations();
       more.hidden = matches.length <= limit;
       if (!more.hidden) more.textContent = `加载更多（${limit}/${matches.length}）`;
       refreshSelection();
@@ -427,11 +492,14 @@
         if (available === value) return;
         available = value;
         syncTabs();
+        loadVisibleIllustrations();
       },
     };
   }
 
   globalThis.mountV2StructuredLibrary = mountV2StructuredLibrary;
+  globalThis.makeV2GalleryCard = makeV2GalleryCard;
+  globalThis.syncV2GalleryChoice = syncV2GalleryChoice;
   globalThis.markV2CasePreview = markV2CasePreview;
   globalThis.openV2LibraryPreview = openV2LibraryPreview;
 })();

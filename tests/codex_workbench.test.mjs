@@ -143,6 +143,7 @@ for (const [surface, script] of [
 }
 
 const workbenchHtml = await readFile(new URL("../src_skeleton/app/static/codex-workbench.html", import.meta.url), "utf8");
+const galleryCode = await readFile(new URL("../src_skeleton/app/static/v2-structured-library.js", import.meta.url), "utf8");
 test("only V3 has project actions, while the other products share one import button", () => {
   assert.match(workbenchHtml, /id="import"[^>]*>带到 Codex<\/button>/);
   assert.match(workbenchHtml, /id="v3-continue"/);
@@ -159,8 +160,13 @@ for (const [product, desktop] of [
       constructor() {
         this.listeners = {}; this.children = []; this.options = []; this.dataset = {}; this.value = "";
         this.hidden = false; this.isConnected = true; this.className = "";
-        this.classList = { add() {}, toggle() {}, contains: (name) => this.className.split(" ").includes(name) };
+        this.classList = {
+          add: (name) => { this.className = (this.className + " " + name).trim(); },
+          toggle() {},
+          contains: (name) => this.className.split(" ").includes(name),
+        };
       }
+      get firstElementChild() { return this.children[0]; }
       get selectedOptions() { return this.options.filter((option) => option.value === this.value); }
       addEventListener(name, callback) { this.listeners[name] = callback; }
       setAttribute() {}
@@ -192,9 +198,12 @@ for (const [product, desktop] of [
     const document = { documentElement: new Node(), getElementById: element, createElement: () => new Node(),
       querySelectorAll: (selector) => selector === "[data-product]" ? buttons : selector === "[data-setting]" ? [] : themeButtons,
       modelContext: { registerTool: (tool) => tools.set(tool.name, tool.execute) } };
+    const gallery = { document };
+    runInNewContext(galleryCode, gallery);
+    const { makeV2GalleryCard, syncV2GalleryChoice, markV2CasePreview } = gallery;
     let scrubbed = false;
-    const original = Object.fromEntries(["document", "location", "history", "alchemyWorkbenchPanel", "markV2CasePreview", "matchMedia", "Option"].map((field) => [field, globalThis[field]]));
-    Object.assign(globalThis, { document, markV2CasePreview() {}, matchMedia: () => ({ matches: true, addEventListener() {} }),
+    const original = Object.fromEntries(["document", "location", "history", "alchemyWorkbenchPanel", "makeV2GalleryCard", "syncV2GalleryChoice", "markV2CasePreview", "matchMedia", "Option"].map((field) => [field, globalThis[field]]));
+    Object.assign(globalThis, { document, makeV2GalleryCard, syncV2GalleryChoice, markV2CasePreview, matchMedia: () => ({ matches: true, addEventListener() {} }),
       Option: class { constructor(title, value) { this.title = title; this.value = value; } },
       location: { hash: desktop ? "" : "#ticket=one", pathname: "/codex-workbench", search: "" },
       history: { replaceState: (_, __, path) => { assert.equal(path, "/codex-workbench"); scrubbed = true; } } });
@@ -289,7 +298,7 @@ for (const [product, desktop] of [
       const click = (action) => element("generation").listeners.submit({
         preventDefault() {}, submitter: action ? { value: action } : undefined,
       });
-      if (product === "v2") element("catalog").children[0].children.at(-1).click();
+      if (product === "v2") element("catalog").children[0].children[1].children[1].click();
       if (product === "lab") element("catalog").children[0].click();
       if (product === "lab") {
         assert.equal(element("import").disabled, false);

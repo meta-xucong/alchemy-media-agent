@@ -61,12 +61,16 @@ def gallery(tmp_path_factory):
         "original_url": GALLERY + "aabbccddeeff0011/532/original",
     }
     reference = next(row for row in references["cases"] if row["source_id"] == 532)
-    reference["media"] = {"kind": "illustration", "sample": sample}
+    illustration_path = GALLERY + "aabbccddeeff0011/532/grid"
+    reference["media"] = {"kind": "illustration", "grid_url": illustration_path, "sample": sample}
+    with Image.new("RGB", (480, 600), "#bc99d3") as image:
+        image.save(storage / "grid.webp")
     with Image.new("RGB", (1150, 650), "#91cbf9") as image:
         image.save(storage / "original.png")
         image.thumbnail((512, 640))
         image.save(storage / "sample-grid.webp")
     return references, {
+        illustration_path: str(storage / "grid.webp"),
         sample["grid_url"]: str(storage / "sample-grid.webp"),
         sample["original_url"]: str(storage / "original.png"),
     }
@@ -85,6 +89,15 @@ def find_case(catalog, case_id):
     return next(card for group in catalog["groups"] for card in group["cases"] if card["case_id"] == case_id)
 
 
+def assert_image_first_card(card):
+    expect(card.locator(".v2-gallery-preview")).to_have_css("aspect-ratio", "4 / 5")
+    expect(card.locator(".v2-gallery-caption .v2-gallery-title")).to_be_visible()
+    choice = card.locator(".v2-gallery-caption .v2-gallery-select")
+    expect(choice).to_be_visible()
+    assert choice.bounding_box()["height"] >= 44
+    assert choice.locator(".v2-gallery-choice-label").bounding_box()["height"] < 28
+
+
 @pytest.mark.parametrize(("path", "width"), [("/?module=v2", 1280), ("/h5?module=v2", 390)])
 def test_web_and_h5_keep_old_library_and_select_structured_case(browser, catalog, gallery, path, width):
     context = browser.new_context(
@@ -96,7 +109,8 @@ def test_web_and_h5_keep_old_library_and_select_structured_case(browser, catalog
     selection = find_case(catalog, "case_structured_532")
     new_case = find_case(catalog, "case_structured_340")
     references, gallery_paths = gallery
-    sample = next(item["media"]["sample"] for item in references["cases"] if item["source_id"] == 532)
+    media = next(item["media"] for item in references["cases"] if item["source_id"] == 532)
+    sample = media["sample"]
     held_thumbnails = []
 
     def route_request(route):
@@ -170,6 +184,9 @@ def test_web_and_h5_keep_old_library_and_select_structured_case(browser, catalog
         new = page.get_by_role("tab", name="结构化模板")
         expect(old).to_have_attribute("aria-selected", "true")
         expect(page.locator("#v2TemplateGrid")).to_contain_text(LEGACY["title"])
+        legacy_card = page.locator("#v2TemplateGrid .v2-gallery-card")
+        assert_image_first_card(legacy_card)
+        expect(legacy_card.locator("img")).to_have_css("object-fit", "contain")
         assert CATALOG not in reads and REFERENCES not in reads and PREVIEW not in reads
         page.get_by_role("button", name="放大预览 " + LEGACY["title"]).press("Enter")
         expect(page.get_by_role("dialog", name=LEGACY["title"])).to_be_visible()
@@ -178,8 +195,7 @@ def test_web_and_h5_keep_old_library_and_select_structured_case(browser, catalog
         assert PREVIEW in reads
         expect(page.locator("#v2SelectedTemplateLabel")).not_to_contain_text(LEGACY["title"])
         page.get_by_role("button", name="关闭大图预览").click()
-        legacy_action = "选择模板" if width == 390 else "选择"
-        page.locator("#v2TemplateGrid").get_by_role("button", name=legacy_action, exact=True).click()
+        legacy_card.get_by_role("button", name="选用 " + LEGACY["title"], exact=True).click()
         expect(page.locator("#v2SelectedTemplateLabel")).to_contain_text(LEGACY["title"])
         new.click()
         expect(page.get_by_role("button", name="重新加载")).to_be_visible()
@@ -200,7 +216,7 @@ def test_web_and_h5_keep_old_library_and_select_structured_case(browser, catalog
                 page.get_by_role("button", name=f"加载更多（{loaded}/453）").evaluate("(button) => button.click()")
             expect(cards).to_have_count(453)
             expect(page.get_by_role("button", name="加载更多")).not_to_be_visible()
-        assert not any(path.startswith(GALLERY) for path in reads)
+        assert sample["grid_url"] not in reads and sample["original_url"] not in reads
 
         search = page.get_by_role("searchbox", name="搜索结构化模板")
         search.fill(LEGACY["title"])
@@ -211,8 +227,14 @@ def test_web_and_h5_keep_old_library_and_select_structured_case(browser, catalog
         expect(cards).to_have_count(1)
         assert reads.count(REFERENCES) == 1
         trigger = page.get_by_role("button", name="放大预览 六格商品故事")
-        expect(trigger.locator(".sv2-diagram")).to_be_visible()
-        expect(trigger.locator("img")).not_to_be_visible()
+        assert_image_first_card(cards.first)
+        illustration = trigger.locator(".sv2-illustration")
+        original_thumb = trigger.locator(".sv2-sample-thumb")
+        expect(illustration).to_have_js_property("naturalWidth", 480)
+        expect(illustration).to_be_visible()
+        expect(trigger.locator(".sv2-diagram")).not_to_be_visible()
+        expect(original_thumb).not_to_be_visible()
+        assert media["grid_url"] in reads and sample["original_url"] not in reads
         if width == 1280:
             with page.expect_request(lambda request: urlsplit(request.url).path == sample["grid_url"]):
                 trigger.hover()
@@ -220,15 +242,15 @@ def test_web_and_h5_keep_old_library_and_select_structured_case(browser, catalog
             search.hover()
             assert len(held_thumbnails) == 1
             held_thumbnails.pop().fulfill(path=gallery_paths[sample["grid_url"]], content_type="image/webp")
-            expect(trigger.locator("img")).to_have_js_property("naturalWidth", 512)
-            expect(trigger.locator(".sv2-diagram")).to_be_visible()
-            expect(trigger.locator("img")).not_to_be_visible()
+            expect(original_thumb).to_have_js_property("naturalWidth", 512)
+            expect(illustration).to_be_visible()
+            expect(original_thumb).not_to_be_visible()
             trigger.hover()
-            expect(trigger.locator("img")).to_be_visible()
-            expect(trigger.locator(".sv2-diagram")).not_to_be_visible()
+            expect(original_thumb).to_be_visible()
+            expect(illustration).not_to_be_visible()
             assert reads.count(sample["grid_url"]) == 1
             search.hover()
-            expect(trigger.locator(".sv2-diagram")).to_be_visible()
+            expect(illustration).to_be_visible()
             assert sample["original_url"] not in reads
             trigger.click()
         else:
@@ -348,6 +370,9 @@ def test_packaged_workbench_brings_structured_id_ratio_and_count_to_draft(browse
         page.goto(ORIGIN + "/desktop-fixture")
         panel = page.frame_locator("iframe")
         expect(panel.locator("#catalog")).to_contain_text(LEGACY["title"])
+        legacy_card = panel.locator("#catalog .v2-gallery-card")
+        assert_image_first_card(legacy_card)
+        expect(legacy_card.locator("img")).to_have_css("object-fit", "contain")
         execute_search = "(body, query) => window.toolsForTest.alchemy_find_cards.execute({query})"
         matches = panel.locator("body").evaluate(execute_search, "Studio")
         assert [item["id"] for item in matches["cards"]] == [LEGACY["case_id"]]
@@ -367,21 +392,27 @@ def test_packaged_workbench_brings_structured_id_ratio_and_count_to_draft(browse
         panel.get_by_role("button", name="加载更多（24/453）").evaluate("(button) => button.click()")
         expect(cards).to_have_count(48)
         receipt_paths = "window.receipts.filter(row => row.method === 'tools/call').map(row => row.params.arguments.path)"
-        assert not any(path.startswith(GALLERY) for path in page.evaluate(receipt_paths))
+        sample = reference["media"]["sample"]
+        reads = page.evaluate(receipt_paths)
+        assert sample["grid_url"] not in reads and sample["original_url"] not in reads
         assert (panel.locator("body").evaluate(execute_search, LEGACY["title"]))["cards"] == []
         matches = panel.locator("body").evaluate(execute_search, reference["title"])
         assert [item["id"] for item in matches["cards"]] == ["case_structured_532"]
         assert matches["cards"][0]["source_id"] == 532
         search = panel.get_by_role("searchbox", name="搜索结构化模板")
         trigger = panel.get_by_role("button", name="放大预览 六格商品故事")
-        sample = reference["media"]["sample"]
-        expect(trigger.locator(".sv2-diagram")).to_be_visible()
+        assert_image_first_card(cards.first)
+        illustration = trigger.locator(".sv2-illustration")
+        original_thumb = trigger.locator(".sv2-sample-thumb")
+        expect(illustration).to_have_js_property("naturalWidth", 480)
+        expect(illustration).to_be_visible()
         trigger.hover()
-        expect(trigger.locator("img")).to_have_js_property("naturalWidth", 512)
-        expect(trigger.locator("img")).to_be_visible()
+        expect(original_thumb).to_have_js_property("naturalWidth", 512)
+        expect(original_thumb).to_be_visible()
+        expect(illustration).not_to_be_visible()
         assert sample["original_url"] not in page.evaluate(receipt_paths)
         search.hover()
-        expect(trigger.locator(".sv2-diagram")).to_be_visible()
+        expect(illustration).to_be_visible()
         trigger.click()
         zoom = panel.get_by_role("dialog", name="六格商品故事")
         expect(zoom.locator("img").last).to_have_js_property("naturalWidth", 1150)
@@ -414,7 +445,7 @@ def test_packaged_workbench_brings_structured_id_ratio_and_count_to_draft(browse
         allowed = {"/api/access/capabilities", CATALOG, REFERENCES, PREVIEW, GRID,
                    "/api/v2/prompt-cases/search", "/api/lab/rare-style-explorer/styles"}
         catalog_calls = page.evaluate(receipt_paths)
-        assert all(path in allowed or path in {sample["grid_url"], sample["original_url"]}
+        assert all(path in allowed or path in gallery_paths
                    or path.startswith("/api/v2/templates/page") for path in catalog_calls)
         assert catalog_calls.count(REFERENCES) == catalog_calls.count(PREVIEW) == 1
         assert catalog_calls.count(sample["grid_url"]) == catalog_calls.count(sample["original_url"]) == 1
