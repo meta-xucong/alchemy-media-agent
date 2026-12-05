@@ -6,6 +6,7 @@ import logging
 from app.repositories import repository
 from app.services.bootstrap import bootstrap_v2_repository
 from app.services.case_assets import read_case_thumbnail
+from app.services.case_preview_urls import case_preview_asset_path
 
 
 logger = logging.getLogger(__name__)
@@ -72,28 +73,3 @@ def _template_asset_paths(*, limit: int = 0) -> list[str]:
         if limit > 0 and len(paths) >= limit:
             break
     return paths
-
-
-def case_preview_asset_path(url: str | None) -> str:
-    if not url:
-        return ""
-    normalized = str(url)
-    thumbnail_marker = "/case-thumbnails/"
-    if thumbnail_marker in normalized:
-        path = normalized.split(thumbnail_marker, 1)[1].split("#", 1)[0].split("?", 1)[0].lstrip("/")
-        if path.startswith(("grid/", "preview/")):
-            path = path.split("/", 1)[1]
-        return path
-    asset_marker = "/case-assets/"
-    if asset_marker in normalized:
-        return normalized.split(asset_marker, 1)[1].split("#", 1)[0].split("?", 1)[0].lstrip("/")
-    if normalized.startswith("../images/"):
-        return normalized.replace("../", "", 1)
-    for marker in (
-        "/awesome-gpt-image-2-API-and-Prompts/main/",
-        "/awesome-gpt-image-2-API-and-Prompts/blob/main/",
-        "/awesome-gpt-image-2-API-and-Prompts/raw/main/",
-    ):
-        if marker in normalized:
-            return normalized.split(marker, 1)[1].split("#", 1)[0].split("?", 1)[0].lstrip("/")
-    return ""

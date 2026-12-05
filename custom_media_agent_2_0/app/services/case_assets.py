@@ -3,14 +3,20 @@ from __future__ import annotations
 import hashlib
 import io
 import mimetypes
+import re
+from tempfile import NamedTemporaryFile
 import zipfile
 from collections import OrderedDict
+from collections.abc import Iterable
 from pathlib import Path
 
+import httpx
 from PIL import Image, ImageOps, UnidentifiedImageError
 
 from app.config import settings
 from app.repositories import repository
+from app.services.case_preview_urls import case_preview_asset_path
+from app.services.github_source import github_raw_image_url
 
 DEFAULT_CASE_THUMBNAIL_VARIANT = "grid"
 CASE_THUMBNAIL_VERSION = "v2"
@@ -19,6 +25,9 @@ CASE_THUMBNAIL_VARIANTS = {
     "preview": {"size": (1280, 1600), "quality": 88},
 }
 _ARCHIVE_MEMBER_INDEX_CACHE_MAX = 4
+_MAX_RECOVERY_BYTES = 16 * 1024 * 1024
+_RASTER_FORMATS = {".jpg": "JPEG", ".jpeg": "JPEG", ".png": "PNG", ".webp": "WEBP"}
+_SNAPSHOT_VERSION = re.compile(r"github-[A-Za-z0-9_-]+")
 _archive_member_index_cache: OrderedDict[tuple[str, int, int], dict[str, str]] = OrderedDict()
 
 
@@ -41,7 +50,7 @@ def read_case_thumbnail(asset_path: str, variant: str = DEFAULT_CASE_THUMBNAIL_V
     if not thumbnail_variant:
         return None
     snapshot_path = _active_snapshot_path()
-    if not snapshot_path or not snapshot_path.exists():
+    if snapshot_path is None:
         return None
     cache_path = _thumbnail_cache_path(normalized_path, snapshot_path, thumbnail_variant)
     if cache_path.exists():
@@ -51,12 +60,9 @@ def read_case_thumbnail(asset_path: str, variant: str = DEFAULT_CASE_THUMBNAIL_V
         return None
     try:
         thumbnail = _make_thumbnail(original, thumbnail_variant)
-    except (OSError, UnidentifiedImageError, ValueError):
+    except (OSError, UnidentifiedImageError, ValueError, Image.DecompressionBombError):
         return None
-    cache_path.parent.mkdir(parents=True, exist_ok=True)
-    temp = cache_path.with_suffix(cache_path.suffix + ".tmp")
-    temp.write_bytes(thumbnail)
-    temp.replace(cache_path)
+    write_case_media_atomically(cache_path, thumbnail)
     return thumbnail, "image/webp"
 
 
@@ -73,14 +79,86 @@ def _normalize_asset_path(asset_path: str) -> str | None:
 
 def _read_asset_bytes(asset_path: str, snapshot_path: Path | None = None) -> bytes | None:
     active_snapshot = snapshot_path or _active_snapshot_path()
-    if not active_snapshot or not active_snapshot.exists():
+    if active_snapshot is None:
         return None
-    with zipfile.ZipFile(active_snapshot) as archive:
-        member = _find_archive_member(archive, asset_path, active_snapshot)
-        if not member:
-            return None
-        with archive.open(member) as file:
-            return file.read()
+    try:
+        with zipfile.ZipFile(active_snapshot) as archive:
+            member = _find_archive_member(archive, asset_path, active_snapshot)
+            if member:
+                content = archive.read(member)
+                if content:
+                    return content
+    except (OSError, zipfile.BadZipFile):
+        pass
+    return _recover_case_asset(asset_path, active_snapshot.stem)
+
+
+def _recover_case_asset(asset_path: str, source_version: str) -> bytes | None:
+    revision = re.fullmatch(r"github-([0-9a-f]{12}|[0-9a-f]{40})", source_version)
+    image_format = _RASTER_FORMATS.get(Path(asset_path).suffix.lower())
+    if revision is None or image_format is None:
+        return None
+    digest = hashlib.sha256(f"{source_version}:{asset_path}".encode()).hexdigest()
+    destination = settings.case_thumbnail_dir / "recovered" / f"{digest}{Path(asset_path).suffix.lower()}"
+    if destination.is_file():
+        return destination.read_bytes()
+    # A public media path can only recover a cover already published in this index.
+    if not any(case.index_version.endswith(":" + source_version) and case_preview_asset_path(case.preview_url) == asset_path
+               for case in repository.list_cases(active_only=True)):
+        return None
+    url = github_raw_image_url(revision[1], asset_path)
+    try:
+        with httpx.stream("GET", url, timeout=6, follow_redirects=False) as response:
+            response.raise_for_status()
+            content = bytearray()
+            for chunk in response.iter_bytes():
+                content.extend(chunk)
+                if len(content) > _MAX_RECOVERY_BYTES:
+                    return None
+        with Image.open(io.BytesIO(content)) as image:
+            if image.format != image_format:
+                return None
+            image.verify()
+        write_case_media_atomically(destination, content)
+    except (httpx.HTTPError, OSError, ValueError, Image.DecompressionBombError):
+        return None
+    return bytes(content)
+
+
+def write_case_media_atomically(path: Path, content: bytes | bytearray) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    stream = NamedTemporaryFile(dir=path.parent, suffix=".tmp", delete=False)
+    temporary = Path(stream.name)
+    try:
+        with stream:
+            stream.write(content)
+        temporary.replace(path)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def verify_local_case_media(
+    previews: Iterable[str | None], index_version: str, snapshot_dir: Path, *, verify_bytes: bool = False,
+) -> dict[str, int]:
+    """Check that publishing this catalog needs no GitHub requests for images."""
+    paths = [case_preview_asset_path(url) for url in previews]
+    if not paths or "" in paths:
+        raise ValueError(f"V2 case catalog has {paths.count('')} invalid preview paths across {len(paths)} cases")
+    source_version = index_version.rsplit(":", 1)[-1]
+    if not _SNAPSHOT_VERSION.fullmatch(source_version):
+        raise ValueError("V2 case catalog has no GitHub snapshot version")
+    snapshot = snapshot_dir / f"{source_version}.zip"
+    unique_paths = sorted(set(paths))
+    with zipfile.ZipFile(snapshot) as archive:
+        members = _archive_member_index(archive, snapshot)
+        absent = [path for path in unique_paths if path not in members or archive.getinfo(members[path]).file_size < 1]
+        if absent:
+            raise ValueError(f"V2 case snapshot is missing {len(absent)} images, including {', '.join(absent[:5])}")
+        if verify_bytes:
+            for path in unique_paths:
+                with Image.open(io.BytesIO(archive.read(members[path]))) as image:
+                    image.verify()
+    return {"cases": len(paths), "unique_images": len(unique_paths)}
 
 
 def _thumbnail_cache_path(asset_path: str, snapshot_path: Path, variant: str) -> Path:
@@ -118,10 +196,8 @@ def _thumbnail_variant(variant: str) -> str | None:
 def _active_snapshot_path() -> Path | None:
     index_version = repository.get_active_index_version() or ""
     source_version = index_version.rsplit(":", 1)[-1] if ":" in index_version else index_version
-    if source_version.startswith("github-"):
-        candidate = settings.remote_snapshot_dir / f"{source_version}.zip"
-        if candidate.exists():
-            return candidate
+    if _SNAPSHOT_VERSION.fullmatch(source_version):
+        return settings.remote_snapshot_dir / f"{source_version}.zip"
     snapshots = sorted(settings.remote_snapshot_dir.glob("github-*.zip"), key=lambda path: path.stat().st_mtime, reverse=True)
     return snapshots[0] if snapshots else None
 

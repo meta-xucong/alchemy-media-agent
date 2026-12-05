@@ -7,6 +7,7 @@ from app.config import settings
 
 
 DEFAULT_GITHUB_PROVIDER_SOURCE_URI = "https://github.com/meta-xucong/awesome-gpt-image-2-API-and-Prompts"
+EVOLINKAI_UPSTREAM_SOURCE_URI = "https://github.com/EvoLinkAI/awesome-gpt-image-2-API-and-Prompts"
 DEFAULT_GITHUB_BRANCH = "main"
 
 
@@ -25,8 +26,10 @@ def configured_github_source() -> GitHubRepoSource:
     return _parse_source_uri(settings.github_provider_source_uri or DEFAULT_GITHUB_PROVIDER_SOURCE_URI)
 
 
-def github_archive_url() -> str:
+def github_archive_url(revision: str | None = None) -> str:
     source = configured_github_source()
+    if revision:
+        return f"https://github.com/{source.owner}/{source.repo}/archive/{quote(revision, safe='')}.zip"
     branch = quote(source.branch, safe="/")
     return f"https://github.com/{source.owner}/{source.repo}/archive/refs/heads/{branch}.zip"
 
@@ -43,9 +46,15 @@ def github_blob_url(path: str) -> str:
     return f"https://github.com/{source.owner}/{source.repo}/blob/{branch}/{path.lstrip('/')}"
 
 
+def github_raw_image_url(revision: str, asset_path: str) -> str:
+    source = configured_github_source()
+    return f"https://raw.githubusercontent.com/{source.owner}/{source.repo}/{revision}/{quote(asset_path, safe='/')}"
+
+
 def allowed_case_repo_keys() -> set[tuple[str, str]]:
     keys = {configured_github_source().repo_key}
     keys.add(_parse_source_uri(DEFAULT_GITHUB_PROVIDER_SOURCE_URI).repo_key)
+    keys.add(_parse_source_uri(EVOLINKAI_UPSTREAM_SOURCE_URI).repo_key)
     return keys
 
 
