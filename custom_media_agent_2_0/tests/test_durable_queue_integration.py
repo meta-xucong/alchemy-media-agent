@@ -6,10 +6,12 @@ import threading
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from datetime import timedelta
+from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
 from fastapi import HTTPException, Request
+from fastapi.testclient import TestClient
 
 from app.config import settings
 from app.repositories import repository
@@ -28,8 +30,26 @@ def _run(run_id: str) -> CreativeRun:
     )
 
 
+def test_v2_async_submission_openapi_and_bad_key_guidance(monkeypatch):
+    import app.main as main
+
+    monkeypatch.setattr(main, "_with_veyra_user", lambda body, *_: body)
+    client = TestClient(main.app)
+    path = "/api/v2/creative/runs/async"
+    parameters = client.get("/openapi.json").json()["paths"][path]["post"]["parameters"]
+    key = next(parameter for parameter in parameters if parameter["name"] == "Idempotency-Key")
+    assert key["in"] == "header" and key["required"] is False
+    assert "UUID v4" in key["description"]
+    invalid = client.post(path, headers={"Idempotency-Key": "order-123"}, json={"user_prompt": "Offline test"})
+    assert invalid.status_code == 422
+    detail = invalid.json()["detail"]
+    assert detail.startswith("Idempotency-Key must be a UUIDv4.")
+    assert "crypto.randomUUID()" in detail and "Reuse" in detail
+
+
 def test_async_creative_submission_replays_one_durable_run(tmp_path, monkeypatch):
     import app.main as main
+    from app.services import generation, queue_worker, render_bridge_primary
 
     monkeypatch.setattr(task_queue, "settings", replace(
         settings, task_queue_db_path=tmp_path / "queue.sqlite3", task_queue_max_pending=1,
@@ -45,12 +65,22 @@ def test_async_creative_submission_replays_one_durable_run(tmp_path, monkeypatch
             raise HTTPException(status_code=404)
 
     monkeypatch.setattr(main, "_require_active_creative_template", check_case)
+    monkeypatch.setattr(render_bridge_primary, "load_frozen", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(queue_worker, "_preflight_veyra_balance", lambda *_: asyncio.sleep(0))
     key = str(uuid4())
-    request = Request({"type": "http", "headers": [(b"idempotency-key", key.encode())]})
+    request = Request({"type": "http", "headers": []})
     body = CreateCreativeRunRequest(user_prompt="offline", template_case_id="case_offline")
+    simulated_wallet_debits = []
+
+    async def complete_queued_run(_request, run_id):
+        debit_key = generation._billing_idempotency_key(SimpleNamespace(key="alchemy:v2"), "simulated-image")
+        simulated_wallet_debits.append(debit_key)
+        return task_queue.get_run_snapshot(run_id).model_copy(update={"status": "completed"})
+
+    worker = SimpleNamespace(complete_queued_run=complete_queued_run)
 
     async def submit(account, payload=body):
-        return await main.create_creative_run_async(payload, request, str(account))
+        return await main.create_creative_run_async(payload, request, str(account), idempotency_key=key)
 
     async def exercise():
         nonlocal template_available
@@ -62,13 +92,13 @@ def test_async_creative_submission_replays_one_durable_run(tmp_path, monkeypatch
             await submit(14, body.model_copy(update={"user_prompt": "different"}))
         assert conflict.value.status_code == 409
 
-        claim = task_queue.claim_next_task("offline")
-        assert claim is not None and claim.run_id == first.run_id
-        assert task_queue.complete_task(claim, first.model_copy(update={"status": "completed"}))
+        assert await asyncio.to_thread(queue_worker.process_next_task_once, worker, "offline")
         template_available = False
         assert (await submit(14)).run_id == first.run_id
         assert task_queue.get_run_snapshot(first.run_id).status == "completed"
-        assert task_queue.claim_next_task("another-worker") is None
+        assert not await asyncio.to_thread(queue_worker.process_next_task_once, worker, "retry-worker")
+        assert len(simulated_wallet_debits) == 1
+        assert simulated_wallet_debits[0].startswith("alchemy:v2:task:submission_")
         with pytest.raises(HTTPException) as unavailable:
             await submit(15)
         assert unavailable.value.status_code == 404

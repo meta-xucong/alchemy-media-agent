@@ -169,6 +169,8 @@
   function apiGenerationExample(origin, apiKey) {
     return `// Node.js 18+。运行前请确认这次调用需要真实生图（会按账户规则计费）。
 // 含中文的自定义文案请保存为 UTF-8 的 .mjs 文件，再用 node 运行该文件。
+import { randomUUID } from "node:crypto";
+
 const BASE_URL = ${JSON.stringify(origin)};
 const API_KEY = ${JSON.stringify(apiKey)};
 const PROMPT = "A clean studio product image of a red apple on a white ceramic plate";
@@ -182,33 +184,38 @@ async function call(path, options = {}) {
 }
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
+// 项目和生图任务各用一个编号。同一次提交超时后，重试时保留原编号和请求体。
+const projectKey = randomUUID();
+const jobKey = randomUUID();
+
 // 1. 创建项目
 const projectResponse = await call("/api/v3/creative-agent/projects", {
   method: "POST",
+  headers: { "Idempotency-Key": projectKey },
   body: JSON.stringify({ user_goal: PROMPT, title: "API \\u751f\\u56fe\\u793a\\u4f8b", primary_template_id: "general_template" })
 });
 const projectId = projectResponse.project.project_id;
 // 2. 提交生图任务
 const accepted = await call(
   \`/api/v3/creative-agent/projects/\${projectId}/jobs\`,
-  { method: "POST", body: JSON.stringify({
+  { method: "POST", headers: { "Idempotency-Key": jobKey }, body: JSON.stringify({
       user_input: PROMPT,
       template_id: "general_template",
       metadata: { require_real_images: true, requested_image_count: 1, requested_image_size: "1024x1024" },
       auto_generate: { quality_mode: "standard", metadata: { require_real_images: true, requested_image_count: 1, requested_image_size: "1024x1024" } }
   }) }
 );
-console.log("已提交，项目 ID：", projectId, "操作 ID：", accepted.metadata?.current_operation?.operation_id || accepted.job_id);
+const operationId = accepted.metadata?.current_operation?.operation_id;
+console.log("已提交，项目 ID：", projectId, "操作 ID：", operationId || accepted.job_id);
 
 // 3. 查询任务并拿到导出地址
-let jobId = "";
-for (;;) {
-  const project = await call(
-    \`/api/v3/creative-agent/projects/\${projectId}\`,
-    { headers: { Authorization: \`Bearer \${API_KEY}\` } }
-  );
-  jobId = project.project?.job_ids?.at(-1) || "";
+let jobId = accepted.job_id;
+if (!jobId && !operationId) throw new Error("未收到任务或规划操作编号");
+while (!jobId) {
+  const operation = await call(\`/api/v3/creative-agent/projects/\${projectId}/planning-operations/\${operationId}\`);
+  jobId = operation.job_id;
   if (jobId) break;
+  if (operation.terminal) throw new Error(JSON.stringify(operation));
   await wait(5000);
 }
 for (;;) {

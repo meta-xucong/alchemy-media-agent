@@ -7,6 +7,7 @@ import logging
 from collections import OrderedDict
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
+from typing import Annotated
 from uuid import UUID
 
 from fastapi import FastAPI, Header, HTTPException, Query, Request, Response
@@ -715,20 +716,42 @@ async def _resume_direct_bridge_run(run: CreativeRun) -> CreativeRun:
     return await _save_direct_bridge_run_projection(run, timed_out)
 
 
-@app.post("/api/v2/creative/runs/async", status_code=202)
-async def create_creative_run_async(body: CreateCreativeRunRequest, request: Request, authorization: str = Header(default="")):
+@app.post(
+    "/api/v2/creative/runs/async",
+    status_code=202,
+    responses={409: {"description": "The same Idempotency-Key was used with a different request."}},
+)
+async def create_creative_run_async(
+    body: CreateCreativeRunRequest,
+    request: Request,
+    authorization: str = Header(default=""),
+    idempotency_key: Annotated[str | None, Header(
+        alias="Idempotency-Key",
+        description=(
+            "Optional UUID v4, generated once per task with crypto.randomUUID(). "
+            "Reuse the same key and request body to receive the original run_id."
+        ),
+        examples=["12345678-1234-4123-a123-1234567890ab"],
+    )] = None,
+):
     _require_creative_asset_count(body.assets)
     run_request = _with_veyra_user(body, request, authorization)
-    key = request.headers.get("idempotency-key")
-    if key is None:
+    if idempotency_key is None:
         await _require_active_creative_template(body.template_case_id)
         return await _enqueue_creative_run(run_request, kind="creative_run")
     try:
-        submission_id = UUID(key)
-        if submission_id.version != 4 or str(submission_id) != key.lower():
+        submission_id = UUID(idempotency_key)
+        if submission_id.version != 4 or str(submission_id) != idempotency_key.lower():
             raise ValueError
     except ValueError:
-        raise HTTPException(status_code=422, detail="Idempotency-Key must be a UUIDv4.") from None
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                "Idempotency-Key must be a UUIDv4. Generate it once for a new task with crypto.randomUUID() "
+                "or randomUUID() from node:crypto. "
+                "Reuse the same Idempotency-Key and request body when retrying that task."
+            ),
+        ) from None
     scoped_key = f"{run_request.veyra_user_id}:{submission_id}".encode()
     task_id = "submission_" + hashlib.sha256(scoped_key).hexdigest()
     payload = _creative_run_payload(run_request)

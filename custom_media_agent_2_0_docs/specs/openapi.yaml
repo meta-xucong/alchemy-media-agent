@@ -51,6 +51,15 @@ paths:
       tags: [creative]
       summary: Queue a v2 creative run
       operationId: queueCreativeRun
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: false
+          description: Generate one UUID v4 per new task with crypto.randomUUID(). Reuse the same key and request body on retries to receive the original run_id.
+          schema:
+            type: string
+            format: uuid
+          example: "12345678-1234-4123-a123-1234567890ab"
       requestBody:
         required: true
         content:
@@ -64,6 +73,10 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/CreativeRun"
+        "409":
+          description: The same Idempotency-Key was used with a different request.
+        "422":
+          description: The supplied Idempotency-Key is not a UUID v4, or the request body is invalid.
   /creative/runs/{run_id}:
     get:
       tags: [creative]
