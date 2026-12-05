@@ -1,13 +1,13 @@
 from __future__ import annotations
 
-import io
 import re
 import zipfile
+from pathlib import Path
+from tempfile import NamedTemporaryFile
 
 import httpx
 
 from app.config import settings
-from app.services.case_assets import write_case_media_atomically
 from app.services.case_parser import MarkdownCaseDocument
 from app.services.github_source import github_archive_url, github_commit_api_url
 
@@ -28,12 +28,20 @@ def fetch_evolinkai_github_cases() -> tuple[str, list[MarkdownCaseDocument]]:
     with httpx.Client(timeout=timeout, follow_redirects=True) as client:
         source_version = _fetch_commit_sha(client)
         snapshot_path = settings.remote_snapshot_dir / f"{source_version}.zip"
-        response = client.get(github_archive_url(source_version.removeprefix("github-")))
-        response.raise_for_status()
-    documents = _extract_case_markdown(response.content)
-    if not documents:
-        raise RuntimeError("GitHub archive did not contain cases/*.md files.")
-    write_case_media_atomically(snapshot_path, response.content)
+        snapshot_path.parent.mkdir(parents=True, exist_ok=True)
+        stream = NamedTemporaryFile(dir=snapshot_path.parent, suffix=".tmp", delete=False)
+        path = Path(stream.name)
+        try:
+            with stream, client.stream("GET", github_archive_url(source_version.removeprefix("github-"))) as response:
+                response.raise_for_status()
+                for chunk in response.iter_bytes(chunk_size=1024 * 1024):
+                    stream.write(chunk)
+            documents = _extract_case_markdown(path)
+            if not documents:
+                raise RuntimeError("GitHub archive did not contain cases/*.md files.")
+            path.replace(snapshot_path)
+        finally:
+            path.unlink(missing_ok=True)
     return source_version, documents
 
 
@@ -52,9 +60,9 @@ def _fetch_commit_sha(client: httpx.Client) -> str:
     return f"github-{sha[:12]}"
 
 
-def _extract_case_markdown(zip_bytes: bytes) -> list[MarkdownCaseDocument]:
+def _extract_case_markdown(path: Path) -> list[MarkdownCaseDocument]:
     documents: list[MarkdownCaseDocument] = []
-    with zipfile.ZipFile(io.BytesIO(zip_bytes)) as archive:
+    with zipfile.ZipFile(path) as archive:
         for info in archive.infolist():
             normalized = info.filename.replace("\\", "/")
             parts = normalized.split("/", 1)

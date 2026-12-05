@@ -531,7 +531,8 @@ def test_case_asset_endpoint_serves_images_from_local_snapshot(tmp_path) -> None
     assert response.headers["content-type"].startswith("image/jpeg")
 
 
-def test_case_gallery_only_uses_github_to_restore_a_published_missing_original(tmp_path, monkeypatch) -> None:
+@pytest.mark.parametrize(("image_format", "media_type"), [("JPEG", "image/jpeg"), ("PNG", "image/png")])
+def test_case_gallery_only_uses_github_to_restore_a_published_missing_original(tmp_path, monkeypatch, image_format, media_type) -> None:
     client = fresh_client()
     import app.services.case_assets as case_assets
 
@@ -548,7 +549,7 @@ def test_case_gallery_only_uses_github_to_restore_a_published_missing_original(t
         "preview_url": f"/api/v2/case-thumbnails/{path}",
     })])
     asset = BytesIO()
-    Image.new("RGB", (36, 48), (180, 120, 40)).save(asset, format="JPEG")
+    Image.new("RGB", (36, 48), (180, 120, 40)).save(asset, format=image_format)
     with zipfile.ZipFile(snapshot_dir / "github-older.zip", "w") as archive:
         archive.writestr(f"older-case-repo/{path}", b"wrong-version")
     fallback_calls = []
@@ -565,12 +566,15 @@ def test_case_gallery_only_uses_github_to_restore_a_published_missing_original(t
     assert fallback_calls == [
         f"https://raw.githubusercontent.com/meta-xucong/awesome-gpt-image-2-API-and-Prompts/6e43af921761/{path}",
     ]
-    assert client.get(f"/api/v2/case-assets/{path}").content == asset.getvalue()
+    original = client.get(f"/api/v2/case-assets/{path}")
+    assert original.content == asset.getvalue()
+    assert original.headers["content-type"] == media_type
     assert client.get(f"/api/v2/case-thumbnails/preview/{path}").status_code == 200
     assert len(fallback_calls) == 1
 
     with zipfile.ZipFile(snapshot_dir / f"{version}.zip", "w") as archive:
         archive.writestr(f"case-repo/{path}", asset.getvalue())
+    assert client.get(f"/api/v2/case-assets/{path}").headers["content-type"] == media_type
     assert case_assets.verify_local_case_media(
         [f"/api/v2/case-thumbnails/{path}"] * 2, index_version, snapshot_dir, verify_bytes=True,
     ) == {"cases": 2, "unique_images": 1}

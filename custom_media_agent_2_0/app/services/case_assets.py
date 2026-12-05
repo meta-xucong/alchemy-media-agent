@@ -26,7 +26,8 @@ CASE_THUMBNAIL_VARIANTS = {
 }
 _ARCHIVE_MEMBER_INDEX_CACHE_MAX = 4
 _MAX_RECOVERY_BYTES = 16 * 1024 * 1024
-_RASTER_FORMATS = {".jpg": "JPEG", ".jpeg": "JPEG", ".png": "PNG", ".webp": "WEBP"}
+_RASTER_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp"}
+_RASTER_FORMATS = {"JPEG", "PNG", "WEBP"}
 _SNAPSHOT_VERSION = re.compile(r"github-[A-Za-z0-9_-]+")
 _archive_member_index_cache: OrderedDict[tuple[str, int, int], dict[str, str]] = OrderedDict()
 
@@ -38,8 +39,17 @@ def read_case_asset(asset_path: str) -> tuple[bytes, str] | None:
     content = _read_asset_bytes(normalized_path)
     if content is None:
         return None
-    media_type = mimetypes.guess_type(normalized_path)[0] or "application/octet-stream"
-    return content, media_type
+    return content, _case_asset_media_type(content, normalized_path)
+
+
+def _case_asset_media_type(content: bytes, asset_path: str) -> str:
+    if content.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "image/png"
+    if content.startswith(b"\xff\xd8\xff"):
+        return "image/jpeg"
+    if content.startswith(b"RIFF") and content[8:12] == b"WEBP":
+        return "image/webp"
+    return mimetypes.guess_type(asset_path)[0] or "application/octet-stream"
 
 
 def read_case_thumbnail(asset_path: str, variant: str = DEFAULT_CASE_THUMBNAIL_VARIANT) -> tuple[bytes, str] | None:
@@ -95,11 +105,11 @@ def _read_asset_bytes(asset_path: str, snapshot_path: Path | None = None) -> byt
 
 def _recover_case_asset(asset_path: str, source_version: str) -> bytes | None:
     revision = re.fullmatch(r"github-([0-9a-f]{12}|[0-9a-f]{40})", source_version)
-    image_format = _RASTER_FORMATS.get(Path(asset_path).suffix.lower())
-    if revision is None or image_format is None:
+    extension = Path(asset_path).suffix.lower()
+    if revision is None or extension not in _RASTER_EXTENSIONS:
         return None
     digest = hashlib.sha256(f"{source_version}:{asset_path}".encode()).hexdigest()
-    destination = settings.case_thumbnail_dir / "recovered" / f"{digest}{Path(asset_path).suffix.lower()}"
+    destination = settings.case_thumbnail_dir / "recovered" / f"{digest}{extension}"
     if destination.is_file():
         return destination.read_bytes()
     # A public media path can only recover a cover already published in this index.
@@ -116,11 +126,11 @@ def _recover_case_asset(asset_path: str, source_version: str) -> bytes | None:
                 if len(content) > _MAX_RECOVERY_BYTES:
                     return None
         with Image.open(io.BytesIO(content)) as image:
-            if image.format != image_format:
+            if image.format not in _RASTER_FORMATS:
                 return None
             image.verify()
         write_case_media_atomically(destination, content)
-    except (httpx.HTTPError, OSError, ValueError, Image.DecompressionBombError):
+    except (httpx.HTTPError, OSError, SyntaxError, ValueError, Image.DecompressionBombError):
         return None
     return bytes(content)
 
@@ -156,8 +166,13 @@ def verify_local_case_media(
             raise ValueError(f"V2 case snapshot is missing {len(absent)} images, including {', '.join(absent[:5])}")
         if verify_bytes:
             for path in unique_paths:
-                with Image.open(io.BytesIO(archive.read(members[path]))) as image:
-                    image.verify()
+                try:
+                    with Image.open(io.BytesIO(archive.read(members[path]))) as image:
+                        if image.format not in _RASTER_FORMATS:
+                            raise ValueError("unsupported raster format")
+                        image.verify()
+                except (OSError, SyntaxError, ValueError, zipfile.BadZipFile, Image.DecompressionBombError) as exc:
+                    raise ValueError(f"V2 case snapshot contains an invalid image: {path}") from exc
     return {"cases": len(paths), "unique_images": len(unique_paths)}
 
 
