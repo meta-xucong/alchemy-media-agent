@@ -58,7 +58,7 @@
     return visual;
   }
 
-  function mountV2StructuredLibrary(root, { load, loadReferences, select, getSelected, onLegacy, openSource }) {
+  function mountV2StructuredLibrary(root, { load, loadReferences, resolveMedia, select, getSelected, onLegacy, openSource }) {
     if (!root) return null;
     const tabs = root.querySelector("[data-v2-library-tabs]");
     const legacy = root.querySelector("[data-v2-legacy-library]");
@@ -74,6 +74,44 @@
     let entries;
     let templatesBySource;
     let facetData;
+    let gridLoads = new AbortController();
+
+    async function loadPhoto(image, path, { signal, preview = false, status }) {
+      try {
+        const source = await resolveMedia(path, { signal, preview });
+        if (signal.aborted || !image.isConnected) {
+          if (source.objectUrl) URL.revokeObjectURL(source.url);
+          return;
+        }
+        if (source.objectUrl) image.dataset.galleryObject = source.url;
+        image.src = source.url;
+        await image.decode();
+        if (signal.aborted) return;
+        image.hidden = false;
+        if (status) status.textContent = "";
+      } catch {
+        if (!signal.aborted && status) status.textContent = preview ? "大图暂不可用" : "缩略图暂不可用";
+      }
+    }
+
+    const photos = typeof IntersectionObserver === "function" ? new IntersectionObserver((observed) => {
+      for (const { target, isIntersecting } of observed) {
+        if (!isIntersecting || !target.isConnected) continue;
+        photos.unobserve(target);
+        showGridPhoto(target.firstElementChild);
+      }
+    }, { rootMargin: "160px" }) : null;
+
+    function showGridPhoto(image) {
+      const status = image.nextElementSibling;
+      void loadPhoto(image, image.dataset.gridMedia, { signal: gridLoads.signal, status });
+    }
+
+    function releasePhotos(section) {
+      for (const image of section.querySelectorAll("[data-gallery-object]")) {
+        URL.revokeObjectURL(image.dataset.galleryObject);
+      }
+    }
 
     const viewControls = element("div", "sv2-views");
     viewControls.setAttribute("role", "group");
@@ -93,15 +131,14 @@
     for (const field of [facet, query]) field.addEventListener("input", filter);
     filters.append(facet, query);
 
-    const hint = element("p", "sv2-hint", "原案例在来源站查看。有对应版式的案例可直接预览并选用。");
     const status = element("p", "sv2-status");
     status.setAttribute("role", "status");
     const content = element("div", "sv2-content");
     const more = button("加载更多", "sv2-control sv2-more", () => {
       limit += PAGE_SIZE[view];
-      render();
+      render(true);
     });
-    structured.append(viewControls, filters, hint, status, content, more);
+    structured.append(viewControls, filters, status, content, more);
 
     const legacyTab = button("案例库", "sv2-tab", () => changeTab("legacy"));
     const structuredTab = button("结构化模板", "sv2-tab", () => changeTab("structured"));
@@ -249,19 +286,63 @@
     }
 
     function showReference(item) {
-      const row = element("li", "sv2-reference");
-      const details = element("div", "sv2-reference-detail");
-      const link = sourceLink(item.title + " ↗", item.source_url);
-      link.setAttribute("aria-label", `查看原案例 ${item.title} #${item.source_id}`);
-      details.append(link, element("small", "", [item.category, item.attribution, `#${item.source_id}`].filter(Boolean).join(" · ")));
-      row.append(details);
-      const template = templatesBySource.get(item.source_id);
-      if (template) {
-        const preview = button("看可用版式", "sv2-control", () => openLayout(template));
-        preview.setAttribute("aria-haspopup", "dialog");
-        row.append(preview);
+      const card = element("li", "sv2-card sv2-reference");
+      const label = item.media?.kind === "original" ? "原样图" : item.media ? "Alchemy 示意" : "图片暂不可用";
+      const image = element("img");
+      image.alt = `${item.title} · ${label}`;
+      image.hidden = true;
+      if (item.media) image.dataset.gridMedia = item.media.grid_url;
+      const preview = button("", "sv2-visual sv2-reference-visual", () => openReference(item, label, image));
+      markV2CasePreview(preview, item.title);
+      preview.append(image, element("span", "sv2-image-state", item.media ? "图片加载中…" : label));
+      const body = element("div", "sv2-card-body");
+      body.append(element("h4", "", item.title), element("small", "", `${item.category} · ${label}`));
+      card.append(preview, body);
+      return card;
+    }
+
+    function openReference(item, label, thumbnail) {
+      const figure = element("figure", "sv2-preview-photo sv2-reference-photo");
+      const image = element("img");
+      image.alt = thumbnail.alt;
+      image.hidden = true;
+      const status = element("span", "sv2-image-state", item.media ? "正在加载大图…" : "图片暂不可用");
+      const caption = element("figcaption", "", label);
+      const fallback = element("img");
+      fallback.alt = thumbnail.alt;
+      fallback.hidden = !thumbnail.naturalWidth;
+      if (!fallback.hidden) fallback.src = thumbnail.src;
+      figure.append(fallback, image, status, caption);
+      const dialog = openV2LibraryPreview({
+        title: item.title,
+        visual: figure,
+        actions(dialog) {
+          const footer = element("footer", "sv2-dialog-actions");
+          footer.append(sourceLink("查看原案例", item.source_url));
+          if (item.media?.kind === "original") {
+            caption.append(` · ${item.media.author} · `, sourceLink("图片授权", item.media.permission_url));
+          }
+          const template = templatesBySource.get(item.source_id);
+          if (template) {
+            const action = button("看可用版式", "sv2-control", () => {
+              dialog.close();
+              openLayout(template);
+            });
+            action.setAttribute("aria-haspopup", "dialog");
+            footer.append(action);
+          }
+          return footer;
+        },
+      });
+      if (item.media) {
+        const controller = new AbortController();
+        dialog.addEventListener("close", () => {
+          controller.abort();
+          releasePhotos(figure);
+        }, { once: true });
+        void loadPhoto(image, item.media.preview_url, { signal: controller.signal, preview: true, status })
+          .then(() => { if (!image.hidden) fallback.hidden = true; });
       }
-      return row;
     }
 
     function refreshSelection() {
@@ -290,15 +371,20 @@
         && matches([item.title, item.purpose, group.title, ...item.replaceable, `#${item.source_id}`]));
     }
 
-    function render() {
+    function render(append = false) {
       const data = directory[view];
       const references = view === "references";
       const catalog = directory.templates;
       viewControls.hidden = !catalog;
       filters.hidden = !data || !catalog;
-      hint.hidden = !data || !references;
       more.hidden = true;
-      content.replaceChildren();
+      if (!append) {
+        photos?.disconnect();
+        gridLoads.abort();
+        gridLoads = new AbortController();
+        releasePhotos(content);
+        content.replaceChildren();
+      }
       if (catalog) {
         templatesButton.textContent = `可用模板 ${catalog.total}`;
         referencesButton.textContent = catalog.reference_total == null ? "原案例" : `原案例 ${catalog.reference_total}`;
@@ -326,9 +412,22 @@
       }
       const matches = matchingEntries();
       status.textContent = !matches.length ? "没有匹配结果。" : query.value.trim() || facet.value ? `找到 ${matches.length} 项` : "";
-      const list = element(references ? "ul" : "div", references ? "sv2-references" : "sv2-cards");
-      for (const row of matches.slice(0, limit)) list.append(references ? showReference(row) : showCase(row.item));
-      content.append(list);
+      let list = content.firstElementChild;
+      if (!list) {
+        list = element(references ? "ul" : "div", references ? "sv2-cards sv2-references" : "sv2-cards");
+        content.append(list);
+      }
+      for (const row of matches.slice(list.children.length, limit)) {
+        const card = references ? showReference(row) : showCase(row.item);
+        list.append(card);
+        const image = card.querySelector("[data-grid-media]");
+        // Use the frame for visibility measurement, even while the image has no src.
+        if (image) {
+          const frame = image.parentElement;
+          if (photos) photos.observe(frame);
+          else showGridPhoto(image);
+        }
+      }
       more.hidden = matches.length <= limit;
       if (!more.hidden) more.textContent = `加载更多（${limit}/${matches.length}）`;
       if (!references) refreshSelection();

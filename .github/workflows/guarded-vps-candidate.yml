@@ -342,6 +342,11 @@ jobs:
             [ -e "$target_path" ] || stop "candidate_v2_${runtime_entry#\.}_copy_failed"
           done
           prepare_v2_runtime
+          (
+            cd "$candidate_release/custom_media_agent_2_0"
+            runuser -u alchemy -- env PYTHONDONTWRITEBYTECODE=1 nice -n 10 .venv/bin/python \
+              -m scripts.build_structured_case_gallery --storage-dir "$v2_storage"
+          ) || stop candidate_v2_case_gallery_prepare_failed
 
           verify_release_source_tree "$candidate_release" || stop candidate_release_source_tree_changed_before_build
           build_log="$(mktemp)"

@@ -85,12 +85,14 @@ def _surface_for_path(method: str, path: str) -> str | None:
 
 def _workbench_catalog_surface(method, path):
     v2_thumb = r"/api/v2/case-thumbnails/(?:grid|preview)/images/[A-Za-z0-9_-]+/[A-Za-z0-9_.-]+"
+    v2_gallery = r"/api/v2/structured-templates/media/[0-9a-f]{16}/[1-9][0-9]*/(?:grid|preview)"
     if (method == "GET" and (
         path in {
             "/api/v2/templates/page", "/api/v2/structured-templates", "/api/v2/structured-templates/references",
         }
         or re.fullmatch(rf"/api/v2/prompt-cases/{_ID}", path)
         or re.fullmatch(v2_thumb, path)
+        or re.fullmatch(v2_gallery, path)
     )) or (method == "POST" and path == "/api/v2/prompt-cases/search"):
         return "v2"
     if (method, path) in {

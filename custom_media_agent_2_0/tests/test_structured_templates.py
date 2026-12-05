@@ -1,13 +1,20 @@
 from __future__ import annotations
 
+import hashlib
+import io
 import json
 from pathlib import Path
+
+import pytest
+from PIL import Image
 
 from app import main as main_module
 from app.services import queue_worker
 from app.services.case_intelligence import get_prompt_case
 from app.services.prompting import compose_prompt_plan
-from app.services.structured_templates import structured_template_catalog
+from app.services.structured_case_gallery import gallery_version
+from app.services.structured_templates import SOURCE_REPO, SOURCE_REVISION, SOURCE_TAG, structured_template_catalog
+from scripts import build_structured_case_gallery as builder
 from test_v2_api import fresh_client
 
 
@@ -28,7 +35,7 @@ def test_catalog_sources_are_unique_and_original_layouts_are_selectable():
         assert case.license_policy.commercial_use_status == "alchemy_original_layout"
         assert case.license_policy.template_reuse_allowed
         assert case.preview_url is None and case.is_active
-        assert f"/blob/{data['source_revision']}/docs/gallery-part-" in card["source_url"]
+        assert card["source_url"].startswith(f"https://github.com/{SOURCE_REPO}/blob/{SOURCE_TAG}/docs/gallery-part-")
         assert case.source_url not in case.raw_prompt and "https://" not in case.raw_prompt
         occupied = set()
         for region in card["regions"]:
@@ -68,8 +75,8 @@ def test_all_reference_entries_are_browsable_and_only_adapted_layouts_can_be_sub
     for duplicate in ((318, 317), (226, 44), (82, 81)):
         assert len(references_by_id.keys() & set(duplicate)) == 1
     for row in references:
-        assert set(row) <= {"source_id", "title", "category", "attribution", "source_url"}
-        assert row["source_url"].startswith("https://github.com/freestylefly/awesome-gpt-image-2/blob/")
+        assert set(row) <= {"source_id", "title", "category", "attribution", "source_url", "media"}
+        assert row["source_url"].startswith(f"https://github.com/{SOURCE_REPO}/blob/{SOURCE_TAG}/")
     cards = [card for group in catalog["groups"] for card in group["cases"]]
     assert all(card["source_url"] == references_by_id[card["source_id"]]["source_url"] for card in cards)
     native = {card["source_id"] for card in cards}
@@ -85,6 +92,59 @@ def test_all_reference_entries_are_browsable_and_only_adapted_layouts_can_be_sub
     assert client.get(
         "/api/v2/structured-templates/references", headers={"If-None-Match": response.headers["etag"]},
     ).status_code == 304
+
+
+def test_prepared_media_displays_approved_original_or_alchemy_art_on_separate_routes(tmp_path, monkeypatch):
+    client = fresh_client()
+    storage = main_module.settings.storage_dir
+    before = client.get("/api/v2/structured-templates/references")
+    references = before.json()["cases"][:2]
+    sample = io.BytesIO()
+    Image.new("RGB", (1150, 650), "#91cbf9").save(sample, "PNG")
+    raw = sample.getvalue()
+    original_id = references[0]["source_id"]
+    art_id = references[1]["source_id"]
+    approval = {
+        "path": "data/images/fixture.png",
+        "git_blob": hashlib.sha1(f"blob {len(raw)}\0".encode() + raw).hexdigest(),
+        "author": "Fixture Artist",
+        "permission_url": "https://permission.example.test/fixture",
+    }
+    rights = tmp_path / "explicit-approval.json"
+    rights.write_text(json.dumps({str(original_id): approval}), encoding="utf-8")
+    monkeypatch.setattr(builder, "ORIGINALS_DATA", rights)
+    monkeypatch.setattr(builder, "structured_case_references", lambda: {"cases": references, "total": 2})
+
+    def fetch_approved(url, timeout):
+        assert url == f"https://raw.githubusercontent.com/{SOURCE_REPO}/{SOURCE_REVISION}/{approval['path']}"
+        return io.BytesIO(raw)
+
+    monkeypatch.setattr(builder, "urlopen", fetch_approved)
+    manifest = builder.prepare_gallery(storage)
+    assert builder.prepare_gallery(storage, verify=True) == manifest
+    catalog = client.get("/api/v2/structured-templates/references", headers={"If-None-Match": before.headers["etag"]})
+    assert catalog.status_code == 200
+    data = catalog.json()
+    assert data["media_total"] == 2 and data["original_total"] == 1
+    media = {row["source_id"]: row["media"] for row in data["cases"] if row["media"]}
+    assert media[original_id]["author"] == approval["author"]
+    assert media[original_id]["permission_url"] == approval["permission_url"]
+    assert media[art_id]["kind"] == "illustration"
+    for source_id, sizes in ((original_id, (512, 1150)), (art_id, (512, 1280))):
+        for variant, width in zip(builder.VARIANTS, sizes):
+            response = client.get(media[source_id][f"{variant}_url"])
+            assert response.status_code == 200 and response.headers["content-type"] == "image/webp"
+            assert "private" in response.headers["cache-control"]
+            with Image.open(io.BytesIO(response.content)) as picture:
+                assert picture.width == width
+    path = f"/api/v2/structured-templates/media/{gallery_version()}/{art_id}"
+    assert client.get(path + "/arbitrary").status_code == 404
+    assert client.get(path.replace(gallery_version(), "not-a-version") + "/grid").status_code == 404
+    assert client.get(path.replace(f"/{art_id}", "/0") + "/grid").status_code == 404
+    image = manifest[str(art_id)]["grid"]
+    builder.object_path(builder.gallery_root(storage), image["sha256"]).write_bytes(b"truncated")
+    with pytest.raises(ValueError, match="Wrong image contents"):
+        builder.prepare_gallery(storage, verify=True)
 
 
 def test_structured_case_uses_existing_v2_queue_and_retains_all_regions(monkeypatch):

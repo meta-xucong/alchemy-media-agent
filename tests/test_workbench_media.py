@@ -82,6 +82,8 @@ class WorkbenchMediaTests(unittest.TestCase):
                 "/api/v2/creative/runs/async", "/api/lab/rare-style-explorer/sessions",
                 "/api/access/keys", "/api/v2/case-thumbnails/grid/images/a/..",
                 "/api/v2/case-thumbnails/preview/images/a/..", "/api/v2/structured-templates/references/extra",
+                "/api/v2/structured-templates/media/0123456789abcdef/532/other",
+                "/api/v2/structured-templates/media/0123456789abcdef/532/grid?extra=1",
                 "/api/v3/creative-agent/projects", "/api/v3/creative-agent/workbench-projects?limit=99",
                 "/static/lab-style-samples/M004-0123456789ab.png", "/static/lab-style-samples/../app.js",
             ):
@@ -101,13 +103,17 @@ class WorkbenchMediaTests(unittest.TestCase):
                 fetch.assert_not_called()
 
     def test_v2_case_preview_is_bounded_and_authenticated(self):
-        path = "/api/v2/case-thumbnails/preview/images/poster/001.jpg"
-        with patch.object(self.opener, "open", return_value=MediaResponse(WEBP, "image/webp")) as request:
-            result = read_panel_catalog(self.tools, {"path": path})
-            self.assertEqual(base64.b64decode(result["image_base64"]), WEBP)
-            fetched = request.call_args.args[0]
-            self.assertEqual(fetched.full_url, "https://alchemy.example" + path)
-            self.assertEqual(fetched.get_header("Authorization"), "Bearer test-key")
+        for path in (
+            "/api/v2/case-thumbnails/preview/images/poster/001.jpg",
+            "/api/v2/structured-templates/media/0123456789abcdef/532/grid",
+            "/api/v2/structured-templates/media/0123456789abcdef/532/preview",
+        ):
+            with self.subTest(path=path), patch.object(self.opener, "open", return_value=MediaResponse(WEBP, "image/webp")) as request:
+                result = read_panel_catalog(self.tools, {"path": path})
+                self.assertEqual(base64.b64decode(result["image_base64"]), WEBP)
+                fetched = request.call_args.args[0]
+                self.assertEqual(fetched.full_url, "https://alchemy.example" + path)
+                self.assertEqual(fetched.get_header("Authorization"), "Bearer test-key")
 
     def test_installer_lab_history_forwards_offset_and_keeps_the_default_first_page(self):
         name = "alchemy_lab_list_history"

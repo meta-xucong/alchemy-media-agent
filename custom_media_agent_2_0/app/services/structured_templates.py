@@ -10,21 +10,24 @@ from app.schemas import LicensePolicy, PromptCase
 
 CASE_PREFIX = "case_structured_"
 PROVIDER_ID = "alchemy_structured_templates"
-_DATA = Path(__file__).resolve().parents[2] / "provider_data" / "structured_templates.json"
-_REFERENCES = _DATA.with_name("structured_case_references.json")
-_SOURCE = "https://github.com/freestylefly/awesome-gpt-image-2"
+DATA_DIR = Path(__file__).resolve().parents[2] / "provider_data"
+TEMPLATE_DATA = DATA_DIR / "structured_templates.json"
+REFERENCE_DATA = DATA_DIR / "structured_case_references.json"
+SOURCE_REPO = "meta-xucong/awesome-gpt-image-2"
+SOURCE_REVISION = "0999cbfa1f860086db384602ee5ee5485671cb58"
+SOURCE_TAG = "alchemy-source-0999cbfa1f86"
 
 
-def _source_url(revision: str, source_id: int) -> str:
+def _source_url(source_id: int) -> str:
     part = 1 if source_id <= 165 else 2
-    return f"{_SOURCE}/blob/{revision}/docs/gallery-part-{part}.md#case-{source_id}"
+    return f"https://github.com/{SOURCE_REPO}/blob/{SOURCE_TAG}/docs/gallery-part-{part}.md#case-{source_id}"
 
 
 @lru_cache(maxsize=1)
 def structured_case_references() -> dict[str, Any]:
-    data = json.loads(_REFERENCES.read_text(encoding="utf-8"))
+    data = json.loads(REFERENCE_DATA.read_text(encoding="utf-8"))
     references = [
-        {**case, "source_url": _source_url(data["source_revision"], case["source_id"])}
+        {**case, "source_url": _source_url(case["source_id"])}
         for case in data["cases"]
     ]
     return {"index_version": data["index_version"], "total": len(references), "cases": references}
@@ -32,9 +35,8 @@ def structured_case_references() -> dict[str, Any]:
 
 @lru_cache(maxsize=1)
 def _catalog() -> tuple[dict[str, Any], dict[str, PromptCase]]:
-    data = json.loads(_DATA.read_text(encoding="utf-8"))
+    data = json.loads(TEMPLATE_DATA.read_text(encoding="utf-8"))
     index_version = data["index_version"]
-    revision = data["source_revision"]
     records: dict[str, PromptCase] = {}
     groups = []
     for group in data["groups"]:
@@ -44,7 +46,7 @@ def _catalog() -> tuple[dict[str, Any], dict[str, PromptCase]]:
                 continue
             upstream_id = card["upstream_id"]
             case_id = f"{CASE_PREFIX}{upstream_id}"
-            source_url = _source_url(revision, upstream_id)
+            source_url = _source_url(upstream_id)
             regions = [
                 {"position": _position(region), "role": region["role"]}
                 for region in card["regions"]
