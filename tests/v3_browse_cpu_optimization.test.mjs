@@ -727,7 +727,6 @@ test("desktop V3 project cards can be opened during preview loading", async () =
     readWithTimeout: (read, path, { signal } = {}) => read(path, { signal }),
     request: async () => ({ projects: [{ project_id: "picked" }] }),
     loadV3HomePreviews: () => previews,
-    waitForV3HomePreviewImages: async () => {},
     openV3Project: (id) => {
       requested.push(id);
       context.v3State.loading = true;
@@ -740,10 +739,12 @@ test("desktop V3 project cards can be opened during preview loading", async () =
     "renderV3HomeTemplateChooser", "renderV3Projects", "renderV3History", "renderV3HeroHistory",
     "renderV3ProjectDetail", "renderV3Job",
   ]) context[name] = () => {};
-  vm.runInNewContext(`${bootstrap}\n${click}`, context);
+  const mergePage = extractFunction("mergeV3HomeProjectPage", "\nfunction appendV3ProjectItems");
+  vm.runInNewContext(`${bootstrap}\n${mergePage}\n${click}`, context);
   const loading = context.initV3Shell();
   await new Promise((resolve) => setImmediate(resolve));
   assert.equal(context.v3State.projects[0].project_id, "picked");
+  assert.equal(context.v3State.projectsLoading, false, "home cover lookup cannot keep the list locked");
   assert.equal(context.v3State.loading, false, "list bootstrap remains independent of generation");
   const card = { dataset: { v3ProjectAction: "open_project", v3ProjectId: "picked" } };
   context.handleV3ProjectClick({
@@ -784,7 +785,7 @@ test("a V3 home preview response cannot replace the open project's results", asy
       syncV3ProjectOutputsFromList: () => assert.fail("home preview cannot populate project detail"),
     };
     for (const name of [
-      "syncV3HomeProjectProjection", "markV3HomePreviewStale", "renderV3History",
+      "syncV3HomeProjectProjection", "markV3HomePreviewStale", "renderV3Projects", "renderV3History",
       "renderV3HeroHistory", "renderV3ProjectOutputBoard", "renderV3ProjectSnapshot",
       "renderV3StepCards", "renderV3ProjectNextActions",
     ]) context[name] = () => {};

@@ -563,19 +563,15 @@ def test_v3_frontend_assets_use_v3_namespace_and_card_module_styles() -> None:
     assert "if (baseJob && !v3JobDeliverySettled(baseJob)) return null;" in script.text
     shell_body = script.text.split("async function initV3Shell", 1)[1].split("function clearV3PendingUploads", 1)[0]
     desktop_cards_ready = shell_body.index("renderV3Projects();", shell_body.index("v3State.projectsLoaded = true;"))
-    assert desktop_cards_ready < shell_body.index("await loadV3HomePreviews(firstPageProjectIds);")
+    assert desktop_cards_ready < shell_body.index("void loadV3HomePreviews(firstPageProjectIds);")
     desktop_preview_body = script.text.split("async function loadV3HomePreviews(", 1)[1].split(
         "async function loadV3History(", 1,
     )[0]
     assert 'surface: "home_preview"' in desktop_preview_body
     assert "await loadV3ProjectOutputs({ silent: true, force: true, limit: 1 })" not in shell_body
-    assert "await waitForV3FirstHomePreviewImage()" not in shell_body
     assert "`${v3ApiBase}/projects?limit=${v3ProjectFetchLimit}&view=summary`" in shell_body
     assert "`${v3ApiBase}/projects?limit=${v3ProjectHomePageSize}`" not in shell_body
-    assert "localItems.filter((item) => serverProjectIds.has(String(item?.project_id || \"\")))" in script.text
     assert "els.v3ProjectDeleteBtn.hidden = !project?.project_id;" in script.text
-    assert "waitForV3FirstHomePreviewImage" in script.text
-    assert "void waitForV3HomePreviewImages();" in shell_body
     assert "setV3PageLoading(true" not in shell_body
     assert "function v3ReviewCertification" in script.text
     assert "function v3JobDeliveryWithheld" in script.text
@@ -590,8 +586,6 @@ def test_v3_frontend_assets_use_v3_namespace_and_card_module_styles() -> None:
     assert "v3-page-loading-overlay" in styles.text
     assert "v3-page-loading-active" in styles.text
     assert "rgba(247, 244, 236, 0.34)" in styles.text
-    assert "waitForV3HomePreviewImages" in script.text
-    assert "markV3HomePreviewImageFailed" in script.text
     assert "if (v3State.projectOpening) return;" in script.text
     assert 'data-v3-output-action="prompt"' in script.text
     assert "promptOpen = false" in script.text

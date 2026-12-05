@@ -3,7 +3,8 @@
 The host tests serve the shipped index.html and unchanged app.js. They suspend
 only app.js's unrelated authenticated DOMContentLoaded bootstrap, call its real
 bindControls(), and seed the project state. This checks the actual host button
-and project-dismissal wiring, not login, project loading, or a full V3 bootstrap.
+and project-dismissal wiring. The home navigation cases additionally exercise
+the real V3 browser reads with synthetic project and cover responses.
 The separately named controller tests use a minimal document with the shipped
 trial JS/CSS, so controller coverage cannot be mistaken for host integration.
 No server, provider, Bridge process, real account, or native output is used.
@@ -380,6 +381,110 @@ def test_host_v3_tab_returns_home_and_project_opens_with_preview_pending(browser
         page.wait_for_function("!v3State.projectsLoading && !v3State.projectOpening && !v3State.loading")
         expect(page.locator("#v3ProjectTitle")).to_have_text("Selected project")
         assert opened == [PROJECT_B]
+        assert fixture.creates == []
+
+
+@pytest.mark.parametrize("staleness", ["new_version", "expired"])
+def test_host_v3_more_pages_while_covers_wait_and_reuses_fresh_cached_cover(browser: Browser, staleness: str) -> None:
+    with trial_page(browser, host=True) as (page, fixture):
+        prefix = "/api/v3/creative-agent"
+        project_c = "fixture-project-c"
+        updated_at = "2026-11-01T10:00:00Z"
+        changed = False
+        cover_requests: list[tuple[Route, list[str]]] = []
+        page_reads: list[str] = []
+
+        def project(project_id: str) -> dict:
+            return {"project_id": project_id, "title": project_id, "status": "active",
+                    "primary_template_id": "general_template", "job_count": 1,
+                    "updated_at": "2026-11-01T11:00:00Z" if changed and project_id == project_c else updated_at}
+
+        def cover_url(project_id: str) -> str:
+            return f"{ORIGIN}{prefix}/outputs/{project_id}/thumbnail"
+
+        def browsing_route(route: Route) -> None:
+            url = urlsplit(route.request.url)
+            path = url.path.removeprefix(prefix)
+            query = parse_qs(url.query)
+            if route.request.method == "GET" and path == "/projects":
+                cursor = query.get("cursor", [""])[0]
+                page_reads.append(cursor)
+                route.fulfill(json={
+                    "projects": [project(PROJECT_B), project(project_c)] if cursor else [project(PROJECT_A)],
+                    "templates": [{"template_id": "general_template", "project_can_create_jobs": True}],
+                    "total": 3, "has_more": not cursor, "next_cursor": "older" if not cursor else None,
+                })
+            elif route.request.method == "GET" and path == "/project-outputs" and query.get("surface") == ["home_preview"]:
+                cover_requests.append((route, query["project_ids"][0].split(",")))
+            elif route.request.method == "GET" and route.request.url in {cover_url(item) for item in (PROJECT_A, PROJECT_B, project_c)}:
+                route.fulfill(content_type="image/png", body=fixture.png)
+            else:
+                route.fallback()
+
+        def enter_home() -> None:
+            seed_host(page)
+            page.evaluate("veyraState.account = {user: {user_id: 1}}")
+            page.get_by_role("tab", name="生图 V3.0 creative OS").click()
+
+        def card(project_id: str):
+            return page.locator(f'#v3HistoryList article[data-v3-history-project-group="{project_id}"]')
+
+        def finish_covers(route: Route, ids: list[str]) -> None:
+            route.fulfill(json={
+                "items": [{"project_id": value, "thumbnail_url": cover_url(value),
+                           "metadata": {"actual_provider": "codex-image"}} for value in ids],
+                "project_output_counts": {value: 1 for value in ids},
+            })
+
+        page.route(ORIGIN + prefix + "/**", browsing_route)
+        with page.expect_request("**/project-outputs?*surface=home_preview*", timeout=5000):
+            enter_home()
+        more = page.locator("#v3HistoryList button[data-v3-history-load-more]").first
+        with page.expect_request("**/project-outputs?*surface=home_preview*", timeout=3500):
+            with page.expect_request("**/projects?*cursor=older", timeout=2500):
+                more.click()
+        expect(card(PROJECT_B)).to_be_visible()
+        expect(card(project_c)).to_be_visible()
+        page.wait_for_function("!v3State.projectsLoadingMore")
+        assert [ids for _, ids in cover_requests] == [[PROJECT_A], [PROJECT_B, project_c]]
+        finish_covers(*cover_requests[1])
+        finish_covers(*cover_requests[0])
+        expect(card(PROJECT_B).locator("img")).to_have_attribute("data-cover-url", cover_url(PROJECT_B))
+        expect(card(PROJECT_A).locator("img")).to_have_attribute("data-cover-url", cover_url(PROJECT_A))
+        page.wait_for_function("v3HomePreviewsPending.size === 0")
+
+        changed = staleness == "new_version"
+        if not changed:
+            page.evaluate("""id => {
+              const projects = readV3LocalProjects();
+              projects.find(project => project.project_id === id).home_preview_checked_at = 0;
+              writeV3LocalProjects(projects);
+            }""", project_c)
+        cover_requests.clear()
+        page.reload()
+        enter_home()
+        expect(card(PROJECT_A).locator("img")).to_have_attribute("data-cover-url", cover_url(PROJECT_A))
+        expect(card(PROJECT_B)).to_have_count(0)
+        page.wait_for_function("v3State.projectsLoaded && !v3State.projectsLoading")
+        if not changed:
+            assert page.evaluate(
+                "id => readV3LocalProjects().find(project => project.project_id === id)?.home_preview_checked_at",
+                project_c,
+            ) == 0
+        with page.expect_request("**/projects?*cursor=older", timeout=3000):
+            more.click()
+        expect(card(project_c)).to_be_visible()
+        page.wait_for_function("v3HomePreviewsPending.size > 0", timeout=5000)
+        expect(card(PROJECT_B).locator("img")).to_have_attribute("data-cover-url", cover_url(PROJECT_B))
+        expect(card(PROJECT_B).locator(".v3-source-badge")).to_contain_text("RenderBridge")
+        if changed:
+            expect(card(project_c).locator("img")).to_have_count(0)
+        else:
+            expect(card(project_c).locator("img")).to_have_attribute("data-cover-url", cover_url(project_c))
+        assert len(cover_requests) == 1 and cover_requests[0][1] == [project_c]
+        finish_covers(*cover_requests[0])
+        expect(card(project_c).locator("img")).to_have_attribute("data-cover-url", cover_url(project_c))
+        assert page_reads == ["", "older", "", "older"]
         assert fixture.creates == []
 
 

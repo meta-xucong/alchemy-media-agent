@@ -35,6 +35,7 @@ const heroHistoryPageSize = 8;
 const v3ProjectHomePageSize = 9;
 const v3ProjectFetchLimit = v3ProjectHomePageSize;
 const v3HomePreviewRequestTimeoutMs = 30000;
+const v3HomePreviewCacheMaxAgeMs = 5 * 60_000;
 const v3ProjectCacheLimit = 80;
 const v2TemplatePageSize = 16;
 let v2StructuredLibrary = null;
@@ -2374,7 +2375,7 @@ async function initV3Shell({ force = false } = {}) {
   renderV3ViewState();
   const localProjects = readV3LocalProjects();
   if (localProjects.length) {
-    v3State.projects = mergeV3ProjectItems(localProjects, v3State.projects || []);
+    v3State.projects = mergeV3ProjectItems(localProjects, v3State.projects || []).slice(0, v3ProjectHomePageSize);
     renderV3HomeTemplateChooser();
     renderV3Projects();
     renderV3History();
@@ -2388,11 +2389,7 @@ async function initV3Shell({ force = false } = {}) {
     v3State.templates = Array.isArray(payload.templates) ? payload.templates : [];
     v3State.templateCatalogStatus = v3State.templates.length ? "ready" : "empty";
     const apiProjects = Array.isArray(payload.projects) ? payload.projects : [];
-    const serverProjectIds = new Set(apiProjects.map((item) => String(item?.project_id || "")).filter(Boolean));
-    v3State.projects = mergeV3ProjectItems(
-      apiProjects,
-      localProjects.filter((item) => serverProjectIds.has(String(item?.project_id || ""))),
-    );
+    v3State.projects = mergeV3HomeProjectPage(apiProjects, localProjects);
     v3State.projectsNextCursor = payload.next_cursor || null;
     v3State.projectsHasMore = Boolean(payload.has_more && v3State.projectsNextCursor);
     const serverTotal = Number(payload.total);
@@ -2402,7 +2399,7 @@ async function initV3Shell({ force = false } = {}) {
     v3State.projectsLoadError = "";
     v3State.projectRenderLimit = v3ProjectHomePageSize;
     v3State.projectsLoaded = true;
-    writeV3LocalProjects(v3State.projects);
+    writeV3LocalProjects(v3State.projects, { keepOtherPages: true });
     v3State.loaded = true;
     renderV3ViewState();
     renderV3ScenarioState();
@@ -2415,18 +2412,11 @@ async function initV3Shell({ force = false } = {}) {
     if (v3State.view === "home" && !v3State.projectOpening) {
       updateV3Notice("V3 项目工作台已就绪。", "success");
     }
-    // The catalog makes cards navigable while their previews load.
     const firstPageProjectIds = v3State.projects
       .slice(0, v3ProjectHomePageSize)
       .map((project) => String(project?.project_id || "").trim())
       .filter(Boolean);
-    await loadV3HomePreviews(firstPageProjectIds);
-    renderV3Projects();
-    renderV3History();
-    renderV3HeroHistory();
-    renderV3ProjectDetail();
-    renderV3Job(v3State.currentJob);
-    if (v3State.view === "home") void waitForV3HomePreviewImages();
+    void loadV3HomePreviews(firstPageProjectIds);
   } catch (error) {
     if (error.name === "TimeoutError" && v3State.projects?.length) {
       v3State.templateCatalogStatus = v3State.templates?.length ? "ready" : "failed";
@@ -2518,25 +2508,16 @@ function openV3Home({ silent = false, updateRoute = true } = {}) {
   window.setTimeout(() => window.scrollTo({ top: 0, behavior: "smooth" }), 0);
   const shouldLoadProjects = !v3State.projectsLoaded && !v3State.projectsLoading && !v3State.loading;
   if (!shouldLoadProjects) {
-    const staleIds = v3ProjectImageGroups().slice(0, v3State.projectRenderLimit)
-      .filter((group) => group.project?.home_preview_stale === true
-        || (group.count > 0 && !v3OutputStrictThumbImageUrl(group.latestItem || v3ProjectThumbnailItem(group.project))))
+    const visibleIds = v3ProjectImageGroups().slice(0, v3State.projectRenderLimit)
       .map((group) => group.projectId);
-    if (staleIds.length) void loadV3HomePreviews(staleIds);
+    if (visibleIds.length) void loadV3HomePreviews(visibleIds);
   }
   if (shouldLoadProjects) {
     updateV3Notice("正在后台同步最近项目。", "info");
     window.setTimeout(() => {
-      const loadTasks = [];
-      if (shouldLoadProjects) {
-        loadTasks.push(loadV3Projects({ silent: true }).catch((error) => {
-          if (!silent) showGlobalToast(`V3 项目加载失败：${friendlyError(error)}`, "warning");
-        }));
-      }
-      Promise.allSettled(loadTasks)
-        .then(() => {
-          if (v3State.view === "home") void waitForV3HomePreviewImages();
-        });
+      void loadV3Projects({ silent: true }).catch((error) => {
+        if (!silent) showGlobalToast(`V3 项目加载失败：${friendlyError(error)}`, "warning");
+      });
     }, 40);
   }
 }
@@ -3563,21 +3544,18 @@ async function loadV3Projects({ silent = false, force = false, loadMore = false 
     }
   }
   if (els.v3RefreshProjectsBtn) els.v3RefreshProjectsBtn.disabled = true;
-  const localItems = requestingMore ? [] : readV3LocalProjects();
+  const localItems = readV3LocalProjects();
   try {
     const cursor = requestingMore ? `&cursor=${encodeURIComponent(v3State.projectsNextCursor)}` : "";
     const payload = await readWithTimeout(request, `${v3ApiBase}/projects?limit=${v3ProjectFetchLimit}&view=summary${cursor}`, { retry: true });
     const apiItems = Array.isArray(payload.projects) ? payload.projects : [];
+    const pageItems = mergeV3HomeProjectPage(apiItems, localItems);
     if (!requestingMore) {
       v3State.templates = Array.isArray(payload.templates) ? payload.templates : [];
       v3State.templateCatalogStatus = v3State.templates.length ? "ready" : "empty";
-      const serverProjectIds = new Set(apiItems.map((item) => String(item?.project_id || "")).filter(Boolean));
-      v3State.projects = mergeV3ProjectItems(
-        apiItems,
-        localItems.filter((item) => serverProjectIds.has(String(item?.project_id || ""))),
-      );
+      v3State.projects = pageItems;
     } else {
-      v3State.projects = appendV3ProjectItems(v3State.projects, apiItems);
+      v3State.projects = appendV3ProjectItems(v3State.projects, pageItems);
       v3State.projectRenderLimit = Math.max(v3State.projectRenderLimit, v3State.projects.length);
     }
     const previewProjectIds = (requestingMore ? apiItems : v3State.projects.slice(0, v3ProjectHomePageSize))
@@ -3591,12 +3569,12 @@ async function loadV3Projects({ silent = false, force = false, loadMore = false 
       : v3State.projects.length;
     v3State.projectsLoadError = "";
     v3State.projectsLoaded = true;
-    writeV3LocalProjects(v3State.projects);
+    writeV3LocalProjects(v3State.projects, { keepOtherPages: true });
     renderV3HomeTemplateChooser();
     renderV3Projects();
     renderV3History();
     renderV3HeroHistory();
-    await loadV3HomePreviews(previewProjectIds);
+    void loadV3HomePreviews(previewProjectIds, { force });
   } catch (error) {
     if (!requestingMore && error.name !== "TimeoutError") {
       v3State.templates = [];
@@ -3628,8 +3606,17 @@ async function loadV3Projects({ silent = false, force = false, loadMore = false 
 
 const v3HomePreviewsPending = new Set();
 
-async function loadV3HomePreviews(projectIds) {
-  const ids = [...new Set(projectIds)].filter((id) => id && !v3HomePreviewsPending.has(id));
+async function loadV3HomePreviews(projectIds, { force = false } = {}) {
+  const projectsById = new Map(v3State.projects.map((project) => [project.project_id, project]));
+  const freshSince = Date.now() - v3HomePreviewCacheMaxAgeMs;
+  const ids = [...new Set(projectIds)].filter((id) => {
+    const project = projectsById.get(id);
+    return project && !v3HomePreviewsPending.has(id) && (
+      force || project.home_preview_stale === true
+      || !(project.home_preview_checked_at >= freshSince)
+      || !v3ProjectHomeThumbnailUrls(project).length
+    );
+  });
   if (!ids.length) return;
   const token = getVeyraToken();
   ids.forEach((id) => v3HomePreviewsPending.add(id));
@@ -3771,6 +3758,7 @@ async function loadV3ProjectOutputs({
           displayItems,
           reviewPreviewItems: payload.project_review_preview_items,
         });
+        renderV3Projects();
       }
     }
     v3State.imageHistoryError = "";
@@ -3907,11 +3895,12 @@ function readV3LocalProjects() {
   }
 }
 
-function writeV3LocalProjects(items) {
+function writeV3LocalProjects(items, { keepOtherPages = false } = {}) {
   try {
     const key = v3CacheStorageKey(v3ProjectStorageKey);
     if (!key) return;
-    localStorage.setItem(key, JSON.stringify(items.slice(0, v3ProjectCacheLimit)));
+    const cached = keepOtherPages ? appendV3ProjectItems(items, readV3LocalProjects()) : items;
+    localStorage.setItem(key, JSON.stringify(cached.slice(0, v3ProjectCacheLimit)));
   } catch {
     // Local project cache is only for quick reopening; V3 must still work without it.
   }
@@ -4093,7 +4082,13 @@ function syncV3HomeProjectProjection({
       const projectId = String(item?.project_id || item?.metadata?.project_id || "").trim();
       const thumbnail = item?.thumbnail_url || item?.metadata?.thumbnail_url
         || item?.preview_url || item?.metadata?.preview_url || "";
-      if (projectId && thumbnail && !target.has(projectId)) target.set(projectId, thumbnail);
+      if (projectId && thumbnail && !target.has(projectId)) {
+        target.set(projectId, {
+          thumbnail_url: thumbnail,
+          created_at: item.created_at || item.updated_at || item.metadata?.created_at || "",
+          route: generatedImageRoute(item),
+        });
+      }
     });
   };
   collectCovers(displayItems, displayCovers);
@@ -4110,6 +4105,7 @@ function syncV3HomeProjectProjection({
         ],
   );
   if (!targetIds.size) return;
+  const checkedAt = Date.now();
   const readCount = (map, projectId) => {
     if (!map || typeof map !== "object" || !Object.prototype.hasOwnProperty.call(map, projectId)) {
       return { known: false, value: 0 };
@@ -4125,6 +4121,8 @@ function syncV3HomeProjectProjection({
     const formal = readCount(formalCounts, projectId);
     const history = readCount(historyCounts, projectId);
     const review = readCount(reviewCounts, projectId);
+    const displayCover = displayCovers.get(projectId);
+    const reviewCover = reviewCovers.get(projectId);
     return {
       ...project,
       visible_output_count: formal.value,
@@ -4133,12 +4131,14 @@ function syncV3HomeProjectProjection({
       history_output_count_known: history.known,
       review_output_count: review.value,
       review_output_count_known: review.known,
-      latest_thumbnail_urls: displayCovers.has(projectId) ? [displayCovers.get(projectId)] : [],
-      latest_review_thumbnail_urls: reviewCovers.has(projectId) ? [reviewCovers.get(projectId)] : [],
+      latest_thumbnail_urls: displayCover ? [displayCover.thumbnail_url] : [],
+      latest_review_thumbnail_urls: reviewCover ? [reviewCover.thumbnail_url] : [],
+      home_preview_cover: displayCover || reviewCover || null,
+      home_preview_checked_at: checkedAt,
       home_preview_stale: false,
     };
   });
-  writeV3LocalProjects(v3State.projects);
+  writeV3LocalProjects(v3State.projects, { keepOtherPages: true });
 }
 
 function markV3HomePreviewStale(projectIds = null) {
@@ -4154,7 +4154,7 @@ function markV3HomePreviewStale(projectIds = null) {
       ? { ...project, home_preview_stale: true }
       : project
   ));
-  writeV3LocalProjects(v3State.projects);
+  writeV3LocalProjects(v3State.projects, { keepOtherPages: true });
 }
 
 function mergeV3HomePreviewItems(existingItems, incomingItems) {
@@ -4208,6 +4208,14 @@ function mergeV3ProjectItems(primaryItems, fallbackItems) {
     byId.set(item.project_id, merged);
   });
   return Array.from(byId.values()).sort((a, b) => v3ProjectTime(b) - v3ProjectTime(a));
+}
+
+function mergeV3HomeProjectPage(projects, cachedProjects) {
+  const versions = new Map(projects.map((project) => [project?.project_id, project?.updated_at]));
+  const matches = cachedProjects.filter((project) => (
+    project.updated_at && versions.get(project.project_id) === project.updated_at
+  ));
+  return mergeV3ProjectItems(projects, matches);
 }
 
 function appendV3ProjectItems(existingItems, incomingItems) {
@@ -4581,7 +4589,7 @@ function renderV3Projects() {
     card.dataset.v3ProjectId = item.project_id;
     card.innerHTML = `
       <div class="v3-project-thumb-wrap">
-        ${thumbnails.length ? `<img class="v3-project-thumb" alt="" loading="lazy" decoding="async" data-v3-home-thumb="true" />` : `<span class="v3-project-thumb-placeholder" aria-hidden="true"></span>`}
+        ${thumbnails.length ? `<img class="v3-project-thumb" alt="" loading="lazy" decoding="async" />` : `<span class="v3-project-thumb-placeholder" aria-hidden="true"></span>`}
       </div>
       <div class="v3-project-goal-slot" title="${escapeHtml(projectGoal)}">
         <p>${escapeHtml(projectGoal)}</p>
@@ -4654,7 +4662,7 @@ function renderV3History() {
         <span class="v3-history-stack" aria-hidden="true">
           ${Array.from({ length: stackCount }, () => "<span></span>").join("")}
         </span>
-        ${previewUrl ? `<img alt="${escapeHtml(groupTitle)}" loading="lazy" decoding="async" data-v3-home-thumb="true" />` : `<span class="v3-history-empty-thumb">${escapeHtml(emptyImageLabel)}</span>`}
+        ${previewUrl ? `<img alt="${escapeHtml(groupTitle)}" loading="lazy" decoding="async" />` : `<span class="v3-history-empty-thumb">${escapeHtml(emptyImageLabel)}</span>`}
       </button>
       <div class="v3-history-body">
         <strong>${escapeHtml(v3ShortText(groupTitle, 32))}</strong>
@@ -4762,6 +4770,7 @@ function v3ProjectThumbnailItem(project) {
   const reviewOnly = !formalThumbnails.length && reviewThumbnails.length > 0;
   const thumbnailUrl = thumbnails[0] || "";
   if (!thumbnailUrl) return null;
+  const cachedCover = project.home_preview_cover?.thumbnail_url === thumbnailUrl ? project.home_preview_cover : null;
   return {
     project_id: project.project_id,
     project_title: v3ProjectDisplayTitle(project),
@@ -4770,13 +4779,17 @@ function v3ProjectThumbnailItem(project) {
     thumbnail_url: thumbnailUrl,
     preview_url: thumbnailUrl,
     download_url: thumbnailUrl,
-    created_at: project.updated_at || project.created_at || "",
+    created_at: cachedCover?.created_at || project.updated_at || project.created_at || "",
     updated_at: project.updated_at || project.created_at || "",
     metadata: {
       project_id: project.project_id,
       template_id: v3ProjectTemplateId(project),
       thumbnail_url: thumbnailUrl,
       display_only_project_cover: true,
+      ...(cachedCover?.route === "bridge" || cachedCover?.route === "api"
+        ? { primary_provenance: { route: cachedCover.route } }
+        : {}),
+      ...(cachedCover?.route === "mock" ? { mock: true } : {}),
       ...(reviewOnly ? { review_only: true, home_review_preview: true } : {}),
     },
     ...(reviewOnly ? { review_only: true } : {}),
@@ -12119,105 +12132,8 @@ function waitForV3Paint() {
   });
 }
 
-function v3HomePreviewImages() {
-  const roots = [els.v3ProjectList, els.v3HistoryList].filter(Boolean);
-  const images = roots.flatMap((root) => Array.from(root.querySelectorAll("img[data-v3-home-thumb='true']")));
-  const previews = images.slice(0, Math.max(1, v3State.projectRenderLimit || v3ProjectHomePageSize || 8) * 2);
-  previews.forEach((image) => {
-    if (image.loading === "lazy") image.loading = "eager";
-  });
-  return previews;
-}
-
 function v3ImageLoaded(image) {
   return Boolean(image?.complete && image.naturalWidth > 0);
-}
-
-function markV3HomePreviewImageFailed(image) {
-  if (!image) return;
-  image.dataset.v3HomeThumbFailed = "true";
-  image.classList.add("image-load-failed");
-}
-
-function v3ImageSettled(image) {
-  return v3ImageLoaded(image) || image?.dataset?.v3HomeThumbFailed === "true";
-}
-
-function waitForV3FirstHomePreviewImage({ timeoutMs = 12000 } = {}) {
-  const images = v3HomePreviewImages();
-  if (!images.length || images.some(v3ImageLoaded)) return Promise.resolve(true);
-  images.forEach((image) => {
-    if (image.complete && image.naturalWidth === 0) markV3HomePreviewImageFailed(image);
-  });
-  if (images.every(v3ImageSettled)) return Promise.resolve(false);
-  return new Promise((resolve) => {
-    const cleanup = [];
-    const finish = (loaded) => {
-      cleanup.forEach((release) => release());
-      window.clearTimeout(timeout);
-      resolve(loaded);
-    };
-    const check = () => {
-      if (images.some(v3ImageLoaded)) return finish(true);
-      if (images.every(v3ImageSettled)) return finish(false);
-    };
-    const timeout = window.setTimeout(() => {
-      images.forEach((image) => {
-        if (!v3ImageLoaded(image)) markV3HomePreviewImageFailed(image);
-      });
-      finish(false);
-    }, timeoutMs);
-    images.forEach((image) => {
-      if (v3ImageSettled(image)) return;
-      const onLoad = () => check();
-      const onError = () => {
-        markV3HomePreviewImageFailed(image);
-        check();
-      };
-      image.addEventListener("load", onLoad);
-      image.addEventListener("error", onError);
-      cleanup.push(() => image.removeEventListener("load", onLoad));
-      cleanup.push(() => image.removeEventListener("error", onError));
-    });
-    check();
-  });
-}
-
-function waitForV3HomePreviewImages() {
-  const images = v3HomePreviewImages();
-  if (!images.length) return Promise.resolve();
-  images.forEach((image) => {
-    if (image.complete && image.naturalWidth === 0) markV3HomePreviewImageFailed(image);
-  });
-  if (images.every(v3ImageSettled)) return Promise.resolve();
-  return new Promise((resolve) => {
-    const cleanup = [];
-    const timeout = window.setTimeout(() => {
-      images.forEach((image) => {
-        if (!v3ImageLoaded(image)) markV3HomePreviewImageFailed(image);
-      });
-      check();
-    }, 12000);
-    const check = () => {
-      if (!images.every(v3ImageSettled)) return;
-      cleanup.forEach((release) => release());
-      window.clearTimeout(timeout);
-      resolve();
-    };
-    images.forEach((image) => {
-      if (v3ImageSettled(image)) return;
-      const onLoad = () => check();
-      const onError = () => {
-        markV3HomePreviewImageFailed(image);
-        check();
-      };
-      image.addEventListener("load", onLoad);
-      image.addEventListener("error", onError);
-      cleanup.push(() => image.removeEventListener("load", onLoad));
-      cleanup.push(() => image.removeEventListener("error", onError));
-    });
-    check();
-  });
 }
 
 const v3ProgressStages = [
