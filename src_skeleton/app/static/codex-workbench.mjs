@@ -232,11 +232,11 @@ function renderDraft() {
   }
   for (const button of el("catalog").querySelectorAll("[data-id]")) {
     const selected = lab ? draft.style_ids.includes(button.dataset.id) : button.dataset.id === draft.case_id;
-    button.setAttribute("aria-pressed", String(selected));
-    if (button.classList.contains("v2-workbench-select")) {
-      button.textContent = selected ? "已选用" : "选用";
-      button.setAttribute("aria-label", (selected ? "取消选用 " : "选用 ") + caseNames.get(button.dataset.id));
+    if (button.classList.contains("v2-gallery-select")) {
+      globalThis.syncV2GalleryChoice(button, caseNames.get(button.dataset.id), selected, true);
       button.closest(".card").classList.toggle("case-selected", selected);
+    } else {
+      button.setAttribute("aria-pressed", String(selected));
     }
   }
 }
@@ -493,25 +493,22 @@ async function openWorkbenchCasePreview(item, thumbnail) {
 }
 
 function renderCaseCard(item) {
-  const card = make("article");
-  card.className = "card v2-workbench-card";
+  const preview = make(item.preview ? "button" : "div");
   if (item.preview) {
-    const preview = make("button");
     preview.type = "button";
-    preview.className = "v2-workbench-preview";
     globalThis.markV2CasePreview(preview, item.title);
     const thumbnail = addImageOrPlaceholder(preview, item);
     preview.addEventListener("click", () => void openWorkbenchCasePreview(item, thumbnail?.getAttribute("src")));
-    card.append(preview);
   } else {
-    card.append(makePlaceholder());
+    preview.append(makePlaceholder());
   }
-  const choose = make("button", "选用");
+  const choose = make("button");
   choose.type = "button";
-  choose.className = "v2-workbench-select";
   choose.dataset.id = item.id;
+  globalThis.syncV2GalleryChoice(choose, item.title, draft.case_id === item.id, true);
   choose.addEventListener("click", () => handleDraft({ case_id: draft.case_id === item.id ? null : item.id }));
-  card.append(make("strong", item.title), choose);
+  const card = globalThis.makeV2GalleryCard(preview, item.title, choose);
+  card.classList.add("card");
   return card;
 }
 
@@ -520,6 +517,7 @@ function renderCatalog() {
   for (const image of el("catalog").querySelectorAll("img[data-object-url]")) {
     URL.revokeObjectURL(image.dataset.objectUrl);
   }
+  el("catalog").classList.toggle("v2-gallery-grid", draft.product === "v2");
   el("catalog").replaceChildren(...catalog.map((item) => {
     if (draft.product === "v2") return renderCaseCard(item);
     const card = make("button");

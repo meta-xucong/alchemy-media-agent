@@ -11180,6 +11180,7 @@ function renderV2Templates(templates) {
   const mediaToken = getVeyraToken();
   const shouldContinue = () => mediaEpoch === (state.historyAuthEpoch || 0) && mediaToken === getVeyraToken()
     && activePanelName() === "v2" && !els.v2TemplateGrid.closest("[hidden]");
+  els.v2TemplateGrid.classList.add("v2-gallery-grid");
   els.v2TemplateGrid.innerHTML = "";
   const isSearchMode = Boolean(v2State.caseSearchQuery);
   const renderLimit = isSearchMode ? Math.min(v2State.templateRenderLimit, templates.length) : templates.length;
@@ -11198,21 +11199,13 @@ function renderV2Templates(templates) {
     return;
   }
   renderedTemplates.forEach((template, index) => {
-    const card = document.createElement("article");
-    card.className = `v2-template-card ${template.case_id === v2State.selectedTemplateId ? "selected" : ""}`;
-    card.dataset.v2TemplateId = template.case_id || "";
-
-    const preview = document.createElement(template.preview_url ? "button" : "div");
-    preview.className = "v2-template-preview";
+    const title = template.title || template.case_id;
     const isSelected = template.case_id === v2State.selectedTemplateId;
     const selectTemplate = () => {
-      if (isSelected) return;
-      selectV2Template(template.case_id);
+      if (!isSelected) selectV2Template(template.case_id);
     };
-    card.addEventListener("click", (event) => {
-      if (event.target.closest("button")) return;
-      selectTemplate();
-    });
+    const preview = document.createElement(template.preview_url ? "button" : "div");
+    preview.className = "v2-template-preview";
     if (template.preview_url) {
       preview.type = "button";
       globalThis.markV2CasePreview?.(preview, template.title || "案例");
@@ -11232,52 +11225,17 @@ function renderV2Templates(templates) {
       preview.textContent = "暂无预览";
     }
 
-    const body = document.createElement("div");
-    body.className = "v2-template-body";
-
-    const header = document.createElement("div");
-    header.className = "v2-template-head";
-    const title = document.createElement("strong");
-    title.textContent = template.title || template.case_id;
-    const category = document.createElement("span");
-    category.className = "mini-pill";
-    category.textContent = v2DisplayLabel(template.category || "case");
-    header.append(title, category);
-    if (v2State.caseSearchQuery && typeof template.score === "number") {
-      const score = document.createElement("span");
-      score.className = "mini-pill";
-      score.textContent = `相关度 ${Math.round(template.score * 100)}%`;
-      header.appendChild(score);
-    }
-
-    const summary = document.createElement("p");
-    summary.textContent = template.summary || v2ReasonLabel(template.why_selected) || "可作为 V2.0 模板使用。";
-
-    const tags = document.createElement("div");
-    tags.className = "v2-tag-row";
-    const displayTags = [
-      ...(template.profile_tags || []),
-      ...(template.style_tags || []),
-      ...(template.use_case_tags || []),
-    ];
-    [...new Set(displayTags)].slice(0, 5).forEach((tag) => {
-      const pill = document.createElement("span");
-      pill.textContent = v2DisplayLabel(tag);
-      tags.appendChild(pill);
-    });
-
     const button = document.createElement("button");
-    button.className = "button compact secondary";
     button.type = "button";
-    button.textContent = isSelected ? "已选择" : "选择模板";
-    button.disabled = isSelected;
-    button.addEventListener("click", (event) => {
-      event.stopPropagation();
-      selectTemplate();
+    globalThis.syncV2GalleryChoice(button, title, isSelected);
+    button.addEventListener("click", selectTemplate);
+    const card = globalThis.makeV2GalleryCard(preview, title, button);
+    card.classList.add("v2-template-card");
+    card.classList.toggle("selected", isSelected);
+    card.dataset.v2TemplateId = template.case_id || "";
+    card.addEventListener("click", (event) => {
+      if (!event.target.closest("button")) selectTemplate();
     });
-
-    body.append(header, summary, tags, button);
-    card.append(preview, body);
     els.v2TemplateGrid.appendChild(card);
   });
   if ((isSearchMode && renderLimit < templates.length) || (!isSearchMode && v2State.templateHasMore)) {
