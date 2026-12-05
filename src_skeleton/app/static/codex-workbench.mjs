@@ -101,7 +101,7 @@ const structuredLibrary = globalThis.mountV2StructuredLibrary?.(el("library"), {
     if (workbenchPanel) return { url: await readPanelImage(path), objectUrl: false };
     const response = await request(path, { signal });
     const blob = await response.blob();
-    if (blob.type !== "image/webp") throw new Error("Unexpected case gallery media type");
+    if (!["image/webp", "image/jpeg", "image/png"].includes(blob.type)) throw new Error("Unexpected case gallery media type");
     return { url: URL.createObjectURL(blob), objectUrl: true };
   },
   select: (item) => {

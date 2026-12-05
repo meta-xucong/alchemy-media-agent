@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+import tarfile
 from pathlib import Path
 
 import pytest
@@ -94,7 +95,7 @@ def test_all_reference_entries_are_browsable_and_only_adapted_layouts_can_be_sub
     ).status_code == 304
 
 
-def test_prepared_media_displays_approved_original_or_alchemy_art_on_separate_routes(tmp_path, monkeypatch):
+def test_prepared_media_keeps_illustration_and_serves_approved_original_on_demand(tmp_path, monkeypatch):
     client = fresh_client()
     storage = main_module.settings.storage_dir
     before = client.get("/api/v2/structured-templates/references")
@@ -115,9 +116,15 @@ def test_prepared_media_displays_approved_original_or_alchemy_art_on_separate_ro
     monkeypatch.setattr(builder, "ORIGINALS_DATA", rights)
     monkeypatch.setattr(builder, "structured_case_references", lambda: {"cases": references, "total": 2})
 
+    archive_bytes = io.BytesIO()
+    with tarfile.open(fileobj=archive_bytes, mode="w:gz") as archive:
+        member = tarfile.TarInfo(f"fixture/{approval['path']}")
+        member.size = len(raw)
+        archive.addfile(member, io.BytesIO(raw))
+
     def fetch_approved(url, timeout):
-        assert url == f"https://raw.githubusercontent.com/{SOURCE_REPO}/{SOURCE_REVISION}/{approval['path']}"
-        return io.BytesIO(raw)
+        assert url == f"https://codeload.github.com/{SOURCE_REPO}/tar.gz/{SOURCE_REVISION}"
+        return io.BytesIO(archive_bytes.getvalue())
 
     monkeypatch.setattr(builder, "urlopen", fetch_approved)
     manifest = builder.prepare_gallery(storage)
@@ -127,20 +134,37 @@ def test_prepared_media_displays_approved_original_or_alchemy_art_on_separate_ro
     data = catalog.json()
     assert data["media_total"] == 2 and data["original_total"] == 1
     media = {row["source_id"]: row["media"] for row in data["cases"] if row["media"]}
-    assert media[original_id]["author"] == approval["author"]
-    assert media[original_id]["permission_url"] == approval["permission_url"]
-    assert media[art_id]["kind"] == "illustration"
-    for source_id, sizes in ((original_id, (512, 1150)), (art_id, (512, 1280))):
-        for variant, width in zip(builder.VARIANTS, sizes):
+    assert media[original_id]["kind"] == media[art_id]["kind"] == "illustration"
+    assert "sample" not in media[art_id]
+    sample_media = media[original_id]["sample"]
+    assert sample_media["author"] == approval["author"]
+    assert sample_media["permission_url"] == approval["permission_url"]
+    for source_id in (original_id, art_id):
+        for variant, width in zip(builder.VARIANTS, (512, 1280)):
             response = client.get(media[source_id][f"{variant}_url"])
             assert response.status_code == 200 and response.headers["content-type"] == "image/webp"
             assert "private" in response.headers["cache-control"]
             with Image.open(io.BytesIO(response.content)) as picture:
                 assert picture.width == width
+    response = client.get(sample_media["grid_url"])
+    assert response.status_code == 200 and response.headers["content-type"] == "image/webp"
+    with Image.open(io.BytesIO(response.content)) as picture:
+        assert picture.width == 512
+    full = client.get(sample_media["original_url"])
+    assert full.status_code == 200 and full.headers["content-type"] == "image/png"
+    assert full.content == raw
+    assert "private" in full.headers["cache-control"]
+    assert client.get(f"/api/v2/structured-templates/media/{gallery_version()}/{art_id}/original").status_code == 404
     path = f"/api/v2/structured-templates/media/{gallery_version()}/{art_id}"
     assert client.get(path + "/arbitrary").status_code == 404
     assert client.get(path.replace(gallery_version(), "not-a-version") + "/grid").status_code == 404
     assert client.get(path.replace(f"/{art_id}", "/0") + "/grid").status_code == 404
+    original = manifest[str(original_id)]["sample"]["original"]
+    original_file = builder.object_path(builder.gallery_root(storage), original["sha256"], original["extension"])
+    original_file.write_bytes(b"truncated")
+    with pytest.raises(ValueError, match="Wrong image contents.*original"):
+        builder.prepare_gallery(storage, verify=True)
+    original_file.write_bytes(raw)
     image = manifest[str(art_id)]["grid"]
     builder.object_path(builder.gallery_root(storage), image["sha256"]).write_bytes(b"truncated")
     with pytest.raises(ValueError, match="Wrong image contents"):

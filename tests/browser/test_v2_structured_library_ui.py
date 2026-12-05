@@ -46,20 +46,43 @@ def catalog():
 @pytest.fixture(scope="module")
 def gallery(tmp_path_factory):
     storage = tmp_path_factory.mktemp("structured-case-gallery")
+    fixture = """
+import io, json, sys, tarfile
+from pathlib import Path
+from PIL import Image
+from scripts import build_structured_case_gallery as builder
+from app.services.structured_case_gallery import reference_payload, media_file
+
+storage = Path(sys.argv[1])
+buffer = io.BytesIO()
+Image.new("RGB", (1150, 650), "#91cbf9").save(buffer, "PNG")
+raw = buffer.getvalue()
+builder.ORIGINALS_DATA = storage / "fixture-originals.json"
+builder.ORIGINALS_DATA.write_text(json.dumps({
+    "532": {"path": "data/images/fixture.png", "git_blob": builder._git_blob_digest(raw), "author": "Fixture Artist"}
+}), encoding="utf-8")
+source = storage / "case-source.tar.gz"
+with tarfile.open(source, "w:gz") as archive:
+    member = tarfile.TarInfo("fixture/data/images/fixture.png")
+    member.size = len(raw)
+    archive.addfile(member, io.BytesIO(raw))
+builder.prepare_gallery(storage, source_archive=source)
+catalog = reference_payload(storage)
+paths = {
+    row["media"][variant + "_url"]: str(media_file(storage, catalog["media_version"], row["source_id"], variant))
+    for row in catalog["cases"] for variant in ("grid", "preview")
+}
+sample = next(row["media"]["sample"] for row in catalog["cases"] if row["source_id"] == 532)
+for key, variant in (("grid_url", "sample-grid"), ("original_url", "original")):
+    paths[sample[key]] = str(media_file(storage, catalog["media_version"], 532, variant))
+print(json.dumps([catalog, paths], ensure_ascii=True))
+"""
     payload = json.loads(subprocess.check_output([
-        sys.executable, "-c",
-        "import json, sys; from pathlib import Path; "
-        "from scripts.build_structured_case_gallery import prepare_gallery; "
-        "from app.services.structured_case_gallery import reference_payload, media_file; "
-        "storage = Path(sys.argv[1]); prepare_gallery(storage); catalog = reference_payload(storage); "
-        "paths = {row['media'][variant+'_url']: str(media_file(storage, catalog['media_version'], row['source_id'], variant)) "
-        "for row in catalog['cases'] for variant in ('grid', 'preview')}; "
-        "print(json.dumps([catalog, paths], ensure_ascii=True))",
-        str(storage),
+        sys.executable, "-c", fixture, str(storage),
     ], cwd=ROOT / "custom_media_agent_2_0"))
     references, paths = payload
-    assert references["total"] == references["media_total"] == 453 and references["original_total"] == 0
-    assert len(paths) == len(set(paths.values())) == 906
+    assert references["total"] == references["media_total"] == 453 and references["original_total"] == 1
+    assert len(paths) == len(set(paths.values())) == 908
     return references, paths
 
 
@@ -132,7 +155,8 @@ def test_web_and_h5_keep_old_library_and_select_structured_case(browser, catalog
             route.fulfill(path=PREVIEW_FIXTURE, content_type="image/jpeg")
         elif url.path in gallery_paths:
             assert request.headers.get("authorization") == f"Bearer {KEY}"
-            route.fulfill(path=gallery_paths[url.path], content_type="image/webp")
+            image_file = gallery_paths[url.path]
+            route.fulfill(path=image_file, content_type=mimetypes.guess_type(image_file)[0] or "image/webp")
         elif url.path.endswith("/" + LEGACY["case_id"]):
             route.fulfill(json=LEGACY)
         elif url.path.endswith("/" + selection["case_id"]):
@@ -233,6 +257,21 @@ def test_web_and_h5_keep_old_library_and_select_structured_case(browser, catalog
         expect(zoom).to_be_visible()
         expect(zoom.get_by_role("link", name="查看原案例")).to_have_attribute("href", selection["source_url"])
         zoom.get_by_role("button", name="关闭").click()
+        sample = reference["media"]["sample"]
+        assert sample["grid_url"] not in reads and sample["original_url"] not in reads
+        page.get_by_role("button", name="展示样图").click()
+        trigger.scroll_into_view_if_needed()
+        expect(trigger.locator("img")).to_have_js_property("naturalWidth", 512)
+        expect(page.locator(".sv2-reference")).to_contain_text("原样图")
+        assert sample["grid_url"] in reads and sample["original_url"] not in reads
+        trigger.click()
+        expect(gallery_zoom.locator("img").last).to_have_js_property("naturalWidth", 1150)
+        expect(gallery_zoom.locator("figcaption")).to_contain_text("Fixture Artist")
+        gallery_zoom.get_by_role("button", name="关闭").click()
+        assert reads.count(sample["original_url"]) == 1
+        page.get_by_role("button", name="显示示意图").click()
+        expect(search).to_have_value("#532")
+        expect(page.locator(".sv2-reference")).to_contain_text("Alchemy 示意")
         usable = {item["source_id"] for group in catalog["groups"] for item in group["cases"]}
         raw_only = next(row for row in references["cases"] if row["source_id"] not in usable)
         search.fill(f"#{raw_only['source_id']}")
@@ -242,6 +281,18 @@ def test_web_and_h5_keep_old_library_and_select_structured_case(browser, catalog
         expect(only.get_by_role("link", name="查看原案例")).to_have_attribute("href", raw_only["source_url"])
         expect(only.get_by_role("button", name="看可用版式")).to_have_count(0)
         only.get_by_role("button", name="关闭").click()
+        page.get_by_role("button", name="可用模板 66").click()
+        page.get_by_role("searchbox", name="搜索版式").fill("六格商品")
+        expect(preview_button.locator(".sv2-diagram")).to_be_visible()
+        page.get_by_role("button", name="展示样图").click()
+        preview_button.scroll_into_view_if_needed()
+        expect(preview_button.locator("img")).to_have_js_property("naturalWidth", 512)
+        assert reads.count(sample["original_url"]) == 1
+        preview_button.click()
+        expect(zoom.locator("img").last).to_have_js_property("naturalWidth", 1150)
+        expect(zoom.get_by_text("可替换", exact=True)).to_be_visible()
+        zoom.get_by_role("button", name="关闭").click()
+        expect(page.locator("#v2SelectedTemplateLabel")).to_contain_text(selection["title"])
         expect(page.locator("#v2TemplateGrid")).not_to_be_visible()
         assert reads.count(REFERENCES) == 1
         assert errors == []
@@ -312,9 +363,10 @@ def test_packaged_workbench_brings_structured_id_ratio_and_count_to_draft(browse
         elif path == "/gallery-fixture":
             from urllib.parse import unquote
             media_path = unquote(urlsplit(route.request.url).query)
+            image_file = Path(gallery_paths[media_path])
             route.fulfill(json={
-                "mime_type": "image/webp",
-                "image_base64": base64.b64encode(Path(gallery_paths[media_path]).read_bytes()).decode("ascii"),
+                "mime_type": mimetypes.guess_type(image_file.name)[0] or "image/webp",
+                "image_base64": base64.b64encode(image_file.read_bytes()).decode("ascii"),
             })
         else:
             route.abort()
@@ -369,6 +421,20 @@ def test_packaged_workbench_brings_structured_id_ratio_and_count_to_draft(browse
         assert opened == find_case(catalog, "case_structured_532")["source_url"]
         zoom.get_by_role("button", name="选用 六格商品故事").click()
         expect(panel.locator("#selected")).to_contain_text("六格商品故事")
+        sample = reference["media"]["sample"]
+        receipt_paths = "window.receipts.filter(row => row.method === 'tools/call').map(row => row.params.arguments.path)"
+        assert sample["grid_url"] not in page.evaluate(receipt_paths)
+        assert sample["original_url"] not in page.evaluate(receipt_paths)
+        panel.get_by_role("button", name="展示样图").click()
+        trigger.scroll_into_view_if_needed()
+        expect(trigger.locator("img")).to_have_js_property("naturalWidth", 512)
+        assert sample["grid_url"] in page.evaluate(receipt_paths)
+        assert sample["original_url"] not in page.evaluate(receipt_paths)
+        trigger.click()
+        expect(gallery_zoom.locator("img").last).to_have_js_property("naturalWidth", 1150)
+        gallery_zoom.get_by_role("button", name="关闭").click()
+        assert page.evaluate(receipt_paths).count(sample["original_url"]) == 1
+        panel.get_by_role("button", name="显示示意图").click()
         panel.locator('[data-product="lab"]').click()
         expect(panel.get_by_role("tab", name="结构化模板")).not_to_be_visible()
         expect(panel.locator("#search")).to_be_visible()
@@ -390,7 +456,7 @@ def test_packaged_workbench_brings_structured_id_ratio_and_count_to_draft(browse
         assert parameters["aspect_ratio"] == "2:3" and parameters["count"] == 2
         allowed = {"/api/access/capabilities", CATALOG, REFERENCES, PREVIEW, GRID,
                    "/api/v2/prompt-cases/search", "/api/lab/rare-style-explorer/styles"}
-        catalog_calls = page.evaluate("window.receipts.filter(row => row.method === 'tools/call').map(row => row.params.arguments.path)")
+        catalog_calls = page.evaluate(receipt_paths)
         assert all(path in allowed or path in gallery_paths or path.startswith("/api/v2/templates/page") for path in catalog_calls)
         assert catalog_calls.count(REFERENCES) == catalog_calls.count(PREVIEW) == 1
         assert catalog_calls.count(reference["media"]["preview_url"]) == 1

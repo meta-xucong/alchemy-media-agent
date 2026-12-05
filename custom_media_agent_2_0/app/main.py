@@ -971,8 +971,9 @@ def structured_case_media(version: str, source_id: int, variant: str, request: R
     path = media_file(settings.storage_dir, version, source_id, variant)
     if path is None:
         raise HTTPException(status_code=404, detail={"error_code": "structured_case_media_not_found"})
+    media_type = {".webp": "image/webp", ".jpg": "image/jpeg", ".png": "image/png"}[path.suffix]
     return FileResponse(
-        path, media_type="image/webp",
+        path, media_type=media_type,
         headers={"Cache-Control": "private, max-age=86400, immutable", "Vary": "Authorization, Cookie"},
     )
 

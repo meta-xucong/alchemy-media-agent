@@ -36,9 +36,12 @@ _LAB_SEARCH_PATH = _STYLE_PATH + "/search"
 _V3_PROJECTS_PATH = "/api/v3/creative-agent/workbench-projects"
 _STRUCTURED_TEMPLATES_PATH = "/api/v2/structured-templates"
 _STRUCTURED_REFERENCES_PATH = _STRUCTURED_TEMPLATES_PATH + "/references"
-_STRUCTURED_MEDIA_PATH = re.compile(_STRUCTURED_TEMPLATES_PATH + r"/media/[0-9a-f]{16}/[1-9][0-9]*/(?:grid|preview)")
+_STRUCTURED_MEDIA_PATH = re.compile(
+    _STRUCTURED_TEMPLATES_PATH + r"/media/[0-9a-f]{16}/[1-9][0-9]*/(?:grid|preview|sample-grid|original)"
+)
 _SEARCH_PATH = "/api/v2/prompt-cases/search"
 _MAX_THUMB_BYTES = 2 * 1024 * 1024
+_MAX_ORIGINAL_BYTES = 4 * 1024 * 1024
 
 
 def read_panel_catalog(client: VersionedTools, args: dict):
@@ -63,13 +66,15 @@ def read_panel_catalog(client: VersionedTools, args: dict):
     elif _THUMB_PATH.fullmatch(path) and path.rsplit("/", 1)[1] not in {".", ".."}:
         return _read_thumbnail(client, path)
     elif _STRUCTURED_MEDIA_PATH.fullmatch(path):
-        return _read_thumbnail(client, path)
+        limit = _MAX_ORIGINAL_BYTES if path.endswith("/original") else _MAX_THUMB_BYTES
+        return _read_thumbnail(client, path, max_bytes=limit)
     elif _LAB_SAMPLE_PATH.fullmatch(path):
         return _read_thumbnail(client, path, authenticated=False)
     raise VersionedToolError("workbench_catalog_route_not_allowed", http_status=403)
 
 
-def _read_thumbnail(client: VersionedTools, path: str, *, authenticated: bool = True) -> dict[str, str]:
+def _read_thumbnail(client: VersionedTools, path: str, *, authenticated: bool = True,
+                    max_bytes: int = _MAX_THUMB_BYTES) -> dict[str, str]:
     headers = {"Accept": "image/webp, image/png, image/jpeg"}
     if authenticated:
         headers["Authorization"] = "Bearer " + client._token
@@ -77,13 +82,13 @@ def _read_thumbnail(client: VersionedTools, path: str, *, authenticated: bool = 
     try:
         with client._opener.open(request, timeout=18) as response:
             kind = response.headers.get_content_type()
-            image = response.read(_MAX_THUMB_BYTES + 1)
+            image = response.read(max_bytes + 1)
     except HTTPError as error:
         error.close()
         raise VersionedToolError("workbench_thumbnail_unavailable", http_status=error.code) from None
     except (URLError, OSError):
         raise VersionedToolError("workbench_thumbnail_unavailable") from None
-    if kind not in {"image/webp", "image/png", "image/jpeg"} or not 0 < len(image) <= _MAX_THUMB_BYTES:
+    if kind not in {"image/webp", "image/png", "image/jpeg"} or not 0 < len(image) <= max_bytes:
         raise VersionedToolError("workbench_thumbnail_invalid")
     return {"mime_type": kind, "image_base64": base64.b64encode(image).decode("ascii")}
 
