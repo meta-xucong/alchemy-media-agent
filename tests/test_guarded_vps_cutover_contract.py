@@ -316,9 +316,11 @@ def test_bridge_control_migration_is_backed_up_and_runs_after_writers_are_fenced
 
 def test_maintenance_flag_is_checked_before_any_https_route() -> None:
     nginx = (ROOT / "alchemy-media-agent.nginx.conf").read_text(encoding="utf-8")
+    https = nginx.split("listen 443 ssl http2;", 1)[1]
+    server_directives = https.split("\n    location ", 1)[0]
     flag = "if (-f /etc/alchemy/alchemy-media-agent-maintenance)"
-    assert nginx.index(flag) < nginx.index("location / {")
-    assert "return 503;" in nginx[nginx.index(flag):nginx.index("location / {")]
+    guard = server_directives[server_directives.index(flag):].split("}", 1)[0]
+    assert "return 503;" in guard
 
 
 def test_legacy_vps_entrypoints_stop_before_remote_side_effects() -> None:
