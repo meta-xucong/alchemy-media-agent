@@ -649,9 +649,6 @@ const els = {
   v3CharacterCardBodyFacts: document.querySelector("#v3CharacterCardBodyFacts"),
   v3CharacterCardRunAllBtn: document.querySelector("#v3CharacterCardRunAllBtn"),
   v3CloseCharacterCardBtn: document.querySelector("#v3CloseCharacterCardBtn"),
-  v3TemplateCreatePanel: document.querySelector("#v3TemplateCreatePanel"),
-  v3SelectedTemplateTitle: document.querySelector("#v3SelectedTemplateTitle"),
-  v3SelectedTemplateIntro: document.querySelector("#v3SelectedTemplateIntro"),
   v3SelectedBrandMemoryBar: document.querySelector("#v3SelectedBrandMemoryBar"),
   v3CreateVisualAssetBindingPanel: document.querySelector("#v3CreateVisualAssetBindingPanel"),
   v3CreateVisualAssetBindingChoices: document.querySelector("#v3CreateVisualAssetBindingChoices"),
@@ -688,16 +685,13 @@ const els = {
   v3ProjectArchiveBtn: document.querySelector("#v3ProjectArchiveBtn"),
   v3ProjectDeleteBtn: document.querySelector("#v3ProjectDeleteBtn"),
   v3PersistentDisplayRegion: document.querySelector("#v3PersistentDisplayRegion"),
-  v3StepActionRegion: document.querySelector("#v3StepActionRegion"),
   v3StepCards: document.querySelector("#v3StepCards"),
   v3ProjectSubpage: document.querySelector("#v3ProjectSubpage"),
-  v3SubpageEyebrow: document.querySelector("#v3SubpageEyebrow"),
   v3SubpageTitle: document.querySelector("#v3SubpageTitle"),
   v3SubpageIntro: document.querySelector("#v3SubpageIntro"),
   v3SubpageBody: document.querySelector("#v3SubpageBody"),
   v3CloseSubpageBtn: document.querySelector("#v3CloseSubpageBtn"),
   v3ProjectTimeline: document.querySelector("#v3ProjectTimeline"),
-  v3ShellState: document.querySelector("#v3ShellState"),
   v3HistoryCount: document.querySelector("#v3HistoryCount"),
   v3RefreshHistoryBtn: document.querySelector("#v3RefreshHistoryBtn"),
   v3HistoryList: document.querySelector("#v3HistoryList"),
@@ -709,9 +703,6 @@ const els = {
   v3ProjectHistoryOpenProjectBtn: document.querySelector("#v3ProjectHistoryOpenProjectBtn"),
   v3ProjectHistoryGrid: document.querySelector("#v3ProjectHistoryGrid"),
   v3BackHomeBtn: document.querySelector("#v3BackHomeBtn"),
-  v3WorkspaceTitle: document.querySelector("#v3WorkspaceTitle"),
-  v3WorkspaceIntro: document.querySelector("#v3WorkspaceIntro"),
-  v3ComposerEyebrow: document.querySelector("#v3ComposerEyebrow"),
   v3VariationModeRow: document.querySelector("#v3VariationModeRow"),
   v3GeneralPresetRow: document.querySelector("#v3GeneralPresetRow"),
   v3EcommercePresetRow: document.querySelector("#v3EcommercePresetRow"),
@@ -721,9 +712,10 @@ const els = {
   v3PromptHint: document.querySelector("#v3PromptHint"),
   v3PromptInput: document.querySelector("#v3PromptInput"),
   v3CountInput: document.querySelector("#v3CountInput"),
-  v3CountValue: document.querySelector("#v3CountValue"),
   v3CountHint: document.querySelector("#v3CountHint"),
   v3GenerationModeDetails: document.querySelector("#v3GenerationModeDetails"),
+  v3VariationModeSummary: document.querySelector("#v3VariationModeSummary"),
+  v3ProgressPanel: document.querySelector("#v3ProgressPanel"),
   v3AssetInput: document.querySelector("#v3AssetInput"),
   v3AssetTitle: document.querySelector("#v3AssetTitle"),
   v3AssetSummary: document.querySelector("#v3AssetSummary"),
@@ -1785,7 +1777,6 @@ function bindControls() {
   if (els.v3CountInput) {
     const syncCount = () => {
       v3State.generationCount = v3BoundedGenerationCount(els.v3CountInput.value);
-      if (els.v3CountValue) els.v3CountValue.textContent = String(v3State.generationCount);
       syncV3GenerationCountControl();
     };
     els.v3CountInput.addEventListener("change", syncCount);
@@ -2632,7 +2623,7 @@ function v3TemplateDisplayDescription(template) {
   if (template?.template_id === "ecommerce_template") {
     return "上传商品图、说明想要的画面并选择数量；每张图片都按本次需求单独整理。";
   }
-  return template?.description || "选择后再创建项目。";
+  return template?.description || v3HomeTemplateCopy(template?.template_id).intro;
 }
 
 function v3ProjectTemplateId(project) {
@@ -2805,8 +2796,6 @@ function renderV3HomeTemplateChooser() {
     return;
   }
   const copy = v3HomeTemplateCopy(v3State.selectedTemplate);
-  if (els.v3SelectedTemplateTitle) els.v3SelectedTemplateTitle.textContent = copy.title;
-  if (els.v3SelectedTemplateIntro) els.v3SelectedTemplateIntro.textContent = copy.intro;
   if (els.v3NewProjectGoalLabel) els.v3NewProjectGoalLabel.textContent = copy.goalLabel;
   if (els.v3NewProjectGoalHint) els.v3NewProjectGoalHint.textContent = copy.goalHint;
   if (els.v3NewProjectGoalInput) els.v3NewProjectGoalInput.placeholder = copy.placeholder;
@@ -2827,8 +2816,8 @@ function renderV3HomeTemplateChooser() {
     card.disabled = !canCreate;
     card.setAttribute("aria-pressed", String(isSelected && canCreate));
     card.innerHTML = `
-      <span>${escapeHtml(template.display_name || "项目模板")}</span>
-      <strong>${escapeHtml(canCreate ? "可创建项目" : "稍后开放")}</strong>
+      <strong>${escapeHtml(template.display_name || "项目模板")}</strong>
+      ${canCreate ? "" : "<span>稍后开放</span>"}
       <small>${escapeHtml(v3TemplateDisplayDescription(template))}</small>
     `;
     els.v3TemplateChooser.appendChild(card);
@@ -2938,8 +2927,6 @@ function handleV3HomeTemplateChoice(event) {
 }
 
 function renderV3TemplateUnavailableCopy() {
-  if (els.v3SelectedTemplateTitle) els.v3SelectedTemplateTitle.textContent = "等待项目类型读取";
-  if (els.v3SelectedTemplateIntro) els.v3SelectedTemplateIntro.textContent = "项目类型目录还没有确认，当前不会猜测或替你选择通用项目。";
   if (els.v3NewProjectGoalLabel) els.v3NewProjectGoalLabel.textContent = "项目目标";
   if (els.v3NewProjectGoalHint) els.v3NewProjectGoalHint.textContent = "项目类型读取成功后，才能创建新项目。";
   if (els.v3NewProjectBtn) els.v3NewProjectBtn.textContent = "等待项目类型";
@@ -3089,13 +3076,6 @@ function renderV3ScenarioState() {
     els.v3ResetBtn.hidden = true;
     els.v3ResetBtn.disabled = true;
   }
-  if (els.v3ShellState) {
-    const count = Array.isArray(v3State.projects) ? v3State.projects.length : 0;
-    els.v3ShellState.textContent = count ? `${count} 个项目` : "项目制运行";
-  }
-  if (els.v3ComposerEyebrow) els.v3ComposerEyebrow.textContent = copy.eyebrow;
-  if (els.v3WorkspaceTitle) els.v3WorkspaceTitle.textContent = copy.title;
-  if (els.v3WorkspaceIntro) els.v3WorkspaceIntro.textContent = copy.intro;
   if (els.v3PromptLabel) els.v3PromptLabel.textContent = copy.promptLabel;
   if (els.v3PromptInput) els.v3PromptInput.placeholder = copy.promptPlaceholder;
   if (els.v3PromptHint) els.v3PromptHint.textContent = copy.promptHint;
@@ -3304,6 +3284,10 @@ function setV3Preset(presetId) {
 
 function setV3VariationMode(mode) {
   v3State.selectedVariationMode = v3CanonicalVariationMode(mode);
+  if (els.v3VariationModeSummary) {
+    els.v3VariationModeSummary.hidden = v3State.selectedScenario !== "general_creative";
+    els.v3VariationModeSummary.textContent = v3VariationModeLabel(v3State.selectedVariationMode);
+  }
   document.querySelectorAll("[data-v3-variation-mode]").forEach((button) => {
     const active = button.dataset.v3VariationMode === v3State.selectedVariationMode;
     button.classList.toggle("active", active);
@@ -4650,32 +4634,30 @@ function renderV3History() {
   visibleGroups.forEach((group) => {
     const previewUrl = v3OutputStrictThumbImageUrl(group.latestItem || v3ProjectThumbnailItem(group.project));
     const emptyImageLabel = v3ProjectEmptyImageLabel(group.project);
-    const stackCount = Math.min(Math.max(Number(group.count || 0), 1), 5);
-    const previewOnly = v3State.imageHistorySurface === "home_preview" && Boolean(group.items.length);
     const countLabel = v3ProjectImageCountLabel(group);
     const groupTitle = v3ReadableText(group.title, group.goal || "V3 项目图片");
     const card = document.createElement("article");
     card.className = "v3-history-card v3-history-project-card";
     card.dataset.v3HistoryProjectGroup = group.projectId;
+    const canView = Boolean(previewUrl || Number(group.count) > 0);
+    const cover = previewUrl
+      ? `<img alt="${escapeHtml(groupTitle)}" loading="lazy" decoding="async" />`
+      : `<span class="v3-history-empty-thumb">${escapeHtml(emptyImageLabel)}</span>`;
     card.innerHTML = `
-      <button class="v3-history-project-preview" type="button" data-v3-history-project-group="${escapeHtml(group.projectId)}" aria-label="查看项目生成图片">
-        <span class="v3-history-stack" aria-hidden="true">
-          ${Array.from({ length: stackCount }, () => "<span></span>").join("")}
-        </span>
-        ${previewUrl ? `<img alt="${escapeHtml(groupTitle)}" loading="lazy" decoding="async" />` : `<span class="v3-history-empty-thumb">${escapeHtml(emptyImageLabel)}</span>`}
-      </button>
+      ${canView
+        ? `<button class="v3-history-project-preview" type="button" data-v3-history-project-group="${escapeHtml(group.projectId)}" aria-label="查看 ${escapeHtml(groupTitle)} 的图片">${cover}</button>`
+        : `<div class="v3-history-project-preview">${cover}</div>`}
       <div class="v3-history-body">
         <strong>${escapeHtml(v3ShortText(groupTitle, 32))}</strong>
         <div class="v3-history-meta">
           <span>${escapeHtml(v3TemplatePlainLabel(group.templateId || "general_template"))}</span>
           <span>${countLabel}</span>
-          <span class="v3-source-badge">生成方式：${escapeHtml(generatedImageSourceText(group.latestItem, group.project))}</span>
-          <span>${escapeHtml(formatDate(group.latestAt))}</span>
+          ${group.latestItem ? `<span class="v3-source-badge" title="生成方式">${escapeHtml(generatedImageSourceText(group.latestItem, group.project))}</span>` : ""}
+          ${group.latestAt ? `<span>${escapeHtml(formatDate(group.latestAt))}</span>` : ""}
         </div>
       </div>
       <div class="v3-history-actions">
         <button type="button" class="button compact primary" data-v3-history-project="${escapeHtml(group.projectId)}">继续项目</button>
-        <button type="button" class="button compact ghost" data-v3-history-project-group="${escapeHtml(group.projectId)}">查看图片</button>
       </div>
     `;
     els.v3HistoryList.appendChild(card);
@@ -4694,19 +4676,10 @@ function renderV3History() {
     const loadMore = document.createElement("article");
     loadMore.className = "v3-history-card v3-history-project-card v3-history-load-more-card";
     loadMore.innerHTML = `
-      <button class="v3-history-project-preview v3-history-load-more-preview" type="button" data-v3-history-load-more aria-label="加载更多项目">
-        <span>${groups.length - visibleGroups.length}</span>
+      <button type="button" class="button compact secondary" data-v3-history-load-more
+        ${v3State.projectsLoadingMore ? "disabled" : ""}>
+        ${v3State.projectsLoadingMore ? "加载中…" : "加载更多项目"}
       </button>
-      <div class="v3-history-body">
-        <strong>查看更多项目</strong>
-        <div class="v3-history-meta">
-          <span>只加载缩略图封面</span>
-          <span>不会拖慢首页</span>
-        </div>
-      </div>
-      <div class="v3-history-actions">
-        <button type="button" class="button compact secondary" data-v3-history-load-more>加载更多</button>
-      </div>
     `;
     els.v3HistoryList.appendChild(loadMore);
   }
@@ -5129,11 +5102,12 @@ function renderV3ProjectDetail() {
   if (project?.primary_template_id && v3State.view === "workspace") {
     v3State.selectedTemplate = project.primary_template_id;
   }
-  if (els.v3ProjectTitle) els.v3ProjectTitle.textContent = project ? v3ProjectDisplayTitle(project) : "未打开项目";
+  const projectTitle = project ? v3ProjectDisplayTitle(project) : "未打开项目";
+  if (els.v3ProjectTitle) els.v3ProjectTitle.textContent = projectTitle;
   if (els.v3ProjectGoal) {
-    els.v3ProjectGoal.textContent = project
-      ? `项目目标：${v3ShortText(v3ProjectDisplayGoal(project), 92)}`
-      : "打开项目后，这里展示图片、已选参考和继续入口。";
+    const goal = project ? v3ShortText(v3ProjectDisplayGoal(project, ""), 140) : "";
+    els.v3ProjectGoal.textContent = goal;
+    els.v3ProjectGoal.hidden = !goal || goal === projectTitle;
   }
   if (els.v3ProjectStyleChips) {
     const chips = project?.memory_summary?.confirmed_style_chips || project?.latest_context?.confirmed_visual_tone || [];
@@ -5786,7 +5760,7 @@ function appendV3ReviewOnlyResultCards(board, items, { job, startIndex = 0 } = {
     const downloadUrl = v3OutputDownloadUrl(item);
     card.className = "v3-result-card v3-review-only-card";
     card.innerHTML = `
-      <button class="v3-result-preview" type="button" data-v3-review-preview aria-label="预览复核图"><img alt="${escapeHtml(title)}" loading="eager" /></button>
+      <button class="v3-result-preview" type="button" data-v3-review-preview aria-label="预览 ${escapeHtml(title)}"><img alt="${escapeHtml(title)}" loading="eager" /></button>
       <div class="v3-card-head">
         <strong>${escapeHtml(title)}</strong>
         <span class="mini-pill">仅供复核</span>
@@ -6171,7 +6145,7 @@ function v3ProjectOutputReason(item) {
   const rawReason = item?.selection_reason || item?.recommendation || item?.purpose || item?.project_goal || "";
   const text = v3ShortText(rawReason, 64);
   if (!text || ["accept", "accepted", "approved", "pass", "passed", "ok", "true"].includes(text.toLowerCase())) {
-    return "已完成，可作为当前项目的后续方向继续使用";
+    return "";
   }
   if (text.toLowerCase() === "manual_review") return "图片已生成，自动复核建议人工确认细节";
   if (["retry", "retry_recommended", "failed_after_retry"].includes(text.toLowerCase())) {
@@ -6243,7 +6217,7 @@ function renderV3ProjectOutputBoard() {
     return;
   }
   if (!items.length && !reviewItems.length) {
-    els.v3ProjectOutputBoard.textContent = "正式交付图片会显示在这里。满意的成果可以单独设为下一步的延续方向。";
+    els.v3ProjectOutputBoard.textContent = "还没有交付图片。";
     return;
   }
   items.forEach((item, index) => {
@@ -6264,18 +6238,23 @@ function renderV3ProjectOutputBoard() {
       <button class="v3-project-output-preview" type="button" data-v3-project-preview="${index}" aria-label="查看项目图片"><img alt="${escapeHtml(title)}" loading="${eager ? "eager" : "lazy"}" decoding="async" ${index === 0 ? "fetchpriority=\"high\" data-v3-project-first-preview=\"true\"" : ""} /></button>
       <div>
         <strong>${escapeHtml(title)}</strong>
-        <p>${escapeHtml(reason)}</p>
+        ${reason ? `<p>${escapeHtml(reason)}</p>` : ""}
       </div>
       <div class="v3-result-meta">
         <span class="v3-source-badge">生成方式：${escapeHtml(generatedImageSourceText(item, project))}</span>
-        <span>${isSelected ? "已用于延续方向" : "可设为主图"}</span>
+        ${isSelected ? "<span>已设为延续方向</span>" : ""}
         ${reviewNotice ? `<span>${escapeHtml(reviewNotice)}</span>` : ""}
         ${downloadUrl ? `<button class="v3-result-download" type="button" data-v3-download-url="${escapeHtml(v3MediaUrl(downloadUrl))}">下载</button>` : ""}
       </div>
       <div class="v3-output-actions">
-        ${ecommerceProject ? "" : `<button type="button" data-v3-output-action="prompt" data-v3-output-index="${index}">提示词</button>`}
-        <button type="button" data-v3-output-action="select" data-v3-output-index="${index}" ${isSelected ? "disabled" : ""}>${isSelected ? "已设为主图" : "设为主图"}</button>
-        <button type="button" data-v3-output-action="remove_from_project" data-v3-output-index="${index}">从项目成果移除</button>
+        ${isSelected ? "" : `<button type="button" data-v3-output-action="select" data-v3-output-index="${index}">设为延续方向</button>`}
+        <details class="v3-card-menu">
+          <summary class="button compact ghost">更多</summary>
+          <div class="v3-card-menu-items">
+            ${ecommerceProject ? "" : `<button type="button" data-v3-output-action="prompt" data-v3-output-index="${index}">提示词</button>`}
+            <button type="button" data-v3-output-action="remove_from_project" data-v3-output-index="${index}">从项目成果移除</button>
+          </div>
+        </details>
       </div>
     `;
     const image = card.querySelector(".v3-project-output-preview img");
@@ -6300,7 +6279,6 @@ function renderV3ProjectOutputBoard() {
     details.innerHTML = `
       <summary>
         <span>复核记录 ${reviewItems.length} 张</span>
-        <small>未通过正式交付的图片，仅供查看，不能设为后续参考</small>
       </summary>
       <div class="v3-review-output-grid"></div>
     `;
@@ -6312,8 +6290,10 @@ function renderV3ProjectOutputBoard() {
       card.className = "v3-review-output-tile";
       card.innerHTML = `
         <button class="v3-process-output-tile" type="button" aria-label="查看${escapeHtml(title)}"><img alt="${escapeHtml(title)}" loading="lazy" /></button>
-        <strong class="mini-pill">仅供复核 · 未进入正式交付</strong>
-        <strong>${escapeHtml(title)}</strong>
+        <div class="v3-card-head">
+          <strong>${escapeHtml(title)}</strong>
+          <span class="mini-pill">仅供复核</span>
+        </div>
         <span>${escapeHtml(v3ProjectReviewReason(item))}</span>
         <span class="v3-source-badge">生成方式：${escapeHtml(generatedImageSourceText(item, project))}</span>
       `;
@@ -7280,48 +7260,15 @@ function v3BrainPromptGuidance(metadataArtifacts = {}) {
   return {};
 }
 
-function renderV3ProductionEntry({ project, imageCount, originalCount, continuationCount, avoidCount, isEcommerce }) {
-  const hasProject = Boolean(project?.project_id);
-  const title = isEcommerce ? "继续制作商品图片" : "继续生成图片";
-  const body = continuationCount
-    ? `沿用 ${continuationCount} 个已选成片方向继续。`
-    : originalCount
-      ? `保留 ${originalCount} 张原始参考图作为生成依据；满意成片可单独设为主图。`
-      : "先生成，再挑满意方向。";
-  const imageLabel = imageCount ? `${imageCount} 张图片` : "还未出图";
-  const avoidLabel = avoidCount ? `${avoidCount} 条避开方向` : "暂无避开方向";
-  return `
-    <button type="button" class="v3-step-card v3-production-entry current active" data-v3-step="compose" ${hasProject ? "" : "disabled"}>
-      <span class="v3-production-kicker">本项目继续生产</span>
-      <strong>${escapeHtml(title)}</strong>
-      <small>${escapeHtml(body)} 结果会自动回到项目里。</small>
-      <span class="v3-production-meta" aria-label="项目续作状态">
-        <em>${escapeHtml(continuationCount ? `${continuationCount} 个已选方向` : originalCount ? `${originalCount} 张原始参考图` : "可先生成再选")}</em>
-        <em>${escapeHtml(imageLabel)}</em>
-        <em>${escapeHtml(avoidLabel)}</em>
-      </span>
-    </button>
-  `;
-}
-
 function renderV3StepCards() {
   if (!els.v3StepCards) return;
-  const project = v3State.currentProject;
-  const outputItems = v3CurrentJobImageItems();
-  const referenceGroups = v3ProjectReferenceGroups(project);
-  const avoidCount = Array.isArray(project?.rejected_direction_notes) ? project.rejected_direction_notes.length : 0;
-  const imageCount = outputItems.length;
-  const isEcommerce = v3State.selectedScenario === "ecommerce";
-  v3State.activeProjectStep = "compose";
-  els.v3StepCards.innerHTML = renderV3ProductionEntry({
-    project,
-    imageCount,
-    originalCount: referenceGroups.original_inputs.length,
-    continuationCount: referenceGroups.continuation_outputs.length,
-    avoidCount,
-    isEcommerce,
-  });
-  if (els.v3StepActionRegion) els.v3StepActionRegion.dataset.v3ActiveStep = "compose";
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "button primary compact v3-production-entry";
+  button.dataset.v3Step = "compose";
+  button.disabled = !v3State.currentProject?.project_id;
+  button.textContent = v3State.selectedScenario === "ecommerce" ? "继续制作商品图片" : "继续生成";
+  els.v3StepCards.replaceChildren(button);
 }
 
 function handleV3StepCardClick(event) {
@@ -7331,28 +7278,16 @@ function handleV3StepCardClick(event) {
 }
 
 function v3ProjectSubpageCopy(stepKey = "compose") {
-  const ecommerceActive = v3State.selectedScenario === "ecommerce";
   const map = {
     compose: {
-      eyebrow: "继续生产",
-      title: ecommerceActive ? "继续制作商品图片" : "继续生成图片",
-      intro: ecommerceActive ? "写清这次想呈现的画面，按需补充商品图和事实，再选择数量。" : "写一句目标，可补参考图，V3 会沿用本项目方向出图。",
+      title: v3State.selectedScenario === "ecommerce" ? "继续制作商品图片" : "继续生成图片",
     },
-    review: {
-      eyebrow: "查看结果",
-      title: "查看这次生成的图片",
-      intro: "看图、下载、选择满意方向。",
-    },
+    review: { title: "本次生成结果" },
     select: {
-      eyebrow: "选定方向",
-      title: "把满意结果设为延续方向",
-      intro: "选中后，后续生成会优先沿用这张图的感觉。",
+      title: "选择延续方向",
+      intro: "后续生成会沿用你选中的画面方向。",
     },
-    continue: {
-      eyebrow: "继续优化",
-      title: "沿着已选方向继续生成",
-      intro: "继续生成同一视觉方向的图片。",
-    },
+    continue: { title: "继续优化" },
   };
   return map[stepKey] || map.compose;
 }
@@ -7361,7 +7296,7 @@ function renderV3ProjectSubpageScene(stepKey = "compose") {
   if (!els.v3SubpageBody) return;
   const rendererMap = {
     compose: renderV3BriefScene,
-    review: renderV3ReviewScene,
+    review: () => "",
     select: renderV3SelectScene,
     continue: renderV3ContinueScene,
   };
@@ -7405,48 +7340,13 @@ function renderV3SceneRows(rows) {
 }
 
 function renderV3BriefScene() {
-  const { project, refs, originalRefs, isEcommerce } = v3SceneStats();
-  const avoidCount = Array.isArray(project?.rejected_direction_notes) ? project.rejected_direction_notes.length : 0;
-  const isPhotography = v3ScenarioForTemplate(v3ProjectTemplateId(project)) === "photography";
-  const modeText = isEcommerce
-    ? "电商套图"
-    : isPhotography
-      ? (v3State.selectedPreset === "professional_set" ? "三张专业套图" : "单张摄影")
-      : "通用套图";
-  const referenceText = refs.length
-    ? `沿用 ${refs.length} 个已选成片方向`
-    : originalRefs.length
-      ? `保留 ${originalRefs.length} 张原始参考图作为生成依据`
-      : "生成后再挑满意方向";
-  const avoidText = avoidCount ? `避开 ${avoidCount} 条不喜欢方向` : "暂无避开方向";
-  return `
-    <div class="v3-production-context">
-      <span>${escapeHtml(modeText)}</span>
-      <strong>${escapeHtml(referenceText)}</strong>
-      <p>${escapeHtml(`${avoidText}。你只要写一句本次目标，其他由 V3 自动整理。`)}</p>
-    </div>
-  `;
-}
-
-function renderV3ReviewScene() {
-  const { images, refs } = v3SceneStats();
-  return renderV3SceneRows([
-    {
-      label: "图片",
-      value: images.length ? `${images.length} 张可查看` : "还没有生成图片",
-    hint: images.length ? "下方可以放大、下载，也可以直接设为延续方向。" : "先回到“写需求”生成第一组图片。",
-    },
-    {
-      label: "判断",
-      value: "先选方向，不追完美",
-      hint: "只要有一张接近想要的感觉，就可以设为参考，后续会更稳定。",
-    },
-    {
-      label: "已确认",
-      value: `${refs.length} 个参考`,
-      hint: refs.length ? "项目后续会沿着这些图继续。" : "还没选图，建议先选一张最接近的。",
-    },
-  ]);
+  const { refs, originalRefs, avoidCount } = v3SceneStats();
+  const context = [
+    originalRefs.length && `${originalRefs.length} 张原始参考图`,
+    refs.length && `${refs.length} 个已选延续方向`,
+    avoidCount && `${avoidCount} 条避开方向`,
+  ].filter(Boolean).join(" · ");
+  return context ? `<p class="v3-production-context">${escapeHtml(context)}</p>` : "";
 }
 
 function renderV3SelectScene() {
@@ -7537,13 +7437,11 @@ function renderV3ContinueSceneSimplified() {
 function applyV3SubpageSceneVisibility(stepKey = "compose") {
   if (els.v3ProjectSubpage) els.v3ProjectSubpage.dataset.v3Scene = stepKey;
   const composer = els.v3ProjectSubpage?.querySelector(".v3-composer-panel");
-  const results = els.v3ProjectSubpage?.querySelector(".v3-results-panel");
   const side = els.v3ProjectSubpage?.querySelector(".v3-side-stack");
   const showComposer = stepKey === "compose";
-  const showResults = stepKey === "compose" || stepKey === "review" || stepKey === "select";
   const showSide = stepKey === "compose" && v3State.selectedScenario === "ecommerce";
   if (composer) composer.hidden = !showComposer;
-  if (results) results.hidden = !showResults;
+  syncV3ResultPanelVisibility(v3State.currentJob, Boolean(v3EcommerceReviewWithheldFinalizationOperation()));
   if (side) side.hidden = !showSide;
   if (els.v3ProjectNextActions) els.v3ProjectNextActions.hidden = true;
 }
@@ -7556,28 +7454,29 @@ function openV3ProjectSubpage(stepKey = "compose") {
   releaseV3ScrollLockIfNoModal();
   v3State.activeProjectStep = stepKey || "compose";
   const copy = v3ProjectSubpageCopy(v3State.activeProjectStep);
-  if (els.v3SubpageEyebrow) els.v3SubpageEyebrow.textContent = copy.eyebrow;
   if (els.v3SubpageTitle) els.v3SubpageTitle.textContent = copy.title;
-  if (els.v3SubpageIntro) els.v3SubpageIntro.textContent = copy.intro;
-  if (els.v3ProjectSubpage) els.v3ProjectSubpage.hidden = false;
+  if (els.v3SubpageIntro) {
+    els.v3SubpageIntro.textContent = copy.intro || "";
+    els.v3SubpageIntro.hidden = !copy.intro;
+  }
+  if (els.v3ProjectSubpage) {
+    els.v3ProjectSubpage.hidden = false;
+    els.v3ProjectSubpage.scrollTop = 0;
+  }
   renderV3StepCards();
   renderV3ProjectNextActions();
   renderV3ProjectSubpageScene(v3State.activeProjectStep);
-  if (els.v3ProjectSubpage?.scrollIntoView) {
-    els.v3ProjectSubpage.scrollIntoView({ behavior: "smooth", block: "start" });
-  }
-  if (v3State.activeProjectStep === "compose" && els.v3PromptInput?.focus) {
-    window.setTimeout(() => els.v3PromptInput.focus(), 120);
+  if (v3State.activeProjectStep === "compose") {
+    els.v3PromptInput?.focus({ preventScroll: true });
+  } else {
+    els.v3CloseSubpageBtn?.focus({ preventScroll: true });
   }
 }
 
 function closeV3ProjectSubpage({ silent = false } = {}) {
   if (els.v3ProjectSubpage) els.v3ProjectSubpage.hidden = true;
   if (!silent) {
-    renderV3StepCards();
-    if (els.v3StepActionRegion?.scrollIntoView) {
-      els.v3StepActionRegion.scrollIntoView({ behavior: "smooth", block: "nearest" });
-    }
+    els.v3StepCards?.querySelector("[data-v3-step]")?.focus();
   }
 }
 
@@ -8333,9 +8232,8 @@ function handleV3HistoryClick(event) {
     openV3Project(directProjectId);
     return;
   }
-  const groupButton = event.target.closest("[data-v3-history-project-group]");
-  const card = event.target.closest("[data-v3-history-project-group]");
-  const projectId = groupButton?.dataset.v3HistoryProjectGroup || card?.dataset.v3HistoryProjectGroup || "";
+  const groupButton = event.target.closest("button[data-v3-history-project-group]");
+  const projectId = groupButton?.dataset.v3HistoryProjectGroup || "";
   if (projectId) openV3ProjectHistoryModal(projectId);
 }
 
@@ -10633,9 +10531,8 @@ function renderV3Assets() {
     els.v3AssetSummary.textContent = v3State.files.length ? copy.assetSummaryWithCount(v3State.files.length) : copy.assetSummaryEmpty;
   }
   els.v3AssetList.innerHTML = "";
-  els.v3AssetList.classList.toggle("empty-v3-list", v3State.files.length === 0);
+  els.v3AssetList.hidden = v3State.files.length === 0;
   if (!v3State.files.length) {
-    els.v3AssetList.textContent = copy.assetEmpty;
     updateV3ReferencePriorityStatuses();
     return;
   }
@@ -10924,12 +10821,7 @@ function syncV3GenerationCountControl() {
       input.disabled = false;
       input.removeAttribute("aria-label");
     }
-    if (els.v3CountValue) els.v3CountValue.textContent = String(requested);
-    if (els.v3CountHint) {
-      els.v3CountHint.textContent = scenarioId === "ecommerce"
-        ? `本次准备生成 ${requested} 张完整图片；不支持时会明确提示，不会少生成。`
-        : `本次准备生成 ${requested} 张图片。`;
-    }
+    if (els.v3CountHint) els.v3CountHint.hidden = true;
     return;
   }
   v3State.generationCount = fixedCount;
@@ -10938,8 +10830,10 @@ function syncV3GenerationCountControl() {
     input.disabled = true;
     input.setAttribute("aria-label", `摄影模式固定生成数量 ${fixedCount} 张`);
   }
-  if (els.v3CountValue) els.v3CountValue.textContent = String(fixedCount);
-  if (els.v3CountHint) els.v3CountHint.textContent = `本次准备生成 ${fixedCount} 张图片。`;
+  if (els.v3CountHint) {
+    els.v3CountHint.textContent = "张数由当前拍摄方式固定。";
+    els.v3CountHint.hidden = false;
+  }
 }
 
 function v3CurrentGenerationSettings() {
@@ -10955,7 +10849,6 @@ function v3CurrentGenerationSettings() {
     els.v3CountInput.value = String(count);
     els.v3CountInput.disabled = fixedCount !== null;
   }
-  if (els.v3CountValue) els.v3CountValue.textContent = String(count);
   return {
     count,
     size,
@@ -12181,6 +12074,7 @@ function clearV3Progress() {
   v3State.progressType = "info";
   v3State.progressNoticeKey = "";
   v3State.longRunNoticeKey = "";
+  if (els.v3ProgressPanel) els.v3ProgressPanel.hidden = !v3State.currentJob;
   renderV3ProjectWorkflow();
 }
 
@@ -12198,6 +12092,7 @@ function setV3Progress(stageKey = "planning", detail = "", type = "info", { forc
   v3State.progressStageKey = normalized;
   v3State.progressDetail = detail || stage.label;
   v3State.progressType = type;
+  if (els.v3ProgressPanel) els.v3ProgressPanel.hidden = false;
   if (normalized === "billing" && v3State.loading && els.v3CreateJobBtn) {
     els.v3CreateJobBtn.textContent = "确认扣费中…";
   }
@@ -12251,7 +12146,10 @@ function renderV3Job(job) {
     v3State.progressStartedAt = null;
     v3State.progressDetail = "";
   }
-  if (els.v3JobStatus) els.v3JobStatus.textContent = job?.metadata?.image_billing?.status === "pending" ? "确认扣费" : (reviewWithheldFinalization ? "人工复核" : (deliveryRouteUnavailable ? "交付选项" : (ambiguousProviderRequestHold ? "确认条件" : (job ? v3StatusLabel(job.status) : "待创建"))));
+  if (els.v3JobStatus) {
+    els.v3JobStatus.hidden = !job && !reviewWithheldFinalization && !deliveryRouteUnavailable && !ambiguousProviderRequestHold;
+    els.v3JobStatus.textContent = job?.metadata?.image_billing?.status === "pending" ? "确认扣费" : (reviewWithheldFinalization ? "人工复核" : (deliveryRouteUnavailable ? "交付选项" : (ambiguousProviderRequestHold ? "确认条件" : (job ? v3StatusLabel(job.status) : ""))));
+  }
   if (els.v3JobId) els.v3JobId.textContent = reviewWithheldFinalization || deliveryRouteUnavailable || ambiguousProviderRequestHold || v3IsActiveEcommerceTerminalReceipt(job) ? "-" : (job?.job_id ? shortOutputId(job.job_id) : "-");
   renderV3ResultBoard(job);
   renderV3PhotographyRoleBoard(job);
@@ -12355,7 +12253,12 @@ function renderV3EcommerceSummary(summary, metadata = null, job = null) {
 
 function renderV3OutcomeItems(entries) {
   if (!els.v3CapabilityList) return;
-  if (v3EcommerceReviewWithheldFinalizationOperation()) {
+  const awaitingReview = v3EcommerceReviewWithheldFinalizationOperation();
+  if (els.v3ProgressPanel) {
+    els.v3ProgressPanel.hidden = !awaitingReview && !v3State.currentJob && !v3State.progressDetail;
+    els.v3ProgressPanel.classList.toggle("is-settled", !v3State.loading && v3JobDeliverySettled(v3State.currentJob));
+  }
+  if (awaitingReview) {
     if (els.v3SummaryTitle) els.v3SummaryTitle.textContent = "等待人工确认";
     if (els.v3SummaryPill) els.v3SummaryPill.textContent = "人工复核";
     if (els.v3ProgressFill) els.v3ProgressFill.style.width = "100%";
@@ -12413,6 +12316,7 @@ function renderV3OutcomeItems(entries) {
     els.v3SummaryIntro.textContent =
       (deliveryWithheld && v3JobFinalDeliveryNotice(v3State.currentJob)) ||
       (v3State.loading && v3State.progressDetail) ||
+      (v3JobDeliverySettled(v3State.currentJob) && (v3ImageBillingNotice(v3State.currentJob) || "可查看本次结果。")) ||
       items[activeIndex] ||
       (v3State.currentJob ? "V3 正在把项目需求整理成可执行的画面方向。" : "写一句需求后，V3 会把它整理成清晰的画面方向。");
   }
@@ -12596,6 +12500,13 @@ function v3PlainWarningText(item) {
   return text;
 }
 
+function syncV3ResultPanelVisibility(job, reviewWithheld) {
+  const panel = els.v3ResultBoard?.closest(".v3-results-panel");
+  if (!panel) return;
+  const scene = els.v3ProjectSubpage?.dataset.v3Scene || "compose";
+  panel.hidden = !(scene === "review" || scene === "select" || (scene === "compose" && (job || reviewWithheld)));
+}
+
 function renderV3ResultBoard(job) {
   if (!els.v3ResultBoard) return;
   const scenarioId = job?.scenario?.scenario_id || v3State.selectedScenario || "general_creative";
@@ -12604,13 +12515,14 @@ function renderV3ResultBoard(job) {
   const candidates = Array.isArray(job?.candidates) ? job.candidates : [];
   const warnings = Array.isArray(job?.warnings) ? job.warnings : [];
   const finalizationWithheld = v3EcommerceReviewWithheldFinalizationOperation(v3State.currentProject, job);
+  syncV3ResultPanelVisibility(job, finalizationWithheld);
   releaseV3ImageBindingsWithin(els.v3ResultBoard);
   els.v3ResultBoard.innerHTML = "";
   if (finalizationWithheld) {
     v3State.resultItems = [];
     els.v3ResultBoard.classList.remove("empty-v3-board");
     const notice = document.createElement("article");
-    notice.className = "v3-result-card v3-result-card-wide v3-review-hold-card";
+    notice.className = "v3-result-notice v3-review-hold-card";
     notice.innerHTML = `
       <div class="v3-card-head">
         <strong>审核未闭环，图片保留在复核区</strong>
@@ -12622,10 +12534,10 @@ function renderV3ResultBoard(job) {
   }
   const persistedItems = finalizationWithheld ? [] : v3ProjectOutputsForJob(job?.job_id);
   const hasPersistedDelivery = persistedItems.some((item) => v3OutputVisibleInProject(item));
-  els.v3ResultBoard.classList.toggle("empty-v3-board", !job);
+  els.v3ResultBoard.classList.toggle("empty-v3-board", !job && !finalizationWithheld);
   if (!job) {
     v3State.resultItems = [];
-    els.v3ResultBoard.textContent = copy.emptyResult;
+    if (!finalizationWithheld) els.v3ResultBoard.textContent = copy.emptyResult;
     return;
   }
   const billing = job?.metadata?.image_billing;
@@ -12642,7 +12554,7 @@ function renderV3ResultBoard(job) {
     els.v3ResultBoard.classList.add("empty-v3-board");
     if (v3JobDeliveryWithheld(job) || finalizationWithheld) {
       const notice = document.createElement("article");
-      notice.className = "v3-result-card v3-result-card-wide v3-review-hold-card";
+      notice.className = "v3-result-notice v3-review-hold-card";
       const reviewLines = v3JobFinalDeliveryReviewLines(job);
       notice.innerHTML = finalizationWithheld ? "" : `
         <div class="v3-card-head">
@@ -12660,7 +12572,7 @@ function renderV3ResultBoard(job) {
     }
     if (["blocked", "failed", "not_found"].includes(String(job.status || "").toLowerCase())) {
       const notice = document.createElement("article");
-      notice.className = "v3-result-card";
+      notice.className = "v3-result-notice";
       notice.innerHTML = `
         <div class="v3-card-head">
           <strong>这次暂时无法生成</strong>
@@ -12671,6 +12583,7 @@ function renderV3ResultBoard(job) {
       els.v3ResultBoard.appendChild(notice);
       return;
     }
+    els.v3ResultBoard.classList.add("empty-v3-board");
     els.v3ResultBoard.textContent = job.status === "finalizing"
       ? "图片正在完成质量检查和最终交付，请稍候。"
       : "图片正在生成中，请稍候。";
@@ -12678,7 +12591,7 @@ function renderV3ResultBoard(job) {
   }
   if (reviewCertification) {
     const notice = document.createElement("article");
-    notice.className = "v3-result-card";
+    notice.className = "v3-result-notice";
     notice.innerHTML = `
       <div class="v3-card-head">
         <strong>${escapeHtml(v3ReviewCertificationLabel(reviewCertification))}</strong>
@@ -12707,29 +12620,19 @@ function renderV3ResultBoard(job) {
   const reviewItems = v3ReviewOnlyJobImageItems(job)
     .filter((item) => !items.some((delivered) => v3OutputItemIdentity(delivered) === v3OutputItemIdentity(item)))
     .slice(0, Math.max(0, expectedCount - items.length));
-  if (scenarioId === "ecommerce") {
-    const summary = document.createElement("p");
-    summary.className = "v3-result-delivery-summary";
-    summary.textContent = items.length === expectedCount
-      ? `已交付 ${items.length} 张完整图片。`
-      : `本次请求 ${expectedCount} 张：已交付 ${items.length} 张，另 ${reviewItems.length} 张仅供复核。`;
-    els.v3ResultBoard.appendChild(summary);
-  } else if (reviewItems.length) {
-    const summary = document.createElement("p");
-    summary.className = "v3-result-delivery-summary";
-    summary.textContent = `本次请求 ${expectedCount} 张：已交付 ${items.length} 张，另 ${reviewItems.length} 张仅供复核。`;
-    els.v3ResultBoard.appendChild(summary);
+  const summary = document.createElement("p");
+  summary.className = "v3-result-delivery-summary";
+  const counts = [`已交付 ${items.length} 张`];
+  if (reviewItems.length) counts.push(`仅供复核 ${reviewItems.length} 张`);
+  if (items.length + reviewItems.length < expectedCount) {
+    counts.push(`未交付 ${expectedCount - items.length - reviewItems.length} 张`);
   }
+  summary.textContent = counts.join(" · ");
+  els.v3ResultBoard.appendChild(summary);
   v3State.resultItems.slice(0, 8).forEach((item, index) => {
     const card = document.createElement("article");
     const isSelected = v3IsOutputItemSelected(item);
     card.className = `v3-result-card${isSelected ? " selected" : ""}`;
-    {
-    const title = scenarioId === "ecommerce"
-      ? `图片 ${index + 1}`
-      : item.asset_id || item.candidate_id || `candidate_${index + 1}`;
-    const fallbackPurpose = scenarioId === "ecommerce" ? "用于电商展示" : "用于商业视觉展示";
-    }
     const metadata = item.metadata || {};
     const photographyRole = metadata.photography_lineage_role || metadata.role_key || item.role_key || "";
     const title = scenarioId === "ecommerce"
@@ -12737,8 +12640,7 @@ function renderV3ResultBoard(job) {
       : scenarioId === "photography"
         ? `${v3PhotographyRoleLabel(photographyRole)} ${index + 1}`
         : `创意图片 ${index + 1}`;
-    const fallbackPurpose = scenarioId === "ecommerce" ? "用于电商展示" : scenarioId === "photography" ? "用于摄影交付" : "用于商业视觉展示";
-    const cardPurpose = v3OutputDisplayPurpose(item, fallbackPurpose);
+    const cardPurpose = v3OutputDisplayPurpose(item);
     const itemStatus = String(item.status || "");
     const status = isSelected ? "selected" : (itemStatus === "selected" ? job.status : (itemStatus || job.status));
     const imageCandidates = v3OutputImageCandidates(item);
@@ -12747,21 +12649,24 @@ function renderV3ResultBoard(job) {
     card.innerHTML = `
       ${
         hasRealImage
-          ? `<button class="v3-result-preview" type="button" data-v3-preview="${escapeHtml(String(index))}" aria-label="预览生成图"><img alt="${escapeHtml(v3ReadableTitle(title))}" loading="eager" /></button>`
+          ? `<button class="v3-result-preview" type="button" data-v3-preview="${escapeHtml(String(index))}" aria-label="预览 ${escapeHtml(v3ReadableTitle(title))}"><img alt="${escapeHtml(v3ReadableTitle(title))}" loading="eager" /></button>`
           : `<div class="v3-result-placeholder"><span>${escapeHtml(job.status === "generated" ? "准备中" : "已规划")}</span></div>`
       }
       <div class="v3-card-head">
         <strong>${escapeHtml(v3ReadableTitle(title))}</strong>
-        <span class="mini-pill">${escapeHtml(v3StatusLabel(status))}</span>
+        ${isSelected ? '<span class="mini-pill">延续方向</span>' : ""}
       </div>
-      <p>${escapeHtml(cardPurpose)}</p>
+      ${cardPurpose ? `<p>${escapeHtml(cardPurpose)}</p>` : ""}
       <div class="v3-result-meta">
         <span class="v3-source-badge">生成方式：${escapeHtml(generatedImageSourceText(item, job))}</span>
         ${downloadUrl ? `<button class="v3-result-download" type="button" data-v3-download-url="${escapeHtml(v3MediaUrl(downloadUrl))}">下载</button>` : ""}
       </div>
       <div class="v3-output-actions">
-        <button type="button" data-v3-result-action="select" data-v3-result-index="${index}" ${isSelected ? "disabled" : ""}>设为延续方向</button>
-        <button type="button" data-v3-result-action="remove_from_project" data-v3-result-index="${index}">从项目成果移除</button>
+        ${isSelected ? "" : `<button type="button" data-v3-result-action="select" data-v3-result-index="${index}">设为延续方向</button>`}
+        <details class="v3-card-menu">
+          <summary class="button compact ghost">更多</summary>
+          <div class="v3-card-menu-items"><button type="button" data-v3-result-action="remove_from_project" data-v3-result-index="${index}">从项目成果移除</button></div>
+        </details>
       </div>
     `;
     const image = card.querySelector(".v3-result-preview img");

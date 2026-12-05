@@ -47,7 +47,7 @@ def browser():
 def image_page(browser):
     contexts = []
 
-    def open_page(mobile, failure):
+    def open_page(mobile, failure, *, with_layout=False):
         context = browser.new_context(viewport={"width": 420, "height": 900} if mobile else None)
         contexts.append(context)
         page = context.new_page()
@@ -66,6 +66,11 @@ def image_page(browser):
             if url.path == "/":
                 route.fulfill(body=html, content_type="text/html")
                 return
+            if with_layout and url.path.startswith("/static/") and url.path.endswith(".css"):
+                css = APP / "static" / url.path.removeprefix("/static/")
+                if css.is_file():
+                    route.fulfill(path=css, content_type="text/css; charset=utf-8")
+                    return
             resource = f"{url.path}?{url.query}" if url.query else url.path
             if resource not in pixels:
                 route.abort()
@@ -260,3 +265,134 @@ def test_h5_return_from_failed_v3_lightbox_restores_known_home_cover(image_page,
     expect(cover).to_have_js_property("naturalWidth", 32, timeout=4500)
     assert requests.count(WEBP_PREVIEW) == 1
     assert ORIGINAL not in requests
+
+
+@pytest.mark.parametrize("width", [1464, 420], ids=["desktop", "narrow-web"])
+def test_v3_workspace_does_not_use_a_photo_slot_for_the_delivery_summary(image_page, width):
+    page, _, _, _ = image_page(False, None, with_layout=True)
+    page.set_viewport_size({"width": width, "height": 900})
+    project = {
+        "project_id": ITEM["project_id"], "primary_template_id": "general_template",
+        "title": "Saved fixture project", "status": "active", "job_ids": ["layout-job"],
+    }
+    delivered = {**ITEM, "job_id": "layout-job", "status": "generated",
+                 "metadata": {"primary_provenance": {"route": "bridge"}}}
+    review = {
+        **delivered, "output_id": "review-sibling", "review_only": True, "delivery_state": "review_only",
+        "review_reason": "The headline overlaps the subject.",
+        "metadata": {"delivery_attempt_index": 1, "delivery_final_attempt_index": 1},
+    }
+    job = {
+        "job_id": "layout-job", "status": "generated", "scenario": {"scenario_id": "general_creative"},
+        "asset_series": [delivered, review], "metadata": {"requested_image_count": 2},
+    }
+    page.evaluate("""({project, delivered}) => {
+      document.body.dataset.activeModule = "v3";
+      document.querySelectorAll("[data-panel]").forEach(panel => {
+        panel.hidden = panel.dataset.panel !== "v3";
+        panel.classList.toggle("active", !panel.hidden);
+      });
+      v3State.projects = [project, {...project, project_id: "empty-project", job_ids: [], visible_output_count: 0}];
+      v3State.imageHistory = [delivered];
+      v3State.projectsHasMore = true;
+      renderV3History();
+    }""", {"project": project, "delivered": delivered})
+    home = page.locator("#v3HistoryList")
+    assert home.locator("[data-v3-history-load-more]").count() == 1
+    empty_cover = home.locator('article[data-v3-history-project-group="empty-project"] .v3-history-project-preview')
+    assert empty_cover.evaluate("node => node.tagName") == "DIV"
+    cover = home.locator("button.v3-history-project-preview")
+    cover_img = cover.locator("img")
+    cover.scroll_into_view_if_needed()
+    expect(cover_img).to_have_js_property("naturalWidth", 32)
+    cover_box, cover_image_box = cover.bounding_box(), cover_img.bounding_box()
+    assert cover_box["height"] > 90
+    assert abs(cover_box["x"] - cover_image_box["x"]) <= 1
+    assert abs(cover_box["y"] - cover_image_box["y"]) <= 1
+    assert abs(cover_box["width"] - cover_image_box["width"]) <= 2
+
+    page.evaluate("""project => {
+      v3State.currentProject = project;
+      v3State.view = "workspace";
+      els.v3HomeView.hidden = true;
+      els.v3WorkspaceView.hidden = false;
+      renderV3ProjectDetail();
+      renderV3Job(null);
+    }""", project)
+    entry = page.locator("#v3StepCards [data-v3-step]")
+    entry.click()
+    prompt = page.locator("#v3PromptInput")
+    expect(prompt).to_be_focused()
+    expect(page.locator("#v3ProgressPanel")).to_be_hidden()
+    expect(page.locator(".v3-results-panel")).to_be_hidden()
+    expect(page.locator("#v3AssetList")).to_be_hidden()
+    expect(page.locator("#v3PhotographyRoleBoard")).to_be_hidden()
+    mode = page.locator("#v3GenerationModeDetails")
+    assert not mode.evaluate("node => node.open")
+    mode.locator("summary").click()
+    mode.locator('[data-v3-variation-mode="creative_exploration"]').click()
+    expect(mode.locator("#v3VariationModeSummary")).to_have_text("创意探索模式")
+    page.locator("#v3CountInput").select_option("4")
+    assert page.evaluate("v3CurrentGenerationSettings().count") == 4
+
+    page.evaluate("""({job, delivered, review}) => {
+      v3State.currentJob = job;
+      v3State.projectOutputs = [delivered];
+      v3State.projectReviewOutputs = [review];
+      renderV3Job(job);
+    }""", {"job": job, "delivered": delivered, "review": review})
+    panel = page.locator("#v3ProjectSubpage")
+    board = page.locator("#v3ResultBoard")
+    cards = board.locator(".v3-result-card")
+    expect(cards).to_have_count(2)
+    expect(cards.nth(0)).to_contain_text("RenderBridge")
+    expect(cards.nth(1)).to_contain_text(review["review_reason"])
+    expect(cards.nth(1).locator("[data-v3-result-action]")).to_have_count(0)
+    expect(cards.nth(0).locator("img")).to_have_css("object-fit", "contain")
+    expect(cards.nth(1).locator("img")).to_have_js_property("naturalWidth", 32)
+    message, main, sibling, grid = [
+        element.bounding_box() for element in
+        (board.locator(".v3-result-delivery-summary"), cards.nth(0), cards.nth(1), board)
+    ]
+    assert abs(message["width"] - grid["width"]) <= 1
+    assert abs(message["x"] - main["x"]) <= 1 and message["y"] < main["y"]
+    if width > 760:
+        assert abs(main["y"] - sibling["y"]) <= 1
+        assert main["x"] < sibling["x"]
+    else:
+        assert abs(main["x"] - sibling["x"]) <= 1
+        assert sibling["y"] >= main["y"] + main["height"]
+    assert panel.evaluate("node => node.scrollWidth === node.clientWidth")
+
+    page.evaluate('openV3ProjectSubpage("review")')
+    expect(panel).to_have_attribute("data-v3-scene", "review")
+    expect(panel.locator(".v3-composer-panel")).to_be_hidden()
+    expect(panel.locator(".v3-results-panel")).to_be_visible()
+    page.evaluate("renderV3ProjectDetail()")
+    expect(panel).to_have_attribute("data-v3-scene", "review")
+    actions = cards.nth(0).locator(".v3-card-menu")
+    remove = actions.locator('[data-v3-result-action="remove_from_project"]')
+    expect(remove).to_be_hidden()
+    actions.locator("summary").click()
+    expect(remove).to_be_visible()
+    page.locator("#v3CloseSubpageBtn").click()
+    expect(panel).to_be_hidden()
+    expect(entry).to_be_focused()
+
+    if width > 1100:
+        page.evaluate("""() => {
+          v3State.selectedScenario = "ecommerce";
+          els.v3CommercePanel.hidden = false;
+          openV3ProjectSubpage("compose");
+          renderV3EcommercePlanList(null);
+        }""")
+        side = panel.locator(".v3-side-stack")
+        expect(side).to_be_hidden()
+        page.evaluate("""() => renderV3EcommercePlanList({
+          remote_brain_output_intents: [{output_id: "ecommerce_output_1", intent: "Product hero"}],
+        })""")
+        expect(side).to_be_visible()
+        composer_box = panel.locator(".v3-composer-panel").bounding_box()
+        side_box = side.bounding_box()
+        final_box = panel.locator(".v3-results-panel").bounding_box()
+        assert final_box["width"] >= composer_box["width"] + side_box["width"]

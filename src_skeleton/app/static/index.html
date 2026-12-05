@@ -1466,25 +1466,12 @@
               <section class="panel flow-section v3-hero-panel v3-home-panel">
                 <div class="panel-head section-title">
                   <div>
-                    <p id="v3HomeEyebrow" class="eyebrow">Alchemy Creative Agent 3.0</p>
                     <h3 id="v3HomeTitle">V3 项目工作台</h3>
-                    <p id="v3HomeIntro" class="section-subcopy">先选要做的项目类型，再创建项目。后续每次继续创作都会读取本项目已确认的风格和结果。</p>
-                  </div>
-                  <div class="v3-hero-actions">
-                    <span id="v3ShellState" class="state-pill">项目制运行</span>
-                    <a class="button compact ghost" href="/creative-agent-v3?home=1" data-v3-route-link>打开 V3 首页</a>
+                    <p id="v3HomeIntro" class="section-subcopy">选择模板，写下项目目标。</p>
                   </div>
                 </div>
 
                 <div id="v3TemplateChooser" class="v3-template-chooser" aria-label="选择项目类型"></div>
-
-                <div id="v3TemplateCreatePanel" class="v3-template-create-panel">
-                  <div>
-                    <p class="eyebrow">Create Project</p>
-                    <h4 id="v3SelectedTemplateTitle">通用创意项目</h4>
-                    <p id="v3SelectedTemplateIntro">适合海报、社媒封面、活动主视觉和通用商业图片。</p>
-                  </div>
-                </div>
 
                 <div id="v3SelectedBrandMemoryBar" class="v3-selected-memory-bar" hidden></div>
                 <div id="v3CreateVisualAssetBindingPanel" class="v3-create-visual-asset-binding-panel" hidden>
@@ -1509,9 +1496,8 @@
               <section class="panel flow-section v3-image-history-panel">
                 <div class="panel-head section-title">
                   <div>
-                    <p id="v3HistoryEyebrow" class="eyebrow">V3 Projects</p>
                     <h3 id="v3HistoryTitle">最近项目</h3>
-                    <p id="v3HistoryIntro" class="section-subcopy">按项目展示最近生成的图片。点图片看整组产物，点“继续项目”回到工作页继续做。</p>
+                    <p id="v3HistoryIntro" class="section-subcopy">点击封面查看项目图片。</p>
                   </div>
                   <div class="v3-hero-actions">
                     <span id="v3HistoryCount" class="state-pill">0</span>
@@ -1543,34 +1529,31 @@
             </div>
 
             <div id="v3WorkspaceView" class="v3-workspace-view" hidden>
-              <section class="panel flow-section v3-workspace-header">
-                <div class="panel-head section-title">
-                  <div>
-                    <p id="v3ComposerEyebrow" class="eyebrow">通用创意</p>
-                    <h3 id="v3WorkspaceTitle">通用创意 Agent</h3>
-                    <p id="v3WorkspaceIntro" class="section-subcopy">写一句需求，可选上传参考图，V3 会自动组织成可执行的商业视觉方案。</p>
-                  </div>
-                  <div class="v3-hero-actions">
-                    <a id="v3BackHomeBtn" class="button compact ghost" href="/creative-agent-v3?home=1" data-v3-route-link>返回 V3 首页</a>
-                    <span id="v3JobStatus" class="state-pill">待创建</span>
-                  </div>
-                </div>
-              </section>
+              <nav class="v3-workspace-header" aria-label="V3 项目导航">
+                <a id="v3BackHomeBtn" class="button compact ghost" href="/creative-agent-v3?home=1" data-v3-route-link>返回 V3 首页</a>
+                <span id="v3JobStatus" class="state-pill" hidden></span>
+              </nav>
 
               <section id="v3ProjectDetailPanel" class="panel flow-section v3-project-detail-panel">
                 <div class="panel-head section-title">
-                  <div>
-                    <p class="eyebrow">项目概览</p>
+                  <div class="v3-project-heading">
                     <h3 id="v3ProjectTitle">未打开项目</h3>
-                    <p id="v3ProjectGoal" class="section-subcopy">这里汇总这个项目的目标、已确认参考、生成进度和下一步建议。以后从这里继续，会尽量保持同一项目的风格一致。</p>
+                    <p id="v3ProjectGoal" class="section-subcopy" hidden></p>
+                    <div id="v3ProjectStyleChips" class="v3-project-style-chips"></div>
                   </div>
                   <div class="v3-project-header-actions">
-                    <div id="v3ProjectStyleChips" class="v3-project-style-chips" aria-live="polite"></div>
-                    <button id="v3ProjectArchiveBtn" class="button compact ghost" type="button" disabled>归档项目</button>
-                    <button id="v3ProjectDeleteBtn" class="button compact danger" type="button" disabled>删除项目</button>
+                    <div id="v3StepActionRegion" class="v3-step-action-region">
+                      <div id="v3StepCards" class="v3-step-cards"></div>
+                    </div>
+                    <details class="v3-card-menu">
+                      <summary class="button compact ghost">管理项目</summary>
+                      <div class="v3-card-menu-items">
+                        <button id="v3ProjectArchiveBtn" class="button compact ghost" type="button" disabled hidden>归档项目</button>
+                        <button id="v3ProjectDeleteBtn" class="button compact danger" type="button" disabled>删除项目</button>
+                      </div>
+                    </details>
                   </div>
                 </div>
-                <div id="v3ProjectSnapshot" class="v3-project-snapshot" aria-live="polite"></div>
                 <section id="v3ProjectVisualAssetPanel" class="v3-project-visual-asset-panel" aria-label="本项目的视觉资产" hidden>
                   <div class="v3-project-visual-asset-heading">
                     <div>
@@ -1587,31 +1570,21 @@
                 </section>
                 <div id="v3PersistentDisplayRegion" class="v3-persistent-display-region" aria-label="项目成果展示区">
                   <section id="v3PhotographyRoleBoard" class="v3-photography-role-board" hidden aria-live="polite" aria-label="专业套图进度"></section>
-                  <section id="v3ProjectReferencePanel" class="v3-project-reference-panel" aria-label="本次生成依据与延续方向">
-                    <div class="v3-project-surface-heading">
-                      <div>
-                        <p class="eyebrow">Generation inputs</p>
-                        <h4>本次生成依据与延续方向</h4>
-                        <p>原始参考图、人物视觉资产和已选成片分别负责不同信息；已选成片不会替代原图或人物资产。</p>
-                      </div>
-                    </div>
-                    <div id="v3UsefulReferenceBoard" class="v3-useful-reference-board empty-v3-list" aria-live="polite">还没有原始参考图或已选延续方向。</div>
-                  </section>
                   <section class="v3-project-output-section" aria-label="项目成果">
                     <div class="v3-project-surface-heading">
-                      <div>
-                        <p class="eyebrow">Delivery outputs</p>
-                        <h4>项目成果</h4>
-                        <p>这里只显示正式交付图片。满意的成果可以单独设为下一步的延续方向。</p>
-                      </div>
+                      <h4>项目成果</h4>
                     </div>
                     <div id="v3ProjectOutputBoard" class="v3-project-output-board empty-v3-list" aria-live="polite">正式交付图片会显示在这里。</div>
                   </section>
+                  <details id="v3ProjectReferencePanel" class="v3-artifact-details v3-project-reference-panel">
+                    <summary>参考图与延续方向</summary>
+                    <div id="v3UsefulReferenceBoard" class="v3-useful-reference-board empty-v3-list" aria-live="polite"></div>
+                  </details>
                   <details class="v3-artifact-details">
                     <summary>
                       <span>项目产物与记录</span>
-                      <small>需要时再展开查看</small>
                     </summary>
+                    <div id="v3ProjectSnapshot" class="v3-project-snapshot" aria-live="polite"></div>
                     <div id="v3ProjectWorkflow" class="v3-project-workflow" aria-live="polite"></div>
                     <div id="v3WorkflowArtifacts" class="v3-workflow-artifacts" aria-live="polite"></div>
                     <div id="v3ProjectTimeline" class="v3-project-timeline empty-v3-list" aria-live="polite">项目开始后，关键动作会显示在这里。</div>
@@ -1620,23 +1593,11 @@
                 </div>
               </section>
 
-              <section id="v3StepActionRegion" class="panel flow-section v3-step-action-region" aria-label="项目下一步操作区">
-                <div class="panel-head section-title">
-                  <div>
-                    <p class="eyebrow">继续生产</p>
-                    <h3>继续生成图片</h3>
-                    <p class="section-subcopy">不用选流程。写一句这次想做什么，V3 会沿用本项目已确认的风格继续生成。</p>
-                  </div>
-                </div>
-                <div id="v3StepCards" class="v3-step-cards" aria-live="polite"></div>
-              </section>
-
               <section id="v3ProjectSubpage" class="panel flow-section v3-project-subpage" aria-label="项目功能子页面" hidden>
                 <div class="panel-head section-title">
                   <div>
-                    <p id="v3SubpageEyebrow" class="eyebrow">项目续作</p>
-                    <h3 id="v3SubpageTitle">继续这个项目</h3>
-                    <p id="v3SubpageIntro" class="section-subcopy">这里显示当前步骤需要的具体信息和操作。</p>
+                    <h3 id="v3SubpageTitle">继续生成图片</h3>
+                    <p id="v3SubpageIntro" class="section-subcopy" hidden></p>
                   </div>
                   <div class="v3-hero-actions">
                     <button id="v3CloseSubpageBtn" class="button compact ghost" type="button">返回项目主页</button>
@@ -1647,37 +1608,81 @@
                 <div id="v3ProjectNextActions" class="v3-project-next-actions" aria-label="项目下一步动作"></div>
 
                 <div class="v3-workspace-grid">
-                  <div class="module-stack">
                   <section class="panel flow-section v3-composer-panel">
-                    <details id="v3GenerationModeDetails" class="v3-intent-details v3-mode-selector" open>
+                    <label class="field v3-prompt-field">
+                      <span id="v3PromptLabel">你想要什么图</span>
+                      <textarea id="v3PromptInput" rows="4" placeholder="例如：上传一张饮料产品图，生成一组清爽高级的夏季新品宣传图，适合小红书封面和店铺活动页"></textarea>
+                      <small id="v3PromptHint" class="v3-field-hint">写一句自然语言即可，不需要写复杂 Prompt。</small>
+                    </label>
+
+                    <div class="v3-generation-settings" aria-label="生成设置">
+                      <label class="v3-setting-control v3-count-control" for="v3CountInput">
+                        <span>生成数量</span>
+                        <select id="v3CountInput" aria-describedby="v3CountHint">
+                          <option value="1">1 张</option>
+                          <option value="2" selected>2 张</option>
+                          <option value="3">3 张</option>
+                          <option value="4">4 张</option>
+                        </select>
+                        <small id="v3CountHint" class="v3-field-hint" hidden></small>
+                      </label>
+                      <div class="v3-setting-control v3-aspect-control">
+                        <span>画幅比例</span>
+                        <div class="v3-aspect-segments" role="radiogroup" aria-label="V3 画幅比例">
+                          <button class="active" type="button" data-v3-size="" aria-pressed="true">自动</button>
+                          <button type="button" data-v3-size="1024x1536" aria-pressed="false">竖版</button>
+                          <button type="button" data-v3-size="1024x1024" aria-pressed="false">方图</button>
+                          <button type="button" data-v3-size="1536x1024" aria-pressed="false">横版</button>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div class="v3-input-grid">
+                      <label class="file-drop v3-file-drop" for="v3AssetInput">
+                        <input id="v3AssetInput" type="file" accept="image/png,image/jpeg,image/webp" multiple />
+                        <span id="v3AssetTitle" class="file-title">上传图片</span>
+                        <span id="v3AssetSummary" class="file-meta">可选，商品、风格、构图、Logo 都可以放这里</span>
+                      </label>
+                      <div id="v3AssetList" class="v3-asset-list" hidden></div>
+                    </div>
+
+                    <section id="v3PhotographyReferenceFields" class="v3-photography-reference-fields" hidden aria-label="摄影参考图用途">
+                      <label class="field">
+                        <span>这张参考图要保留什么</span>
+                        <select id="v3PhotographyReferenceRoleInput">
+                          <option value="face_reference">人物参考：保留同一个人的长相</option>
+                          <option value="nonhuman_identity_reference">动物/宠物身份：保留同一只动物</option>
+                          <option value="background_reference">风景/场景参考：延续地点和环境</option>
+                          <option value="subject_reference">静物/物品参考：保持同一个物品</option>
+                        </select>
+                        <small id="v3PhotographyReferenceRoleHint" class="v3-field-hint">选择用途后再上传。动物身份参考需要清晰、可识别的原图；不支持时本次会停止，不会改成纯文字生成。</small>
+                      </label>
+                    </section>
+
+                    <details id="v3GenerationModeDetails" class="v3-intent-details v3-mode-selector">
                       <summary>
                         <span>生成方式</span>
-                        <small>默认由 V3 智能选择，也可以手动指定</small>
+                        <small id="v3VariationModeSummary">智能选择</small>
                       </summary>
                       <div id="v3VariationModeRow" class="v3-preset-row v3-variation-mode-row" aria-label="通用模板生成方式">
                         <button class="v3-preset-card active" data-v3-variation-mode="auto" type="button" aria-pressed="true">
                           <span>智能选择</span>
-                          <strong>自动判断</strong>
                           <small>V3 根据你的需求判断最合适的生成方式</small>
                         </button>
                         <button class="v3-preset-card" data-v3-variation-mode="selection_candidates" type="button" aria-pressed="false">
                           <span>相似备选模式</span>
-                          <strong>多给几个相似选择</strong>
                           <small>同人物、同产品或同风格，小幅变化方便挑选</small>
                         </button>
                         <button class="v3-preset-card" data-v3-variation-mode="delivery_suite" type="button" aria-pressed="false">
                           <span>套图扩展模式</span>
-                          <strong>沿这个方向做一组图</strong>
                           <small>同一视觉方向下，生成更完整的系列产物</small>
                         </button>
                         <button class="v3-preset-card" data-v3-variation-mode="creative_exploration" type="button" aria-pressed="false">
                           <span>创意探索模式</span>
-                          <strong>尝试不同创意方向</strong>
                           <small>主体不变，风格、氛围和表达更开放</small>
                         </button>
                         <button class="v3-preset-card" data-v3-variation-mode="format_layout_adaptation" type="button" aria-pressed="false">
                           <span>尺寸/版式适配模式</span>
-                          <strong>适配不同画幅和排版</strong>
                           <small>适合封面、横版、竖版、留白和版式变化</small>
                         </button>
                       </div>
@@ -1716,60 +1721,9 @@
                       </div>
                     </details>
 
-                    <label class="field v3-prompt-field">
-                      <span id="v3PromptLabel">你想要什么图</span>
-                      <textarea id="v3PromptInput" rows="5" placeholder="例如：上传一张饮料产品图，生成一组清爽高级的夏季新品宣传图，适合小红书封面和店铺活动页"></textarea>
-                      <small id="v3PromptHint" class="v3-field-hint">写一句自然语言即可，不需要写复杂 Prompt。</small>
-                    </label>
-
-                    <div class="v3-generation-settings" aria-label="生成设置">
-                      <label class="v3-setting-control v3-count-control" for="v3CountInput">
-                        <span>生成数量</span>
-                        <strong><span id="v3CountValue">2</span> 张</strong>
-                        <select id="v3CountInput" aria-describedby="v3CountHint">
-                          <option value="1">1 张</option>
-                          <option value="2" selected>2 张</option>
-                          <option value="3">3 张</option>
-                          <option value="4">4 张</option>
-                        </select>
-                        <small id="v3CountHint" class="v3-field-hint">本次准备生成 2 张完整图片。</small>
-                      </label>
-                      <div class="v3-setting-control v3-aspect-control">
-                        <span>画幅比例</span>
-                        <div class="v3-aspect-segments" role="radiogroup" aria-label="V3 画幅比例">
-                          <button class="active" type="button" data-v3-size="" aria-pressed="true">自动</button>
-                          <button type="button" data-v3-size="1024x1536" aria-pressed="false">竖版</button>
-                          <button type="button" data-v3-size="1024x1024" aria-pressed="false">方图</button>
-                          <button type="button" data-v3-size="1536x1024" aria-pressed="false">横版</button>
-                        </div>
-                      </div>
-                    </div>
-
-                    <div class="v3-input-grid">
-                      <label class="file-drop v3-file-drop" for="v3AssetInput">
-                        <input id="v3AssetInput" type="file" accept="image/png,image/jpeg,image/webp" multiple />
-                        <span id="v3AssetTitle" class="file-title">上传图片</span>
-                        <span id="v3AssetSummary" class="file-meta">可选，商品、风格、构图、Logo 都可以放这里</span>
-                      </label>
-                      <div id="v3AssetList" class="v3-asset-list empty-v3-list">还没有上传图片</div>
-                    </div>
-
-                    <section id="v3PhotographyReferenceFields" class="v3-photography-reference-fields" hidden aria-label="摄影参考图用途">
-                      <label class="field">
-                        <span>这张参考图要保留什么</span>
-                        <select id="v3PhotographyReferenceRoleInput">
-                          <option value="face_reference">人物参考：保留同一个人的长相</option>
-                          <option value="nonhuman_identity_reference">动物/宠物身份：保留同一只动物</option>
-                          <option value="background_reference">风景/场景参考：延续地点和环境</option>
-                          <option value="subject_reference">静物/物品参考：保持同一个物品</option>
-                        </select>
-                        <small id="v3PhotographyReferenceRoleHint" class="v3-field-hint">选择用途后再上传。动物身份参考需要清晰、可识别的原图；不支持时本次会停止，不会改成纯文字生成。</small>
-                      </label>
-                    </section>
-
-                    <details id="v3AdvancedReferenceControls" class="v3-optional-details v3-reference-priority-controls v3-general-advanced-controls">
+                    <details id="v3AdvancedReferenceControls" class="v3-optional-details v3-reference-priority-controls">
                       <summary>
-                        <span>高级</span>
+                        <span>高级设置</span>
                         <small id="v3ReferencePriorityStatus">上传参考图后，可优先保持人物、物品或场景一致</small>
                       </summary>
                       <div class="v3-reference-priority-grid">
@@ -1945,7 +1899,15 @@
                       </div>
                     </section>
 
-                    <div id="v3ProgressPanel" class="run-progress-panel v3-progress-panel" aria-live="polite">
+                    <div class="composer-actions v3-action-row">
+                      <button id="v3CreateJobBtn" class="button primary" type="button">生成一组图片</button>
+                      <button id="v3BridgeTrialBtn" class="button ghost" type="button">本地桥接试用</button>
+                      <button id="v3GenerateBtn" class="button secondary" type="button" disabled hidden>继续生成</button>
+                      <button id="v3SelectBtn" class="button secondary" type="button" disabled hidden>设为后续参考</button>
+                      <button id="v3ResetBtn" class="button ghost" type="button" hidden>清空</button>
+                    </div>
+
+                    <div id="v3ProgressPanel" class="run-progress-panel v3-progress-panel" aria-live="polite" hidden>
                       <div class="run-progress-head">
                         <strong id="v3SummaryTitle">生成进度</strong>
                         <span id="v3SummaryPill">待开始</span>
@@ -1962,28 +1924,7 @@
 
                     <div id="v3NoticeBar" class="notice-bar v3-inline-notice" role="status" aria-live="polite" hidden></div>
 
-                    <div class="composer-actions v3-action-row">
-                      <button id="v3CreateJobBtn" class="button primary" type="button">生成一组图片</button>
-                      <button id="v3BridgeTrialBtn" class="button ghost" type="button">本地桥接试用</button>
-                      <button id="v3GenerateBtn" class="button secondary" type="button" disabled hidden>继续生成</button>
-                      <button id="v3SelectBtn" class="button secondary" type="button" disabled hidden>设为后续参考</button>
-                      <button id="v3ResetBtn" class="button ghost" type="button" hidden>清空</button>
-                    </div>
                   </section>
-
-                  <section class="gallery-wrap flow-section v3-results-panel">
-                    <div class="panel-head section-title">
-                      <div>
-                        <p class="eyebrow">结果</p>
-                        <h3 id="v3ResultTitle">生成结果</h3>
-                      </div>
-                      <span id="v3JobId" class="state-pill" hidden>-</span>
-                    </div>
-                    <div id="v3ResultBoard" class="v3-result-board empty-v3-board" aria-live="polite">
-                      生成后的图片会显示在这里。
-                    </div>
-                  </section>
-                  </div>
 
                   <aside class="module-stack v3-side-stack">
                   <section id="v3CommercePanel" class="panel flow-section v3-commerce-panel" hidden>
@@ -1996,6 +1937,16 @@
                     <div id="v3EcommerceExportList" class="v3-commerce-export-list" hidden></div>
                   </section>
                   </aside>
+
+                  <section class="gallery-wrap flow-section v3-results-panel" hidden>
+                    <div class="panel-head section-title">
+                      <h3 id="v3ResultTitle">生成结果</h3>
+                      <span id="v3JobId" class="state-pill" hidden>-</span>
+                    </div>
+                    <div id="v3ResultBoard" class="v3-result-board empty-v3-board" aria-live="polite">
+                      生成后的图片会显示在这里。
+                    </div>
+                  </section>
                 </div>
               </section>
             </div>

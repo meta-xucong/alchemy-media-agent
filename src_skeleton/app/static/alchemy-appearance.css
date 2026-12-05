@@ -172,7 +172,7 @@ html.alchemy-web[data-alchemy-theme="dark"] body::before {
 
 .alchemy-web :is(.lux-header, .access-header, .account-center-head, .mobile-view-head, .mobile-sheet-head, .hero-card,
   .studio-panel, .panel, .gallery-wrap, .mode-switch-row, .flow-section,
-  .account-center-panel, .v3-workspace-header, .access-card, .v3-page-loading-overlay) {
+  .account-center-panel, .access-card, .v3-page-loading-overlay) {
   color: var(--ui-ink);
   background: linear-gradient(145deg, var(--ui-reflection), transparent 60%), var(--ui-glass);
   border-color: var(--ui-rim);
@@ -306,7 +306,7 @@ html.alchemy-web[data-alchemy-theme="dark"] body::before {
 
 .alchemy-web :is(.tuning-card, .advanced-asset-panel, .asset-preview, .file-drop, .role-check, .revision-selected-card,
   .favorite-filter, .history-load-more, .v2-composer, .v2-side-controls, .control-block, .v2-result-block,
-  .v2-prompt-plan, .v2-context-chip.idle, .lab-module-card, .v3-template-create-panel,
+  .v2-prompt-plan, .v2-context-chip.idle, .lab-module-card,
   .status-strip > div, .asset-preview span) {
   color: var(--ui-ink);
   background: var(--ui-tile);
