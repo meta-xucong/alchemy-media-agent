@@ -17,6 +17,7 @@ ORIGIN = "https://alchemy-v3-images.test"
 OUTPUT = "/api/v3/creative-agent/outputs/v3_output_fixture"
 THUMB = f"{OUTPUT}/thumbnail"
 PREVIEW = f"{OUTPUT}/preview"
+WEBP_PREVIEW = f"{PREVIEW}?format=webp"
 ORIGINAL = f"{OUTPUT}/download"
 ITEM = {
     "project_id": "preview-project",
@@ -27,9 +28,9 @@ ITEM = {
 }
 
 
-def png(width: int) -> bytes:
+def image_bytes(width: int, image_format: str = "PNG") -> bytes:
     with BytesIO() as stream:
-        Image.new("RGB", (width, width), "green").save(stream, format="PNG")
+        Image.new("RGB", (width, width), "green").save(stream, format=image_format)
         return stream.getvalue()
 
 
@@ -53,7 +54,7 @@ def image_page(browser):
         directory = APP / ("mobile_static" if mobile else "static")
         html = re.sub(r"<script\b[^>]*\bsrc=[^>]*></script>", "", (directory / "index.html").read_text(encoding="utf-8"))
         script = (directory / ("mobile.js" if mobile else "app.js")).read_text(encoding="utf-8")
-        pixels = {THUMB: png(32), PREVIEW: png(96), ORIGINAL: png(160)}
+        pixels = {THUMB: image_bytes(32), WEBP_PREVIEW: image_bytes(96, "WEBP"), ORIGINAL: image_bytes(160)}
         requests = []
         offline = {"value": False}
 
@@ -65,11 +66,12 @@ def image_page(browser):
             if url.path == "/":
                 route.fulfill(body=html, content_type="text/html")
                 return
-            if url.path not in pixels:
+            resource = f"{url.path}?{url.query}" if url.query else url.path
+            if resource not in pixels:
                 route.abort()
                 return
-            requests.append(url.path)
-            if url.path == PREVIEW and requests.count(PREVIEW) == 1:
+            requests.append(resource)
+            if resource == WEBP_PREVIEW and requests.count(WEBP_PREVIEW) == 1:
                 if failure == "timeout":
                     return
                 if failure == "offline":
@@ -81,7 +83,8 @@ def image_page(browser):
             if offline["value"]:
                 route.abort("internetdisconnected")
                 return
-            route.fulfill(body=pixels[url.path], content_type="image/png")
+            mime_type = "image/webp" if resource == WEBP_PREVIEW else "image/png"
+            route.fulfill(body=pixels[resource], content_type=mime_type)
 
         page.route("**/*", route_image)
         page.goto(ORIGIN, wait_until="domcontentloaded")
@@ -118,21 +121,21 @@ def test_v3_lightbox_retries_only_preview_and_downloads_original_on_click(image_
     page.evaluate("offline => { window.fixtureOffline = offline; }", failure == "offline")
     open_viewer(page, mobile)
     expect(page.locator("#lightboxImage")).to_have_js_property("naturalWidth", 32, timeout=4000)
-    assert requests.count(PREVIEW) == 1
+    assert requests.count(WEBP_PREVIEW) == 1
     assert ORIGINAL not in requests
 
     if failure == "offline":
         page.clock.fast_forward(10_000)
-        assert requests.count(PREVIEW) == 1
+        assert requests.count(WEBP_PREVIEW) == 1
         restore_connection(page)
     else:
         page.clock.fast_forward(45_000)
-        assert requests.count(PREVIEW) == 1
+        assert requests.count(WEBP_PREVIEW) == 1
         page.clock.fast_forward(16_000)
         page.clock.run_for(1500)
 
     expect(page.locator("#lightboxImage")).to_have_js_property("naturalWidth", 96, timeout=5000)
-    assert requests.count(PREVIEW) == 2
+    assert requests.count(WEBP_PREVIEW) == 2
     assert ORIGINAL not in requests
     with page.expect_download() as received:
         page.locator("#lightboxDownload").click()
@@ -145,12 +148,12 @@ def test_missing_v3_preview_never_reads_original_automatically(image_page, mobil
     page, requests, _, original = image_page(mobile, "not-found")
     page.clock.install()
     legacy_item = {key: value for key, value in ITEM.items() if key != "download_url"}
-    with page.expect_response(lambda response: response.url.endswith(PREVIEW) and response.status == 404):
+    with page.expect_response(lambda response: response.url.endswith(WEBP_PREVIEW) and response.status == 404):
         open_viewer(page, mobile, legacy_item)
     expect(page.locator("#lightboxImage")).to_have_js_property("naturalWidth", 32)
     restore_connection(page)
     page.clock.fast_forward(5000)
-    assert requests.count(PREVIEW) == 1
+    assert requests.count(WEBP_PREVIEW) == 1
     assert ORIGINAL not in requests
     with page.expect_download() as received:
         page.locator("#lightboxDownload").click()
@@ -161,11 +164,11 @@ def test_missing_v3_preview_never_reads_original_automatically(image_page, mobil
 def test_closing_v3_lightbox_cancels_offline_preview_recovery(image_page, mobile):
     page, requests, _, _ = image_page(mobile, "offline")
     page.evaluate("window.fixtureOffline = true")
-    with page.expect_event("requestfailed", predicate=lambda request: request.url.endswith(PREVIEW), timeout=3500):
+    with page.expect_event("requestfailed", predicate=lambda request: request.url.endswith(WEBP_PREVIEW), timeout=3500):
         open_viewer(page, mobile)
     page.locator("#closeImageLightboxBtn").click()
     restore_connection(page)
-    assert requests.count(PREVIEW) == 1
+    assert requests.count(WEBP_PREVIEW) == 1
     assert ORIGINAL not in requests
     expect(page.locator("#imageLightbox")).to_be_hidden()
 
@@ -216,5 +219,5 @@ def test_h5_return_from_failed_v3_lightbox_restores_known_home_cover(image_page,
         page.locator('[data-mobile-view="v3-project-detail"] .mobile-back-button').click()
 
     expect(cover).to_have_js_property("naturalWidth", 32, timeout=4500)
-    assert requests.count(PREVIEW) == 1
+    assert requests.count(WEBP_PREVIEW) == 1
     assert ORIGINAL not in requests
