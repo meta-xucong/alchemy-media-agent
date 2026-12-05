@@ -27,7 +27,7 @@ def test_catalog_sources_are_unique_and_original_layouts_are_selectable():
     assert len({group["id"] for group in catalog["groups"]}) == 22
     cards = [card for group in catalog["groups"] for card in group["cases"]]
     assert all(group["cases"] for group in catalog["groups"])
-    assert len(cards) == len({card["case_id"] for card in cards}) == catalog["total"] == 66
+    assert len(cards) == len({card["case_id"] for card in cards}) == catalog["total"] == 453
     assert len({card["source_url"] for card in cards}) == len(cards)
     assert get_prompt_case("case_structured_0") is None
 
@@ -45,7 +45,17 @@ def test_catalog_sources_are_unique_and_original_layouts_are_selectable():
             area = {(col, row) for col in range(x, x + width) for row in range(y, y + height)}
             assert not occupied.intersection(area)
             occupied.update(area)
-        assert len(case.visual_features["template_layout_regions"]) == len(card["regions"])
+        regions = case.visual_features["template_layout_regions"]
+        assert len(regions) == len(card["regions"])
+        plan = compose_prompt_plan(
+            mode="template_customize",
+            user_prompt="Use my own subject and copy in the selected layout.",
+            cases=[case],
+            output={"count": 1},
+            asset_context={"template_lock_contract": {"locked_case_id": case.case_id}},
+        )
+        for region in regions:
+            assert f"{region['position']} ({region['role']})" in plan.prompt, case.case_id
 
 
 def test_new_catalog_and_old_page_have_separate_counts_and_unchanged_case_lookup():
@@ -53,7 +63,7 @@ def test_new_catalog_and_old_page_have_separate_counts_and_unchanged_case_lookup
     before = client.get("/api/v2/templates/page?limit=2")
     assert before.status_code == 200 and before.json()["total"] > 0
     response = client.get("/api/v2/structured-templates")
-    assert response.status_code == 200 and response.json()["total"] == 66
+    assert response.status_code == 200 and response.json()["total"] == 453
     assert response.json()["reference_total"] == 453
     assert client.get("/api/v2/structured-templates", headers={"If-None-Match": response.headers["etag"]}).status_code == 304
     assert client.get("/api/v2/templates/page?limit=2").json() == before.json()
@@ -64,7 +74,7 @@ def test_new_catalog_and_old_page_have_separate_counts_and_unchanged_case_lookup
     assert client.get("/api/v2/prompt-cases/case_structured_0").status_code == 404
 
 
-def test_all_reference_entries_are_browsable_and_only_adapted_layouts_can_be_submitted():
+def test_all_reference_entries_have_exactly_one_selectable_layout():
     client = fresh_client()
     catalog = structured_template_catalog()
     response = client.get("/api/v2/structured-templates/references")
@@ -81,12 +91,13 @@ def test_all_reference_entries_are_browsable_and_only_adapted_layouts_can_be_sub
     cards = [card for group in catalog["groups"] for card in group["cases"]]
     assert all(card["source_url"] == references_by_id[card["source_id"]]["source_url"] for card in cards)
     native = {card["source_id"] for card in cards}
-    assert len(references_by_id.keys() - native) == 387
-    raw_only = next(row["source_id"] for row in references if row["source_id"] not in native)
-    assert client.get(f"/api/v2/prompt-cases/case_structured_{raw_only}").status_code == 404
+    assert native == references_by_id.keys()
+    assert client.get("/api/v2/prompt-cases/case_structured_340").json()["case_id"] == "case_structured_340"
+    excluded = next(source_id for source_id in (318, 317) if source_id not in native)
+    assert client.get(f"/api/v2/prompt-cases/case_structured_{excluded}").status_code == 404
     unavailable = client.post("/api/v2/creative/runs/async", json={
         "user_prompt": "An original illustration.",
-        "template_case_id": f"case_structured_{raw_only}",
+        "template_case_id": f"case_structured_{excluded}",
     })
     assert unavailable.status_code == 404
     assert unavailable.json()["detail"]["error_code"] == "template_case_unavailable"
@@ -171,9 +182,9 @@ def test_prepared_media_keeps_illustration_and_serves_approved_original_on_deman
         builder.prepare_gallery(storage, verify=True)
 
 
-def test_structured_case_uses_existing_v2_queue_and_retains_all_regions(monkeypatch):
+@pytest.mark.parametrize("case_id", ["case_structured_532", "case_structured_340"])
+def test_structured_case_uses_existing_v2_queue_and_retains_all_regions(monkeypatch, case_id):
     client = fresh_client()
-    case_id = "case_structured_532"
     source_case = get_prompt_case(case_id)
 
     def unexpected_legacy_search(*args, **kwargs):

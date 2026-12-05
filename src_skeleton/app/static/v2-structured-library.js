@@ -1,5 +1,5 @@
 (function () {
-  const PAGE_SIZE = { templates: 12, references: 24 };
+  const PAGE_SIZE = 24;
 
   function element(tag, className, text = "") {
     const node = document.createElement(tag);
@@ -66,69 +66,51 @@
     const legacyCount = root.querySelector("[data-v2-legacy-count]");
     let available = true;
     let active = "legacy";
-    let view = "templates";
-    let showSamples = false;
-    let limit = PAGE_SIZE[view];
-    const directory = {};
-    const pending = new Map();
-    const failed = new Set();
-    let entries;
-    let templatesBySource;
-    let referencesBySource;
-    let facetData;
-    let gridLoads = new AbortController();
+    let limit = PAGE_SIZE;
+    let catalog;
+    let entries = [];
+    let catalogRequest;
+    let catalogFailed = false;
+    let references;
+    let referencesRequest;
+    let gallery = new AbortController();
 
-    async function loadPhoto(image, path, { signal, preview = false, status }) {
+    async function loadPhoto(image, path, { signal, preview = false }) {
+      if (signal.aborted) return false;
       try {
         const source = await resolveMedia(path, { signal, preview });
         if (signal.aborted || !image.isConnected) {
           if (source.objectUrl) URL.revokeObjectURL(source.url);
-          return;
+          return false;
         }
         if (source.objectUrl) image.dataset.galleryObject = source.url;
         image.src = source.url;
         await image.decode();
-        if (signal.aborted) return;
+        if (signal.aborted) return false;
         image.hidden = false;
-        if (status) status.textContent = "";
+        return true;
       } catch {
-        if (!signal.aborted && status) status.textContent = preview ? "大图暂不可用" : "缩略图暂不可用";
+        releasePhoto(image);
+        image.removeAttribute("src");
+        return false;
       }
     }
 
-    const photos = typeof IntersectionObserver === "function" ? new IntersectionObserver((observed) => {
-      for (const { target, isIntersecting } of observed) {
-        if (!isIntersecting || !target.isConnected) continue;
-        photos.unobserve(target);
-        showGridPhoto(target.firstElementChild);
-      }
-    }, { rootMargin: "160px" }) : null;
-
-    function showGridPhoto(image) {
-      const status = image.nextElementSibling;
-      void loadPhoto(image, image.dataset.gridMedia, { signal: gridLoads.signal, status });
+    function releasePhoto(image) {
+      if (!image.dataset.galleryObject) return;
+      URL.revokeObjectURL(image.dataset.galleryObject);
+      delete image.dataset.galleryObject;
     }
-
-    function releasePhotos(section) {
-      for (const image of section.querySelectorAll("[data-gallery-object]")) {
-        URL.revokeObjectURL(image.dataset.galleryObject);
-      }
-    }
-
-    const viewControls = element("div", "sv2-views");
-    viewControls.setAttribute("role", "group");
-    viewControls.setAttribute("aria-label", "浏览方式");
-    const templatesButton = button("可用模板", "sv2-control", () => changeView("templates"));
-    const referencesButton = button("原案例", "sv2-control", () => changeView("references"));
-    const samplesButton = button("展示样图", "sv2-control", toggleSamples);
-    viewControls.append(templatesButton, referencesButton, samplesButton);
 
     const filters = element("div", "sv2-filters");
     const facet = element("select", "sv2-category");
+    facet.setAttribute("aria-label", "按模板用途筛选");
     const query = element("input", "sv2-search");
     query.type = "search";
+    query.placeholder = "搜索结构化模板";
+    query.setAttribute("aria-label", query.placeholder);
     function filter() {
-      limit = PAGE_SIZE[view];
+      limit = PAGE_SIZE;
       render();
     }
     for (const field of [facet, query]) field.addEventListener("input", filter);
@@ -138,10 +120,10 @@
     status.setAttribute("role", "status");
     const content = element("div", "sv2-content");
     const more = button("加载更多", "sv2-control sv2-more", () => {
-      limit += PAGE_SIZE[view];
+      limit += PAGE_SIZE;
       render(true);
     });
-    structured.append(viewControls, filters, status, content, more);
+    structured.append(filters, status, content, more);
 
     const legacyTab = button("案例库", "sv2-tab", () => changeTab("legacy"));
     const structuredTab = button("结构化模板", "sv2-tab", () => changeTab("structured"));
@@ -194,57 +176,51 @@
     function changeTab(next) {
       active = next;
       syncTabs();
-      if (next === "structured") void ensureDirectory(view).catch(() => {});
-      else onLegacy?.();
+      if (next === "structured") {
+        void ensureCatalog().catch(() => {});
+        void ensureReferences().catch(() => {});
+      } else onLegacy?.();
     }
 
-    function changeView(next) {
-      if (view === next) return;
-      view = next;
-      query.value = "";
-      limit = PAGE_SIZE[view];
-      render();
-      void ensureDirectory(view).catch(() => {});
-    }
-
-    function toggleSamples() {
-      showSamples = !showSamples;
-      if (showSamples && !directory.references) {
-        void ensureDirectory("references").catch(() => {
-          if (!showSamples) return;
-          showSamples = false;
-          render();
-          status.textContent = "样图目录暂时无法加载，请重试。";
-        });
-      } else {
-        render();
-      }
-    }
-
-    function ensureDirectory(key) {
-      if (directory[key]) return Promise.resolve(directory[key]);
-      if (!pending.has(key)) {
-        failed.delete(key);
-        const request = key === "templates" ? load : loadReferences;
-        pending.set(key, request().then((data) => {
-          directory[key] = data;
-          if (key === "templates") {
-            entries = data.groups.flatMap((group) => group.cases.map((item) => ({ group, item })));
-            templatesBySource = new Map(entries.map(({ item }) => [item.source_id, item]));
-          } else {
-            referencesBySource = new Map(data.cases.map((item) => [item.source_id, item]));
-          }
+    function ensureCatalog() {
+      if (catalog) return Promise.resolve(catalog);
+      if (!catalogRequest) {
+        catalogFailed = false;
+        catalogRequest = load().then((data) => {
+          catalog = data;
+          entries = data.groups.flatMap((group) => group.cases.map((item) => ({ group, item })))
+            .sort((left, right) => right.item.source_id - left.item.source_id);
+          facet.replaceChildren(new Option("全部用途", ""),
+            ...data.groups.map((group) => new Option(group.title, group.id)));
           return data;
         }).catch((error) => {
-          failed.add(key);
+          catalogFailed = true;
           throw error;
         }).finally(() => {
-          pending.delete(key);
+          catalogRequest = null;
           render();
-        }));
+        });
         render();
       }
-      return pending.get(key);
+      return catalogRequest;
+    }
+
+    function ensureReferences() {
+      if (references) return Promise.resolve(references);
+      if (!referencesRequest) {
+        referencesRequest = loadReferences().then((data) => {
+          const before = catalog && query.value.trim() ? matchingEntries() : null;
+          references = new Map(data.cases.map((item) => [item.source_id, item]));
+          if (before && matchingEntries().length !== before.length) render();
+          return references;
+        }).finally(() => { referencesRequest = null; });
+      }
+      return referencesRequest;
+    }
+
+    async function sampleFor(item) {
+      const sources = await ensureReferences();
+      return sources.get(item.source_id)?.media?.sample;
     }
 
     function sourceLink(label, url) {
@@ -286,102 +262,89 @@
       return footer;
     }
 
-    function openLayout(item) {
-      openV2LibraryPreview({
-        title: item.title,
-        visual: diagram(item),
-        purpose: item.purpose,
-        actions: (dialog) => layoutActions(item, dialog),
-      });
-    }
-
     function showCase(item) {
       const card = element("article", "sv2-card");
-      const sample = showSamples && referencesBySource?.get(item.source_id)?.media?.sample;
-      const preview = sample
-        ? photoButton(item, sample, layoutActions, "sv2-template-photo")
-        : button("", "sv2-visual", () => openLayout(item));
-      if (!sample) {
-        markV2CasePreview(preview, item.title);
-        preview.append(diagram(item));
+      const thumb = element("img", "sv2-sample-thumb");
+      thumb.alt = "";
+      thumb.hidden = true;
+      const trigger = button("", "sv2-visual", () => openPhoto(item, thumb));
+      markV2CasePreview(trigger, item.title);
+      trigger.append(diagram(item), thumb);
+
+      const signal = gallery.signal;
+      let hovered = false;
+      let thumbRequest;
+      let hoverTimer;
+      function showThumbnail() {
+        trigger.toggleAttribute("data-sample-visible", hovered && !thumb.hidden);
       }
+      function loadThumbnail() {
+        if (!hovered || signal.aborted || !thumb.hidden || thumbRequest) return;
+        thumbRequest = sampleFor(item)
+          .then((sample) => {
+            if (sample?.grid_url && hovered) return loadPhoto(thumb, sample.grid_url, { signal });
+          })
+          .catch(() => {})
+          .finally(() => {
+            thumbRequest = null;
+            showThumbnail();
+          });
+      }
+      card.addEventListener("pointerenter", (event) => {
+        if (event.pointerType !== "mouse" && event.pointerType !== "pen") return;
+        hovered = true;
+        showThumbnail();
+        if (thumb.hidden && !thumbRequest) hoverTimer = setTimeout(loadThumbnail, 100);
+      });
+      card.addEventListener("pointerleave", () => {
+        hovered = false;
+        clearTimeout(hoverTimer);
+        showThumbnail();
+      });
+
       const body = element("div", "sv2-card-body");
       body.append(element("h4", "", item.title), choose(item));
-      card.append(preview, body);
+      card.append(trigger, body);
       return card;
     }
 
-    function photoLabel(media) {
-      return media?.kind === "original" ? "原样图" : media ? "Alchemy 示意" : "图片暂不可用";
-    }
-
-    function photoButton(item, media, actions, extraClass = "") {
-      const label = photoLabel(media);
+    async function openPhoto(item, thumb) {
+      const figure = element("figure", "sv2-preview-photo");
       const image = element("img");
-      image.alt = `${item.title} · ${label}`;
+      image.alt = `${item.title} · 原样图`;
       image.hidden = true;
-      if (media) image.dataset.gridMedia = media.grid_url;
-      const preview = button("", `sv2-visual sv2-reference-visual ${extraClass}`,
-        () => openPhoto(item, media, image, actions));
-      markV2CasePreview(preview, item.title);
-      preview.append(image, element("span", "sv2-image-state", media ? "图片加载中…" : label));
-      return preview;
-    }
-
-    function referenceActions(item, dialog) {
-      const footer = element("footer", "sv2-dialog-actions");
-      footer.append(sourceLink("查看原案例", item.source_url));
-      const template = templatesBySource.get(item.source_id);
-      if (template) {
-        const action = button("看可用版式", "sv2-control", () => {
-          dialog.close();
-          openLayout(template);
-        });
-        action.setAttribute("aria-haspopup", "dialog");
-        footer.append(action);
+      const fallback = thumb.hidden ? diagram(item) : element("img");
+      if (!thumb.hidden) {
+        fallback.alt = image.alt;
+        fallback.src = thumb.src;
       }
-      return footer;
-    }
-
-    function showReference(item) {
-      const card = element("li", "sv2-card sv2-reference");
-      const media = (showSamples && item.media?.sample) || item.media;
-      const preview = photoButton(item, media, referenceActions);
-      const body = element("div", "sv2-card-body");
-      body.append(element("h4", "", item.title), element("small", "", `${item.category} · ${photoLabel(media)}`));
-      card.append(preview, body);
-      return card;
-    }
-
-    function openPhoto(item, media, thumbnail, actions) {
-      const figure = element("figure", "sv2-preview-photo sv2-reference-photo");
-      const image = element("img");
-      image.alt = thumbnail.alt;
-      image.hidden = true;
-      const fullPath = media?.original_url || media?.preview_url;
-      const status = element("span", "sv2-image-state", fullPath ? "正在加载大图…" : "图片暂不可用");
-      const caption = element("figcaption", "", photoLabel(media));
-      if (media?.author) caption.append(` · ${media.author}`);
-      if (media?.permission_url) caption.append(" · ", sourceLink("图片授权", media.permission_url));
-      const fallback = element("img");
-      fallback.alt = thumbnail.alt;
-      fallback.hidden = !thumbnail.naturalWidth;
-      if (!fallback.hidden) fallback.src = thumbnail.src;
-      figure.append(fallback, image, status, caption);
+      const info = element("span", "sv2-image-state", "正在加载大图…");
+      const caption = element("figcaption");
+      figure.append(fallback, image, info, caption);
       const dialog = openV2LibraryPreview({
         title: item.title,
         visual: figure,
         purpose: item.purpose,
-        actions: (dialog) => actions(item, dialog),
+        actions: (dialog) => layoutActions(item, dialog),
       });
-      if (fullPath) {
-        const controller = new AbortController();
-        dialog.addEventListener("close", () => {
-          controller.abort();
-          releasePhotos(figure);
-        }, { once: true });
-        void loadPhoto(image, fullPath, { signal: controller.signal, preview: true, status })
-          .then(() => { if (!image.hidden) fallback.hidden = true; });
+      const controller = new AbortController();
+      dialog.addEventListener("close", () => {
+        controller.abort();
+        releasePhoto(image);
+      }, { once: true });
+      try {
+        const sample = await sampleFor(item);
+        if (controller.signal.aborted) return;
+        if (!sample?.original_url || !await loadPhoto(image, sample.original_url, { signal: controller.signal, preview: true })) {
+          if (!controller.signal.aborted) info.textContent = "原图暂不可用";
+          return;
+        }
+        fallback.remove();
+        info.textContent = "";
+        caption.textContent = sample.author ? `原样图 · ${sample.author}` : "原样图";
+        if (sample.permission_url) caption.append(" · ", sourceLink("图片授权", sample.permission_url));
+      } catch {
+        if (!controller.signal.aborted) info.textContent = "原图暂不可用";
       }
     }
 
@@ -399,80 +362,44 @@
 
     function matchingEntries() {
       const terms = query.value.toLowerCase().trim().split(/\s+/).filter(Boolean);
-      const matches = (values) => {
-        const text = values.join(" ").toLowerCase();
+      return entries.filter(({ group, item }) => {
+        if (facet.value && facet.value !== group.id) return false;
+        if (!terms.length) return true;
+        const source = references?.get(item.source_id);
+        const text = [item.title, item.purpose, group.title, ...item.replaceable, item.case_id,
+          `#${item.source_id}`, source?.title, source?.category].join(" ").toLowerCase();
         return terms.every((term) => text.includes(term));
-      };
-      if (view === "references") {
-        return directory.references.cases.filter((item) => (!facet.value || facet.value === item.category)
-          && matches([item.title, item.category, item.attribution, `#${item.source_id}`]));
-      }
-      return entries.filter(({ group, item }) => (!facet.value || facet.value === group.id)
-        && matches([item.title, item.purpose, group.title, ...item.replaceable, `#${item.source_id}`]));
+      });
     }
 
     function render(append = false) {
-      const data = directory[view];
-      const references = view === "references";
-      const catalog = directory.templates;
-      viewControls.hidden = !catalog;
-      filters.hidden = !data || !catalog;
+      filters.hidden = !catalog;
       more.hidden = true;
       if (!append) {
-        photos?.disconnect();
-        gridLoads.abort();
-        gridLoads = new AbortController();
-        releasePhotos(content);
+        gallery.abort();
+        gallery = new AbortController();
+        for (const image of content.querySelectorAll("[data-gallery-object]")) releasePhoto(image);
         content.replaceChildren();
       }
-      if (catalog) {
-        templatesButton.textContent = `可用模板 ${catalog.total}`;
-        referencesButton.textContent = catalog.reference_total == null ? "原案例" : `原案例 ${catalog.reference_total}`;
-        templatesButton.setAttribute("aria-pressed", String(!references));
-        referencesButton.setAttribute("aria-pressed", String(references));
-        samplesButton.textContent = showSamples ? "显示示意图" : "展示样图";
-        samplesButton.setAttribute("aria-pressed", String(showSamples));
-      }
-      if (!data) {
-        const name = references ? "原案例" : "可用模板";
-        status.textContent = failed.has(view) ? `${name}加载失败。` : `正在加载${name}…`;
-        if (failed.has(view)) {
-          content.append(button("重新加载", "sv2-control", () => void ensureDirectory(view).catch(() => {})));
+      if (!catalog) {
+        status.textContent = catalogFailed ? "结构化模板加载失败。" : "正在加载结构化模板…";
+        if (catalogFailed) {
+          content.append(button("重新加载", "sv2-control", () => void ensureCatalog().catch(() => {})));
         }
         return;
       }
-      if (facetData !== data) {
-        facetData = data;
-        const options = references
-          ? [...new Set(data.cases.map((item) => item.category))].sort((a, b) => a.localeCompare(b, "zh-CN"))
-            .map((category) => new Option(category, category))
-          : data.groups.map((group) => new Option(group.title, group.id));
-        facet.replaceChildren(new Option("全部用途", ""), ...options);
-        facet.setAttribute("aria-label", references ? "按原案类别筛选" : "按模板用途筛选");
-        query.placeholder = references ? "搜索原案例" : "搜索版式";
-        query.setAttribute("aria-label", query.placeholder);
-      }
       const matches = matchingEntries();
-      status.textContent = !matches.length ? "没有匹配结果。" : query.value.trim() || facet.value ? `找到 ${matches.length} 项` : "";
+      status.textContent = !matches.length ? "没有匹配结果。"
+        : query.value.trim() || facet.value ? `找到 ${matches.length} 项` : "";
       let list = content.firstElementChild;
       if (!list) {
-        list = element(references ? "ul" : "div", references ? "sv2-cards sv2-references" : "sv2-cards");
+        list = element("div", "sv2-cards");
         content.append(list);
       }
-      for (const row of matches.slice(list.children.length, limit)) {
-        const card = references ? showReference(row) : showCase(row.item);
-        list.append(card);
-        const image = card.querySelector("[data-grid-media]");
-        // Use the frame for visibility measurement, even while the image has no src.
-        if (image) {
-          const frame = image.parentElement;
-          if (photos) photos.observe(frame);
-          else showGridPhoto(image);
-        }
-      }
+      for (const { item } of matches.slice(list.children.length, limit)) list.append(showCase(item));
       more.hidden = matches.length <= limit;
       if (!more.hidden) more.textContent = `加载更多（${limit}/${matches.length}）`;
-      if (!references) refreshSelection();
+      refreshSelection();
     }
 
     render();
@@ -481,17 +408,20 @@
       refreshSelection,
       isActive: () => available && active === "structured",
       async search(text) {
-        const searched = view;
-        await ensureDirectory(searched);
-        if (view !== searched || !available || active !== "structured") return [];
+        await ensureCatalog();
+        if (!available || active !== "structured") return [];
         query.value = text;
         filter();
-        const matches = matchingEntries().slice(0, 24);
-        return view === "references"
-          ? matches.map(({ source_id, title, category, source_url }) => ({
-            source_id, title, category, source_url, template_id: templatesBySource.get(source_id)?.case_id,
-          }))
-          : matches.map(({ group, item }) => ({ id: item.case_id, title: item.title, description: group.title }));
+        let matches = matchingEntries();
+        if (!matches.length && !references) {
+          await ensureReferences().catch(() => {});
+          if (!available || active !== "structured" || query.value !== text) return [];
+          matches = matchingEntries();
+        }
+        return matches.slice(0, PAGE_SIZE).map(({ group, item }) => ({
+          id: item.case_id, title: item.title, description: group.title,
+          source_id: item.source_id, source_url: item.source_url,
+        }));
       },
       setAvailable(value) {
         if (available === value) return;

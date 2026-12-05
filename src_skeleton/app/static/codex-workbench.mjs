@@ -615,7 +615,7 @@ if (typeof context?.registerTool === "function") {
     context.registerTool({ name, description, inputSchema, execute, annotations: { readOnlyHint } });
   };
   register("alchemy_read_draft", "Read the current product draft and its parameters. Does not submit.", schema(), async () => snapshot(), true);
-  register("alchemy_find_cards", "Search the active V2 library or LAB style catalog. Original references include source links; only usable templates have a template ID.", schema({ query: textSchema }, ["query"]), async ({ query }) => {
+  register("alchemy_find_cards", "Search the active V2 library or LAB style catalog. Structured results include a selectable template ID and the case source.", schema({ query: textSchema }, ["query"]), async ({ query }) => {
     if (draft.product === "v2" && structuredLibrary?.isActive()) {
       return { product: "v2", library: "structured", cards: await structuredLibrary.search(query) };
     }
