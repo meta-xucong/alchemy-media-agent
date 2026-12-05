@@ -2,6 +2,7 @@ import base64
 import hashlib
 from io import BytesIO
 import json
+import re
 
 import pytest
 from fastapi.testclient import TestClient
@@ -295,6 +296,23 @@ def test_v3_commercial_shell_is_in_desktop_product_navigation() -> None:
     assert "__STATIC_BILLING_ADMIN_VERSION__" not in billing.text
 
 
+def test_h5_shell_versions_only_assets_referenced_by_the_page(monkeypatch) -> None:
+    computed = []
+    version_marker = "a" * 16
+
+    def version(path):
+        computed.append(path.name)
+        return version_marker
+
+    monkeypatch.setattr(app_main, "_shell_asset_version", version)
+    response = TestClient(app).get("/h5?ticket=fixture")
+
+    assert response.status_code == 200
+    linked = re.findall(rf'/(?:static|mobile-static)/([^"\s/?]+)\?v={version_marker}"', response.text)
+    assert linked
+    assert sorted(computed) == sorted(set(linked))
+
+
 def test_v3_frontend_assets_use_v3_namespace_and_card_module_styles() -> None:
     client = TestClient(app)
 
@@ -431,12 +449,16 @@ def test_v3_frontend_assets_use_v3_namespace_and_card_module_styles() -> None:
     assert "await waitForMobileV3FirstHomePreviewImage()" not in mobile_shell_body
     # The catalog makes cards navigable before previews settle. Slow image
     # delivery/decoding must not keep the full-screen loading mask visible.
-    cards_ready = mobile_shell_body.index("renderMobileV3ProjectCards({ deferImages: true });")
+    catalog_loaded = mobile_shell_body.index("mobileV3State.loaded = true;")
+    cards_ready = mobile_shell_body.index("renderMobileV3ProjectCards();", catalog_loaded)
     loading_released = mobile_shell_body.index("setMobileV3LoadingLayer(false);", cards_ready)
-    preview_request = mobile_shell_body.index("await loadMobileV3HomePreviews(", cards_ready)
+    preview_request = mobile_shell_body.index("await loadMobileV3HomePreviews(previewProjectIds);", cards_ready)
     assert cards_ready < loading_released < preview_request
-    assert "markMobileV3HomePreviewStale(previewProjectIds);" in mobile_shell_body
-    assert "project-outputs?limit=${requestedProjectIds.length}&compact=true&surface=home_preview" in mobile_script.text
+    mobile_preview_body = mobile_script.text.split("async function loadMobileV3HomePreviews(", 1)[1].split(
+        "function resumeMobileV3HomePreviews(", 1,
+    )[0]
+    assert "markMobileV3HomePreviewStale(batch);" in mobile_preview_body
+    assert "project-outputs?limit=${projectIds.length}&compact=true&surface=home_preview" in mobile_preview_body
     assert "project?.visible_output_count ?? project?.memory_summary?.visible_output_count" in mobile_script.text
     assert "mobileV3SummaryThumbOutputs(project)[0]" in mobile_script.text
     assert "/project-outputs?limit=24&compact=true" not in mobile_script.text
@@ -539,8 +561,12 @@ def test_v3_frontend_assets_use_v3_namespace_and_card_module_styles() -> None:
     assert "if (!v3JobDeliverySettled(job) && !persisted.length) return [];" in script.text
     assert "if (baseJob && !v3JobDeliverySettled(baseJob)) return null;" in script.text
     shell_body = script.text.split("async function initV3Shell", 1)[1].split("function clearV3PendingUploads", 1)[0]
-    assert "await loadV3ProjectOutputs({" in shell_body
-    assert 'surface: "home_preview"' in shell_body
+    desktop_cards_ready = shell_body.index("renderV3Projects();", shell_body.index("v3State.projectsLoaded = true;"))
+    assert desktop_cards_ready < shell_body.index("await loadV3HomePreviews(firstPageProjectIds);")
+    desktop_preview_body = script.text.split("async function loadV3HomePreviews(", 1)[1].split(
+        "async function loadV3History(", 1,
+    )[0]
+    assert 'surface: "home_preview"' in desktop_preview_body
     assert "await loadV3ProjectOutputs({ silent: true, force: true, limit: 1 })" not in shell_body
     assert "await waitForV3FirstHomePreviewImage()" not in shell_body
     assert "`${v3ApiBase}/projects?limit=${v3ProjectFetchLimit}&view=summary`" in shell_body
@@ -1730,10 +1756,13 @@ def test_v3_upload_routes_feed_ecommerce_export_manifest(tmp_path, monkeypatch) 
 
 
 def test_v3_output_routes_serve_v3_owned_generated_files(tmp_path) -> None:
+    from PIL import Image
+
     old_store = app_main.v3_output_store
     store = V3GeneratedOutputStore(storage_root=tmp_path / "v3_outputs")
     app_main.v3_output_store = store
     client = TestClient(app)
+    encoded_image = _png_base64(width=1800, height=1200)
     try:
         record = store.save_base64_output(
             job_id="job_route_output",
@@ -1741,7 +1770,7 @@ def test_v3_output_routes_serve_v3_owned_generated_files(tmp_path) -> None:
             asset_id="asset_route_output",
             provider="test_provider",
             model="test-model",
-            encoded_image=_png_base64(),
+            encoded_image=encoded_image,
             mime_type="image/png",
             output_format="png",
         )
@@ -1752,12 +1781,18 @@ def test_v3_output_routes_serve_v3_owned_generated_files(tmp_path) -> None:
     finally:
         app_main.v3_output_store = old_store
 
-    assert thumbnail.status_code == 200
-    assert thumbnail.headers["content-type"] == "image/png"
-    assert preview.status_code == 200
-    assert preview.headers["content-type"] == "image/png"
-    assert download.status_code == 200
-    assert download.headers["content-type"] == "image/png"
+    for response, mime_type, image_format, max_side in (
+        (thumbnail, "image/webp", "WEBP", 512),
+        (preview, "image/png", "PNG", 1600),
+        (download, "image/png", "PNG", 1800),
+    ):
+        assert response.status_code == 200
+        assert response.headers["content-type"] == mime_type
+        with Image.open(BytesIO(response.content)) as image:
+            image.load()
+            assert image.format == image_format
+            assert max(image.size) == max_side
+    assert download.content == base64.b64decode(encoded_image)
 
 
 def test_v3_project_delete_route_removes_project_scoped_files(tmp_path) -> None:

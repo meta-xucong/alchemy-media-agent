@@ -430,33 +430,33 @@ def _shell_asset_version(path: Path) -> str:
     return version
 
 
-def _shell_asset_version_replacements() -> dict[str, str]:
+def _shell_versioned_assets() -> dict[str, Path]:
     return {
-        "__ALCHEMY_APPEARANCE_CSS_VERSION__": _shell_asset_version(STATIC_DIR / "alchemy-appearance.css"),
-        "__ALCHEMY_APPEARANCE_JS_VERSION__": _shell_asset_version(STATIC_DIR / "alchemy-appearance.js"),
-        "__ALCHEMY_LOGO_JS_VERSION__": _shell_asset_version(STATIC_DIR / "alchemy-logo.js"),
-        "__STATIC_STYLES_VERSION__": _shell_asset_version(STATIC_DIR / "styles.css"),
-        "__CONTINUITY_ANCHOR_VERSION__": _shell_asset_version(STATIC_DIR / "continuity-anchor.js"),
-        "__LAB_QUANTITY_JS_VERSION__": _shell_asset_version(STATIC_DIR / "lab-quantity.js"),
-        "__V2_STRUCTURED_JS_VERSION__": _shell_asset_version(STATIC_DIR / "v2-structured-library.js"),
-        "__V2_STRUCTURED_CSS_VERSION__": _shell_asset_version(STATIC_DIR / "v2-structured-library.css"),
-        "__STATIC_APP_VERSION__": _shell_asset_version(STATIC_DIR / "app.js"),
-        "__STATIC_BILLING_ADMIN_VERSION__": _shell_asset_version(STATIC_DIR / "billing-admin.js"),
-        "__API_ACCESS_JS_VERSION__": _shell_asset_version(STATIC_DIR / "api-access.js"),
-        "__API_ACCESS_CSS_VERSION__": _shell_asset_version(STATIC_DIR / "api-access.css"),
-        "__ACCOUNT_ACCESS_VERSION__": _shell_asset_version(STATIC_DIR / "account-access.js"),
-        "__NODE_REWARDS_VERSION__": _shell_asset_version(STATIC_DIR / "node-rewards.js"),
-        "__MOBILE_STYLES_VERSION__": _shell_asset_version(MOBILE_STATIC_DIR / "mobile.css"),
-        "__MOBILE_APP_VERSION__": _shell_asset_version(MOBILE_STATIC_DIR / "mobile.js"),
+        "__ALCHEMY_APPEARANCE_CSS_VERSION__": STATIC_DIR / "alchemy-appearance.css",
+        "__ALCHEMY_APPEARANCE_JS_VERSION__": STATIC_DIR / "alchemy-appearance.js",
+        "__ALCHEMY_LOGO_JS_VERSION__": STATIC_DIR / "alchemy-logo.js",
+        "__STATIC_STYLES_VERSION__": STATIC_DIR / "styles.css",
+        "__CONTINUITY_ANCHOR_VERSION__": STATIC_DIR / "continuity-anchor.js",
+        "__LAB_QUANTITY_JS_VERSION__": STATIC_DIR / "lab-quantity.js",
+        "__V2_STRUCTURED_JS_VERSION__": STATIC_DIR / "v2-structured-library.js",
+        "__V2_STRUCTURED_CSS_VERSION__": STATIC_DIR / "v2-structured-library.css",
+        "__STATIC_APP_VERSION__": STATIC_DIR / "app.js",
+        "__STATIC_BILLING_ADMIN_VERSION__": STATIC_DIR / "billing-admin.js",
+        "__API_ACCESS_JS_VERSION__": STATIC_DIR / "api-access.js",
+        "__API_ACCESS_CSS_VERSION__": STATIC_DIR / "api-access.css",
+        "__ACCOUNT_ACCESS_VERSION__": STATIC_DIR / "account-access.js",
+        "__NODE_REWARDS_VERSION__": STATIC_DIR / "node-rewards.js",
+        "__MOBILE_STYLES_VERSION__": MOBILE_STATIC_DIR / "mobile.css",
+        "__MOBILE_APP_VERSION__": MOBILE_STATIC_DIR / "mobile.js",
     }
 
 
 def _asset_versioned_shell_response(path: Path, *, extra_assets: dict[str, Path] | None = None) -> HTMLResponse:
     html = path.read_text(encoding="utf-8")
-    for token, version in _shell_asset_version_replacements().items():
-        html = html.replace(token, version)
-    for token, asset in (extra_assets or {}).items():
-        html = html.replace(token, _shell_asset_version(asset))
+    assets = {**(extra_assets or {}), **_shell_versioned_assets()}
+    for token, asset in assets.items():
+        if token in html:
+            html = html.replace(token, _shell_asset_version(asset))
     return HTMLResponse(html, headers=APP_SHELL_HEADERS)
 
 

@@ -285,6 +285,7 @@ def test_lab_submission_header_is_optional_for_old_callers_and_injected_for_mcp(
 @pytest.mark.parametrize("cancel_read", [False, True])
 def test_slow_v3_full_detail_keeps_h5_v2_and_health_responsive(native, monkeypatch, cancel_read):
     main = native.main
+    monkeypatch.setattr(main, "_shell_asset_version_cache", {})
     route = "/api/v3/creative-agent/projects/project-heavy"
     entered = threading.Event()
     release = threading.Event()
