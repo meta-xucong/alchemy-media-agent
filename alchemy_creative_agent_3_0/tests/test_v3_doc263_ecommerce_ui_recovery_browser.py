@@ -208,6 +208,9 @@ def test_doc263_desktop_recovery_is_deliberate_and_uses_exact_server_projection(
                 {"project": project, "reviewOutput": _withheld_review_output()},
             )
 
+            reference_panel = page.locator("#v3ProjectReferencePanel")
+            assert not reference_panel.evaluate("node => node.open")
+            reference_panel.locator("summary").click()
             assert page.locator("#v3UsefulReferenceBoard .v3-project-reference-group").count() == 4
             assert page.locator("#v3UsefulReferenceBoard").inner_text().count("Canonical product original") == 1
             assert "复核记录 1 张" in page.locator("#v3ProjectOutputBoard").inner_text()
@@ -282,7 +285,12 @@ def test_doc265_desktop_continuation_reference_terminal_wins_over_stale_planned_
             assert page.locator("[data-v3-project-action='review_continuation_references']").count() == 1
             assert page.locator("[data-v3-project-action='start_first_generation']").count() == 0
 
+            reference_panel = page.locator("#v3ProjectReferencePanel")
+            assert not reference_panel.evaluate("node => node.open")
             page.locator("[data-v3-project-action='review_continuation_references']").click()
+            assert reference_panel.evaluate("node => node.open")
+            assert reference_panel.get_by_text("Selected direction", exact=True).is_visible()
+            assert reference_panel.locator("summary").evaluate("node => node === document.activeElement")
 
             assert page.evaluate("window.__doc263Requests.filter((item) => item.method === 'POST').length") == 0
             assert "请在已选延续方向或生成与复核历史中重新确认可用成片" in page.locator("#v3NoticeBar").inner_text()
@@ -562,7 +570,7 @@ def test_doc_review_only_generated_images_are_visible_without_delivery_promotion
             assert details.evaluate("node => node.open") is True
             badges = details.locator(".v3-review-output-tile .mini-pill").all_text_contents()
             assert len(badges) == 2
-            assert all("仅供复核 · 未进入正式交付" in badge for badge in badges)
+            assert badges == ["仅供复核", "仅供复核"]
             assert details.locator("img").count() == 2
             assert page.evaluate("window.__reviewMergeCollisionCount") == 2
             assert page.evaluate("window.__evidenceIncompleteHoldLabel") == "审核证据需确认"

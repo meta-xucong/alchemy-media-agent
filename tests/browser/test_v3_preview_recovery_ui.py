@@ -364,6 +364,24 @@ def test_v3_workspace_does_not_use_a_photo_slot_for_the_delivery_summary(image_p
         assert sibling["y"] >= main["y"] + main["height"]
     assert panel.evaluate("node => node.scrollWidth === node.clientWidth")
 
+    progress = panel.locator("#v3ProgressPanel")
+    meter = progress.locator(".run-progress-meter")
+    expect(meter).to_be_hidden()
+    page.evaluate("""() => {
+      setV3Busy(true);
+      startV3Progress("uploading", "Preparing the request");
+      setV3Progress("planning", "Planning the next image");
+    }""")
+    expect(meter).to_be_visible()
+    expect(progress.locator("#v3SummaryTitle")).to_have_text("理解需求")
+    assert progress.locator("#v3ProgressFill").evaluate("node => node.style.width") == "38%"
+    page.evaluate("""() => {
+      clearV3Progress();
+      setV3Busy(false);
+      renderV3Job(v3State.currentJob);
+    }""")
+    expect(meter).to_be_hidden()
+
     page.evaluate('openV3ProjectSubpage("review")')
     expect(panel).to_have_attribute("data-v3-scene", "review")
     expect(panel.locator(".v3-composer-panel")).to_be_hidden()

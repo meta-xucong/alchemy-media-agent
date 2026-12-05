@@ -7453,19 +7453,22 @@ function openV3ProjectSubpage(stepKey = "compose") {
   }
   releaseV3ScrollLockIfNoModal();
   v3State.activeProjectStep = stepKey || "compose";
+  const subpage = els.v3ProjectSubpage;
+  const entering = subpage?.hidden || subpage?.dataset.v3Scene !== v3State.activeProjectStep;
   const copy = v3ProjectSubpageCopy(v3State.activeProjectStep);
   if (els.v3SubpageTitle) els.v3SubpageTitle.textContent = copy.title;
   if (els.v3SubpageIntro) {
     els.v3SubpageIntro.textContent = copy.intro || "";
     els.v3SubpageIntro.hidden = !copy.intro;
   }
-  if (els.v3ProjectSubpage) {
-    els.v3ProjectSubpage.hidden = false;
-    els.v3ProjectSubpage.scrollTop = 0;
+  if (subpage) {
+    subpage.hidden = false;
+    if (entering) subpage.scrollTop = 0;
   }
   renderV3StepCards();
   renderV3ProjectNextActions();
   renderV3ProjectSubpageScene(v3State.activeProjectStep);
+  if (!entering) return;
   if (v3State.activeProjectStep === "compose") {
     els.v3PromptInput?.focus({ preventScroll: true });
   } else {
@@ -7986,27 +7989,18 @@ function handleV3ProjectActionClick(event) {
     return;
   }
   if (action === "show_project_results") {
-    const target = els.v3ProjectOutputBoard || els.v3ResultBoard;
-    target?.scrollIntoView?.({ behavior: "smooth", block: "start" });
-    target?.querySelector?.("button, a")?.focus?.({ preventScroll: true });
+    openV3ProjectSubpage("review");
     return;
   }
   if (action === "review_continuation_references") {
-    closeV3ProjectSubpage({ silent: true });
-    renderV3UsefulReferences();
-    els.v3UsefulReferenceBoard?.scrollIntoView?.({ behavior: "smooth", block: "start" });
-    els.v3UsefulReferenceBoard?.querySelector?.("button, a")?.focus?.({ preventScroll: true });
+    openV3ProjectReferences();
     updateV3Notice("请在已选延续方向或生成与复核历史中重新确认可用成片。系统不会自动重新提交生成。", "info");
     return;
   }
   if (action === "review_product_inputs") {
     setV3Busy(false);
     clearV3Progress();
-    closeV3ProjectSubpage({ silent: true });
-    renderV3UsefulReferences();
-    const target = els.v3UsefulReferenceBoard || els.v3EcommerceAdvanced;
-    target?.scrollIntoView?.({ behavior: "smooth", block: "start" });
-    target?.querySelector?.("button, summary, input")?.focus?.({ preventScroll: true });
+    openV3ProjectReferences();
     updateV3Notice("请检查当前项目原图后，再决定是否修改需求或重新提交。", "info");
     return;
   }
@@ -8356,24 +8350,26 @@ function v3SettleEcommerceTerminalReceipt(job) {
   return true;
 }
 
-function openV3DeliveryOptions() {
+function openV3ProjectReferences() {
   closeV3ProjectSubpage({ silent: true });
   renderV3UsefulReferences();
+  const panel = els.v3UsefulReferenceBoard?.closest("details");
+  if (!panel) return;
+  panel.open = true;
+  panel.scrollIntoView({ behavior: "smooth", block: "start" });
+  panel.querySelector("summary")?.focus({ preventScroll: true });
+}
+
+function openV3DeliveryOptions() {
+  openV3ProjectReferences();
   document.body.dataset.v3DeliveryOptionsSurface = "open";
-  const target = els.v3UsefulReferenceBoard || els.v3ProjectOutputBoard;
-  target?.scrollIntoView?.({ behavior: "smooth", block: "start" });
-  target?.querySelector?.("summary, button, a")?.focus?.({ preventScroll: true });
   updateV3Notice("请查看项目参考和历史记录后，再决定下一步。系统不会自动重新提交。", "info");
 }
 
 function openV3GenerationConditionsReview() {
   v3SettleEcommerceAmbiguousProviderRequestHold();
-  closeV3ProjectSubpage({ silent: true });
-  renderV3UsefulReferences();
+  openV3ProjectReferences();
   document.body.dataset.v3GenerationConditionsSurface = "open";
-  const target = els.v3UsefulReferenceBoard || els.v3ProjectOutputBoard;
-  target?.scrollIntoView?.({ behavior: "smooth", block: "start" });
-  target?.querySelector?.("summary, button, a")?.focus?.({ preventScroll: true });
   updateV3Notice("请确认项目原图、人物绑定和需求后，再明确点击生成。系统不会自动重复提交。", "info");
 }
 
@@ -12052,6 +12048,7 @@ function startV3Progress(stageKey = "queued", detail = "") {
   v3State.progressStartedAt = Date.now();
   v3State.progressNoticeKey = "";
   v3State.longRunNoticeKey = "";
+  els.v3CapabilityList?.replaceChildren();
   setV3Progress(stageKey, detail, "info", { forceNotice: true });
   v3State.progressTimer = window.setInterval(() => {
     maybeUpdateV3LongRunningProgress();
@@ -12093,6 +12090,7 @@ function setV3Progress(stageKey = "planning", detail = "", type = "info", { forc
   v3State.progressDetail = detail || stage.label;
   v3State.progressType = type;
   if (els.v3ProgressPanel) els.v3ProgressPanel.hidden = false;
+  if (v3State.loading && stage.percent < 100) renderV3OutcomeItems();
   if (normalized === "billing" && v3State.loading && els.v3CreateJobBtn) {
     els.v3CreateJobBtn.textContent = "确认扣费中…";
   }
@@ -12272,9 +12270,19 @@ function renderV3OutcomeItems(entries) {
     els.v3CapabilityList.appendChild(step);
     return;
   }
-  const items = uniqueNonEmpty(entries).slice(0, 4);
-  const jobStatus = v3State.currentJob?.status || "";
-  const deliveryWithheld = v3JobDeliveryWithheld(v3State.currentJob);
+  if (entries) {
+    const steps = uniqueNonEmpty(entries).slice(0, 4).map((item) => {
+      const step = document.createElement("span");
+      step.textContent = item;
+      return step;
+    });
+    els.v3CapabilityList.replaceChildren(...steps);
+  }
+  const steps = Array.from(els.v3CapabilityList.children);
+  const progressStage = v3State.loading ? v3ProgressByKey[v3State.progressStageKey] : null;
+  const job = progressStage?.percent < 100 ? null : v3State.currentJob;
+  const jobStatus = job?.status || "";
+  const deliveryWithheld = v3JobDeliveryWithheld(job);
   const percentMap = {
     planned: 42,
     generated: 100,
@@ -12283,11 +12291,9 @@ function renderV3OutcomeItems(entries) {
     failed: 100,
     not_found: 100,
   };
-  const activeProgress = v3State.loading && v3ProgressByKey[v3State.progressStageKey];
-  const percent = activeProgress ? v3ProgressByKey[v3State.progressStageKey].percent : percentMap[jobStatus] || (v3State.loading ? 66 : 12);
-  const activeIndex = Math.max(0, Math.min(items.length - 1, Math.ceil((percent / 100) * items.length) - 1));
+  const percent = progressStage?.percent || percentMap[jobStatus] || (v3State.loading ? 66 : 12);
+  const activeIndex = Math.max(0, Math.min(steps.length - 1, Math.ceil((percent / 100) * steps.length) - 1));
   const failed = deliveryWithheld || jobStatus === "failed" || jobStatus === "blocked" || jobStatus === "not_found";
-  const progressStage = activeProgress ? v3ProgressByKey[v3State.progressStageKey] : null;
   const elapsed = v3ProgressElapsedLabel();
   if (els.v3SummaryTitle) {
     els.v3SummaryTitle.textContent = deliveryWithheld
@@ -12314,10 +12320,10 @@ function renderV3OutcomeItems(entries) {
   if (els.v3ProgressFill) els.v3ProgressFill.style.width = `${percent}%`;
   if (els.v3SummaryIntro) {
     els.v3SummaryIntro.textContent =
-      (deliveryWithheld && v3JobFinalDeliveryNotice(v3State.currentJob)) ||
+      (deliveryWithheld && v3JobFinalDeliveryNotice(job)) ||
       (v3State.loading && v3State.progressDetail) ||
-      (v3JobDeliverySettled(v3State.currentJob) && (v3ImageBillingNotice(v3State.currentJob) || "可查看本次结果。")) ||
-      items[activeIndex] ||
+      (v3JobDeliverySettled(job) && (v3ImageBillingNotice(job) || "可查看本次结果。")) ||
+      steps[activeIndex]?.textContent ||
       (v3State.currentJob ? "V3 正在把项目需求整理成可执行的画面方向。" : "写一句需求后，V3 会把它整理成清晰的画面方向。");
   }
   if (els.v3SummaryFootnote) {
@@ -12330,14 +12336,10 @@ function renderV3OutcomeItems(entries) {
         : "如果网络短暂断开，页面会继续核对后台结果。";
     els.v3SummaryFootnote.hidden = !deliveryWithheld && !failed && percent < 100;
   }
-  els.v3CapabilityList.innerHTML = "";
-  items.forEach((item, index) => {
-    const step = document.createElement("span");
+  steps.forEach((step, index) => {
     step.className = `run-progress-step ${
       failed && index === activeIndex ? "failed" : index < activeIndex || percent >= 100 ? "done" : index === activeIndex ? "active" : ""
     }`.trim();
-    step.textContent = item;
-    els.v3CapabilityList.appendChild(step);
   });
 }
 
