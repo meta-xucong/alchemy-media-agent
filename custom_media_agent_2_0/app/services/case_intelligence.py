@@ -14,6 +14,7 @@ from app.config import settings
 from app.repositories import repository
 from app.schemas import CaseProfile, PromptCase, PromptCaseSummary, SearchPromptCasesRequest, SearchPromptCasesResponse
 from app.services.bootstrap import bootstrap_v2_repository
+from app.services.case_preview_urls import local_case_preview_url
 from app.services.poster_layout import case_supports_poster_layout
 from app.services.structured_templates import CASE_PREFIX, get_structured_case
 from app.services.visual_signals import build_case_visual_signals
@@ -874,7 +875,10 @@ def get_prompt_case(case_id: str) -> PromptCase | None:
     if case_id.startswith(CASE_PREFIX):
         return get_structured_case(case_id)
     bootstrap_v2_repository(seed_cases=True)
-    return repository.get_case(case_id)
+    case = repository.get_case(case_id)
+    if case is None:
+        return None
+    return case.model_copy(update={"preview_url": local_case_preview_url(case.preview_url)})
 
 
 def _excluded_by_risk(risk_filters: list[str], case: PromptCase) -> bool:
@@ -1425,7 +1429,7 @@ def _case_summary(case: PromptCase, score: float | None = None, why_selected: st
         title=case.title,
         category=case.category,
         summary=case.summary,
-        preview_url=case.preview_url,
+        preview_url=local_case_preview_url(case.preview_url),
         style_tags=case.style_tags,
         use_case_tags=case.use_case_tags,
         risk_tags=case.risk_tags,

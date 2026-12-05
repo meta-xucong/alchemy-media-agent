@@ -1,15 +1,16 @@
 from __future__ import annotations
 
 from typing import Literal
+from zipfile import BadZipFile
 
 from app.config import settings
 from app.providers.evolinkai import EVOLINKAI_PROVIDER_ID, build_evolinkai_provider, load_seed_cases
 from app.repositories import repository
 from app.repositories.memory import utc_now
+from app.services.case_assets import verify_local_case_media
 from app.schemas import ProviderSyncRun, ResourceProvider
 from app.services.case_index_store import save_case_index
 from app.services.case_parser import parse_evolinkai_markdown_cases
-from app.services.case_preview_urls import has_serviceable_case_preview_url
 from app.services.github_archive import fetch_evolinkai_github_cases, fetch_evolinkai_source_version
 from app.services.ids import new_id
 
@@ -108,6 +109,8 @@ def sync_resource_provider(provider_id: str, mode: SyncMode = "auto") -> Provide
                 repository.upsert_provider(provider.model_copy(update={"last_sync_at": finished_at}))
                 return repository.save_sync_run(completed)
         source_version, cases, adapter = _load_provider_cases(mode)
+        if cases and adapter == "github_archive":
+            verify_local_case_media((case.preview_url for case in cases), source_version, settings.remote_snapshot_dir)
     except Exception as exc:
         error_details = describe_sync_error(exc)
         failed = sync_run.model_copy(
@@ -194,4 +197,8 @@ def _should_use_remote(mode: SyncMode) -> bool:
 
 
 def _case_index_has_preview_assets(cases: list) -> bool:
-    return all(has_serviceable_case_preview_url(getattr(case, "preview_url", None)) for case in cases)
+    try:
+        verify_local_case_media((case.preview_url for case in cases), cases[0].index_version, settings.remote_snapshot_dir)
+    except (OSError, BadZipFile, ValueError):
+        return False
+    return True

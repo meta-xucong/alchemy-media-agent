@@ -5,11 +5,13 @@ import asyncio
 import json
 import tempfile
 import zipfile
+from contextlib import contextmanager
 from io import BytesIO
 from pathlib import Path
 from types import SimpleNamespace
 
 from fastapi.testclient import TestClient
+import httpx
 from PIL import Image
 import qrcode
 import pytest
@@ -495,6 +497,20 @@ def test_template_index_and_page_use_in_process_response_cache(monkeypatch) -> N
     assert calls["page"] == 2
 
 
+def test_existing_catalog_replies_use_vps_paths_for_upstream_covers() -> None:
+    client = fresh_client()
+    case = repository.list_cases(active_only=True)[0].model_copy(update={
+        "index_version": "gallery-vps-regression",
+        "title": "Mirror Gallery Test",
+        "preview_url": "https://raw.githubusercontent.com/EvoLinkAI/awesome-gpt-image-2-API-and-Prompts/main/images/poster_case147/output.jpg",
+    })
+    repository.replace_cases_for_provider(case.provider_id, [case])
+    expected = "/api/v2/case-thumbnails/images/poster_case147/output.jpg"
+    assert client.get("/api/v2/templates/page").json()["items"][0]["preview_url"] == expected
+    assert client.post("/api/v2/prompt-cases/search", json={"query_text": "Mirror Gallery Test"}).json()["cases"][0]["preview_url"] == expected
+    assert client.get(f"/api/v2/prompt-cases/{case.case_id}").json()["preview_url"] == expected
+
+
 def test_case_asset_endpoint_serves_images_from_local_snapshot(tmp_path) -> None:
     client = fresh_client()
     snapshot_dir = tmp_path / "snapshots"
@@ -513,6 +529,55 @@ def test_case_asset_endpoint_serves_images_from_local_snapshot(tmp_path) -> None
     assert response.status_code == 200
     assert response.content == b"fake-jpg"
     assert response.headers["content-type"].startswith("image/jpeg")
+
+
+def test_case_gallery_only_uses_github_to_restore_a_published_missing_original(tmp_path, monkeypatch) -> None:
+    client = fresh_client()
+    import app.services.case_assets as case_assets
+
+    snapshot_dir = tmp_path / "snapshots"
+    snapshot_dir.mkdir()
+    object.__setattr__(settings, "remote_snapshot_dir", snapshot_dir)
+    object.__setattr__(settings, "case_thumbnail_dir", tmp_path / "thumbs")
+    version = "github-6e43af921761"
+    path = "images/poster_case147/output.jpg"
+    case = repository.list_cases(active_only=True)[0]
+    index_version = f"{case.provider_id}:{version}"
+    repository.replace_cases_for_provider(case.provider_id, [case.model_copy(update={
+        "index_version": index_version,
+        "preview_url": f"/api/v2/case-thumbnails/{path}",
+    })])
+    asset = BytesIO()
+    Image.new("RGB", (36, 48), (180, 120, 40)).save(asset, format="JPEG")
+    with zipfile.ZipFile(snapshot_dir / "github-older.zip", "w") as archive:
+        archive.writestr(f"older-case-repo/{path}", b"wrong-version")
+    fallback_calls = []
+
+    @contextmanager
+    def fallback(method, url, **kwargs):
+        fallback_calls.append(url)
+        yield httpx.Response(200, request=httpx.Request(method, url), content=asset.getvalue())
+
+    monkeypatch.setattr(case_assets.httpx, "stream", fallback)
+    assert client.get("/api/v2/case-assets/images/unknown/output.jpg").status_code == 404
+    assert fallback_calls == []
+    assert client.get(f"/api/v2/case-thumbnails/grid/{path}").status_code == 200
+    assert fallback_calls == [
+        f"https://raw.githubusercontent.com/meta-xucong/awesome-gpt-image-2-API-and-Prompts/6e43af921761/{path}",
+    ]
+    assert client.get(f"/api/v2/case-assets/{path}").content == asset.getvalue()
+    assert client.get(f"/api/v2/case-thumbnails/preview/{path}").status_code == 200
+    assert len(fallback_calls) == 1
+
+    with zipfile.ZipFile(snapshot_dir / f"{version}.zip", "w") as archive:
+        archive.writestr(f"case-repo/{path}", asset.getvalue())
+    assert case_assets.verify_local_case_media(
+        [f"/api/v2/case-thumbnails/{path}"] * 2, index_version, snapshot_dir, verify_bytes=True,
+    ) == {"cases": 2, "unique_images": 1}
+    with pytest.raises(ValueError, match="missing 1 images"):
+        case_assets.verify_local_case_media(
+            [f"/api/v2/case-thumbnails/{path}", "images/other/output.jpg"], index_version, snapshot_dir,
+        )
 
 
 def test_case_asset_endpoint_reuses_archive_member_index(tmp_path, monkeypatch) -> None:

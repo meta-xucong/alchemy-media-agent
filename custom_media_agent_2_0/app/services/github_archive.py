@@ -1,12 +1,13 @@
 from __future__ import annotations
 
 import io
+import re
 import zipfile
-from datetime import datetime, timezone
 
 import httpx
 
 from app.config import settings
+from app.services.case_assets import write_case_media_atomically
 from app.services.case_parser import MarkdownCaseDocument
 from app.services.github_source import github_archive_url, github_commit_api_url
 
@@ -26,14 +27,13 @@ def fetch_evolinkai_github_cases() -> tuple[str, list[MarkdownCaseDocument]]:
     timeout = httpx.Timeout(settings.github_sync_timeout_seconds)
     with httpx.Client(timeout=timeout, follow_redirects=True) as client:
         source_version = _fetch_commit_sha(client)
-        response = client.get(github_archive_url())
+        snapshot_path = settings.remote_snapshot_dir / f"{source_version}.zip"
+        response = client.get(github_archive_url(source_version.removeprefix("github-")))
         response.raise_for_status()
     documents = _extract_case_markdown(response.content)
     if not documents:
         raise RuntimeError("GitHub archive did not contain cases/*.md files.")
-    settings.remote_snapshot_dir.mkdir(parents=True, exist_ok=True)
-    snapshot_path = settings.remote_snapshot_dir / f"{source_version}.zip"
-    snapshot_path.write_bytes(response.content)
+    write_case_media_atomically(snapshot_path, response.content)
     return source_version, documents
 
 
@@ -44,16 +44,12 @@ def fetch_evolinkai_source_version() -> str:
 
 
 def _fetch_commit_sha(client: httpx.Client) -> str:
-    try:
-        response = client.get(github_commit_api_url(), headers={"Accept": "application/vnd.github+json"})
-        response.raise_for_status()
-        payload = response.json()
-        sha = str(payload.get("sha") or "")[:12]
-        if sha:
-            return f"github-{sha}"
-    except Exception:
-        pass
-    return "github-" + datetime.now(timezone.utc).strftime("%Y%m%d%H%M%S")
+    response = client.get(github_commit_api_url(), headers={"Accept": "application/vnd.github+json"})
+    response.raise_for_status()
+    sha = str(response.json().get("sha") or "")
+    if not re.fullmatch(r"[0-9a-f]{40}", sha):
+        raise ValueError("GitHub did not return a valid case library commit")
+    return f"github-{sha[:12]}"
 
 
 def _extract_case_markdown(zip_bytes: bytes) -> list[MarkdownCaseDocument]:

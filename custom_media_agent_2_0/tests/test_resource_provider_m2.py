@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import zipfile
 
 from app.providers.evolinkai import load_seed_cases
 from app.config import settings
@@ -205,7 +206,13 @@ def test_bootstrap_can_reload_persisted_case_index(tmp_path) -> None:
     assert provider.active_index_version == cases[0].index_version
 
 
-def test_remote_sync_skips_archive_download_when_local_index_is_current(monkeypatch) -> None:
+def _write_case_snapshot(tmp_path, version: str, asset_path: str) -> None:
+    object.__setattr__(settings, "remote_snapshot_dir", tmp_path)
+    with zipfile.ZipFile(tmp_path / f"{version}.zip", "w") as archive:
+        archive.writestr(f"repo-main/{asset_path}", b"fixture")
+
+
+def test_remote_sync_skips_archive_download_when_local_index_is_current(monkeypatch, tmp_path) -> None:
     repository.reset()
     _, seed_cases = load_seed_cases()
     expected_source_version = "github-same123"
@@ -216,6 +223,7 @@ def test_remote_sync_skips_archive_download_when_local_index_is_current(monkeypa
     ]
     repository.upsert_provider(build_evolinkai_provider().model_copy(update={"active_index_version": expected_index_version}))
     repository.replace_cases_for_provider(EVOLINKAI_PROVIDER_ID, current_cases)
+    _write_case_snapshot(tmp_path, expected_source_version, "images/current/output.jpg")
 
     monkeypatch.setattr(resource_sync, "fetch_evolinkai_source_version", lambda: expected_source_version)
 
@@ -232,7 +240,7 @@ def test_remote_sync_skips_archive_download_when_local_index_is_current(monkeypa
     assert sync.stats["cases_published"] == len(current_cases)
 
 
-def test_remote_sync_rebuilds_current_index_when_previews_are_missing(monkeypatch) -> None:
+def test_remote_sync_rebuilds_current_index_when_previews_are_missing(monkeypatch, tmp_path) -> None:
     repository.reset()
     _, seed_cases = load_seed_cases()
     expected_source_version = "github-same123"
@@ -244,6 +252,7 @@ def test_remote_sync_rebuilds_current_index_when_previews_are_missing(monkeypatc
     ]
     repository.upsert_provider(build_evolinkai_provider().model_copy(update={"active_index_version": expected_index_version}))
     repository.replace_cases_for_provider(EVOLINKAI_PROVIDER_ID, current_cases)
+    _write_case_snapshot(tmp_path, expected_source_version, "images/fixed/output.jpg")
 
     monkeypatch.setattr(resource_sync, "fetch_evolinkai_source_version", lambda: expected_source_version)
     monkeypatch.setattr(
@@ -268,7 +277,7 @@ def test_remote_sync_rebuilds_current_index_when_previews_are_missing(monkeypatc
     assert prewarm_calls == [True]
 
 
-def test_remote_sync_rebuilds_current_index_when_previews_are_repo_relative(monkeypatch) -> None:
+def test_remote_sync_rebuilds_current_index_when_repo_relative_image_is_missing(monkeypatch, tmp_path) -> None:
     repository.reset()
     _, seed_cases = load_seed_cases()
     expected_source_version = "github-same123"
@@ -283,6 +292,7 @@ def test_remote_sync_rebuilds_current_index_when_previews_are_repo_relative(monk
     ]
     repository.upsert_provider(build_evolinkai_provider().model_copy(update={"active_index_version": expected_index_version}))
     repository.replace_cases_for_provider(EVOLINKAI_PROVIDER_ID, current_cases)
+    _write_case_snapshot(tmp_path, expected_source_version, "images/fixed/output.jpg")
 
     monkeypatch.setattr(resource_sync, "fetch_evolinkai_source_version", lambda: expected_source_version)
     monkeypatch.setattr(
@@ -297,6 +307,25 @@ def test_remote_sync_rebuilds_current_index_when_previews_are_repo_relative(monk
     assert sync.status == "completed"
     assert sync.stats.get("skipped") is not True
     assert all(case.preview_url.startswith("/api/v2/case-thumbnails/") for case in repository.list_cases(active_only=True))
+
+
+def test_remote_sync_keeps_previous_index_if_new_images_are_missing(monkeypatch, tmp_path) -> None:
+    repository.reset()
+    _, current_cases = load_seed_cases()
+    provider = build_evolinkai_provider().model_copy(update={"active_index_version": current_cases[0].index_version})
+    repository.upsert_provider(provider)
+    repository.replace_cases_for_provider(EVOLINKAI_PROVIDER_ID, current_cases)
+    source_version = "github-next123"
+    _write_case_snapshot(tmp_path, source_version, "images/wrong/output.jpg")
+    next_case = current_cases[0].model_copy(update={"preview_url": "images/missing/output.jpg"})
+    monkeypatch.setattr(resource_sync, "fetch_evolinkai_source_version", lambda: source_version)
+    monkeypatch.setattr(resource_sync, "_load_provider_cases", lambda mode: (source_version, [next_case], "github_archive"))
+
+    sync = resource_sync.sync_resource_provider(EVOLINKAI_PROVIDER_ID, mode="remote")
+
+    assert sync.status == "failed"
+    assert repository.get_provider(EVOLINKAI_PROVIDER_ID).active_index_version == provider.active_index_version
+    assert len(repository.list_cases(active_only=True)) == len(current_cases)
 
 
 def test_resource_sync_scheduler_uses_configured_interval(monkeypatch) -> None:

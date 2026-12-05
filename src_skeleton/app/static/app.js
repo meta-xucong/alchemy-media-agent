@@ -16200,14 +16200,14 @@ function v2CasePreviewUrl(url, version = "") {
   const assetPath = v2CaseAssetPath(url);
   if (assetPath) return v2CaseThumbnailEndpoint(assetPath, "preview", version);
   if (url.startsWith("/api/v2/")) return v2MediaUrl(url);
-  return url;
+  return "";
 }
 
 function v2CaseThumbnailUrl(url, variant = "grid", version = "") {
   const assetPath = v2CaseAssetPath(url);
   if (assetPath) return v2CaseThumbnailEndpoint(assetPath, variant, version);
   if (url?.startsWith("/api/v2/")) return v2MediaUrl(url);
-  return url;
+  return "";
 }
 
 function v2CaseThumbnailEndpoint(assetPath, variant = "grid", version = "") {
