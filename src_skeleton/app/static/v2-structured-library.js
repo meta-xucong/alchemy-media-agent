@@ -67,12 +67,14 @@
     let available = true;
     let active = "legacy";
     let view = "templates";
+    let showSamples = false;
     let limit = PAGE_SIZE[view];
     const directory = {};
     const pending = new Map();
     const failed = new Set();
     let entries;
     let templatesBySource;
+    let referencesBySource;
     let facetData;
     let gridLoads = new AbortController();
 
@@ -118,7 +120,8 @@
     viewControls.setAttribute("aria-label", "浏览方式");
     const templatesButton = button("可用模板", "sv2-control", () => changeView("templates"));
     const referencesButton = button("原案例", "sv2-control", () => changeView("references"));
-    viewControls.append(templatesButton, referencesButton);
+    const samplesButton = button("展示样图", "sv2-control", toggleSamples);
+    viewControls.append(templatesButton, referencesButton, samplesButton);
 
     const filters = element("div", "sv2-filters");
     const facet = element("select", "sv2-category");
@@ -204,6 +207,20 @@
       void ensureDirectory(view).catch(() => {});
     }
 
+    function toggleSamples() {
+      showSamples = !showSamples;
+      if (showSamples && !directory.references) {
+        void ensureDirectory("references").catch(() => {
+          if (!showSamples) return;
+          showSamples = false;
+          render();
+          status.textContent = "样图目录暂时无法加载，请重试。";
+        });
+      } else {
+        render();
+      }
+    }
+
     function ensureDirectory(key) {
       if (directory[key]) return Promise.resolve(directory[key]);
       if (!pending.has(key)) {
@@ -214,6 +231,8 @@
           if (key === "templates") {
             entries = data.groups.flatMap((group) => group.cases.map((item) => ({ group, item })));
             templatesBySource = new Map(entries.map(({ item }) => [item.source_id, item]));
+          } else {
+            referencesBySource = new Map(data.cases.map((item) => [item.source_id, item]));
           }
           return data;
         }).catch((error) => {
@@ -259,55 +278,91 @@
       return use;
     }
 
+    function layoutActions(item, dialog) {
+      const footer = element("footer", "sv2-dialog-actions");
+      const fields = element("p", "sv2-replaceable");
+      fields.append(element("strong", "", "可替换 "), item.replaceable.join("、"));
+      footer.append(fields, sourceLink("查看原案例", item.source_url), choose(item, dialog));
+      return footer;
+    }
+
     function openLayout(item) {
       openV2LibraryPreview({
         title: item.title,
         visual: diagram(item),
         purpose: item.purpose,
-        actions(dialog) {
-          const footer = element("footer", "sv2-dialog-actions");
-          const fields = element("p", "sv2-replaceable");
-          fields.append(element("strong", "", "可替换 "), item.replaceable.join("、"));
-          footer.append(fields, sourceLink("查看原案例", item.source_url), choose(item, dialog));
-          return footer;
-        },
+        actions: (dialog) => layoutActions(item, dialog),
       });
     }
 
     function showCase(item) {
       const card = element("article", "sv2-card");
-      const preview = button("", "sv2-visual", () => openLayout(item));
-      markV2CasePreview(preview, item.title);
-      preview.append(diagram(item));
+      const sample = showSamples && referencesBySource?.get(item.source_id)?.media?.sample;
+      const preview = sample
+        ? photoButton(item, sample, layoutActions, "sv2-template-photo")
+        : button("", "sv2-visual", () => openLayout(item));
+      if (!sample) {
+        markV2CasePreview(preview, item.title);
+        preview.append(diagram(item));
+      }
       const body = element("div", "sv2-card-body");
       body.append(element("h4", "", item.title), choose(item));
       card.append(preview, body);
       return card;
     }
 
-    function showReference(item) {
-      const card = element("li", "sv2-card sv2-reference");
-      const label = item.media?.kind === "original" ? "原样图" : item.media ? "Alchemy 示意" : "图片暂不可用";
+    function photoLabel(media) {
+      return media?.kind === "original" ? "原样图" : media ? "Alchemy 示意" : "图片暂不可用";
+    }
+
+    function photoButton(item, media, actions, extraClass = "") {
+      const label = photoLabel(media);
       const image = element("img");
       image.alt = `${item.title} · ${label}`;
       image.hidden = true;
-      if (item.media) image.dataset.gridMedia = item.media.grid_url;
-      const preview = button("", "sv2-visual sv2-reference-visual", () => openReference(item, label, image));
+      if (media) image.dataset.gridMedia = media.grid_url;
+      const preview = button("", `sv2-visual sv2-reference-visual ${extraClass}`,
+        () => openPhoto(item, media, image, actions));
       markV2CasePreview(preview, item.title);
-      preview.append(image, element("span", "sv2-image-state", item.media ? "图片加载中…" : label));
+      preview.append(image, element("span", "sv2-image-state", media ? "图片加载中…" : label));
+      return preview;
+    }
+
+    function referenceActions(item, dialog) {
+      const footer = element("footer", "sv2-dialog-actions");
+      footer.append(sourceLink("查看原案例", item.source_url));
+      const template = templatesBySource.get(item.source_id);
+      if (template) {
+        const action = button("看可用版式", "sv2-control", () => {
+          dialog.close();
+          openLayout(template);
+        });
+        action.setAttribute("aria-haspopup", "dialog");
+        footer.append(action);
+      }
+      return footer;
+    }
+
+    function showReference(item) {
+      const card = element("li", "sv2-card sv2-reference");
+      const media = (showSamples && item.media?.sample) || item.media;
+      const preview = photoButton(item, media, referenceActions);
       const body = element("div", "sv2-card-body");
-      body.append(element("h4", "", item.title), element("small", "", `${item.category} · ${label}`));
+      body.append(element("h4", "", item.title), element("small", "", `${item.category} · ${photoLabel(media)}`));
       card.append(preview, body);
       return card;
     }
 
-    function openReference(item, label, thumbnail) {
+    function openPhoto(item, media, thumbnail, actions) {
       const figure = element("figure", "sv2-preview-photo sv2-reference-photo");
       const image = element("img");
       image.alt = thumbnail.alt;
       image.hidden = true;
-      const status = element("span", "sv2-image-state", item.media ? "正在加载大图…" : "图片暂不可用");
-      const caption = element("figcaption", "", label);
+      const fullPath = media?.original_url || media?.preview_url;
+      const status = element("span", "sv2-image-state", fullPath ? "正在加载大图…" : "图片暂不可用");
+      const caption = element("figcaption", "", photoLabel(media));
+      if (media?.author) caption.append(` · ${media.author}`);
+      if (media?.permission_url) caption.append(" · ", sourceLink("图片授权", media.permission_url));
       const fallback = element("img");
       fallback.alt = thumbnail.alt;
       fallback.hidden = !thumbnail.naturalWidth;
@@ -316,31 +371,16 @@
       const dialog = openV2LibraryPreview({
         title: item.title,
         visual: figure,
-        actions(dialog) {
-          const footer = element("footer", "sv2-dialog-actions");
-          footer.append(sourceLink("查看原案例", item.source_url));
-          if (item.media?.kind === "original") {
-            caption.append(` · ${item.media.author} · `, sourceLink("图片授权", item.media.permission_url));
-          }
-          const template = templatesBySource.get(item.source_id);
-          if (template) {
-            const action = button("看可用版式", "sv2-control", () => {
-              dialog.close();
-              openLayout(template);
-            });
-            action.setAttribute("aria-haspopup", "dialog");
-            footer.append(action);
-          }
-          return footer;
-        },
+        purpose: item.purpose,
+        actions: (dialog) => actions(item, dialog),
       });
-      if (item.media) {
+      if (fullPath) {
         const controller = new AbortController();
         dialog.addEventListener("close", () => {
           controller.abort();
           releasePhotos(figure);
         }, { once: true });
-        void loadPhoto(image, item.media.preview_url, { signal: controller.signal, preview: true, status })
+        void loadPhoto(image, fullPath, { signal: controller.signal, preview: true, status })
           .then(() => { if (!image.hidden) fallback.hidden = true; });
       }
     }
@@ -390,6 +430,8 @@
         referencesButton.textContent = catalog.reference_total == null ? "原案例" : `原案例 ${catalog.reference_total}`;
         templatesButton.setAttribute("aria-pressed", String(!references));
         referencesButton.setAttribute("aria-pressed", String(references));
+        samplesButton.textContent = showSamples ? "显示示意图" : "展示样图";
+        samplesButton.setAttribute("aria-pressed", String(showSamples));
       }
       if (!data) {
         const name = references ? "原案例" : "可用模板";

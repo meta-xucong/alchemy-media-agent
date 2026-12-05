@@ -11,6 +11,9 @@ from .structured_templates import DATA_DIR, REFERENCE_DATA, TEMPLATE_DATA, struc
 
 ORIGINALS_DATA = DATA_DIR / "structured_case_originals.json"
 VARIANTS = ("grid", "preview")
+SAMPLE_VARIANTS = {"sample-grid": "grid", "original": "original"}
+IMAGE_EXTENSIONS = {"JPEG": "jpg", "PNG": "png", "WEBP": "webp"}
+MAX_ORIGINAL_BYTES = 4 * 1024 * 1024
 MEDIA_PATH = "/api/v2/structured-templates/media"
 _SERVICE_FILE = Path(__file__).resolve()
 
@@ -52,19 +55,24 @@ def read_manifest(root: Path, version: str) -> dict:
         return {}
 
 
-def object_path(root: Path, digest: str) -> Path:
-    return root / "objects" / f"{digest}.webp"
+def object_path(root: Path, digest: str, extension: str = "webp") -> Path:
+    return root / "objects" / f"{digest}.{extension}"
 
 
 def media_file(storage_dir: Path, version: str, source_id: int, variant: str) -> Path | None:
-    if variant not in VARIANTS:
+    if variant not in VARIANTS and variant not in SAMPLE_VARIANTS:
         return None
     root = gallery_root(storage_dir)
     entry = read_manifest(root, version).get(str(source_id), {})
-    digest = entry.get(variant, {}).get("sha256", "")
-    if not re.fullmatch(r"[a-f0-9]{64}", digest):
+    if variant in SAMPLE_VARIANTS:
+        media = entry.get("sample", {}).get(SAMPLE_VARIANTS[variant], {})
+    else:
+        media = entry.get(variant, {})
+    digest = media.get("sha256", "")
+    extension = media.get("extension", "webp") if variant == "original" else "webp"
+    if not re.fullmatch(r"[a-f0-9]{64}", digest) or extension not in IMAGE_EXTENSIONS.values():
         return None
-    path = object_path(root, digest)
+    path = object_path(root, digest, extension)
     return path if path.is_file() else None
 
 
@@ -82,12 +90,17 @@ def _reference_payload(path: Path, modified_ns: int, version: str) -> dict:
                 "kind": entry["kind"],
                 **{f"{variant}_url": f"{MEDIA_PATH}/{version}/{source_id}/{variant}" for variant in VARIANTS},
             }
-            if entry["kind"] == "original":
-                media.update(author=entry["author"], permission_url=entry["permission_url"])
+            if sample := entry.get("sample"):
+                media["sample"] = {
+                    "kind": "original",
+                    "grid_url": f"{MEDIA_PATH}/{version}/{source_id}/sample-grid",
+                    "original_url": f"{MEDIA_PATH}/{version}/{source_id}/original",
+                    **{key: sample[key] for key in ("author", "permission_url") if sample.get(key)},
+                }
         cases.append({**reference, "media": media})
     return {
         **catalog, "cases": cases, "media_version": version if manifest else None,
-        "media_total": len(manifest), "original_total": sum(item["kind"] == "original" for item in manifest.values()),
+        "media_total": len(manifest), "original_total": sum("sample" in item for item in manifest.values()),
     }
 
 

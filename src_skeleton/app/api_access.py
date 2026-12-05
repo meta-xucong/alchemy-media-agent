@@ -85,7 +85,7 @@ def _surface_for_path(method: str, path: str) -> str | None:
 
 def _workbench_catalog_surface(method, path):
     v2_thumb = r"/api/v2/case-thumbnails/(?:grid|preview)/images/[A-Za-z0-9_-]+/[A-Za-z0-9_.-]+"
-    v2_gallery = r"/api/v2/structured-templates/media/[0-9a-f]{16}/[1-9][0-9]*/(?:grid|preview)"
+    v2_gallery = r"/api/v2/structured-templates/media/[0-9a-f]{16}/[1-9][0-9]*/(?:grid|preview|sample-grid|original)"
     if (method == "GET" and (
         path in {
             "/api/v2/templates/page", "/api/v2/structured-templates", "/api/v2/structured-templates/references",

@@ -142,13 +142,14 @@
 .sv2-region[data-kind="accent"] { background: color-mix(in srgb, var(--sv2-color) 28%, white); }
 .sv2-more { margin-top: .65rem; }
 .sv2-references { margin: 0; padding: 0; list-style: none; }
-.sv2-reference .sv2-reference-visual {
+.sv2-card .sv2-reference-visual {
   display: grid;
   place-items: center;
   aspect-ratio: 4 / 5;
   background: color-mix(in srgb, currentColor 5%, transparent);
   color: inherit;
 }
+.sv2-card .sv2-template-photo { aspect-ratio: 8 / 5; }
 .sv2-reference-visual img {
   display: block;
   position: absolute;

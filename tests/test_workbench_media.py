@@ -107,6 +107,7 @@ class WorkbenchMediaTests(unittest.TestCase):
             "/api/v2/case-thumbnails/preview/images/poster/001.jpg",
             "/api/v2/structured-templates/media/0123456789abcdef/532/grid",
             "/api/v2/structured-templates/media/0123456789abcdef/532/preview",
+            "/api/v2/structured-templates/media/0123456789abcdef/532/sample-grid",
         ):
             with self.subTest(path=path), patch.object(self.opener, "open", return_value=MediaResponse(WEBP, "image/webp")) as request:
                 result = read_panel_catalog(self.tools, {"path": path})
@@ -114,6 +115,15 @@ class WorkbenchMediaTests(unittest.TestCase):
                 fetched = request.call_args.args[0]
                 self.assertEqual(fetched.full_url, "https://alchemy.example" + path)
                 self.assertEqual(fetched.get_header("Authorization"), "Bearer test-key")
+
+    def test_structured_full_sample_has_its_own_limit(self):
+        path = "/api/v2/structured-templates/media/0123456789abcdef/340/"
+        bigger_than_thumbnail = b"x" * (2 * 1024 * 1024 + 1)
+        with patch.object(self.opener, "open", side_effect=lambda *a, **kw: MediaResponse(bigger_than_thumbnail, "image/jpeg")):
+            result = read_panel_catalog(self.tools, {"path": path + "original"})
+            self.assertEqual(base64.b64decode(result["image_base64"]), bigger_than_thumbnail)
+            with self.assertRaises(VersionedToolError):
+                read_panel_catalog(self.tools, {"path": path + "sample-grid"})
 
     def test_installer_lab_history_forwards_offset_and_keeps_the_default_first_page(self):
         name = "alchemy_lab_list_history"
