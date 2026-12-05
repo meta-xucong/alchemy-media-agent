@@ -1077,13 +1077,14 @@ for (const shell of shells) {
     h.context.updateV3Notice = (...args) => h.notices.push(args);
     h.context.updateMobileV3Status = (message) => h.notices.push([message, "info"]);
     h.context.readV3LocalProjects = () => [];
-    h.context.waitForV3Paint = h.context.waitForV3HomePreviewImages = h.context.waitForMobileV3HomePreviewImages = async () => {};
+    h.context.waitForV3Paint = h.context.waitForMobileV3HomePreviewImages = async () => {};
     if (shell.name === "desktop") {
       h.context.v3ApiBase = "/api/v3/creative-agent";
       h.context.v3ProjectFetchLimit = h.context.v3ProjectHomePageSize;
+      h.context.v3HomePreviewCacheMaxAgeMs = 5 * 60_000;
       h.context.v3State.projects = [];
       h.context.v3HomePreviewsPending = new Set();
-      h.install(["initialV3ScenarioFromPath", "initV3Shell", "mergeV3ProjectItems", "loadV3HomePreviews"]);
+      h.install(["initialV3ScenarioFromPath", "initV3Shell", "mergeV3ProjectItems", "mergeV3HomeProjectPage", "loadV3HomePreviews"]);
       h.context.window.location.search = "?module=v3";
       await h.listeners.get("DOMContentLoaded")();
     } else {
@@ -1850,6 +1851,9 @@ for (const shell of shells) {
     };
     const context = vm.createContext({
       getVeyraToken: () => "fixture",
+      v3State: { projects: ["p1", "p2", "p3", "p4"].map((project_id) => ({ project_id })) },
+      v3HomePreviewCacheMaxAgeMs: 5 * 60_000,
+      v3ProjectHomeThumbnailUrls: () => [],
       v3HomePreviewsPending: new Set(),
       mobileV3HomePreviewsPending: new Set(),
       loadV3ProjectOutputs: ({ projectIds }) => makeRequest(projectIds),
