@@ -728,10 +728,14 @@ async def create_creative_run_async(
     idempotency_key: Annotated[str | None, Header(
         alias="Idempotency-Key",
         description=(
-            "Optional UUID v4, generated once per task with crypto.randomUUID(). "
-            "Reuse the same key and request body to receive the original run_id."
+            "Optional hyphenated UUID v4. Generate it once per task with crypto.randomUUID() "
+            "or randomUUID() from node:crypto. Save and reuse the same key and request body to receive the original run_id."
         ),
         examples=["12345678-1234-4123-a123-1234567890ab"],
+        json_schema_extra={
+            "format": "uuid",
+            "pattern": r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89aAbB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$",
+        },
     )] = None,
 ):
     _require_creative_asset_count(body.assets)

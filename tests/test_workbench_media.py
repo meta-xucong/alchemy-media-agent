@@ -65,7 +65,7 @@ class WorkbenchMediaTests(unittest.TestCase):
         self.assertNotIn('src="/static/lab-quantity.js', resource["text"])
         self.assertIn("globalThis.mountV2StructuredLibrary", resource["text"])
         self.assertIn("data-v2-structured-library", resource["text"])
-        self.assertIn(".sv2-diagram", resource["text"])
+        self.assertIn('[data-illustration-state="loading"]', resource["text"])
         self.assertNotIn("__V2_STRUCTURED_", resource["text"])
         self.assertIn('data-workbench-theme-choice="light"', resource["text"])
         self.assertIn('data-workbench-theme-choice="dark"', resource["text"])
@@ -237,7 +237,7 @@ class WorkbenchMediaTests(unittest.TestCase):
 
     def test_v1_format_quality_and_original_job_use_native_parameters(self):
         key = "12345678-1234-4123-a123-1234567890ab"
-        args = {"selection": {"selection_id": key, "settings_version": 2, "parameters": {
+        args = {"selection": {"selection_id": key.upper(), "settings_version": 2, "parameters": {
             "product": "v1", "aspect_ratio": "2:3", "count": 3, "quality": "medium", "output_format": "webp",
             "work_intensity": "studio",
         }}, "prompt": "A blue poster", "user_confirmed": True, "asset_ids": ["asset_ref"]}

@@ -54,16 +54,34 @@
           <pre class="access-code"><code>GET /api/v2/templates?limit=24
 Authorization: Bearer YOUR_API_KEY</code></pre>
         </li>
-        <li>将案例 ID 填入 <code>template_case_id</code>。每个新任务用 <code>crypto.randomUUID()</code> 生成一次编号，替换 <code>UUID_V4_FOR_THIS_TASK</code>。响应中的 <code>run_id</code> 用于查询进度。
-          <pre class="access-code"><code>POST /api/v2/creative/runs/async
-Authorization: Bearer YOUR_API_KEY
-Content-Type: application/json
-Idempotency-Key: UUID_V4_FOR_THIS_TASK
+        <li>新建任务时调用 <code>prepareV2Task(caseId, prompt)</code>，先把返回的任务对象保存到业务记录里，再用 <code>submitV2Task(baseUrl, apiKey, task)</code> 提交。<code>baseUrl</code> 填本页的服务地址。下面的 Node.js 示例会自动生成合法的请求头，并返回用于查询的 <code>run_id</code>。
+          <pre class="access-code"><code id="v2-api-submit-example">import { randomUUID } from "node:crypto";
 
-{
-  "user_prompt": "为咖啡新品做一张促销海报",
-  "template_case_id": "CASE_ID_FROM_TEMPLATES",
-  "output": { "count": 1 }
+export function prepareV2Task(caseId, prompt) {
+  return {
+    key: randomUUID(),
+    body: JSON.stringify({
+      user_prompt: prompt,
+      template_case_id: caseId,
+      output: { count: 1 },
+    }),
+  };
+}
+
+export async function submitV2Task(baseUrl, apiKey, task) {
+  const url = new URL("/api/v2/creative/runs/async", baseUrl);
+  const response = await fetch(url, {
+    method: "POST",
+    headers: {
+      Authorization: "Bearer " + apiKey,
+      "Content-Type": "application/json",
+      "Idempotency-Key": task.key,
+    },
+    body: task.body,
+  });
+  const result = await response.json();
+  if (!response.ok) throw new Error(JSON.stringify(result.detail ?? result));
+  return result.run_id;
 }</code></pre>
         </li>
         <li>把响应里的 <code>run_id</code> 填入查询路径。任务完成后，核对 <code>selected_cases[0].case_id</code> 与提交时的 <code>template_case_id</code> 一致。
@@ -71,24 +89,73 @@ Idempotency-Key: UUID_V4_FOR_THIS_TASK
 Authorization: Bearer YOUR_API_KEY</code></pre>
         </li>
       </ol>
-      <p>如果提交超时，重发时沿用同一个 <code>Idempotency-Key</code> 和请求内容，接口会返回原 <code>run_id</code>。同一编号用于不同内容时返回 <code>409</code>，编号格式错误时返回 <code>422</code>。编号可选，需要自动重试的接入应在首次提交时就传入。</p>
+      <p>提交超时后，读取已保存的 <code>task</code>，直接再次调用 <code>submitV2Task</code>。同一编号和请求内容会得到原 <code>run_id</code>，同一编号用于不同内容时返回 <code>409</code>。</p>
+      <p>请求头填 UUID v4 的实际返回值。浏览器可使用 <code>crypto.randomUUID()</code>。业务订单号可单独保存关联。编号格式错误会在入队前返回 <code>422</code>。无需重试保证的接入可以省略整个请求头。</p>
       <p>案例无效或已下架时返回 <code>404 template_case_unavailable</code>。直接生图接口 <code>POST /api/v2/image/jobs</code> 收到 <code>template_case_id</code> 时返回 <code>422 template_requires_creative_run</code>，并指向创意任务入口。</p>
     </details>
     <details id="api-retry-guide" class="access-card access-help">
       <summary>V1、V3 和 LAB 提交超时后如何重试</summary>
-      <p>用 <code>crypto.randomUUID()</code> 为每个新操作生成并保存一个编号。重试同一操作时，沿用原编号、参数和路径。拿到回执后，继续查询原任务。</p>
+      <p>新操作先准备并保存 <code>task</code>，再提交。遇到超时，读回原对象继续提交。拿到回执后按原编号查询。</p>
       <ul>
-        <li><strong>V1</strong> 创建会话时，在 <code>POST /v1/sessions</code> 传入 <code>Idempotency-Key</code>。生图时，在 <code>POST /v1/image/jobs</code> 的 JSON 中传入 <code>idempotency_key</code>，保留原 <code>session_id</code>。用返回的 <code>id</code> 查询原任务。</li>
-        <li><strong>V3</strong> 创建项目和提交生图各用一个 <code>Idempotency-Key</code>。通用模板通过 <code>POST /api/v3/creative-agent/projects/{project_id}/jobs</code> 携带 <code>auto_generate</code> 提交时，重试会找回原规划操作。按返回的 <code>operation_id</code> 查询，拿到 <code>job_id</code> 后跟踪这笔生图。</li>
-        <li><strong>LAB</strong> 在 <code>POST /api/lab/rare-style-explorer/sessions</code> 传入 <code>Idempotency-Key</code>。重试沿用原编号和参数，按返回的 <code>session.id</code> 查询。</li>
+        <li><strong>V1</strong> 先保存并提交 <code>prepareV1Session(projectId)</code>，再用返回的会话 <code>id</code> 准备生图任务。生图编号随原 <code>session_id</code> 存在 JSON 的 <code>idempotency_key</code> 字段里。</li>
+        <li><strong>V3</strong> 使用密钥弹窗中的 V3 示例。项目创建和带 <code>auto_generate</code> 的生图提交使用各自保存的请求编号。按 <code>operation_id</code> 续查，取得 <code>job_id</code> 后继续跟踪。旧版同步规划接口按返回的 <code>job_id</code> 继续。</li>
+        <li><strong>LAB</strong> 准备 <code>prepareLabSession(idea, styleId)</code> 并提交，按返回的 <code>session.id</code> 查询。</li>
       </ul>
+      <pre class="access-code"><code id="v1-lab-api-submit-example">import { randomUUID } from "node:crypto";
+
+function prepareWithHeader(path, payload) {
+  return {
+    path,
+    headers: { "Idempotency-Key": randomUUID() },
+    body: JSON.stringify(payload),
+  };
+}
+
+export function prepareV1Session(projectId) {
+  return prepareWithHeader("/v1/sessions", { project_id: projectId });
+}
+
+export function prepareV1Image(sessionId, prompt) {
+  return {
+    path: "/v1/image/jobs",
+    body: JSON.stringify({
+      session_id: sessionId,
+      prompt,
+      idempotency_key: randomUUID(),
+    }),
+  };
+}
+
+export function prepareLabSession(idea, styleId) {
+  return prepareWithHeader("/api/lab/rare-style-explorer/sessions", {
+    idea,
+    selected_style_ids: [styleId],
+    images_per_style: 1,
+    target_count: 1,
+  });
+}
+
+export async function submitSavedTask(baseUrl, apiKey, task) {
+  const response = await fetch(new URL(task.path, baseUrl), {
+    method: "POST",
+    headers: {
+      ...task.headers,
+      Authorization: "Bearer " + apiKey,
+      "Content-Type": "application/json",
+    },
+    body: task.body,
+  });
+  const result = await response.json();
+  if (!response.ok) throw new Error(JSON.stringify(result.detail ?? result));
+  return result;
+}</code></pre>
     </details>
   </main>
   <dialog id="secretDialog" class="access-dialog" aria-labelledby="secretTitle">
     <div class="access-dialog-body"><span class="access-step">已创建</span><h2 id="secretTitle">保存好，这把钥匙只显示一次</h2><p>离开或关闭此窗口后无法找回。不要分享密钥、示例或包含它的配置。</p>
       <label for="newSecret">完整密钥</label><textarea id="newSecret" class="access-code" readonly rows="2" spellcheck="false"></textarea>
       <div class="access-actions"><button id="copySecret" class="access-button" type="button">选中密钥并复制</button></div>
-      <details class="access-help"><summary>接下来怎么用？</summary><p><strong>API：</strong>给脚本或自动化程序使用，可以创建项目、生成图片、查询状态和下载结果。</p><div class="access-actions"><button id="copyApi" class="access-button" type="button">复制 API 生图示例</button></div><p>示例会提交一次生图任务，运行后按账户原有规则计费。只想让 Codex 使用，请选择 MCP。</p><p><strong>MCP：</strong>让已安装的 Alchemy MCP 插件调用你的账户。</p><div class="access-actions"><button id="copyMcp" class="access-button secondary" type="button">复制 MCP 配置</button></div><p>复制的 MCP 配置不包含安装命令；尚未安装插件时，请先完成 MCP 安装。</p></details>
+      <details class="access-help"><summary>接下来怎么用？</summary><p><strong>API：</strong>给脚本或自动化程序使用，可以创建项目、生成图片、查询状态和下载结果。</p><div class="access-actions"><button id="copyApi" class="access-button" type="button">复制 V3 API 生图示例</button></div><p>首次运行会提交一笔 V3 生图。重试使用原任务文件，另起任务时指定其他文件。只想让 Codex 使用，请选择 MCP。</p><p><strong>MCP：</strong>让已安装的 Alchemy MCP 插件调用你的账户。</p><div class="access-actions"><button id="copyMcp" class="access-button secondary" type="button">复制 MCP 配置</button></div><p>复制的 MCP 配置不包含安装命令；尚未安装插件时，请先完成 MCP 安装。</p></details>
       <p id="secretFeedback" role="status" aria-live="polite"></p><textarea id="manualCopy" class="access-code" aria-label="请手动复制以下内容" readonly rows="5" hidden></textarea>
       <button id="closeSecret" class="access-button secondary access-wide" type="button">我已保存，关闭</button>
     </div>

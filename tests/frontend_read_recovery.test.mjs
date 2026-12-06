@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmdirSync, unlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
+import { pathToFileURL } from "node:url";
 import vm from "node:vm";
 
 function extract(source, name) {
@@ -33,6 +36,135 @@ function clock() {
     },
   };
 }
+
+async function loadGuideExample(id) {
+  const guide = readFileSync(new URL("../src_skeleton/app/static/api-access.html", import.meta.url), "utf8");
+  const example = guide.match(new RegExp('<code id="' + id + '">([\\s\\S]+?)</code>'));
+  assert.ok(example);
+  const moduleUrl = "data:text/javascript;base64," + Buffer.from(example[1]).toString("base64");
+  return import(moduleUrl);
+}
+
+test("official V2 API example reuses the saved UUID and body after a lost response", async () => {
+  const { prepareV2Task, submitV2Task } = await loadGuideExample("v2-api-submit-example");
+  const task = prepareV2Task("case_example", "Example prompt");
+  assert.match(task.key, /^[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/);
+  assert.notEqual(prepareV2Task("case_example", "Example prompt").key, task.key);
+
+  const originalFetch = globalThis.fetch;
+  const requests = [];
+  globalThis.fetch = async (url, options) => {
+    requests.push({ url: String(url), options });
+    if (requests.length === 1) throw new Error("response lost");
+    return { ok: true, json: async () => ({ run_id: "original-run" }) };
+  };
+  try {
+    await assert.rejects(submitV2Task("https://alchemy.example", "test-key", task), /response lost/);
+    const saved = JSON.parse(JSON.stringify(task));
+    assert.equal(await submitV2Task("https://alchemy.example", "test-key", saved), "original-run");
+    assert.equal(requests.length, 2);
+    assert.deepEqual(requests[0], requests[1]);
+    assert.equal(requests[0].url, "https://alchemy.example/api/v2/creative/runs/async");
+    assert.equal(requests[0].options.headers["Idempotency-Key"], task.key);
+    assert.equal(requests[0].options.body, task.body);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("official V1 and LAB examples submit saved tasks using the correct idempotency key locations", async () => {
+  const { prepareV1Session, prepareV1Image, prepareLabSession, submitSavedTask } =
+    await loadGuideExample("v1-lab-api-submit-example");
+  const savedSession = prepareV1Session("project");
+  const savedImage = prepareV1Image("ses_original", "Example");
+  const savedLab = prepareLabSession("Example", "M001");
+  const uuid = /^[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/;
+  assert.match(savedSession.headers["Idempotency-Key"], uuid);
+  assert.match(savedLab.headers["Idempotency-Key"], uuid);
+  assert.match(JSON.parse(savedImage.body).idempotency_key, uuid);
+  assert.equal(JSON.parse(savedImage.body).session_id, "ses_original");
+
+  const originalFetch = globalThis.fetch;
+  const requests = [];
+  globalThis.fetch = async (url, options) => {
+    requests.push({ path: url.pathname, options });
+    return { ok: true, json: async () => ({ id: "original" }) };
+  };
+  try {
+    for (const saved of [savedSession, savedImage, savedLab]) {
+      const restored = JSON.parse(JSON.stringify(saved));
+      await submitSavedTask("https://alchemy.example", "test-key", saved);
+      await submitSavedTask("https://alchemy.example", "test-key", restored);
+      assert.deepEqual(requests.at(-1), requests.at(-2));
+    }
+    assert.deepEqual(requests.filter((_, index) => index % 2 === 0).map(item => item.path), [
+      "/v1/sessions", "/v1/image/jobs", "/api/lab/rare-style-explorer/sessions",
+    ]);
+    assert.equal(requests[2].options.headers["Idempotency-Key"], undefined);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("copied V3 script restarts with the saved project and job keys after losing the job receipt", async () => {
+  const page = readFileSync(new URL("../src_skeleton/app/static/api-access.js", import.meta.url), "utf8")
+    .replaceAll("\r\n", "\n");
+  const snippet = page.slice(page.indexOf("  function apiGenerationExample("), page.indexOf("\n  async function start("));
+  const copyExample = vm.runInNewContext(snippet + "\napiGenerationExample");
+  const directory = mkdtempSync(join(tmpdir(), "alchemy-v3-api-"));
+  const script = join(directory, "example.mjs");
+  const taskFile = join(directory, "alchemy-v3-task.json");
+  const moduleUrl = pathToFileURL(script).href;
+  const originalFetch = globalThis.fetch;
+  const originalLog = console.log;
+  const originalArgv = process.argv;
+  const requests = [];
+  const projects = new Set();
+  const jobs = new Set();
+  let loseReceipt = true;
+  try {
+    writeFileSync(script, copyExample("https://alchemy.example", "test-key"));
+    process.argv = [process.execPath, script];
+    console.log = () => {};
+    globalThis.fetch = async (url, options) => {
+      const path = new URL(url).pathname;
+      const json = content => ({ ok: true, json: async () => content });
+      if (options.method === "POST") {
+        const key = options.headers["Idempotency-Key"];
+        requests.push({ path, key, body: options.body });
+        if (path.endsWith("/projects")) {
+          projects.add(key);
+          return json({ project: { project_id: "original_project" } });
+        }
+        jobs.add(key);
+        if (loseReceipt) {
+          loseReceipt = false;
+          throw new Error("lost job receipt");
+        }
+        return json({ job_id: "original_job" });
+      }
+      if (path.endsWith("/export")) {
+        return json({ manifest: { generated_assets: [{ download_url: "/original.png" }] } });
+      }
+      return json({ status: "generated" });
+    };
+    await assert.rejects(import(moduleUrl + "?first"), /lost job receipt/);
+    const saved = readFileSync(taskFile, "utf8");
+    assert.equal(saved.includes("test-key"), false);
+    await import(moduleUrl + "?retry");
+    assert.equal(readFileSync(taskFile, "utf8"), saved);
+    assert.deepEqual(requests.slice(0, 2), requests.slice(2));
+    assert.equal(projects.size, 1);
+    assert.equal(jobs.size, 1);
+    assert.notEqual(requests[0].key, requests[1].key);
+  } finally {
+    globalThis.fetch = originalFetch;
+    console.log = originalLog;
+    process.argv = originalArgv;
+    for (const file of [script, taskFile]) if (existsSync(file)) unlinkSync(file);
+    rmdirSync(directory);
+  }
+});
 
 const never = () => new Promise(() => {});
 for (const [surface, file] of [

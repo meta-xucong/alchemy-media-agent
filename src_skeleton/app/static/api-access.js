@@ -168,8 +168,10 @@
   }
   function apiGenerationExample(origin, apiKey) {
     return `// Node.js 18+。运行前请确认这次调用需要真实生图（会按账户规则计费）。
-// 含中文的自定义文案请保存为 UTF-8 的 .mjs 文件，再用 node 运行该文件。
+// 保存为 UTF-8 的 .mjs 文件，再用 node 运行。默认在脚本旁保存 alchemy-v3-task.json。
+// 重试时使用同一个任务文件。新任务可运行 node example.mjs another-task.json。
 import { randomUUID } from "node:crypto";
+import { readFile, writeFile } from "node:fs/promises";
 
 const BASE_URL = ${JSON.stringify(origin)};
 const API_KEY = ${JSON.stringify(apiKey)};
@@ -184,26 +186,47 @@ async function call(path, options = {}) {
 }
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-// 项目和生图任务各用一个编号。同一次提交超时后，重试时保留原编号和请求体。
-const projectKey = randomUUID();
-const jobKey = randomUUID();
-
-// 1. 创建项目
-const projectResponse = await call("/api/v3/creative-agent/projects", {
-  method: "POST",
-  headers: { "Idempotency-Key": projectKey },
-  body: JSON.stringify({ user_goal: PROMPT, title: "API \\u751f\\u56fe\\u793a\\u4f8b", primary_template_id: "general_template" })
-});
-const projectId = projectResponse.project.project_id;
-// 2. 提交生图任务
-const accepted = await call(
-  \`/api/v3/creative-agent/projects/\${projectId}/jobs\`,
-  { method: "POST", headers: { "Idempotency-Key": jobKey }, body: JSON.stringify({
+const taskFile = process.argv[2] || new URL("./alchemy-v3-task.json", import.meta.url);
+let task;
+try {
+  task = JSON.parse(await readFile(taskFile, "utf8"));
+} catch (error) {
+  if (error.code !== "ENOENT") throw error;
+  task = {
+    baseUrl: BASE_URL,
+    projectKey: randomUUID(),
+    projectBody: JSON.stringify({
+      user_goal: PROMPT,
+      title: "API \\u751f\\u56fe\\u793a\\u4f8b",
+      primary_template_id: "general_template",
+    }),
+    jobKey: randomUUID(),
+    jobBody: JSON.stringify({
       user_input: PROMPT,
       template_id: "general_template",
       metadata: { require_real_images: true, requested_image_count: 1, requested_image_size: "1024x1024" },
       auto_generate: { quality_mode: "standard", metadata: { require_real_images: true, requested_image_count: 1, requested_image_size: "1024x1024" } }
-  }) }
+    }),
+  };
+  await writeFile(taskFile, JSON.stringify(task, null, 2), { flag: "wx", mode: 0o600 });
+}
+if (task.baseUrl !== BASE_URL) throw new Error("请使用原服务地址和任务文件");
+
+// 1. 创建或恢复项目
+const projectResponse = await call("/api/v3/creative-agent/projects", {
+  method: "POST",
+  headers: { "Idempotency-Key": task.projectKey },
+  body: task.projectBody,
+});
+const projectId = projectResponse.project.project_id;
+// 2. 提交或恢复生图任务
+const accepted = await call(
+  \`/api/v3/creative-agent/projects/\${projectId}/jobs\`,
+  {
+    method: "POST",
+    headers: { "Idempotency-Key": task.jobKey },
+    body: task.jobBody,
+  },
 );
 const operationId = accepted.metadata?.current_operation?.operation_id;
 console.log("已提交，项目 ID：", projectId, "操作 ID：", operationId || accepted.job_id);

@@ -50,9 +50,11 @@ def test_user_create_native_copy_revoke_and_responsive_layout(native,browser,wid
         expect(page.locator("#createKeyButton")).to_be_enabled()
         expect(page.locator("#keyList .access-key")).to_have_count(0)
         page.locator("#v2-template-guide summary").click()
-        expect(page.locator("#v2-template-guide pre").nth(1)).to_contain_text("Idempotency-Key: UUID_V4_FOR_THIS_TASK")
+        example = page.locator("#v2-api-submit-example")
+        expect(example).to_contain_text('key: randomUUID()')
+        expect(example).to_contain_text('"Idempotency-Key": task.key')
         page.locator("#api-retry-guide summary").click()
-        expect(page.locator("#api-retry-guide")).to_contain_text("idempotency_key")
+        expect(page.locator("#v1-lab-api-submit-example")).to_contain_text("idempotency_key: randomUUID()")
         page.locator(".access-options summary").click()
         page.select_option("#keyLifetime", "90")
         page.evaluate("document.getElementById('createKeyForm').requestSubmit(); document.getElementById('createKeyForm').requestSubmit();")
@@ -68,16 +70,18 @@ def test_user_create_native_copy_revoke_and_responsive_layout(native,browser,wid
         page.click("#copyApi")
         expect(page.locator("#copyApi")).to_have_text("已复制 ✓")
         api_example=page.locator("#manualCopy").input_value()
-        assert "创建项目" in api_example
+        assert "创建或恢复项目" in api_example
         assert "/api/v3/creative-agent/projects" in api_example
         assert r'title: "API \u751f\u56fe\u793a\u4f8b"' in api_example
         assert "/jobs" in api_example
         assert "auto_generate" in api_example
         assert api_example.count('headers: { "Idempotency-Key":') == 2
         assert "randomUUID()" in api_example
+        assert 'readFile(taskFile, "utf8")' in api_example
+        assert 'flag: "wx"' in api_example
         assert "/planning-operations/" in api_example
         assert "/export" in api_example
-        assert "创建项目" in page.evaluate("window.__clipboardValue")
+        assert page.evaluate("window.__clipboardValue") == api_example
         page.click("#copyMcp")
         expect(page.locator("#copyMcp")).to_have_text("已复制 ✓")
         config=json.loads(page.locator("#manualCopy").input_value())

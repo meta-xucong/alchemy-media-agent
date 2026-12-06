@@ -40,6 +40,8 @@ def test_v2_async_submission_openapi_and_bad_key_guidance(monkeypatch):
     key = next(parameter for parameter in parameters if parameter["name"] == "Idempotency-Key")
     assert key["in"] == "header" and key["required"] is False
     assert "UUID v4" in key["description"]
+    assert key["schema"]["format"] == "uuid"
+    assert "[0-9a-fA-F]" in key["schema"]["pattern"]
     invalid = client.post(path, headers={"Idempotency-Key": "order-123"}, json={"user_prompt": "Offline test"})
     assert invalid.status_code == 422
     detail = invalid.json()["detail"]
@@ -79,13 +81,13 @@ def test_async_creative_submission_replays_one_durable_run(tmp_path, monkeypatch
 
     worker = SimpleNamespace(complete_queued_run=complete_queued_run)
 
-    async def submit(account, payload=body):
-        return await main.create_creative_run_async(payload, request, str(account), idempotency_key=key)
+    async def submit(account, payload=body, header=key):
+        return await main.create_creative_run_async(payload, request, str(account), idempotency_key=header)
 
     async def exercise():
         nonlocal template_available
         # Both requests reach admission before either can rely on the other's HTTP receipt.
-        first, replay = await asyncio.gather(submit(14), submit(14))
+        first, replay = await asyncio.gather(submit(14, header=key.upper()), submit(14))
         assert first.run_id == replay.run_id
         assert task_queue.task_queue_stats()["counts"] == {"queued": 1}
         with pytest.raises(HTTPException) as conflict:

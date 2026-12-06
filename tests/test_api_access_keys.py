@@ -68,6 +68,8 @@ def test_native_idempotency_parameters_describe_the_supported_routes(native):
         key = next(item for item in parameters if item["name"] == "Idempotency-Key")
         assert key["in"] == "header" and key["required"] is False
         assert "UUID v4" in key["description"]
+        assert key["schema"]["format"] == "uuid"
+        assert "[0-9a-fA-F]" in key["schema"]["pattern"]
     jobs = spec["components"]["schemas"]["CreateImageJobRequest"]["properties"]
     assert "same" in jobs["idempotency_key"]["description"]
 
@@ -92,8 +94,13 @@ def test_v1_public_image_retry_only_schedules_one_job_with_a_legacy_key(native, 
     bad = native.client.post("/v1/sessions", headers={**auth, "Idempotency-Key": "wrong"}, json=session_body)
     assert bad.status_code == 422 and bad.json()["detail"]["code"] == "invalid_submission_id"
     assert "crypto.randomUUID()" in bad.json()["detail"]["message"]
-    created = native.client.post("/v1/sessions", headers=auth, json=session_body)
-    assert created.status_code == 200
+    uuid = "12345678-1234-4123-a123-1234567890ab"
+    created = native.client.post(
+        "/v1/sessions", headers={**auth, "Idempotency-Key": uuid.upper()}, json=session_body,
+    )
+    restored = native.client.post("/v1/sessions", headers={**auth, "Idempotency-Key": uuid}, json=session_body)
+    assert created.status_code == restored.status_code == 200
+    assert created.json()["id"] == restored.json()["id"]
     payload = {"session_id": created.json()["id"], "prompt": "Offline retry", "idempotency_key": "legacy-order-123"}
     first = native.client.post("/v1/image/jobs", headers=auth, json=payload)
     replay = native.client.post("/v1/image/jobs", headers=auth, json=payload)
@@ -195,7 +202,6 @@ def test_workbench_v3_project_picker_reads_title_and_saved_controls_without_priv
 
 
 def test_workbench_v3_http_replays_the_original_operation_after_terminal(native, monkeypatch):
-    from uuid import uuid4
     from alchemy_creative_agent_3_0.app.project_mode import InMemoryProjectStore
     from alchemy_creative_agent_3_0.app.product_api.route_handlers import V3ProductRouteHandlers
     from alchemy_creative_agent_3_0.app.product_api.service import V3ProductApiService
@@ -206,20 +212,25 @@ def test_workbench_v3_http_replays_the_original_operation_after_terminal(native,
     scheduled = []
     monkeypatch.setattr(native.main, "_start_v3_project_planning_background", lambda *args: not scheduled.append(args))
     key = native.store.create(101, "v3-workbench", ["v3"])["secret"]
-    owner = {**headers(key), "Idempotency-Key": str(uuid4())}
+    owner = {**headers(key), "Idempotency-Key": "12345678-1234-4123-a123-1234567890ab"}
     base = "/api/v3/creative-agent/projects"
     request = {"user_goal": "A blue poster"}
     invalid = native.client.post(base, headers={**owner, "Idempotency-Key": "invalid"}, json=request)
     assert invalid.status_code == 422 and invalid.json()["detail"]["code"] == "invalid_submission_id"
     assert "crypto.randomUUID()" in invalid.json()["detail"]["message"]
-    first = native.client.post(base, headers=owner, json=request)
+    upper_owner = {**owner, "Idempotency-Key": owner["Idempotency-Key"].upper()}
+    first = native.client.post(base, headers=upper_owner, json=request)
     assert first.status_code == 200
     project_id = first.json()["project"]["project_id"]
     assert native.client.post(base, headers=owner, json=request).json()["project"]["project_id"] == project_id
     path = f"{base}/{project_id}/jobs"
-    owner = {**owner, "Idempotency-Key": str(uuid4())}
+    owner = {**owner, "Idempotency-Key": "12345678-1234-4123-a123-1234567890cd"}
     request = {"user_input": "A blue poster", "auto_generate": {"metadata": {"require_real_images": True}}}
-    opened = native.client.post(path, headers=owner, json=request)
+    invalid_job = native.client.post(path, headers={**owner, "Idempotency-Key": "invalid"}, json=request)
+    assert invalid_job.status_code == 422 and invalid_job.json()["detail"]["code"] == "invalid_submission_id"
+    assert scheduled == []
+    upper_owner = {**owner, "Idempotency-Key": owner["Idempotency-Key"].upper()}
+    opened = native.client.post(path, headers=upper_owner, json=request)
     assert opened.status_code == 200
     operation = opened.json()["metadata"]["current_operation"]["operation_id"]
     assert native.client.post(path, headers=owner, json=request).json()["metadata"]["current_operation"]["operation_id"] == operation
@@ -228,6 +239,25 @@ def test_workbench_v3_http_replays_the_original_operation_after_terminal(native,
     assert terminal.json()["metadata"]["current_operation"]["terminal"] is True
     assert len(scheduled) == 1
     assert native.client.get(f"{base}/{project_id}/planning-operations/{operation}", headers=owner).json()["terminal"] is True
+
+
+def test_v3_legacy_sync_planning_does_not_parse_unused_idempotency_header(native, monkeypatch):
+    called = []
+    monkeypatch.setattr(native.main, "_require_v3_project_visible", lambda *_: 101)
+
+    def plan(project_id, payload):
+        called.append((project_id, payload["user_input"]))
+        return {"job_id": "sync_job"}
+
+    monkeypatch.setattr(native.main.v3_route_handlers, "post_project_job", plan)
+    auth = headers(native.store.create(101, "v3-sync", ["v3"])["secret"])
+    result = native.client.post(
+        "/api/v3/creative-agent/projects/existing/jobs",
+        headers={**auth, "Idempotency-Key": "legacy-header"},
+        json={"user_input": "Offline plan only"},
+    )
+    assert result.status_code == 200 and result.json()["job_id"] == "sync_job"
+    assert called == [("existing", "Offline plan only")]
 
 
 def test_expired_or_concurrently_exchanged_workbench_ticket(tmp_path):
@@ -253,6 +283,53 @@ def test_expired_or_concurrently_exchanged_workbench_ticket(tmp_path):
     clock[0] += 1800
     with pytest.raises(KeyAccessError):
         store.resolve_workbench_access(tokens[0])
+
+
+def test_lab_same_key_concurrent_retries_run_one_session(native, monkeypatch, tmp_path):
+    from app.services import alchemy_lab as lab
+
+    store = lab.AlchemyLabStore(tmp_path / "lab-admission.sqlite3")
+    monkeypatch.setattr(lab, "lab_store", store)
+    monkeypatch.setattr(lab, "_LAB_SESSION_CAPACITY", threading.BoundedSemaphore(2))
+    monkeypatch.setattr(lab, "_should_run_inline", lambda _: True)
+
+    both_arrived = threading.Barrier(2)
+    ran = []
+
+    async def build(body, *, veyra_user_id, session_id):
+        await asyncio.to_thread(both_arrived.wait, 4)
+        return lab.ExplorationSession(
+            id=session_id, request=body, veyra_user_id=veyra_user_id, status="queued",
+            created_at="2026-12-06T00:00:00Z", updated_at="2026-12-06T00:00:00Z",
+        )
+
+    async def run(session_id, **_):
+        ran.append(session_id)
+        return store.get(session_id)
+
+    async def projection(session):
+        return {"id": session.id}
+
+    monkeypatch.setattr(lab, "_build_exploration_session", build)
+    monkeypatch.setattr(lab, "run_exploration_session", run)
+    monkeypatch.setattr(native.main, "public_exploration_session_with_bridge_status", projection)
+    auth = headers(native.store.create(101, "lab-retry", ["lab"])["secret"])
+    path = "/api/lab/rare-style-explorer/sessions"
+    key = "12345678-1234-4123-a123-1234567890ab"
+    body = {"idea": "Offline LAB fixture"}
+
+    def send(value):
+        return native.client.post(path, headers={**auth, "Idempotency-Key": value}, json=body)
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first, replay = pool.map(send, (key.upper(), key))
+    assert first.status_code == replay.status_code == 200
+    assert first.json()["session"]["id"] == replay.json()["session"]["id"]
+    assert ran == [first.json()["session"]["id"]]
+    conflict = native.client.post(
+        path, headers={**auth, "Idempotency-Key": key}, json={"idea": "Different request"},
+    )
+    assert conflict.status_code == 409
 
 
 def test_lab_submission_header_is_optional_for_old_callers_and_injected_for_mcp(native, monkeypatch):
