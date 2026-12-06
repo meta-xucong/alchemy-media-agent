@@ -6921,6 +6921,39 @@ function resumeMobileV3ImageBilling(projectId, detailEpoch) {
     });
 }
 
+let mobileV3ReviewReasonObserver;
+
+function updateMobileV3ReviewReasonToggle(reason) {
+  const toggle = reason.nextElementSibling;
+  if (toggle.getAttribute("aria-expanded") === "false") {
+    toggle.hidden = reason.scrollHeight <= reason.clientHeight + 1;
+  }
+}
+
+function bindMobileV3ReviewReason(reason, toggle, expanded) {
+  if (typeof ResizeObserver !== "function") {
+    reason.classList.add("is-expanded");
+    return;
+  }
+
+  const setExpanded = (open) => {
+    reason.classList.toggle("is-expanded", open);
+    toggle.setAttribute("aria-expanded", String(open));
+    toggle.textContent = open ? "收起原因" : "展开原因";
+  };
+  setExpanded(expanded);
+  toggle.hidden = !expanded;
+  toggle.addEventListener("click", () => {
+    const open = toggle.getAttribute("aria-expanded") === "false";
+    setExpanded(open);
+    if (!open) updateMobileV3ReviewReasonToggle(reason);
+  });
+  mobileV3ReviewReasonObserver ||= new ResizeObserver((entries) => {
+    for (const { target } of entries) updateMobileV3ReviewReasonToggle(target);
+  });
+  mobileV3ReviewReasonObserver.observe(reason);
+}
+
 function renderMobileV3ProjectOutputs(project = mobileV3State.currentProject) {
   const grid = document.querySelector("#mobileV3OutputGrid");
   if (!grid || !project?.project_id) return;
@@ -6935,6 +6968,13 @@ function renderMobileV3ProjectOutputs(project = mobileV3State.currentProject) {
     });
   const reviewItems = Array.from(reviewById.values());
   setText("#mobileV3OutputCount", `${outputs.length} 张`);
+  const expandedReviewIds = grid.dataset.reviewReasonProject === project.project_id
+    ? new Set(Array.from(grid.querySelectorAll('.v3-mobile-review-reason-toggle[aria-expanded="true"]'),
+      (toggle) => toggle.dataset.reviewOutputId))
+    : new Set();
+  const focusedReviewId = document.activeElement?.dataset?.reviewOutputId;
+  grid.dataset.reviewReasonProject = project.project_id;
+  mobileV3ReviewReasonObserver?.disconnect();
   grid.innerHTML = "";
   grid.classList.toggle("empty-v2-list", outputs.length === 0 && reviewItems.length === 0 && historyItems.length === 0);
   if (mobileV3JobDeliveryWithheld()) {
@@ -6986,20 +7026,28 @@ function renderMobileV3ProjectOutputs(project = mobileV3State.currentProject) {
   }
   reviewItems.forEach((item, index) => {
     const thumb = mobileV3ThumbUrl(item);
+    const outputId = String(mobileV3OutputId(item));
+    const reasonId = `mobile-v3-review-reason-${index}`;
     const reason = item?.review_reason || item?.metadata?.review_reason || "未进入正式交付，保留供复核。";
     const card = document.createElement("article");
     card.className = "v3-mobile-output-card review-only";
     card.innerHTML = `
-      <button class="v3-mobile-output-preview" type="button" data-mobile-v3-gallery-preview="${escapeHtml(mobileV3OutputId(item))}">
+      <button class="v3-mobile-output-preview" type="button" data-mobile-v3-gallery-preview="${escapeHtml(outputId)}">
         ${thumb ? `<img data-mobile-media-url="${escapeHtml(thumb)}" alt="复核图 ${index + 1}" loading="lazy" decoding="async" />` : `<span>复核图</span>`}
       </button>
       <div class="v3-mobile-output-copy">
         <strong>复核图 ${index + 1}</strong>
-        <span>${escapeHtml(reason)}</span>
+        <span id="${reasonId}" class="v3-mobile-review-reason">${escapeHtml(reason)}</span>
+        <button class="button compact ghost v3-mobile-review-reason-toggle" type="button"
+          data-review-output-id="${escapeHtml(outputId)}" aria-controls="${reasonId}" aria-expanded="false" hidden>展开原因</button>
         <small class="v3-mobile-source-badge">生成方式：${escapeHtml(generatedImageSourceText(item, mobileV3State.currentJob))}</small>
       </div>
     `;
     grid.appendChild(card);
+    const toggle = card.querySelector(".v3-mobile-review-reason-toggle");
+    const expanded = expandedReviewIds.has(outputId);
+    bindMobileV3ReviewReason(card.querySelector(".v3-mobile-review-reason"), toggle, expanded);
+    if (expanded && focusedReviewId === outputId) toggle.focus({ preventScroll: true });
     const reviewPreview = card.querySelector("[data-mobile-v3-gallery-preview]");
     if (reviewPreview) {
       reviewPreview.__mobileV3OutputItem = item;

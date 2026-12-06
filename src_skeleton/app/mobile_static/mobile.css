@@ -5556,6 +5556,20 @@ body.v3-mobile-loading-active {
   font-size: 11px;
 }
 
+.v3-mobile-review-reason {
+  overflow-wrap: anywhere;
+}
+
+.v3-mobile-output-copy .v3-mobile-review-reason.is-expanded {
+  display: block;
+  overflow: visible;
+  -webkit-line-clamp: unset;
+}
+
+.v3-mobile-review-reason-toggle {
+  justify-self: start;
+}
+
 .v3-mobile-output-prompt {
   justify-self: start;
   margin-top: 4px;
