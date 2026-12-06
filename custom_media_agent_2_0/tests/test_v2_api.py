@@ -985,16 +985,11 @@ def test_case_search_filters_unmatched_free_text() -> None:
     results = response.json()["cases"]
     assert results
     assert len(results) < len(templates)
-    assert all(
-        "feature tag match" in item["why_selected"]
-        or "semantic prompt overlap" in item["why_selected"]
-        or "fuzzy text match" in item["why_selected"]
-        for item in results
-    )
+    assert all("护肤品" in item["why_selected"] for item in results)
 
 
 def test_case_search_computes_query_features_once(monkeypatch) -> None:
-    client = fresh_client()
+    fresh_client()
     calls = 0
     original = main_module.case_intelligence._query_feature_tags
 
@@ -1004,18 +999,16 @@ def test_case_search_computes_query_features_once(monkeypatch) -> None:
         return original(query_text)
 
     monkeypatch.setattr(main_module.case_intelligence, "_query_feature_tags", counted_query_features)
-    response = client.post(
-        "/api/v2/prompt-cases/search",
-        json={
+    response = main_module.case_intelligence.search_prompt_cases(
+        main_module.case_intelligence.SearchPromptCasesRequest(**{
             "query_text": "premium skincare product advertising studio lighting",
             "use_case_filters": ["ecommerce"],
             "style_filters": ["premium"],
             "limit": 3,
-        },
+        }),
     )
 
-    assert response.status_code == 200
-    assert response.json()["cases"]
+    assert response.cases
     assert calls == 1
 
 
@@ -1034,22 +1027,23 @@ def test_case_search_prewarm_populates_case_caches() -> None:
     assert stats["token_set_cache"] >= stats["cases"]
 
 
-def test_chinese_case_search_uses_feature_tags() -> None:
-    client = fresh_client()
-    response = client.post(
-        "/api/v2/prompt-cases/search",
-        json={
-            "query_text": "奢华香水 电商主图 黑金 玻璃瓶",
-            "risk_filters": ["exclude_protected_ip", "exclude_unlicensed_logo"],
-            "limit": 10,
-        },
-    )
+def test_chinese_case_search_prefers_real_subject_evidence() -> None:
+    from app.providers.evolinkai import EVOLINKAI_PROVIDER_ID
 
+    client = fresh_client()
+    endpoint = "/api/v2/prompt-cases/search"
+    payload = {"query_text": "奢华香水 电商主图 黑金 玻璃瓶", "limit": 10}
+    assert client.post(endpoint, json=payload).json()["cases"] == []
+    case = make_prompt_case(
+        "case_test_perfume", "Luxury Black and Gold Perfume Main Image", "ecommerce",
+        "Perfume bottle on a black and gold set, styled for ecommerce.",
+    ).model_copy(update={"provider_id": EVOLINKAI_PROVIDER_ID})
+    repository.upsert_cases([case])
+    response = client.post(endpoint, json=payload)
     assert response.status_code == 200
-    results = response.json()["cases"]
-    assert results
-    assert "feature tag match" in results[0]["why_selected"]
-    assert "skincare" in results[0]["title"].lower() or "perfume" in results[0]["title"].lower()
+    result = response.json()["cases"][0]
+    assert result["case_id"] == case.case_id
+    assert "香水" in result["why_selected"]
 
 
 def test_case_profile_endpoint_and_search_summary_tags() -> None:
@@ -1097,7 +1091,7 @@ def test_unknown_chinese_search_returns_empty_results() -> None:
 
 
 def test_general_chinese_case_search_uses_profile_axes_beyond_single_keywords() -> None:
-    client = fresh_client()
+    fresh_client()
     repository.upsert_cases(
         [
             make_prompt_case(
@@ -1159,9 +1153,10 @@ def test_general_chinese_case_search_uses_profile_axes_beyond_single_keywords() 
         ("金融 银行 App 界面", "test_fintech_banking_ui"),
     ]
     for query, expected_case_id in checks:
-        response = client.post("/api/v2/prompt-cases/search", json={"query_text": query, "limit": 8})
-        assert response.status_code == 200
-        results = response.json()["cases"]
+        response = main_module.case_intelligence.search_prompt_cases(
+            main_module.case_intelligence.SearchPromptCasesRequest(query_text=query, limit=8)
+        )
+        results = [item.model_dump() for item in response.cases]
         result_ids = [item["case_id"] for item in results]
         assert expected_case_id in result_ids[:3], (query, result_ids)
         assert "test_unrelated_perfume" not in result_ids[:3], (query, result_ids)
@@ -6958,3 +6953,30 @@ def test_creative_run_uses_v2_native_image_provider() -> None:
     assert output["metadata"]["thumbnail_url"].startswith("/api/v2/image/history/")
     assert Path(output["metadata"]["storage_path"]).exists()
     assert output["review"]["decision"] in {"needs_review", "pass"}
+
+
+
+def test_evolink_public_search_cursor_uses_the_full_case_snapshot(monkeypatch):
+    client = fresh_client()
+
+    def unexpected_legacy_search(*args, **kwargs):
+        raise AssertionError("Browsing must not use the creative case ranker")
+
+    monkeypatch.setattr(main_module.case_intelligence, "search_prompt_cases", unexpected_legacy_search)
+    endpoint = "/api/v2/prompt-cases/search"
+    payload = {"query_text": "", "limit": 1}
+    first = client.post(endpoint, json=payload).json()
+    assert first["total"] > 1 and first["has_more"]
+    cursor = first["next_cursor"]
+    next_page = client.post(endpoint, json={**payload, "cursor": cursor})
+    assert next_page.status_code == 200
+    assert next_page.json()["cases"][0]["case_id"] != first["cases"][0]["case_id"]
+    assert client.post(endpoint, json={**payload, "cursor": cursor, "query_text": "poster"}).status_code == 422
+
+    case = repository.get_case(first["cases"][0]["case_id"])
+    repository.upsert_cases([case.model_copy(update={"is_active": False})])
+    stale = client.post(endpoint, json={**payload, "cursor": cursor})
+    assert stale.status_code == 409
+    assert stale.json()["detail"]["error_code"] == "case_search_index_changed"
+    exact = client.post(endpoint, json={"query_text": case.case_id}).json()
+    assert exact["total"] == 0

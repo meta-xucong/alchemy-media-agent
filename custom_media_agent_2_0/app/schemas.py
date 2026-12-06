@@ -276,6 +276,24 @@ class SearchPromptCasesResponse(BaseModel):
     index_version: str | None
 
 
+class EvolinkCaseSearchRequest(SearchPromptCasesRequest):
+    limit: int = Field(default=24, ge=1, le=1000)
+    cursor: str | None = Field(default=None, max_length=64)
+    facet: str | None = Field(default=None, max_length=128)
+
+
+class CaseSearchFacet(BaseModel):
+    value: str
+    count: int
+
+
+class EvolinkCaseSearchResponse(SearchPromptCasesResponse):
+    total: int
+    next_cursor: str | None
+    has_more: bool
+    facets: list[CaseSearchFacet]
+
+
 class SafetyDecision(BaseModel):
     decision_id: str
     scope: str

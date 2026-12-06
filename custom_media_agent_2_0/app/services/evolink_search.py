@@ -1,0 +1,221 @@
+"""Field-aware EvolinkAI browsing search. V2 creative retrieval uses case_intelligence."""
+from __future__ import annotations
+
+import hashlib
+import json
+import math
+import re
+from collections import Counter, defaultdict
+from dataclasses import dataclass
+from threading import Lock
+
+from app.providers.evolinkai import EVOLINKAI_PROVIDER_ID
+from app.repositories import repository
+from app.schemas import EvolinkCaseSearchRequest, EvolinkCaseSearchResponse, PromptCase
+from app.services.bootstrap import bootstrap_v2_repository
+from app.services.case_intelligence import _case_has_facet, _case_summary, _excluded_by_risk
+from app.services.evolink_search_terms import english_title_words, fields_text, normalize, term_label, terms
+
+_CURSOR = re.compile(r"([a-f0-9]{20})\.([a-f0-9]{16})\.([1-9][0-9]{0,8})")
+_QUERY_FILLER = re.compile(r"帮我(?:找|搜)|我想(?:找|做)|想找|找一下|适合|適合|一张|一張|一个|一個|类似|類似|风格|風格")
+_SECTION_LAYOUTS = {"layout.two columns", "layout.three columns", "layout.six panel", "layout.nine panel"}
+
+
+class CaseSearchCursorError(ValueError):
+    def __init__(self, *, stale: bool = False):
+        self.stale = stale
+
+
+@dataclass(frozen=True)
+class _CaseFields:
+    case: PromptCase
+    title: str
+    weights: dict[str, int]
+    subject: set[str]
+    layout: set[str]
+
+
+def _index_fields(case: PromptCase) -> _CaseFields:
+    title = normalize(case.title)
+    title_terms = terms(title)
+    subject = terms(fields_text(case.prompt_atoms.get("subject")))
+    subject.update(term for term in terms(case.category) if term.startswith("subject."))
+    layout = terms(fields_text(case.prompt_atoms.get("composition")) + " " + fields_text(case.visual_features.get("composition_type")))
+    if (title_terms | layout) & _SECTION_LAYOUTS:
+        layout.add("layout.multi panel")
+    metadata = terms(" ".join((case.category, *case.style_tags, *case.use_case_tags,
+                               fields_text(case.prompt_atoms.get("material_texture")),
+                               fields_text(case.prompt_atoms.get("lighting")))))
+    summary = terms(case.summary)
+    body = terms(case.raw_prompt[:4000])
+    weights = {**dict.fromkeys(body, 1), **dict.fromkeys(summary, 2), **dict.fromkeys(metadata, 3),
+               **dict.fromkeys(subject | layout, 6), **dict.fromkeys(title_terms, 8)}
+    return _CaseFields(case, title, weights, subject | title_terms, layout | title_terms)
+
+
+def _one_edit(left: str, right: str) -> bool:
+    if len(left) == len(right):
+        return sum(a != b for a, b in zip(left, right)) == 1
+    short, long = sorted((left, right), key=len)
+    if len(long) != len(short) + 1:
+        return False
+    index = next((i for i, (a, b) in enumerate(zip(short, long)) if a != b), len(short))
+    return long[:index] + long[index + 1:] == short
+
+
+class EvolinkCaseIndex:
+    def __init__(self, cases: list[PromptCase], revision: str):
+        self.revision = revision
+        self.cases = {
+            case.case_id: _index_fields(case)
+            for case in cases
+            if case.is_active and case.provider_id == EVOLINKAI_PROVIDER_ID and not case.case_id.startswith("case_structured_")
+        }
+        self.index_version = max((item.case.index_version for item in self.cases.values()), default=None)
+        self.postings: dict[str, set[str]] = defaultdict(set)
+        self.titles: dict[str, set[str]] = defaultdict(set)
+        self.case_ids = {key.casefold(): key for key in self.cases}
+        self.title_words: dict[str, str] = {}
+        for key, item in self.cases.items():
+            self.titles[item.title].add(key)
+            self.title_words.update(english_title_words(item.title))
+            for term in item.weights:
+                self.postings[term].add(key)
+
+    def _query_terms(self, query: str) -> set[str]:
+        query_terms = terms(_QUERY_FILLER.sub(" ", query))
+        missing = {term for term in query_terms if re.fullmatch(r"[a-z]{5,}", term) and term not in self.postings}
+        for term in missing:
+            matches = {key for word, key in self.title_words.items() if word.startswith(term)}
+            if not matches:
+                matches = {key for word, key in self.title_words.items() if _one_edit(term, word)}
+            if len(matches) == 1:
+                query_terms.difference_update({term})
+                query_terms.update(matches)
+        return query_terms
+
+    def search(self, request: EvolinkCaseSearchRequest) -> EvolinkCaseSearchResponse:
+        offset, query_fingerprint = self._page_offset(request)
+        query = normalize(request.query_text)
+        exact_id = self.case_ids.get(request.query_text.strip().casefold())
+        is_case_id = request.query_text.strip().casefold().startswith("case_")
+        exact_titles = self.titles.get(query, set()) if not is_case_id else set()
+        query_terms = self._query_terms(query) if query and not is_case_id else set()
+        subjects = {term for term in query_terms if term.startswith("subject.")}
+        layouts = {term for term in query_terms if term.startswith("layout.")}
+        plain = {term for term in query_terms if "." not in term}
+        importance = {
+            term: 1 + math.log1p(len(self.cases) / max(1, len(self.postings.get(term, ()))))
+            for term in query_terms
+        }
+        if is_case_id:
+            candidate_ids = {exact_id} if exact_id else set()
+        elif not query:
+            candidate_ids = self.cases.keys()
+        else:
+            candidate_ids = exact_titles.union(*(self.postings.get(term, ()) for term in query_terms))
+        ranked = []
+
+        for key in candidate_ids:
+            item = self.cases[key]
+            if not _matches_filters(item.case, request):
+                continue
+            exact = 2 if key == exact_id else int(key in exact_titles)
+            present = query_terms.intersection(item.weights)
+            subject_hits = subjects.intersection(item.subject)
+            layout_hits = layouts.intersection(item.layout)
+            if query and not exact:
+                if subjects and not subject_hits:
+                    continue
+                if layouts and not subjects and not layout_hits:
+                    continue
+                if not subjects and not layouts and plain and len(plain & present) < min(3, (len(plain) + 1) // 2):
+                    continue
+                if not present:
+                    continue
+            coverage = len(subject_hits | layout_hits)
+            score = sum(item.weights[term] * importance[term] for term in sorted(present))
+            ranked.append((exact, coverage, score, item, present))
+
+        if len(subjects) > 1 and any(subjects <= row[3].subject for row in ranked):
+            ranked = [row for row in ranked if row[0] or subjects <= row[3].subject]
+        ranked.sort(key=lambda row: (-row[0], -row[1], -row[2], -row[3].case.quality_score, row[3].case.case_id))
+        facets: Counter[str] = Counter()
+        for _, _, _, item, _ in ranked:
+            case = item.case
+            facets.update({case.category, *case.style_tags, *case.use_case_tags} - {""})
+        if request.facet and request.facet != "all":
+            ranked = [row for row in ranked if _case_has_facet(row[3].case, request.facet)]
+
+        total = len(ranked)
+        end = offset + request.limit
+        max_score = max(1.0, 8 * sum(importance.values()))
+        return EvolinkCaseSearchResponse(
+            cases=[
+                _case_summary(
+                    item.case, score=1.0 if exact else round(min(0.9999, score / max_score), 4) if query else item.case.quality_score,
+                    why_selected=_match_reason(exact, item, present),
+                )
+                for exact, _, score, item, present in ranked[offset:end]
+            ],
+            ranking_explanation="Ranked active EvolinkAI cases by exact identity and evidence in title, subject, layout, and descriptive fields.",
+            index_version=self.index_version, total=total, has_more=end < total,
+            next_cursor=f"{self.revision}.{query_fingerprint}.{end}" if end < total else None,
+            facets=[{"value": value, "count": count} for value, count in sorted(facets.items(), key=lambda pair: (-pair[1], pair[0]))],
+        )
+
+    def _page_offset(self, request: EvolinkCaseSearchRequest) -> tuple[int, str]:
+        scope = [request.query_text.strip().casefold(), request.facet or "all", sorted(request.category_filters),
+                 sorted(request.style_filters), sorted(request.use_case_filters), sorted(request.risk_filters)]
+        query_fingerprint = hashlib.sha256(json.dumps(scope, ensure_ascii=False).encode()).hexdigest()[:16]
+        if not request.cursor:
+            return 0, query_fingerprint
+        match = _CURSOR.fullmatch(request.cursor)
+        if not match or match[2] != query_fingerprint:
+            raise CaseSearchCursorError()
+        if match[1] != self.revision:
+            raise CaseSearchCursorError(stale=True)
+        return int(match[3]), query_fingerprint
+
+
+def _matches_filters(case: PromptCase, request: EvolinkCaseSearchRequest) -> bool:
+    return (
+        (not request.category_filters or case.category in request.category_filters)
+        and (not request.style_filters or bool(set(request.style_filters).intersection(case.style_tags)))
+        and (not request.use_case_filters or bool(set(request.use_case_filters).intersection(case.use_case_tags)))
+        and not _excluded_by_risk(request.risk_filters, case)
+    )
+
+
+def _match_reason(exact: int, item: _CaseFields, present: set[str]) -> str:
+    if exact == 2:
+        return "案例 ID 完全匹配"
+    if exact == 1:
+        return "标题完全匹配"
+    matches = sorted((term for term in present if item.weights[term] >= 3), key=lambda term: (not term.startswith(("subject.", "layout.")), -item.weights[term], term))
+    return "匹配 " + " · ".join(term_label(term) for term in matches[:4]) if matches else ""
+
+
+_LOCK = Lock()
+_index: EvolinkCaseIndex | None = None
+
+
+def _current_index() -> EvolinkCaseIndex:
+    bootstrap_v2_repository(seed_cases=True)
+    raw = repository.active_case_search_records(EVOLINKAI_PROVIDER_ID)
+    revision = hashlib.sha256("\n".join(raw).encode()).hexdigest()[:20]
+    # Cache one published snapshot. Reading its payload also detects edits made
+    # without a source-version change, including replacements in another worker.
+    global _index
+    with _LOCK:
+        if _index is None or _index.revision != revision:
+            _index = EvolinkCaseIndex([PromptCase.model_validate_json(row) for row in raw], revision)
+        return _index
+
+
+def prewarm_evolink_search_index() -> int:
+    return len(_current_index().cases)
+
+
+def search_evolink_cases(request: EvolinkCaseSearchRequest) -> EvolinkCaseSearchResponse:
+    return _current_index().search(request)

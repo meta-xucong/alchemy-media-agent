@@ -139,6 +139,13 @@
   overflow-wrap: anywhere;
   text-align: start;
 }
+.v2-gallery-card .v2-case-match {
+  margin: 0 .65rem .55rem;
+  font-size: .75rem;
+  line-height: 1.35;
+  color: var(--muted, inherit);
+  overflow-wrap: anywhere;
+}
 .v2-gallery-card .v2-gallery-select {
   display: grid;
   place-items: center;

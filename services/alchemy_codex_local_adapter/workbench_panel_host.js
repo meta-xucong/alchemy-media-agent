@@ -54,8 +54,14 @@ function connectWorkbenchPanel(samples) {
       const args = body ? { path, body } : { path };
       const result = await call("tools/call", { name: "alchemy_workbench_catalog", arguments: args });
       const record = result?.content?.find((entry) => entry.type === "text");
-      if (!record || result.isError) throw new Error("无法读取此目录，请检查 Alchemy API Key。");
-      return Response.json(JSON.parse(record.text));
+      if (!record) throw new Error("无法读取此目录，请检查 Alchemy API Key。");
+      const payload = JSON.parse(record.text);
+      if (result.isError) {
+        const error = new Error("无法读取此目录，请检查 Alchemy API Key。");
+        error.status = payload.http_status;
+        throw error;
+      }
+      return Response.json(payload);
     },
     async stageDraft(text) {
       await ready;

@@ -50,9 +50,13 @@
       <summary>V2 API 指定案例模板</summary>
       <p>示例使用有 V2 权限的 API 密钥。将下面的 <code>YOUR_API_KEY</code> 换成自己的密钥。<a href="https://github.com/meta-xucong/alchemy-media-agent/blob/main/custom_media_agent_2_0_docs/specs/openapi.yaml">V2 OpenAPI 规范</a></p>
       <ol>
-        <li>查询可用案例，取 <code>templates</code> 列表里所选案例的 <code>case_id</code>。
-          <pre class="access-code"><code>GET /api/v2/templates?limit=24
-Authorization: Bearer YOUR_API_KEY</code></pre>
+        <li>搜索 EvolinkAI 案例，取 <code>cases</code> 中所选案例的 <code>case_id</code>。
+          <pre class="access-code"><code>POST /api/v2/prompt-cases/search
+Authorization: Bearer YOUR_API_KEY
+Content-Type: application/json
+
+{"query_text":"抹茶麦片广告海报","limit":24}</code></pre>
+          <p>读取下一页时，复用同一查询和过滤条件，把上次返回的 <code>next_cursor</code> 放进 <code>cursor</code>。<code>has_more</code> 为 <code>false</code> 时已读完。</p>
         </li>
         <li>新建任务时调用 <code>prepareV2Task(caseId, prompt)</code>，先把返回的任务对象保存到业务记录里，再用 <code>submitV2Task(baseUrl, apiKey, task)</code> 提交。<code>baseUrl</code> 填本页的服务地址。下面的 Node.js 示例会自动生成合法的请求头，并返回用于查询的 <code>run_id</code>。
           <pre class="access-code"><code id="v2-api-submit-example">import { randomUUID } from "node:crypto";
