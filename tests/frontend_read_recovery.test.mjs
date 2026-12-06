@@ -34,6 +34,37 @@ function clock() {
   };
 }
 
+test("official V2 API example reuses the saved UUID and body after a lost response", async () => {
+  const guide = readFileSync(new URL("../src_skeleton/app/static/api-access.html", import.meta.url), "utf8");
+  const example = guide.match(/<code id="v2-api-submit-example">([\s\S]+?)<\/code>/);
+  assert.ok(example);
+  const moduleUrl = "data:text/javascript;base64," + Buffer.from(example[1]).toString("base64");
+  const { prepareV2Task, submitV2Task } = await import(moduleUrl);
+  const task = prepareV2Task("case_example", "Example prompt");
+  assert.match(task.key, /^[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/);
+  assert.notEqual(prepareV2Task("case_example", "Example prompt").key, task.key);
+
+  const originalFetch = globalThis.fetch;
+  const requests = [];
+  globalThis.fetch = async (url, options) => {
+    requests.push({ url: String(url), options });
+    if (requests.length === 1) throw new Error("response lost");
+    return { ok: true, json: async () => ({ run_id: "original-run" }) };
+  };
+  try {
+    await assert.rejects(submitV2Task("https://alchemy.example", "test-key", task), /response lost/);
+    const saved = JSON.parse(JSON.stringify(task));
+    assert.equal(await submitV2Task("https://alchemy.example", "test-key", saved), "original-run");
+    assert.equal(requests.length, 2);
+    assert.deepEqual(requests[0], requests[1]);
+    assert.equal(requests[0].url, "https://alchemy.example/api/v2/creative/runs/async");
+    assert.equal(requests[0].options.headers["Idempotency-Key"], task.key);
+    assert.equal(requests[0].options.body, task.body);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
 const never = () => new Promise(() => {});
 for (const [surface, file] of [
   ["desktop", "../src_skeleton/app/static/app.js"],

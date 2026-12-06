@@ -55,10 +55,15 @@ paths:
         - name: Idempotency-Key
           in: header
           required: false
-          description: Generate one UUID v4 per new task with crypto.randomUUID(). Reuse the same key and request body on retries to receive the original run_id.
+          description: >-
+            Optional UUID v4 in hyphenated form. Generate the actual value with browser
+            crypto.randomUUID() or Node.js randomUUID() and save it with the request body
+            before the first submission. Reuse both values on retries to receive the
+            original run_id. Use your own generated value in place of the example.
           schema:
             type: string
             format: uuid
+            pattern: '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89aAbB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$'
           example: "12345678-1234-4123-a123-1234567890ab"
       requestBody:
         required: true

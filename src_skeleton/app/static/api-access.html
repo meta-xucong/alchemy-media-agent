@@ -54,16 +54,34 @@
           <pre class="access-code"><code>GET /api/v2/templates?limit=24
 Authorization: Bearer YOUR_API_KEY</code></pre>
         </li>
-        <li>将案例 ID 填入 <code>template_case_id</code>。每个新任务用 <code>crypto.randomUUID()</code> 生成一次编号，替换 <code>UUID_V4_FOR_THIS_TASK</code>。响应中的 <code>run_id</code> 用于查询进度。
-          <pre class="access-code"><code>POST /api/v2/creative/runs/async
-Authorization: Bearer YOUR_API_KEY
-Content-Type: application/json
-Idempotency-Key: UUID_V4_FOR_THIS_TASK
+        <li>新建任务时调用 <code>prepareV2Task(caseId, prompt)</code>，先把返回的任务对象保存到业务记录里，再用 <code>submitV2Task(baseUrl, apiKey, task)</code> 提交。<code>baseUrl</code> 填本页的服务地址。下面的 Node.js 示例会自动生成合法的请求头，并返回用于查询的 <code>run_id</code>。
+          <pre class="access-code"><code id="v2-api-submit-example">import { randomUUID } from "node:crypto";
 
-{
-  "user_prompt": "为咖啡新品做一张促销海报",
-  "template_case_id": "CASE_ID_FROM_TEMPLATES",
-  "output": { "count": 1 }
+export function prepareV2Task(caseId, prompt) {
+  return {
+    key: randomUUID(),
+    body: JSON.stringify({
+      user_prompt: prompt,
+      template_case_id: caseId,
+      output: { count: 1 },
+    }),
+  };
+}
+
+export async function submitV2Task(baseUrl, apiKey, task) {
+  const url = new URL("/api/v2/creative/runs/async", baseUrl);
+  const response = await fetch(url, {
+    method: "POST",
+    headers: {
+      Authorization: "Bearer " + apiKey,
+      "Content-Type": "application/json",
+      "Idempotency-Key": task.key,
+    },
+    body: task.body,
+  });
+  const result = await response.json();
+  if (!response.ok) throw new Error(JSON.stringify(result.detail ?? result));
+  return result.run_id;
 }</code></pre>
         </li>
         <li>把响应里的 <code>run_id</code> 填入查询路径。任务完成后，核对 <code>selected_cases[0].case_id</code> 与提交时的 <code>template_case_id</code> 一致。
@@ -71,7 +89,8 @@ Idempotency-Key: UUID_V4_FOR_THIS_TASK
 Authorization: Bearer YOUR_API_KEY</code></pre>
         </li>
       </ol>
-      <p>如果提交超时，重发时沿用同一个 <code>Idempotency-Key</code> 和请求内容，接口会返回原 <code>run_id</code>。同一编号用于不同内容时返回 <code>409</code>，编号格式错误时返回 <code>422</code>。编号可选，需要自动重试的接入应在首次提交时就传入。</p>
+      <p>提交超时后，读取已保存的 <code>task</code>，直接再次调用 <code>submitV2Task</code>。同一编号和请求内容会得到原 <code>run_id</code>，同一编号用于不同内容时返回 <code>409</code>。</p>
+      <p>请求头填 UUID v4 的实际返回值。浏览器可使用 <code>crypto.randomUUID()</code>。业务订单号可单独保存关联。编号格式错误会在入队前返回 <code>422</code>。无需重试保证的接入可以省略整个请求头。</p>
       <p>案例无效或已下架时返回 <code>404 template_case_unavailable</code>。直接生图接口 <code>POST /api/v2/image/jobs</code> 收到 <code>template_case_id</code> 时返回 <code>422 template_requires_creative_run</code>，并指向创意任务入口。</p>
     </details>
     <details id="api-retry-guide" class="access-card access-help">
