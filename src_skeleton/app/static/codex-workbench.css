@@ -182,6 +182,20 @@ textarea { padding: .5rem; resize: vertical; }
 #catalog-notice, #run-notice, #selected, #total { margin: .45rem 0; font-size: .875rem; }
 :is(#catalog-notice, #run-notice):empty { margin: 0; }
 .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 8rem), 1fr)); gap: .5rem; }
+/* Both V2 libraries use the same compact grid in the workbench. */
+.workspace .v2-gallery-grid:not(.empty-v2-list) {
+  --gallery-gap: .5rem;
+  grid-template-columns: repeat(auto-fill, minmax(min(9rem, calc((100% - 2 * var(--gallery-gap)) / 3)), 1fr));
+  gap: var(--gallery-gap);
+}
+.workspace .v2-gallery-caption {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: 1fr auto;
+  align-items: start;
+  gap: 0;
+  padding: .45rem .5rem 0;
+}
+.workspace .v2-gallery-card .v2-gallery-select { justify-self: end; }
 .card {
   display: flex;
   flex-direction: column;
