@@ -168,8 +168,9 @@ def test_v3_commercial_shell_is_in_desktop_product_navigation() -> None:
     assert 'id="v3NewProjectGoalHint" class="v3-field-hint"' in index.text
     assert 'id="v3ProjectList"' not in index.text
     assert 'id="v3ProjectDetailPanel"' in index.text
-    assert 'id="v3ProjectArchiveBtn"' in index.text
+    assert 'id="v3ProjectArchiveBtn"' not in index.text
     assert 'id="v3ProjectDeleteBtn"' in index.text
+    assert "管理项目" not in index.text
     assert 'id="v3ProjectSnapshot"' in index.text
     assert 'id="v3PersistentDisplayRegion"' in index.text
     assert index.text.count('id="v3PersistentDisplayRegion"') == 1
@@ -182,7 +183,6 @@ def test_v3_commercial_shell_is_in_desktop_product_navigation() -> None:
     assert 'id="v3ProjectOutputBoard"' in index.text
     assert 'id="v3UsefulReferenceBoard"' in index.text
     assert 'id="v3ProjectWorkflow"' in index.text
-    assert 'id="v3StepActionRegion"' in index.text
     assert 'id="v3StepCards"' in index.text
     assert 'id="v3ProjectSubpage" class="panel flow-section v3-project-subpage" aria-label="项目功能子页面" hidden' in index.text
     assert 'id="v3SubpageTitle"' in index.text
@@ -395,7 +395,8 @@ def test_v3_frontend_assets_use_v3_namespace_and_card_module_styles() -> None:
     assert ".v3-asset-file-copy" in styles.text
     assert ".v3-project-workflow" in styles.text
     assert ".v3-project-next-actions" in styles.text
-    assert ".v3-continuation-panel" in styles.text
+    assert ".v3-delivery-callout" in styles.text
+    assert ".v3-continuation-main" in styles.text
     assert ".v3-style-memory-status" in styles.text
     assert ".v3-selected-memory-bar" in styles.text
     assert ".v3-brand-memory-panel" in styles.text
@@ -757,7 +758,7 @@ def test_v3_frontend_assets_use_v3_namespace_and_card_module_styles() -> None:
     assert "已保持参考物品的外观，场景和镜头按本次要求" in script.text
     assert "function v3OutputDisplayPurpose" in script.text
     assert "图片已生成，自动复核建议人工确认细节。" in script.text
-    assert 'itemStatus === "selected" ? job.status' in script.text
+    assert 'meta: isSelected ? "延续方向" : "本次交付"' in script.text
     assert 'openV3ProjectSubpage("compose");' in script.text
     assert "function v3TemplateIdForScenario" in script.text
     assert "function v3ProjectHasProductReference" in script.text

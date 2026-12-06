@@ -2336,7 +2336,7 @@ def test_mobile_h5_app_is_served_independently():
     assert "Alchemy Lab" in h5.text
     assert "<small>实验室</small>" not in h5.text
     assert 'id="labTab"' in h5.text
-    assert "Rare Style Explorer" in h5.text
+    assert "稀有风格探索器" in h5.text
     assert "labStyleGrid" in h5.text
     assert "labComparisonGrid" in h5.text
     lab_home_pos = h5.text.find('id="labHomePanel"')
@@ -2350,8 +2350,7 @@ def test_mobile_h5_app_is_served_independently():
     assert "rareStyleExplorerPanel" in h5.text
     assert "data-lab-module-open=\"rare-style-explorer\"" in h5.text
     assert "lab-tab" in h5.text
-    assert "探索各种创意玩法" in h5.text
-    assert "稀有风格探索器" in h5.text
+    assert "实验室历史" in h5.text
     assert 'data-mobile-open="lab-history"' in h5.text
     assert "查看所有实验室模块生成的图片" in h5.text
     assert "返回实验室" in h5.text
@@ -2408,7 +2407,7 @@ def test_mobile_h5_app_is_served_independently():
     assert "data-v2-library-tabs" in h5.text
     assert "data-v2-legacy-library" in h5.text
     assert "data-v2-structured-library" in h5.text
-    assert "AI Agent 生图区" in h5.text
+    assert "生图工作台" in h5.text
     assert "外接 Provider" not in h5.text
     assert "06 / Model Status" in h5.text
     assert "模型状态" in h5.text
@@ -2618,7 +2617,10 @@ def test_v2_template_catalog_is_not_blocked_by_slow_history_demand():
         assert 'await ensureHistoryDemand("v2")' not in init_body
         resource_phase = init_body.split("try {", 1)[1]
         assert "loadV2HistoryResponse" not in resource_phase
-        assert "模板已加载，历史记录继续读取" in resource_phase
+        template_applied = resource_phase.index("applyV2TemplatePage(templatesPageResponse, { reset: true });")
+        workspace_ready = resource_phase.index("v2State.loaded = true;")
+        templates_rendered = resource_phase.index("renderV2Templates(v2State.visibleTemplates);")
+        assert template_applied < workspace_ready < templates_rendered
         assert "loadV2ImageHistoryFallback" not in script
         assert 'return await loadV2HistoryWithTimeout(v2HistoryPath(options), timeoutMs);' in script
         assert "const v2AccountHistoryTimeoutMs = 8000;" in script

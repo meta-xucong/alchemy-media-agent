@@ -320,6 +320,26 @@ def test_v3_workspace_does_not_use_a_photo_slot_for_the_delivery_summary(image_p
       renderV3Job(null);
     }""", project)
     entry = page.locator("#v3StepCards [data-v3-step]")
+    delete_project = page.get_by_role("button", name="删除项目", exact=True)
+    expect(delete_project).to_be_visible()
+    expect(page.get_by_text("管理项目", exact=True)).to_have_count(0)
+    expect(page.locator("#v3JobStatus")).to_be_hidden()
+    entry_box, delete_box = entry.bounding_box(), delete_project.bounding_box()
+    assert abs(entry_box["y"] - delete_box["y"]) <= 1
+    assert abs(entry_box["height"] - delete_box["height"]) <= 1
+
+    writes = []
+    confirmations = []
+
+    def dismiss_confirmation(dialog):
+        confirmations.append(dialog.message)
+        dialog.dismiss()
+
+    page.on("request", lambda request: writes.append(request.method) if request.method != "GET" else None)
+    page.on("dialog", dismiss_confirmation)
+    delete_project.click()
+    assert "此操作不可恢复" in confirmations[-1]
+    assert not writes
     entry.click()
     prompt = page.locator("#v3PromptInput")
     expect(prompt).to_be_focused()
@@ -345,6 +365,8 @@ def test_v3_workspace_does_not_use_a_photo_slot_for_the_delivery_summary(image_p
     board = page.locator("#v3ResultBoard")
     cards = board.locator(".v3-result-card")
     expect(cards).to_have_count(2)
+    expect(page.locator("#v3JobStatus")).to_be_hidden()
+    expect(page.locator(".v3-delivery-callout")).to_contain_text("已交付 1 / 2 张")
     expect(cards.nth(0)).to_contain_text("RenderBridge")
     expect(cards.nth(1)).to_contain_text(review["review_reason"])
     expect(cards.nth(1).locator("[data-v3-result-action]")).to_have_count(0)
@@ -382,20 +404,32 @@ def test_v3_workspace_does_not_use_a_photo_slot_for_the_delivery_summary(image_p
     }""")
     expect(meter).to_be_hidden()
 
-    page.evaluate('openV3ProjectSubpage("review")')
+    page.get_by_role("button", name="查看本次结果").click()
     expect(panel).to_have_attribute("data-v3-scene", "review")
     expect(panel.locator(".v3-composer-panel")).to_be_hidden()
     expect(panel.locator(".v3-results-panel")).to_be_visible()
     page.evaluate("renderV3ProjectDetail()")
     expect(panel).to_have_attribute("data-v3-scene", "review")
-    actions = cards.nth(0).locator(".v3-card-menu")
-    remove = actions.locator('[data-v3-result-action="remove_from_project"]')
-    expect(remove).to_be_hidden()
-    actions.locator("summary").click()
+    remove = cards.nth(0).get_by_role("button", name="从项目成果移除")
     expect(remove).to_be_visible()
+    expect(cards.nth(0).get_by_text("更多", exact=True)).to_have_count(0)
+    remove.click()
+    assert "从当前项目成果中移除这张图" in confirmations[-1]
+    assert len(confirmations) == 2 and not writes
     page.locator("#v3CloseSubpageBtn").click()
     expect(panel).to_be_hidden()
     expect(entry).to_be_focused()
+
+    page.evaluate("job => renderV3Job({...job, status: 'generating'})", job)
+    expect(page.locator("#v3JobStatus")).to_be_visible()
+    expect(page.locator("#v3JobStatus")).to_have_text("生成中")
+    page.evaluate("job => renderV3Job({...job, metadata: {image_billing: {status: 'pending'}}})", job)
+    expect(page.locator("#v3JobStatus")).to_have_text("确认扣费")
+    page.evaluate("job => renderV3Job({...job, status: 'failed'})", job)
+    expect(page.locator("#v3JobStatus")).to_have_text("失败")
+    page.evaluate("() => setV3Busy(true)")
+    expect(delete_project).to_be_disabled()
+    page.evaluate("() => setV3Busy(false)")
 
     if width > 1100:
         page.evaluate("""() => {

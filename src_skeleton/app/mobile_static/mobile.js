@@ -1442,7 +1442,8 @@ function updateHeroCopy(tabName) {
 async function loadLabStyles({ force = false } = {}) {
   if (labState.loading || (labState.loaded && !force)) return;
   labState.loading = true;
-  updateLabNotice("正在载入稀有风格预设。", "info");
+  const loadingNotice = "正在载入稀有风格预设。";
+  updateLabNotice(loadingNotice);
   try {
     const payload = await request("/api/lab/rare-style-explorer/styles");
     labState.styles = Array.isArray(payload.styles) ? payload.styles : [];
@@ -1451,7 +1452,7 @@ async function loadLabStyles({ force = false } = {}) {
     labState.loaded = true;
     renderLabStyles();
     updateLabCountLabel();
-    updateLabNotice(`已载入 ${labState.styles.length} 个稀有风格预设。`, "success");
+    if (els.labNoticeBar?.textContent === loadingNotice) updateLabNotice("");
   } finally {
     labState.loading = false;
     updateLabCountLabel();
@@ -2500,7 +2501,7 @@ function resetLabExplorer() {
   renderLabBoard(null);
   updateLabCountLabel();
   updateLabSessionState("待生成");
-  updateLabNotice("输入想法后可自动抽样，也可手选风格生成对比图。", "info");
+  updateLabNotice("");
   renderLabIntentSummary(null);
   scheduleMobileSummaryUpdate();
 }
@@ -2888,8 +2889,8 @@ function createMobileV2Architecture(stack) {
   });
   createMobileView({
     id: "v2-run-detail",
-    title: "中枢详情",
-    eyebrow: "Agent Trace",
+    title: "生成详情",
+    eyebrow: "",
     footerLabel: "返回工作台",
     targets: [orchestrationDetail].filter(Boolean),
   });
@@ -2909,7 +2910,7 @@ function createMobileV2Architecture(stack) {
       ${mobileEntryMarkup("v2-cases", "案例模板", "未选择模板", "mobileV2TemplateSummary")}
       ${mobileEntryMarkup("v2-assets", "素材/续作", "未选择", "mobileV2AssetSummary")}
       ${mobileEntryMarkup("v2-params", "参数", "1 张 · 自动画幅", "mobileV2ParamsSummary")}
-      ${mobileEntryMarkup("v2-run-detail", "中枢详情", "等待 Agent 输出", "mobileV2RunSummary")}
+      ${mobileEntryMarkup("v2-run-detail", "生成详情", "生成后可查看", "mobileV2RunSummary")}
       ${mobileEntryMarkup("v2-history", "2.0 历史", "查看全部历史", "mobileV2HistorySummary")}
       ${mobileEntryMarkup("account", "我的账户", "登录后查看", "mobileAccountSummary")}
     </div>
@@ -6582,13 +6583,16 @@ function openMobileV3ProjectDetail(project, { openComposer = false } = {}) {
   const detailPanel = document.querySelector("#mobileV3ProjectDetail");
   if (detailPanel) detailPanel.hidden = false;
   mobileV3State.currentTimeline = [];
-  setText("#mobileV3ProjectTitle", mobileV3ProjectTitle(project));
-  setText("#mobileV3ProjectGoal", mobileV3ProjectDisplayGoal(project));
+  const title = mobileV3ProjectTitle(project);
+  const goal = mobileV3ProjectDisplayGoal(project);
+  setText("#mobileV3ProjectTitle", title);
+  const goalNode = document.querySelector("#mobileV3ProjectGoal");
+  if (goalNode) {
+    goalNode.textContent = goal;
+    goalNode.hidden = !goal || goal === title;
+  }
   const deleteButton = document.querySelector("#mobileV3DeleteProjectBtn");
   if (deleteButton) deleteButton.disabled = !project?.project_id;
-  setText("#mobileV3BackToProjectsBtn", "返回最近项目");
-  setText("#mobileV3ProjectDetail [data-mobile-open=\"v3-compose\"] span", "继续项目");
-  setText("#mobileV3ComposeSummary", "进入工作台继续生成");
   setMobileV3ProjectComposeAvailability(project);
   simplifyMobileV3ProjectHome();
   renderMobileV3ProjectMeta(project);
@@ -6633,10 +6637,11 @@ function setMobileV3ProjectComposeAvailability(project = mobileV3State.currentPr
   const available = Boolean(templateId);
   composeCard.disabled = !available;
   composeCard.setAttribute("aria-disabled", String(!available));
-  setText(
-    "#mobileV3ComposeSummary",
-    available ? "进入工作台继续生成" : "项目类型待确认；可查看内容，暂不能生成",
-  );
+  const summary = composeCard.querySelector("#mobileV3ComposeSummary");
+  if (summary) {
+    summary.hidden = available;
+    summary.textContent = available ? "" : "项目类型待确认";
+  }
 }
 
 function mobileV3InvalidateProjectDetail() {
@@ -6954,7 +6959,7 @@ function renderMobileV3ProjectOutputs(project = mobileV3State.currentProject) {
   }
   if (!outputs.length && !reviewItems.length && !historyItems.length) {
     if (!mobileV3JobDeliveryWithheld() && !reviewFinalizationWithheld) {
-      grid.textContent = "还没有图片，点“继续项目”生成第一组。";
+      grid.textContent = "还没有图片，点击「继续生成」开始。";
       return;
     }
     const emptyState = document.createElement("article");
@@ -8987,10 +8992,10 @@ function updateMobileSummaries() {
   );
   setSummaryText(
     "mobileV2ParamsSummary",
-    `${els.v2CountInput?.value || "1"} 张 · ${sizeLabel(v2State.selectedRatio)} · ${v2PromptTransformLabel(v2PromptTransformMode(), "")}`
+    `${els.v2CountInput?.value || "1"} 张 · ${sizeLabel(v2State.selectedRatio)}`
   );
   const runStatus = v2State.currentRun?.status || v2State.progressStageKey;
-  setSummaryText("mobileV2RunSummary", v2State.currentRun ? `${v2RunStatusLabel(runStatus)} · ${els.v2TraceId?.textContent || "-"}` : "等待 Agent 输出");
+  setSummaryText("mobileV2RunSummary", v2State.currentRun ? v2RunStatusLabel(runStatus) : "生成后可查看");
   setSummaryText("mobileV2HistorySummary", v2MobileHistorySummaryText());
   const v2Provider = v2EffectiveImageProvider(v2State.modelSettings || {});
   setSummaryText("mobileV2SettingsSummary", `${v2ImageChannelLabel(v2Provider)} · Claude Code`);
@@ -9008,7 +9013,7 @@ function updateMobileLabSummaries() {
   setSummaryText("mobileLabRunSummary", `${total} 张 · ${aspect} · 间隔 ${interval} 秒`);
   setSummaryText(
     "mobileLabExploreSummary",
-    `${labModeLabel(labState.mode)} · ${labFamilyLabel(labState.styleFamily)} · ${labIntentDirectorLabel(labState.intentDirector)}`
+    `${labModeLabel(labState.mode)} · ${labFamilyLabel(labState.styleFamily)}`
   );
   setSummaryText(
     "mobileLabReferenceSummary",
@@ -9054,10 +9059,6 @@ function labFamilyLabel(value) {
     material: "表面材质",
   };
   return labels[value || ""] || "全部风格";
-}
-
-function labIntentDirectorLabel(value) {
-  return value === "off" ? "纯随机" : "自动约束";
 }
 
 function updateMobileAccountSummary() {
@@ -9842,7 +9843,7 @@ function restoreV2Context(snapshot) {
   setCheckedByDataset("[data-v2-asset-role]", "v2AssetRole", snapshot.roles);
   els.v2SelectedTemplateLabel.textContent = snapshot.selectedTemplateId
     ? `模板：${findV2TemplateInCache(snapshot.selectedTemplateId)?.title || snapshot.selectedTemplateId}`
-    : "未选择模板";
+    : "";
   restorePreview(els.v2AssetPreview, els.v2AssetPreviewLabel, snapshot.assetPreview);
   renderV2Templates(v2State.visibleTemplates);
   renderV2AssetPanel();
@@ -9900,7 +9901,7 @@ async function runV2SimpleMode() {
       updateSimpleNotice("v2", `已上传 ${uploaded.length}/${files.length} 张参考图。`, "info");
     }
     v2State.uploadedAssets = uploaded.map((asset) => ({ ...asset, roles, constraint_strength: "strong" }));
-    els.v2SelectedTemplateLabel.textContent = "未选择模板";
+    els.v2SelectedTemplateLabel.textContent = "";
     updateV2FavoriteReferenceLabel();
     renderV2Templates(v2State.visibleTemplates);
     renderV2AssetPanel();
@@ -10210,7 +10211,7 @@ async function loadProviders() {
   );
 
   if (state.imageProviderReady) {
-    showNotice(`模型已就绪：生图 ${providerLabel(state.selectedProvider)}；思考 ${thinkingProviderLabel(state.selectedLlmProvider)}。`, "success");
+    showNotice("");
   } else {
     showNotice(`请在高级 API 配置里保存 ${providerLabel(state.selectedProvider)} 独立 API Key 后生成图片。`, "warning");
   }
@@ -10513,7 +10514,8 @@ async function initV2({ silent = true, force = false } = {}) {
   toggleV2Loading(true);
   const showPageOverlay = activePanelName() === "v2" || !silent;
   if (showPageOverlay) setMobilePageLoading(true, "正在加载 V2", "正在读取历史、模板和中枢状态。");
-  updateV2Notice("正在检查 V2.0 Agent 中枢。", "info");
+  const loadingNotice = "正在读取 V2 设置和案例。";
+  updateV2Notice(loadingNotice);
   if (force) invalidateHistoryDemand("v2");
   ensureHistoryDemand("v2").catch((error) => updateV2Notice(`2.0 历史加载失败：${v2HistoryLoadErrorMessage(error)}`, "error"));
   try {
@@ -10553,7 +10555,7 @@ async function initV2({ silent = true, force = false } = {}) {
     renderV2ProviderInheritance();
     renderV2Brain(null, orchestratorStatus);
     renderV2AssetPanel();
-    updateV2Notice("V2.0 Agent 中枢已就绪，模板已加载，历史记录继续读取。", "success");
+    if (els.v2NoticeBar?.textContent === loadingNotice) updateV2Notice("");
   } catch (error) {
     v2State.loaded = false;
     if (els.v2HealthState) els.v2HealthState.textContent = "离线";
@@ -11432,7 +11434,7 @@ function clearV2Template(options = {}) {
   v2State.selectedTemplateId = null;
   v2State.selectedTemplateDetail = null;
   v2State.templateAutoFields = { subject: "", style: "", useCase: "" };
-  els.v2SelectedTemplateLabel.textContent = "未选择模板";
+  els.v2SelectedTemplateLabel.textContent = "";
   if (!options.keepFavoriteReference) {
     clearV2FavoriteReference({ keepNotice: true });
   }
@@ -12253,8 +12255,9 @@ function v2AspectDisplay(plan) {
 }
 
 function renderV2Outputs(outputs, job) {
-  els.v2Outputs.innerHTML = "";
-  els.v2Outputs.classList.toggle("empty-v2-list", outputs.length === 0 && !job?.error);
+  const empty = outputs.length === 0 && !job?.error;
+  els.v2Outputs.textContent = empty ? "本次暂未返回图片。" : "";
+  els.v2Outputs.classList.toggle("empty-v2-list", empty);
   outputs.forEach((output, index) => {
     const card = document.createElement("article");
     card.className = "v2-output-card";
@@ -13051,7 +13054,7 @@ function clearV2RunResult() {
   els.v2SelectedCases.classList.add("empty-v2-list");
   renderV2Brain(null, v2State.orchestratorStatus);
   els.v2PromptPlan.textContent = "等待 V2.0 Agent 输出。";
-  els.v2Outputs.innerHTML = "";
+  els.v2Outputs.textContent = "生成后的图片会显示在这里。";
   els.v2Outputs.classList.add("empty-v2-list");
   scheduleMobileSummaryUpdate();
 }
@@ -13077,7 +13080,7 @@ function resetV2SessionState() {
   if (els.v2SubjectInput) els.v2SubjectInput.value = "";
   if (els.v2StyleInput) els.v2StyleInput.value = "";
   if (els.v2UseCaseInput) els.v2UseCaseInput.value = "";
-  if (els.v2SelectedTemplateLabel) els.v2SelectedTemplateLabel.textContent = "未选择模板";
+  if (els.v2SelectedTemplateLabel) els.v2SelectedTemplateLabel.textContent = "";
   updateV2FavoriteReferenceLabel();
   clearV2Asset({ keepNotice: true });
   clearV2RunResult();

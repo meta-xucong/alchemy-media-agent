@@ -676,7 +676,7 @@
                     <span>你的需求</span>
                     <textarea id="v2PromptInput" rows="6" placeholder="例如：为一款高端香水生成电商主图，画面干净、质感高级，突出瓶身与光影。"></textarea>
                   </label>
-                  <div id="v2NoticeBar" class="notice-bar" role="status" aria-live="polite">V2.0 Agent 中枢待命。</div>
+                  <div id="v2NoticeBar" class="notice-bar" role="status" aria-live="polite"></div>
                   <div id="v2ProgressPanel" class="v2-progress-panel" aria-live="polite" hidden>
                     <div class="v2-progress-head">
                       <strong id="v2ProgressTitle">待命</strong>
@@ -1542,16 +1542,8 @@
                     <div id="v3ProjectStyleChips" class="v3-project-style-chips"></div>
                   </div>
                   <div class="v3-project-header-actions">
-                    <div id="v3StepActionRegion" class="v3-step-action-region">
-                      <div id="v3StepCards" class="v3-step-cards"></div>
-                    </div>
-                    <details class="v3-card-menu">
-                      <summary class="button compact ghost">管理项目</summary>
-                      <div class="v3-card-menu-items">
-                        <button id="v3ProjectArchiveBtn" class="button compact ghost" type="button" disabled hidden>归档项目</button>
-                        <button id="v3ProjectDeleteBtn" class="button compact danger" type="button" disabled>删除项目</button>
-                      </div>
-                    </details>
+                    <div id="v3StepCards" class="v3-step-cards"></div>
+                    <button id="v3ProjectDeleteBtn" class="button compact danger" type="button" disabled hidden>删除项目</button>
                   </div>
                 </div>
                 <section id="v3ProjectVisualAssetPanel" class="v3-project-visual-asset-panel" aria-label="本项目的视觉资产" hidden>

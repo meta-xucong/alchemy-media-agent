@@ -682,7 +682,6 @@ const els = {
   v3WorkflowArtifacts: document.querySelector("#v3WorkflowArtifacts"),
   v3ProjectNextActions: document.querySelector("#v3ProjectNextActions"),
   v3BrandMemoryPanel: document.querySelector("#v3BrandMemoryPanel"),
-  v3ProjectArchiveBtn: document.querySelector("#v3ProjectArchiveBtn"),
   v3ProjectDeleteBtn: document.querySelector("#v3ProjectDeleteBtn"),
   v3PersistentDisplayRegion: document.querySelector("#v3PersistentDisplayRegion"),
   v3StepCards: document.querySelector("#v3StepCards"),
@@ -1728,7 +1727,6 @@ function bindControls() {
   if (els.v3CloseSubpageBtn) els.v3CloseSubpageBtn.addEventListener("click", closeV3ProjectSubpage);
   if (els.v3UsefulReferenceBoard) els.v3UsefulReferenceBoard.addEventListener("click", handleV3ReferenceBoardClick);
   bindV3ContinueProfessionalProjectButton();
-  if (els.v3ProjectArchiveBtn) els.v3ProjectArchiveBtn.addEventListener("click", () => archiveV3Project(v3State.currentProject?.project_id));
   if (els.v3ProjectDeleteBtn) els.v3ProjectDeleteBtn.addEventListener("click", () => deleteV3Project(v3State.currentProject?.project_id));
   if (els.v3OpenProjectVisualAssetDialogBtn) els.v3OpenProjectVisualAssetDialogBtn.addEventListener("click", openV3VisualAssetBindingDialog);
   if (els.v3ManageVisualAssetsFromBindingBtn) els.v3ManageVisualAssetsFromBindingBtn.addEventListener("click", openV3VisualAssetLibraryFromBindingDialog);
@@ -5118,14 +5116,8 @@ function renderV3ProjectDetail() {
       els.v3ProjectStyleChips.appendChild(el);
     });
   }
-  if (els.v3ProjectArchiveBtn) {
-    const archived = project?.status === "archived";
-    els.v3ProjectArchiveBtn.disabled = !project?.project_id || archived;
-    els.v3ProjectArchiveBtn.textContent = archived ? "已归档" : "归档项目";
-    els.v3ProjectArchiveBtn.hidden = true;
-  }
   if (els.v3ProjectDeleteBtn) {
-    els.v3ProjectDeleteBtn.disabled = !project?.project_id;
+    els.v3ProjectDeleteBtn.disabled = !project?.project_id || v3State.loading;
     els.v3ProjectDeleteBtn.hidden = !project?.project_id;
   }
   renderV3ProjectOutputBoard();
@@ -6228,7 +6220,7 @@ function renderV3ProjectOutputBoard() {
     const isSelected = anchorState
       ? anchorState.state === "active" && anchorState.active_continuity_anchor?.output_id === item.output_id
       : v3IsOutputItemSelected(item, project);
-    const title = isSelected ? `已选延续成片 ${index + 1}` : `项目图片 ${index + 1}`;
+    const title = `项目图片 ${index + 1}`;
     const reason = v3ProjectOutputReason(item);
     const reviewNotice = v3ProjectOutputReviewNotice(item);
     const downloadUrl = v3OutputDownloadUrl(item) || v3OutputFullImageUrl(item) || v3OutputPreviewImageUrl(item) || "";
@@ -6248,13 +6240,15 @@ function renderV3ProjectOutputBoard() {
       </div>
       <div class="v3-output-actions">
         ${isSelected ? "" : `<button type="button" data-v3-output-action="select" data-v3-output-index="${index}">设为延续方向</button>`}
-        <details class="v3-card-menu">
-          <summary class="button compact ghost">更多</summary>
-          <div class="v3-card-menu-items">
-            ${ecommerceProject ? "" : `<button type="button" data-v3-output-action="prompt" data-v3-output-index="${index}">提示词</button>`}
-            <button type="button" data-v3-output-action="remove_from_project" data-v3-output-index="${index}">从项目成果移除</button>
-          </div>
-        </details>
+        ${ecommerceProject
+          ? `<button class="v3-output-remove" type="button" data-v3-output-action="remove_from_project" data-v3-output-index="${index}">从项目成果移除</button>`
+          : `<details class="v3-card-menu">
+            <summary class="button compact ghost">更多</summary>
+            <div class="v3-card-menu-items">
+              <button type="button" data-v3-output-action="prompt" data-v3-output-index="${index}">提示词</button>
+              <button type="button" data-v3-output-action="remove_from_project" data-v3-output-index="${index}">从项目成果移除</button>
+            </div>
+          </details>`}
       </div>
     `;
     const image = card.querySelector(".v3-project-output-preview img");
@@ -7765,15 +7759,14 @@ function renderV3ProjectNextActions() {
       '<button class="button ghost compact" type="button" data-v3-project-action="return_to_project">返回项目</button>',
     );
   } else if (visibleCount > 0 && v3JobDeliverySettled(job)) {
-    title = "本次图片已完成";
-    detail = expectedCount && visibleCount !== expectedCount
-      ? `当前已交付 ${visibleCount} 张；请求的是 ${expectedCount} 张。项目已保留，请查看状态后再继续。`
-      : `当前已交付 ${visibleCount} 张完整图片。可以查看、下载或继续制作。`;
-    actionRows.push(
-      '<button class="button primary compact" type="button" data-v3-project-action="show_project_results">查看图片</button>',
-      '<button class="button secondary compact" type="button" data-v3-project-action="continue_same_style">继续制作</button>',
-      '<button class="button ghost compact" type="button" data-v3-project-action="return_to_project">返回项目</button>',
-    );
+    els.v3ProjectNextActions.hidden = v3State.activeProjectStep !== "compose";
+    els.v3ProjectNextActions.innerHTML = `
+      <div class="v3-delivery-callout">
+        <strong>已交付 ${visibleCount}${expectedCount && visibleCount !== expectedCount ? ` / ${expectedCount}` : ""} 张</strong>
+        <button class="button compact secondary" type="button" data-v3-project-action="show_project_results">查看本次结果</button>
+      </div>
+    `;
+    return;
   } else {
     title = ecommerceActive ? "准备生成商品图片" : "准备生成图片";
     detail = ecommerceActive
@@ -10348,7 +10341,6 @@ function renderV3ProjectOpeningState(projectId) {
       : "正在读取项目图片、记录和上下文，请稍等。";
   }
   if (els.v3ProjectStyleChips) els.v3ProjectStyleChips.innerHTML = "<span>加载中</span>";
-  if (els.v3ProjectArchiveBtn) els.v3ProjectArchiveBtn.disabled = true;
   if (els.v3ProjectDeleteBtn) els.v3ProjectDeleteBtn.disabled = true;
   if (els.v3ProjectOutputBoard) {
     els.v3ProjectOutputBoard.classList.add("empty-v3-list");
@@ -12145,8 +12137,15 @@ function renderV3Job(job) {
     v3State.progressDetail = "";
   }
   if (els.v3JobStatus) {
-    els.v3JobStatus.hidden = !job && !reviewWithheldFinalization && !deliveryRouteUnavailable && !ambiguousProviderRequestHold;
-    els.v3JobStatus.textContent = job?.metadata?.image_billing?.status === "pending" ? "确认扣费" : (reviewWithheldFinalization ? "人工复核" : (deliveryRouteUnavailable ? "交付选项" : (ambiguousProviderRequestHold ? "确认条件" : (job ? v3StatusLabel(job.status) : ""))));
+    let label = "";
+    if (job?.metadata?.image_billing?.status === "pending") label = "确认扣费";
+    else if (reviewWithheldFinalization) label = "人工复核";
+    else if (deliveryRouteUnavailable) label = "交付选项";
+    else if (ambiguousProviderRequestHold) label = "确认条件";
+    else if (v3JobAwaitingFinalDelivery(job)) label = "交付收尾中";
+    else if (job?.status === "generating" || v3IsTerminalJob(job)) label = v3StatusLabel(job.status);
+    els.v3JobStatus.textContent = label;
+    els.v3JobStatus.hidden = !label;
   }
   if (els.v3JobId) els.v3JobId.textContent = reviewWithheldFinalization || deliveryRouteUnavailable || ambiguousProviderRequestHold || v3IsActiveEcommerceTerminalReceipt(job) ? "-" : (job?.job_id ? shortOutputId(job.job_id) : "-");
   renderV3ResultBoard(job);
@@ -12643,8 +12642,6 @@ function renderV3ResultBoard(job) {
         ? `${v3PhotographyRoleLabel(photographyRole)} ${index + 1}`
         : `创意图片 ${index + 1}`;
     const cardPurpose = v3OutputDisplayPurpose(item);
-    const itemStatus = String(item.status || "");
-    const status = isSelected ? "selected" : (itemStatus === "selected" ? job.status : (itemStatus || job.status));
     const imageCandidates = v3OutputImageCandidates(item);
     const downloadUrl = v3OutputDownloadUrl(item);
     const hasRealImage = imageCandidates.length > 0;
@@ -12665,10 +12662,7 @@ function renderV3ResultBoard(job) {
       </div>
       <div class="v3-output-actions">
         ${isSelected ? "" : `<button type="button" data-v3-result-action="select" data-v3-result-index="${index}">设为延续方向</button>`}
-        <details class="v3-card-menu">
-          <summary class="button compact ghost">更多</summary>
-          <div class="v3-card-menu-items"><button type="button" data-v3-result-action="remove_from_project" data-v3-result-index="${index}">从项目成果移除</button></div>
-        </details>
+        <button class="v3-output-remove" type="button" data-v3-result-action="remove_from_project" data-v3-result-index="${index}">从项目成果移除</button>
       </div>
     `;
     const image = card.querySelector(".v3-result-preview img");
@@ -12695,7 +12689,7 @@ function renderV3ResultBoard(job) {
       preview.addEventListener("click", () => {
         openV3OutputLightbox(item, {
           title: v3ReadableTitle(title),
-          meta: `${v3ScenarioLabel(job?.scenario?.scenario_id)} - ${v3StatusLabel(status)}`,
+          meta: isSelected ? "延续方向" : "本次交付",
         });
       });
     }
@@ -15177,7 +15171,8 @@ async function initV2({ silent = true, force = false } = {}) {
   toggleV2Loading(true);
   const showPageOverlay = activePanelName() === "v2" || !silent;
   if (showPageOverlay) setAppPageLoading(true, "正在加载 V2", "正在读取历史、模板和中枢状态。");
-  updateV2Notice("正在检查 V2.0 Agent 中枢。", "info");
+  const loadingNotice = "正在读取 V2 设置和案例。";
+  updateV2Notice(loadingNotice);
   if (force) invalidateHistoryDemand("v2");
   ensureHistoryDemand("v2").catch((error) => updateV2Notice(`2.0 历史加载失败：${friendlyError(error)}`, "error"));
   try {
@@ -15217,7 +15212,7 @@ async function initV2({ silent = true, force = false } = {}) {
     renderV2ProviderInheritance();
     renderV2Brain(null, orchestratorStatus);
     renderV2AssetPanel();
-    updateV2Notice("V2.0 Agent 中枢已就绪，模板已加载，历史记录继续读取。", "success");
+    if (els.v2NoticeBar?.textContent === loadingNotice) updateV2Notice("");
   } catch (error) {
     v2State.loaded = false;
     if (els.v2HealthState) els.v2HealthState.textContent = "离线";
