@@ -66,11 +66,13 @@ def image_page(browser):
             if url.path == "/":
                 route.fulfill(body=html, content_type="text/html")
                 return
-            if with_layout and url.path.startswith("/static/") and url.path.endswith(".css"):
-                css = APP / "static" / url.path.removeprefix("/static/")
-                if css.is_file():
-                    route.fulfill(path=css, content_type="text/css; charset=utf-8")
-                    return
+            if with_layout and url.path.endswith(".css"):
+                for prefix, folder in (("/static/", "static"), ("/mobile-static/", "mobile_static")):
+                    if url.path.startswith(prefix):
+                        css = APP / folder / url.path.removeprefix(prefix)
+                        if css.is_file():
+                            route.fulfill(path=css, content_type="text/css; charset=utf-8")
+                            return
             resource = f"{url.path}?{url.query}" if url.query else url.path
             if resource not in pixels:
                 route.abort()
@@ -155,6 +157,69 @@ def test_h5_v3_gallery_reuses_loaded_thumbnail_while_preview_recovers(image_page
     assert ORIGINAL not in requests
     page.locator("#closeImageLightboxBtn").click()
     assert page.evaluate("src => fetch(src).then(response => response.ok)", thumbnail_src)
+
+
+def test_h5_discloses_only_clipped_review_reasons_in_the_card(image_page):
+    page, requests, _, _ = image_page(True, None, with_layout=True)
+    page.set_viewport_size({"width": 320, "height": 900})
+    long_reason = "The product title covers the cap. Move the title up and leave some space."
+    reviews = [
+        {**ITEM, "output_id": "long-reason", "review_only": True, "review_reason": long_reason},
+        {**ITEM, "output_id": "short-reason", "review_only": True, "review_reason": "标题略暗。"},
+    ]
+    page.evaluate(
+        """items => {
+          const project = {project_id: items[0].project_id, status: 'active', primary_template_id: 'general_template'};
+          mobileV3State.currentProject = project;
+          mobileV3State.reviewOutputs = items;
+          document.querySelector("#mobileV3ProjectDetail").hidden = false;
+          renderMobileV3ProjectOutputs(project);
+          openMobileSurface('v3-project-detail');
+        }""",
+        reviews,
+    )
+    cards = page.locator("article.review-only")
+    long_card = cards.filter(has=page.locator('[data-mobile-v3-gallery-preview="long-reason"]'))
+    short_card = cards.filter(has=page.locator('[data-mobile-v3-gallery-preview="short-reason"]'))
+    reason = long_card.locator(".v3-mobile-output-copy > span")
+    expand = long_card.get_by_role("button", name="展开原因")
+    collapse = long_card.get_by_role("button", name="收起原因")
+    clipped = "node => node.scrollHeight > node.clientHeight + 1"
+    expect(long_card.locator("img")).to_have_js_property("naturalWidth", 32)
+    assert reason.evaluate(clipped)
+    expect(expand).to_be_visible(timeout=2500)
+    expect(expand).to_have_attribute("aria-expanded", "false")
+    expect(expand).to_have_attribute("aria-controls", reason.get_attribute("id"))
+    expect(short_card.get_by_role("button", name="展开原因")).to_have_count(0)
+    padding = "node => [getComputedStyle(node).paddingLeft, getComputedStyle(node).paddingRight]"
+    assert long_card.evaluate(padding) == ["12px", "12px"]
+    before = list(requests)
+    writes = []
+    page.on("request", lambda req: writes.append(req.method) if req.method != "GET" else None)
+
+    expand.click()
+    expect(collapse).to_have_attribute("aria-expanded", "true")
+    expect(reason).to_have_text(long_reason)
+    assert not reason.evaluate(clipped)
+    assert long_card.evaluate(padding) == ["12px", "12px"]
+    expect(page.locator("#imageLightbox")).to_be_hidden()
+    assert not writes and requests == before
+
+    page.evaluate("renderMobileV3ProjectOutputs()")
+    expect(collapse).to_be_visible()
+    expect(collapse).to_be_focused()
+    assert not reason.evaluate(clipped)
+    collapse.click()
+    expect(expand).to_be_visible()
+    assert reason.evaluate(clipped)
+
+    page.set_viewport_size({"width": 430, "height": 900})
+    expect(expand).to_have_count(0)
+    assert not reason.evaluate(clipped)
+    page.set_viewport_size({"width": 320, "height": 900})
+    expect(expand).to_be_visible()
+    assert reason.evaluate(clipped)
+    assert not writes and WEBP_PREVIEW not in requests and ORIGINAL not in requests
 
 
 @pytest.mark.parametrize("mobile", [False, True], ids=["desktop", "h5"])
