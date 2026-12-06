@@ -233,6 +233,9 @@ const v2State = {
   templateAutoFields: { subject: "", style: "", useCase: "" },
   activeCaseFacet: "all",
   caseSearchQuery: "",
+  caseSearchFacets: [],
+  caseSearchTotal: 0,
+  templatePageSequence: 0,
   templateRenderLimit: v2TemplatePageSize,
   historyRenderLimit: v2HistoryPageSize,
   selectedRatio: "",
@@ -10943,7 +10946,7 @@ function applyV2TemplatePage(page, { reset = false } = {}) {
   v2State.templateTotal = Number(page?.total ?? v2State.templateTotal ?? nextTemplates.length);
   v2State.templateNextCursor = page?.next_cursor || null;
   v2State.templateHasMore = Boolean(page?.has_more);
-  v2State.templateRenderLimit = reset ? v2TemplatePageSize : nextTemplates.length;
+  v2State.templateRenderLimit = reset && !v2State.caseSearchQuery ? v2TemplatePageSize : nextTemplates.length;
 }
 
 function v2TemplatePageEndpoint({ cursor = null, facet = v2State.activeCaseFacet, limit = v2TemplatePageSize } = {}) {
@@ -10959,32 +10962,58 @@ function v2TemplatePageKey({ cursor = null, facet = v2State.activeCaseFacet, lim
 }
 
 async function loadV2TemplatePage({ reset = false, refreshIndex = false, silent = true } = {}) {
-  if (v2State.templateLoadingMore) return;
-  if (!reset && !v2State.templateHasMore) return;
+  if (!reset && (v2State.templateLoadingMore || !v2State.templateHasMore)) return false;
+  const sequence = ++v2State.templatePageSequence;
+  const query = v2State.caseSearchQuery;
+  const facet = v2State.activeCaseFacet;
+  const cursor = reset ? null : v2State.templateNextCursor;
   v2State.templateLoadingMore = true;
   if (!reset) renderV2Templates(v2State.visibleTemplates);
   let pageLoaded = false;
   try {
-    if (refreshIndex) {
-      applyV2TemplateIndex(await v2Request("/templates/index"));
+    if (refreshIndex && !query) {
+      const index = await v2Request("/templates/index");
+      if (sequence !== v2State.templatePageSequence) return false;
+      applyV2TemplateIndex(index);
     }
-    const pageRequest = {
-      cursor: reset ? null : v2State.templateNextCursor,
-    };
-    const page = await loadV2TemplatePageData(pageRequest, { allowPrefetchReuse: !reset });
+    let page;
+    if (query) {
+      const body = {
+        query_text: query, facet, cursor, limit: 24,
+        risk_filters: ["exclude_protected_ip", "exclude_unlicensed_logo"],
+      };
+      try {
+        page = await v2Request("/prompt-cases/search", { method: "POST", body });
+      } catch (error) {
+        if (!cursor || error.status !== 409 || sequence !== v2State.templatePageSequence) throw error;
+        page = await v2Request("/prompt-cases/search", { method: "POST", body: { ...body, cursor: null } });
+        reset = true;
+      }
+      if (sequence !== v2State.templatePageSequence) return false;
+      v2State.caseSearchFacets = page.facets || [];
+      if (facet === "all") v2State.caseSearchTotal = Number(page.total ?? page.cases?.length ?? 0);
+      page = { ...page, items: page.cases, total: page.total ?? page.cases?.length ?? 0 };
+    } else {
+      page = await loadV2TemplatePageData({ cursor, facet }, { allowPrefetchReuse: !reset });
+    }
+    if (sequence !== v2State.templatePageSequence) return false;
     applyV2TemplatePage(page, { reset });
     pageLoaded = true;
     scheduleV2TemplatePrefetch();
     if (!silent) {
       updateV2Notice(`已加载 ${v2State.templates.length} / ${v2State.templateTotal || v2State.templates.length} 个案例。`, "success");
     }
+    return true;
   } catch (error) {
-    updateV2Notice(`案例加载失败：${friendlyError(error)}`, "error");
+    if (sequence === v2State.templatePageSequence) updateV2Notice(`案例加载失败：${friendlyError(error)}`, "error");
+    return false;
   } finally {
-    v2State.templateLoadingMore = false;
-    if (pageLoaded || !reset) {
-      renderV2CaseFacets();
-      renderV2Templates(v2State.visibleTemplates);
+    if (sequence === v2State.templatePageSequence) {
+      v2State.templateLoadingMore = false;
+      if (pageLoaded || !reset) {
+        renderV2CaseFacets();
+        renderV2Templates(v2State.visibleTemplates);
+      }
     }
   }
 }
@@ -11107,40 +11136,19 @@ async function searchV2Templates() {
   setV2CaseSearchThinking(true, query);
   try {
     v2State.caseSearchQuery = query;
+    v2State.activeCaseFacet = "all";
     clearV2TemplatePrefetch();
-    if (!query) {
-      v2State.activeCaseFacet = "all";
-      await loadV2TemplatePage({ reset: true, refreshIndex: true, silent: true });
+    if (!await loadV2TemplatePage({ reset: true, refreshIndex: !query })) return;
+    if (query && !v2State.templateTotal) {
+      updateV2Notice("没有匹配的案例。可以试一个更短的主体或版式词。", "warning");
     } else {
-      const response = await v2Request("/prompt-cases/search", {
-        method: "POST",
-        body: {
-          query_text: query,
-          risk_filters: ["exclude_protected_ip", "exclude_unlicensed_logo"],
-          limit: 1000,
-          diversity_level: "medium",
-        },
-      });
-      v2State.templates = response.cases || [];
-      v2State.templateTotal = v2State.templates.length;
-      v2State.templateNextCursor = null;
-      v2State.templateHasMore = false;
-      v2State.activeCaseFacet = "all";
-      v2State.templateRenderLimit = v2TemplatePageSize;
-      v2State.visibleTemplates = v2State.templates;
-      renderV2CaseFacets();
-      renderV2Templates(v2State.visibleTemplates);
+      updateV2Notice(query ? `找到 ${v2State.templateTotal} 个案例。` : `已展示 ${v2State.templates.length} / ${v2State.templateTotal} 个案例。`, "success");
     }
-    if (query && v2State.visibleTemplates.length === 0) {
-      updateV2Notice("没有匹配到相关案例。可以换一个更宽泛的描述，比如用途、主体、风格或关键材质。", "warning");
-    } else {
-      updateV2Notice(query ? `已按相关度找到 ${v2State.visibleTemplates.length} 个案例。` : `已展示 ${v2State.templates.length} / ${v2State.templateTotal || v2State.templates.length} 个案例。`, "success");
-    }
-  } catch (error) {
-    updateV2Notice(`案例匹配失败：${friendlyError(error)}`, "error");
   } finally {
-    setV2CaseSearchThinking(false);
-    toggleV2Loading(false);
+    if (v2State.caseSearchQuery === query) {
+      setV2CaseSearchThinking(false);
+      toggleV2Loading(false);
+    }
   }
 }
 
@@ -11155,7 +11163,7 @@ function setV2CaseSearchThinking(isLoading, query = "") {
     const label = els.v2SearchThinking.querySelector("small");
     if (label) {
       label.textContent = query
-        ? `正在理解“${query}”的主体、风格、用途和关键元素。`
+        ? `正在匹配“${query}”…`
         : "正在读取本地案例画像并准备展示。";
     }
   }
@@ -11163,12 +11171,12 @@ function setV2CaseSearchThinking(isLoading, query = "") {
 
 function renderV2CaseFacets() {
   if (!els.v2CaseFacetBar) return;
-  const indexFacets = !v2State.caseSearchQuery && Array.isArray(v2State.templateIndex?.facets) ? v2State.templateIndex.facets : [];
+  const indexFacets = v2State.caseSearchQuery ? v2State.caseSearchFacets : v2State.templateIndex?.facets || [];
   const facets = indexFacets.length
     ? indexFacets.map((item) => [item.value, item.count]).slice(0, 28)
     : v2LocalFacetCounts(v2State.templates).slice(0, 28);
   els.v2CaseFacetBar.innerHTML = "";
-  const allCount = v2State.caseSearchQuery ? v2State.templates.length : Number(v2State.templateIndex?.total || v2State.templateTotal || v2State.templates.length);
+  const allCount = v2State.caseSearchQuery ? v2State.caseSearchTotal : Number(v2State.templateIndex?.total || v2State.templateTotal || v2State.templates.length);
   const allButton = v2FacetButton("全部", "all", allCount);
   els.v2CaseFacetBar.appendChild(allButton);
   facets.forEach(([tag, count]) => {
@@ -11198,27 +11206,10 @@ function v2FacetButton(label, value, count) {
 }
 
 async function applyV2CaseFacet() {
-  if (v2State.caseSearchQuery) {
-    const facet = v2State.activeCaseFacet;
-    v2State.visibleTemplates =
-      facet === "all"
-        ? v2State.templates
-        : v2State.templates.filter((template) =>
-            [template.category, ...(template.style_tags || []), ...(template.use_case_tags || [])].includes(facet)
-          );
-    v2State.templateRenderLimit = v2TemplatePageSize;
-    renderV2CaseFacets();
-    renderV2Templates(v2State.visibleTemplates);
-    updateV2Notice(v2State.visibleTemplates.length ? `当前显示 ${v2State.visibleTemplates.length} 个案例。` : "这个分类下没有匹配案例。", v2State.visibleTemplates.length ? "success" : "warning");
-    return;
-  }
-  toggleV2Loading(true);
-  try {
-    clearV2TemplatePrefetch();
-    await loadV2TemplatePage({ reset: true, silent: true });
-    updateV2Notice(v2State.visibleTemplates.length ? `当前显示 ${v2State.visibleTemplates.length} / ${v2State.templateTotal || v2State.visibleTemplates.length} 个案例。` : "这个分类下没有匹配案例。", v2State.visibleTemplates.length ? "success" : "warning");
-  } finally {
-    toggleV2Loading(false);
+  clearV2TemplatePrefetch();
+  if (await loadV2TemplatePage({ reset: true })) {
+    updateV2Notice(v2State.templateTotal ? `当前分类共有 ${v2State.templateTotal} 个案例。` : "这个分类下没有匹配案例。",
+      v2State.templateTotal ? "success" : "warning");
   }
 }
 
@@ -11235,7 +11226,7 @@ function renderV2Templates(templates) {
   const isSearchMode = Boolean(v2State.caseSearchQuery);
   const renderLimit = isSearchMode ? Math.min(v2State.templateRenderLimit, templates.length) : templates.length;
   const renderedTemplates = templates.slice(0, renderLimit);
-  const total = isSearchMode ? templates.length : v2State.templateTotal || templates.length;
+  const total = v2State.templateTotal || templates.length;
   els.v2TemplateCount.textContent = total ? `${renderLimit}/${total}` : "0";
   els.v2TemplateGrid.classList.toggle("empty-v2-list", templates.length === 0);
   els.v2TemplateGrid.classList.toggle("has-empty-message", templates.length === 0);
@@ -11286,9 +11277,15 @@ function renderV2Templates(templates) {
     card.addEventListener("click", (event) => {
       if (!event.target.closest("button")) selectTemplate();
     });
+    if (isSearchMode && template.why_selected) {
+      const reason = document.createElement("small");
+      reason.className = "v2-case-match";
+      reason.textContent = template.why_selected;
+      card.appendChild(reason);
+    }
     els.v2TemplateGrid.appendChild(card);
   });
-  if ((isSearchMode && renderLimit < templates.length) || (!isSearchMode && v2State.templateHasMore)) {
+  if (v2State.templateHasMore) {
     const loadMore = document.createElement("article");
     loadMore.className = "v2-template-load-more";
     const text = document.createElement("span");
@@ -11298,14 +11295,7 @@ function renderV2Templates(templates) {
     button.type = "button";
     button.textContent = v2State.templateLoadingMore ? "加载中..." : "加载更多案例";
     button.disabled = v2State.templateLoadingMore;
-    button.addEventListener("click", () => {
-      if (isSearchMode) {
-        v2State.templateRenderLimit = Math.min(v2State.templateRenderLimit + v2TemplatePageSize, templates.length);
-        renderV2Templates(templates);
-        return;
-      }
-      loadV2TemplatePage({ silent: false });
-    });
+    button.addEventListener("click", () => loadV2TemplatePage({ silent: false }));
     loadMore.append(text, button);
     els.v2TemplateGrid.appendChild(loadMore);
   }

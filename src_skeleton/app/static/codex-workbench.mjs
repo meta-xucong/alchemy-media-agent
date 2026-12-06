@@ -49,6 +49,7 @@ let limits = { maxSelectedStyles: 8, maxImagesPerStyle: 4, maxTotalImages: 12 };
 let draft = initialDraft();
 let catalog = [];
 let catalogProduct;
+let v2CatalogQuery = "";
 let labCatalog = null;
 let catalogSequence = 0;
 let nextCursor = null;
@@ -85,7 +86,9 @@ async function request(path, { body, authorize = true, signal } = {}) {
       el("connect").hidden = false;
       throw new Error("工作台连接已失效，请从 Codex 重新打开。");
     }
-    throw new Error(response.status === 403 ? "当前 API Key 没有此目录权限。" : "Alchemy 请求失败（" + response.status + "）。");
+    const error = new Error(response.status === 403 ? "当前 API Key 没有此目录权限。" : "Alchemy 请求失败（" + response.status + "）。");
+    error.status = response.status;
+    throw error;
   }
   return response;
 }
@@ -286,7 +289,7 @@ async function loadCatalog({ append = false, semantic = false } = {}) {
   const sequence = ++catalogSequence;
   const product = draft.product;
   if (!isCatalog(product)) return [];
-  const query = el("query").value.trim();
+  const query = product === "v2" && append ? v2CatalogQuery : el("query").value.trim();
   if (!append) {
     catalogProduct = null;
     catalog = [];
@@ -319,8 +322,20 @@ async function loadCatalog({ append = false, semantic = false } = {}) {
       items = filtered.slice(0, pageSize);
       remaining = filtered.slice(pageSize);
     } else if (query) {
-      const result = await api("/api/v2/prompt-cases/search", { body: { query_text: query, limit: 24 } });
+      const body = { query_text: query, limit: 24 };
+      if (append && nextCursor) body.cursor = nextCursor;
+      let result;
+      try {
+        result = await api("/api/v2/prompt-cases/search", { body });
+      } catch (error) {
+        if (!body.cursor || (error.status !== 409 && !String(error.message).includes("case_search_index_changed"))) throw error;
+        delete body.cursor;
+        result = await api("/api/v2/prompt-cases/search", { body });
+        if (sequence !== catalogSequence) return [];
+        catalog = [];
+      }
       items = result.cases || [];
+      cursor = result.next_cursor ?? null;
     } else {
       const params = new URLSearchParams({ limit: String(pageSize) });
       if (append && nextCursor != null) params.set("cursor", nextCursor);
@@ -332,10 +347,11 @@ async function loadCatalog({ append = false, semantic = false } = {}) {
     catalog = [...catalog, ...items.map((item) => {
       if (product === "lab") return labCatalogItem(item);
       caseNames.set(item.case_id, item.title);
-      return { id: item.case_id, title: item.title, description: item.category,
+      return { id: item.case_id, title: item.title, matchReason: query && item.why_selected,
         image: caseThumbnail(item.preview_url), preview: caseThumbnail(item.preview_url, "preview") };
     })];
     catalogProduct = product;
+    if (product === "v2") v2CatalogQuery = query;
     nextCursor = cursor;
     nextLocalPage = remaining;
     el("catalog-notice").textContent = catalogMessage || (catalog.length ? "" : "未找到匹配结果。");
@@ -509,6 +525,11 @@ function renderCaseCard(item) {
   choose.addEventListener("click", () => handleDraft({ case_id: draft.case_id === item.id ? null : item.id }));
   const card = globalThis.makeV2GalleryCard(preview, item.title, choose);
   card.classList.add("card");
+  if (item.matchReason) {
+    const reason = make("small", item.matchReason);
+    reason.className = "v2-case-match";
+    card.append(reason);
+  }
   return card;
 }
 

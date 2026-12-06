@@ -52,7 +52,13 @@ def read_panel_catalog(client: VersionedTools, args: dict):
     if body is not None:
         query = body.get("query_text") if isinstance(body, dict) else None
         if path == _SEARCH_PATH and isinstance(query, str) and len(query) <= 500:
-            return client._request("POST", path, {"query_text": query, "limit": 24})
+            payload = {"query_text": query, "limit": 24}
+            cursor = body.get("cursor")
+            if cursor is not None:
+                if not isinstance(cursor, str) or len(cursor) > 64:
+                    raise VersionedToolError("invalid_case_search_cursor", http_status=422)
+                payload["cursor"] = cursor
+            return client._request("POST", path, payload)
         if path == _LAB_SEARCH_PATH and isinstance(query, str) and len(query) <= 500:
             family = body.get("family_filter")
             if family is None or (isinstance(family, str) and re.fullmatch(r"[a-z]{1,20}", family)):

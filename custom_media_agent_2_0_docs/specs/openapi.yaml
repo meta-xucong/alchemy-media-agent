@@ -135,7 +135,8 @@ paths:
   /prompt-cases/search:
     post:
       tags: [prompt-cases]
-      summary: Search structured prompt cases
+      summary: Search active EvolinkAI cases
+      description: Reuse the same query and filters with the previous next_cursor to load another page.
       operationId: searchPromptCases
       requestBody:
         required: true
@@ -150,6 +151,10 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/SearchPromptCasesResponse"
+        "409":
+          description: The case index changed. Repeat the search from the first page.
+        "422":
+          description: Invalid request or cursor for a different query or filter.
   /prompt-cases/{case_id}:
     get:
       tags: [prompt-cases]
@@ -687,14 +692,22 @@ components:
           type: integer
           minimum: 1
           maximum: 1000
-          default: 10
+          default: 24
+        cursor:
+          type: string
+          nullable: true
+          maxLength: 64
+        facet:
+          type: string
+          nullable: true
+          maxLength: 128
         diversity_level:
           type: string
           enum: [low, medium, high]
           default: medium
     SearchPromptCasesResponse:
       type: object
-      required: [cases, index_version]
+      required: [cases, index_version, total, next_cursor, has_more, facets]
       properties:
         cases:
           type: array
@@ -704,6 +717,26 @@ components:
           type: string
         index_version:
           type: string
+          nullable: true
+        total:
+          type: integer
+          minimum: 0
+        next_cursor:
+          type: string
+          nullable: true
+        has_more:
+          type: boolean
+        facets:
+          type: array
+          items:
+            type: object
+            required: [value, count]
+            properties:
+              value:
+                type: string
+              count:
+                type: integer
+                minimum: 0
     PromptCaseSummary:
       type: object
       required: [case_id, title, category]
