@@ -2617,7 +2617,10 @@ def test_v2_template_catalog_is_not_blocked_by_slow_history_demand():
         assert 'await ensureHistoryDemand("v2")' not in init_body
         resource_phase = init_body.split("try {", 1)[1]
         assert "loadV2HistoryResponse" not in resource_phase
-        assert "模板已加载，历史记录继续读取" in resource_phase
+        template_applied = resource_phase.index("applyV2TemplatePage(templatesPageResponse, { reset: true });")
+        workspace_ready = resource_phase.index("v2State.loaded = true;")
+        templates_rendered = resource_phase.index("renderV2Templates(v2State.visibleTemplates);")
+        assert template_applied < workspace_ready < templates_rendered
         assert "loadV2ImageHistoryFallback" not in script
         assert 'return await loadV2HistoryWithTimeout(v2HistoryPath(options), timeoutMs);' in script
         assert "const v2AccountHistoryTimeoutMs = 8000;" in script
