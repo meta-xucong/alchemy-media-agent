@@ -202,47 +202,19 @@
   .v2-gallery-preview.sv2-preview-trigger::after { opacity: 0; }
   .v2-gallery-preview.sv2-preview-trigger:is(:hover, :focus-visible)::after { opacity: 1; }
 }
-.sv2-diagram {
-  --sv2-color: #3d77a1;
-  --sv2-paper: #eff5fa;
-  display: grid;
-  grid-template: repeat(12, minmax(0, 1fr)) / repeat(12, minmax(0, 1fr));
-  gap: 2px;
-  padding: .48rem;
-  aspect-ratio: 8 / 5;
-  background: var(--sv2-paper);
-  color: #172537;
-}
-.sv2-diagram[data-palette="jade"] { --sv2-color: #418574; --sv2-paper: #edf7f4; }
-.sv2-diagram[data-palette="sand"] { --sv2-color: #a86f39; --sv2-paper: #faf3e7; }
-.sv2-diagram[data-palette="violet"] { --sv2-color: #7c62a8; --sv2-paper: #f5f0fa; }
-.sv2-diagram[data-palette="rose"] { --sv2-color: #ae6371; --sv2-paper: #f9eff1; }
-.sv2-diagram[data-palette="steel"] { --sv2-color: #4f788d; --sv2-paper: #eaf0f2; }
-.sv2-diagram[data-palette="ink"] { --sv2-color: #575373; --sv2-paper: #efedf4; }
-.sv2-diagram[data-palette="mint"] { --sv2-color: #418f83; --sv2-paper: #e9f6f3; }
-.sv2-diagram[data-palette="dusk"] { --sv2-color: #a86c75; --sv2-paper: #f9eae3; }
-.sv2-region {
-  display: grid;
-  place-items: center;
-  min-width: 0;
-  overflow: hidden;
-  padding: 0 2px;
-  border-radius: .18rem;
-  background: color-mix(in srgb, var(--sv2-color) 18%, white);
-  font-size: .65rem;
-  line-height: 1.12;
-  text-align: center;
-  overflow-wrap: anywhere;
-}
-.sv2-region[data-kind="hero"] { background: color-mix(in srgb, var(--sv2-color) 40%, white); font-weight: 680; }
-.sv2-region[data-kind="text"] { background: white; }
-.sv2-region[data-kind="accent"] { background: color-mix(in srgb, var(--sv2-color) 28%, white); }
 .sv2-more { margin-top: .65rem; }
-.sv2-visual > .sv2-diagram { width: 100%; align-self: center; }
+.sv2-visual[data-illustration-state="loading"]:not([data-sample-visible])::before,
+.sv2-visual[data-illustration-state="unavailable"]:not([data-sample-visible])::before {
+  content: "加载中…";
+  font-size: .77rem;
+  opacity: .72;
+}
+.sv2-visual[data-illustration-state="unavailable"]:not([data-sample-visible])::before {
+  content: "示意图暂不可用";
+}
 .sv2-sample-thumb { visibility: hidden; }
 .sv2-visual[data-sample-visible] .sv2-sample-thumb { visibility: visible; }
-.sv2-visual[data-illustrated] .sv2-diagram,
-.sv2-visual[data-sample-visible] :is(.sv2-diagram, .sv2-illustration) { visibility: hidden; }
+.sv2-visual[data-sample-visible] .sv2-illustration { visibility: hidden; }
 .sv2-image-state { padding: .5rem; font-size: .78rem; text-align: center; }
 .sv2-image-state:empty { display: none; }
 .sv2-source { color: inherit; text-decoration: underline; text-underline-offset: .18em; overflow-wrap: anywhere; }
@@ -264,8 +236,6 @@
 .sv2-dialog-head { display: flex; justify-content: space-between; align-items: center; gap: .6rem; margin-bottom: .65rem; }
 .sv2-dialog-head h2 { margin: 0; font-size: 1.17rem; line-height: 1.3; overflow-wrap: anywhere; }
 .sv2-dialog-head button { flex: none; }
-.sv2-dialog .sv2-diagram { padding: clamp(.48rem, 2vw, .9rem); gap: clamp(2px, .6vw, 4px); border-radius: .55rem; }
-.sv2-dialog .sv2-region { font-size: clamp(.69rem, 2.8vw, 1rem); }
 .sv2-dialog-note, .sv2-replaceable { margin: .62rem 0 0; font-size: .89rem; line-height: 1.42; }
 .sv2-dialog-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .54rem; font-size: .83rem; }
 .sv2-replaceable { flex-basis: 100%; margin-bottom: .12rem; }
