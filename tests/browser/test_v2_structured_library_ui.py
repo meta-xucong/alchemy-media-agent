@@ -63,7 +63,7 @@ def gallery(tmp_path_factory):
     reference = next(row for row in references["cases"] if row["source_id"] == 532)
     illustration_path = GALLERY + "aabbccddeeff0011/532/grid"
     reference["media"] = {"kind": "illustration", "grid_url": illustration_path, "sample": sample}
-    with Image.new("RGB", (480, 600), "#bc99d3") as image:
+    with Image.new("RGB", (512, 289), "#bc99d3") as image:
         image.save(storage / "grid.webp")
     with Image.new("RGB", (1150, 650), "#91cbf9") as image:
         image.save(storage / "original.png")
@@ -230,9 +230,11 @@ def test_web_and_h5_keep_old_library_and_select_structured_case(browser, catalog
         assert_image_first_card(cards.first)
         illustration = trigger.locator(".sv2-illustration")
         original_thumb = trigger.locator(".sv2-sample-thumb")
-        expect(illustration).to_have_js_property("naturalWidth", 480)
+        expect(illustration).to_have_js_property("naturalWidth", 512)
         expect(illustration).to_be_visible()
-        expect(trigger.locator(".sv2-diagram")).not_to_be_visible()
+        expect(trigger).to_have_attribute("data-illustration-state", "ready")
+        expect(trigger.locator(".sv2-diagram")).to_have_count(0)
+        expect(illustration).to_have_css("object-fit", "contain")
         expect(original_thumb).not_to_be_visible()
         assert media["grid_url"] in reads and sample["original_url"] not in reads
         if width == 1280:
@@ -243,6 +245,9 @@ def test_web_and_h5_keep_old_library_and_select_structured_case(browser, catalog
             assert len(held_thumbnails) == 1
             held_thumbnails.pop().fulfill(path=gallery_paths[sample["grid_url"]], content_type="image/webp")
             expect(original_thumb).to_have_js_property("naturalWidth", 512)
+            expect(original_thumb).to_have_js_property("naturalHeight", 289)
+            expect(illustration).to_have_js_property("naturalHeight", 289)
+            expect(original_thumb).to_have_css("object-fit", "contain")
             expect(illustration).to_be_visible()
             expect(original_thumb).not_to_be_visible()
             trigger.hover()
@@ -404,7 +409,7 @@ def test_packaged_workbench_brings_structured_id_ratio_and_count_to_draft(browse
         assert_image_first_card(cards.first)
         illustration = trigger.locator(".sv2-illustration")
         original_thumb = trigger.locator(".sv2-sample-thumb")
-        expect(illustration).to_have_js_property("naturalWidth", 480)
+        expect(illustration).to_have_js_property("naturalWidth", 512)
         expect(illustration).to_be_visible()
         trigger.hover()
         expect(original_thumb).to_have_js_property("naturalWidth", 512)

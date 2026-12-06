@@ -7,7 +7,7 @@ import tarfile
 from pathlib import Path
 
 import pytest
-from PIL import Image
+from PIL import Image, ImageDraw
 
 from app import main as main_module
 from app.services import queue_worker
@@ -112,7 +112,9 @@ def test_prepared_media_keeps_illustration_and_serves_approved_original_on_deman
     before = client.get("/api/v2/structured-templates/references")
     references = before.json()["cases"][:2]
     sample = io.BytesIO()
-    Image.new("RGB", (1150, 650), "#91cbf9").save(sample, "PNG")
+    original_image = Image.new("RGB", (1150, 650), "#417ba0")
+    ImageDraw.Draw(original_image).rectangle((0, 0, 340, 650), fill="#dca653")
+    original_image.save(sample, "PNG")
     raw = sample.getvalue()
     original_id = references[0]["source_id"]
     art_id = references[1]["source_id"]
@@ -156,7 +158,18 @@ def test_prepared_media_keeps_illustration_and_serves_approved_original_on_deman
             assert response.status_code == 200 and response.headers["content-type"] == "image/webp"
             assert "private" in response.headers["cache-control"]
             with Image.open(io.BytesIO(response.content)) as picture:
-                assert picture.width == width
+                # The approved image is deliberately wide with an asymmetric
+                # color block; the fallback follows its own curated layout.
+                if source_id == original_id:
+                    assert picture.width == (512 if variant == "grid" else 960)
+                    assert abs(picture.width / picture.height - 1150 / 650) < .01
+                    rgb = picture.convert("RGB")
+                    left = rgb.getpixel((round(.15 * rgb.width), rgb.height // 2))
+                    right = rgb.getpixel((round(.75 * rgb.width), rgb.height // 2))
+                    assert left[0] - left[2] > 60
+                    assert right[2] - right[0] > 50
+                else:
+                    assert picture.width == width
     response = client.get(sample_media["grid_url"])
     assert response.status_code == 200 and response.headers["content-type"] == "image/webp"
     with Image.open(io.BytesIO(response.content)) as picture:
@@ -176,6 +189,15 @@ def test_prepared_media_keeps_illustration_and_serves_approved_original_on_deman
     with pytest.raises(ValueError, match="Wrong image contents.*original"):
         builder.prepare_gallery(storage, verify=True)
     original_file.write_bytes(raw)
+
+    # A new visual revision can render entirely from the pinned original on
+    # disk. It must never fetch the mirror when the verified object is cached.
+    monkeypatch.setattr(builder, "gallery_version", lambda: "f" * 16)
+    def network_is_unexpected(*args, **kwargs):
+        raise AssertionError("An approved original is already cached on disk")
+    monkeypatch.setattr(builder, "urlopen", network_is_unexpected)
+    assert builder.prepare_gallery(storage) == manifest
+
     image = manifest[str(art_id)]["grid"]
     builder.object_path(builder.gallery_root(storage), image["sha256"]).write_bytes(b"truncated")
     with pytest.raises(ValueError, match="Wrong image contents"):

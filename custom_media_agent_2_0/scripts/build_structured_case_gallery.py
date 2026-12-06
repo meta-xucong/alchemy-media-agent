@@ -15,7 +15,7 @@ from urllib.request import urlopen
 
 from PIL import Image, ImageOps
 
-from app.services.structured_case_art import SIZE, render_case
+from app.services.structured_case_art import SIZE, render_case, render_source_layout
 from app.services.structured_case_gallery import (
     IMAGE_EXTENSIONS, MAX_ORIGINAL_BYTES, ORIGINALS_DATA, VARIANTS, gallery_root, gallery_version, manifest_path,
     object_path, read_manifest,
@@ -117,15 +117,44 @@ def _sample_credit(reference: dict, approval: dict) -> dict:
     }
 
 
-def _prepare_sample(root: Path, reference: dict, approval: dict, raw: bytes) -> dict:
+def _illustration(root: Path, image: Image.Image) -> dict:
+    return {"kind": "illustration", **{variant: _save_variant(root, image, variant) for variant in VARIANTS}}
+
+
+def _cached_originals(root: Path, approved: dict):
+    """Reuse exact source objects already indexed on the persistent volume."""
+    remaining = set(approved)
+    manifests = sorted((root / "manifests").glob("*.json"), key=lambda path: path.stat().st_mtime_ns, reverse=True)
+    for manifest in manifests:
+        prior = read_manifest(root, manifest.stem)
+        for source_id in sorted(remaining.intersection(prior)):
+            media = prior[source_id].get("sample", {}).get("original", {})
+            digest, extension = media.get("sha256", ""), media.get("extension", "")
+            if not re.fullmatch(r"[a-f0-9]{64}", digest) or extension not in IMAGE_EXTENSIONS.values():
+                continue
+            path = object_path(root, digest, extension)
+            if not path.is_file() or not 0 < path.stat().st_size <= MAX_ORIGINAL_BYTES:
+                continue
+            raw = path.read_bytes()
+            if _git_blob_digest(raw) == approved[source_id]["git_blob"]:
+                remaining.remove(source_id)
+                yield source_id, raw
+        if not remaining:
+            return
+
+
+def _prepare_source_case(root: Path, reference: dict, approval: dict, raw: bytes) -> dict:
     with Image.open(io.BytesIO(raw)) as image:
         extension = IMAGE_EXTENSIONS.get(image.format)
         if not extension:
             raise ValueError(f"Unsupported original format: {approval['path']}")
         with ImageOps.exif_transpose(image).convert("RGBA") as oriented:
+            with render_source_layout(oriented) as study:
+                entry = _illustration(root, study)
             grid = _save_variant(root, oriented, "grid")
         full = _save_media(root, raw, extension, image.size)
-    return {"grid": grid, "original": full, **_sample_credit(reference, approval)}
+    entry["sample"] = {"grid": grid, "original": full, **_sample_credit(reference, approval)}
+    return entry
 
 
 def _validate_image(root: Path, metadata: dict, label: str,
@@ -159,8 +188,13 @@ def _validate(root: Path, manifest: dict, references: dict, approved: dict) -> N
             credit = _sample_credit(references[source_id], approval)
             if not sample or any(sample.get(key) != value for key, value in credit.items()):
                 raise ValueError(f"Original case {source_id} does not match approved source and credit")
-            _validate_image(root, sample["grid"], f"case {source_id} sample grid", dimensions=TARGETS["grid"][0])
+            reference_grid = sample["grid"]
+            _validate_image(root, reference_grid, f"case {source_id} sample grid", dimensions=TARGETS["grid"][0])
             _validate_image(root, sample["original"], f"case {source_id} original", git_blob=approval["git_blob"])
+            # Both thumbnails must occupy the same frame before and after hover.
+            grid = entry["grid"]
+            if any(abs(grid[side] - reference_grid[side]) > 1 for side in ("width", "height")):
+                raise ValueError(f"Schematic frame differs from original case {source_id}")
         elif sample:
             raise ValueError(f"Unapproved original for case {source_id}")
 
@@ -178,14 +212,16 @@ def prepare_gallery(storage_dir: Path, *, verify: bool = False, source_archive: 
         _validate(root, manifest, references, approved)
         return manifest
     templates = {str(card["source_id"]): card for group in structured_template_catalog()["groups"] for card in group["cases"]}
-    samples = {source_id: _prepare_sample(root, references[source_id], approved[source_id], raw)
-               for source_id, raw in _original_images(approved, source_archive)}
+    if source_archive is None:
+        for source_id, raw in _cached_originals(root, approved):
+            manifest[source_id] = _prepare_source_case(root, references[source_id], approved[source_id], raw)
+    missing = {source_id: approval for source_id, approval in approved.items() if source_id not in manifest}
+    for source_id, raw in _original_images(missing, source_archive):
+        manifest[source_id] = _prepare_source_case(root, references[source_id], approved[source_id], raw)
     for source_id, reference in references.items():
-        with render_case(reference, templates.get(source_id)) as image:
-            entry = {"kind": "illustration", **{variant: _save_variant(root, image, variant) for variant in VARIANTS}}
-        if source_id in samples:
-            entry["sample"] = samples[source_id]
-        manifest[source_id] = entry
+        if source_id not in manifest:
+            with render_case(reference, templates.get(source_id)) as image:
+                manifest[source_id] = _illustration(root, image)
     _validate(root, manifest, references, approved)
     _write_atomic(manifest_path(root, version), json.dumps(manifest, ensure_ascii=False, sort_keys=True).encode("utf-8"))
     return manifest

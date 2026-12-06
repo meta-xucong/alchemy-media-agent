@@ -1,10 +1,10 @@
-"""Draw independent layout studies from catalog subjects and Alchemy region grids."""
+"""Build source-based composition studies and authored fallback diagrams."""
 from __future__ import annotations
 
 import math
 from random import Random
 
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw, ImageEnhance, ImageFilter, ImageFont, ImageOps
 
 SIZE = (1280, 1600)
 PALETTES = {
@@ -52,6 +52,53 @@ SUBJECT_PALETTE = {
     "calligraphy": "ink", "person": "violet", "chart": "blue", "landscape": "jade",
     "ornament": "blue", "arcade": "dusk", "animal": "sand",
 }
+
+
+def _strongest_divider(luminance: Image.Image) -> float:
+    """Measure an existing, nearly continuous transition across the image."""
+    width, height = luminance.size
+    if min(width, height) < 8:
+        return 0.0
+    left, right = round(width * .08), round(width * .92)
+    top, bottom = round(height * .09), round(height * .91)
+    pixels = luminance.load()
+    return max(
+        sum(abs(pixels[x, y - 1] - pixels[x, y + 1]) > 35 for x in range(left, right)) / (right - left)
+        for y in range(max(1, top), min(height - 1, bottom))
+    )
+
+
+def _fit_layout_size(image: Image.Image, width: int, height: int) -> tuple[int, int]:
+    scale = min(1.0, width / image.width, height / image.height)
+    return max(1, round(image.width * scale)), max(1, round(image.height * scale))
+
+
+def render_source_layout(original: Image.Image) -> Image.Image:
+    """Simplify the real image in place so its visual hierarchy stays legible."""
+    detail = original.resize(_fit_layout_size(original, 224, 224), Image.Resampling.LANCZOS).convert("RGBA")
+    fields = Image.alpha_composite(Image.new("RGBA", detail.size, "#edf0f4"), detail).convert("RGB")
+    luminance = ImageOps.grayscale(fields.resize(_fit_layout_size(fields, 112, 112), Image.Resampling.LANCZOS))
+    division = max(_strongest_divider(luminance), _strongest_divider(luminance.transpose(Image.Transpose.ROTATE_90)))
+
+    # Continuous scenes read as broad tonal shapes. Strong existing rules,
+    # typography, and panel edges get finer sampling and a sharper finish.
+    clarity = max(0.0, min(1.0, (division - .40) / .35))
+    resolution = 150 + round(74 * clarity)
+    shapes = fields.resize(_fit_layout_size(fields, resolution, resolution), Image.Resampling.LANCZOS)
+    shapes = shapes.filter(ImageFilter.GaussianBlur(1.35 - .60 * clarity))
+    tones = ImageEnhance.Color(shapes).enhance(.82 + .08 * clarity)
+    palette = tones.quantize(colors=12 + round(8 * clarity), dither=Image.Dither.NONE)
+    shapes = palette.filter(ImageFilter.ModeFilter(3)).convert("RGB")
+    study = Image.blend(shapes, tones, .19)
+
+    # Restrict the linework to contours present in the simplified source.
+    edges = ImageOps.grayscale(tones).filter(ImageFilter.FIND_EDGES)
+    ink = edges.point(lambda value: min(43, max(0, (value - 40) * .34)))
+    ImageDraw.Draw(ink).rectangle((0, 0, ink.width - 1, ink.height - 1), outline=0)
+    study = Image.composite(Image.new("RGB", study.size, "#293744"), study, ink)
+    study = Image.blend(study, Image.new("RGB", study.size, "#edf0f4"), .08)
+
+    return study.resize(_fit_layout_size(original, 960, 1200), Image.Resampling.BICUBIC)
 
 
 def _subject(title: str, category: str) -> str:

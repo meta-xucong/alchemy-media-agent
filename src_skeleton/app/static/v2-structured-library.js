@@ -66,22 +66,6 @@
     return dialog;
   }
 
-  function diagram(item) {
-    const visual = element("div", "sv2-diagram");
-    visual.dataset.palette = item.palette;
-    visual.setAttribute("role", "img");
-    visual.setAttribute("aria-label", `${item.title}版式，包含${item.regions.map((region) => region.label).join("、")}`);
-    for (const region of item.regions) {
-      const block = element("span", "sv2-region", region.label);
-      block.setAttribute("aria-hidden", "true");
-      block.dataset.kind = region.kind;
-      const [column, row, width, height] = region.box;
-      block.style.gridArea = `${row} / ${column} / span ${height} / span ${width}`;
-      visual.append(block);
-    }
-    return visual;
-  }
-
   function mountV2StructuredLibrary(root, { load, loadReferences, resolveMedia, select, getSelected, onLegacy, openSource }) {
     if (!root) return null;
     const tabs = root.querySelector("[data-v2-library-tabs]");
@@ -119,10 +103,12 @@
         activeIllustrations += 1;
         void ensureReferences().then(async (sources) => {
           const path = sources.get(Number(preview.dataset.illustrationSource))?.media?.grid_url;
-          if (!path) return;
           const image = preview.querySelector(".sv2-illustration");
-          if (await loadPhoto(image, path, { signal })) preview.setAttribute("data-illustrated", "");
-        }).catch(() => {}).finally(() => {
+          const loaded = path && await loadPhoto(image, path, { signal });
+          if (!signal.aborted) preview.dataset.illustrationState = loaded ? "ready" : "unavailable";
+        }).catch(() => {
+          if (!signal.aborted) preview.dataset.illustrationState = "unavailable";
+        }).finally(() => {
           activeIllustrations -= 1;
           loadVisibleIllustrations();
         });
@@ -327,9 +313,8 @@
       const trigger = button("", "sv2-visual", () => openPhoto(item, thumb.hidden ? illustration : thumb));
       markV2CasePreview(trigger, item.title);
       trigger.dataset.illustrationSource = item.source_id;
-      const layout = diagram(item);
-      layout.setAttribute("aria-hidden", "true");
-      trigger.append(layout, illustration, thumb);
+      trigger.dataset.illustrationState = "loading";
+      trigger.append(illustration, thumb);
       const card = makeV2GalleryCard(trigger, item.title, choose(item));
       card.classList.add("sv2-card");
 
@@ -372,14 +357,15 @@
       const image = element("img");
       image.alt = `${item.title} · 原样图`;
       image.hidden = true;
-      const fallback = preview.hidden ? diagram(item) : element("img");
-      if (!preview.hidden) {
+      const fallback = !preview.hidden && preview.naturalWidth > 0 ? element("img") : null;
+      if (fallback) {
         fallback.alt = item.title;
         fallback.src = preview.src;
+        figure.append(fallback);
       }
       const info = element("span", "sv2-image-state", "正在加载大图…");
       const caption = element("figcaption");
-      figure.append(fallback, image, info, caption);
+      figure.append(image, info, caption);
       const dialog = openV2LibraryPreview({
         title: item.title,
         visual: figure,
@@ -398,7 +384,7 @@
           if (!controller.signal.aborted) info.textContent = "原图暂不可用";
           return;
         }
-        fallback.remove();
+        fallback?.remove();
         info.textContent = "";
         caption.textContent = sample.author ? `原样图 · ${sample.author}` : "原样图";
         if (sample.permission_url) caption.append(" · ", sourceLink("图片授权", sample.permission_url));
