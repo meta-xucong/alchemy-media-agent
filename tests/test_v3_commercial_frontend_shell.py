@@ -163,8 +163,6 @@ def test_v3_commercial_shell_is_in_desktop_product_navigation() -> None:
     assert 'id="v3HomeView"' in index.text
     assert 'id="v3WorkspaceView" class="v3-workspace-view" hidden' in index.text
     assert 'id="v3TemplateChooser"' in index.text
-    assert 'id="v3TemplateCreatePanel"' in index.text
-    assert 'id="v3SelectedTemplateTitle"' in index.text
     assert 'id="v3SelectedBrandMemoryBar"' in index.text
     assert 'id="v3NewProjectGoalInput"' in index.text
     assert 'id="v3NewProjectGoalHint" class="v3-field-hint"' in index.text
@@ -198,12 +196,11 @@ def test_v3_commercial_shell_is_in_desktop_product_navigation() -> None:
     assert 'id="v3BrandMemoryForm"' in index.text
     assert 'id="v3TemplateGrid"' not in index.text
     assert "V3 项目工作台" in index.text
-    assert "先选要做的项目类型" in index.text
-    assert "项目概览" in index.text
-    assert "不用选流程" in index.text
+    assert "选择模板，写下项目目标" in index.text
+    assert 'id="v3ProjectTitle"' in index.text
     assert "继续生成图片" in index.text
     assert "最近项目" in index.text
-    assert "按项目展示最近生成的图片" in index.text
+    assert "点击封面查看项目图片" in index.text
     assert "项目产物与记录" in index.text
     assert "返回项目主页" in index.text
     assert "上传商品图，一键生成套图" not in index.text
@@ -211,7 +208,7 @@ def test_v3_commercial_shell_is_in_desktop_product_navigation() -> None:
     assert 'id="v3BackHomeBtn" class="button compact ghost" href="/creative-agent-v3?home=1" data-v3-route-link' in index.text
     assert "生成一组图片" in index.text
     assert 'id="v3CountInput"' in index.text
-    assert 'id="v3CountValue"' in index.text
+    assert 'id="v3CountValue"' not in index.text
     assert 'data-v3-size="1024x1536"' in index.text
     assert 'data-v3-size="1536x1024"' in index.text
     assert "继续生成" in index.text
@@ -331,7 +328,7 @@ def test_v3_frontend_assets_use_v3_namespace_and_card_module_styles() -> None:
     assert ".v3-history-preview" in styles.text
     assert ".v3-history-project-card" in styles.text
     assert ".v3-history-project-preview" in styles.text
-    assert ".v3-history-stack" in styles.text
+    assert ".v3-history-load-more-card" in styles.text
     assert "grid-template-columns: repeat(6, minmax(0, 1fr))" in styles.text
     assert ".v3-project-history-modal" in styles.text
     assert ".v3-project-history-grid" in styles.text
@@ -346,7 +343,6 @@ def test_v3_frontend_assets_use_v3_namespace_and_card_module_styles() -> None:
     assert ".v3-project-goal-slot" in styles.text
     assert "v3-project-goal-slot" in script.text
     assert "function v3OutputStrictThumbImageUrl" in script.text
-    assert 'Array.from({ length: stackCount }, () => "<span></span>").join("")' in script.text
     assert "imageCandidates: [thumbUrl].filter(Boolean)" in script.text
     assert "post_generation_review" in script.text
     assert "v3PostGenerationReviewLines" in script.text
@@ -365,12 +361,11 @@ def test_v3_frontend_assets_use_v3_namespace_and_card_module_styles() -> None:
     assert ".v3-project-snapshot-card" in styles.text
     assert ".v3-template-chooser" in styles.text
     assert ".v3-template-choice" in styles.text
-    assert ".v3-template-create-panel" in styles.text
     assert ".v3-persistent-display-region" in styles.text
-    assert ".v3-step-action-region" in styles.text
+    assert ".v3-card-menu" in styles.text
     assert ".v3-project-subpage" in styles.text
     assert "position: fixed" in styles.text
-    assert ".v3-project-subpage[hidden]" in styles.text
+    assert "#v3Tab [hidden]" in styles.text
     assert ".v3-subpage-body" in styles.text
     assert ".v3-scene-panel" in styles.text
     assert "grid-template-columns: 92px minmax(140px, 0.7fr) minmax(0, 1.3fr)" in styles.text
@@ -649,16 +644,13 @@ def test_v3_frontend_assets_use_v3_namespace_and_card_module_styles() -> None:
     assert "function renderV3StepCards" in script.text
     render_step_body = script.text.split("function renderV3StepCards", 1)[1].split("function handleV3StepCardClick", 1)[0]
     assert "\n  {\n" not in render_step_body
-    assert "function renderV3ProductionEntry" in script.text
     assert "v3-production-entry" in script.text
     assert "function renderV3ProjectNextActions" in script.text
     assert 'data-v3-project-action="edit_ecommerce_details"' in script.text
     assert "function v3ProjectSubpageCopy" in script.text
     assert "function renderV3ProjectSubpageScene" in script.text
     assert "function renderV3BriefScene" in script.text
-    brief_scene_body = script.text.split("function renderV3BriefScene", 1)[1].split("function renderV3ReviewScene", 1)[0]
-    assert brief_scene_body.count("const modeText =") == 1
-    assert "function renderV3ReviewScene" in script.text
+    assert "activeProjectStep =" not in render_step_body
     assert "function renderV3SelectScene" in script.text
     assert "function renderV3ContinueScene" in script.text
     assert "function openV3ProjectSubpage" in script.text
