@@ -110,11 +110,8 @@
 
         <section id="imageTab" class="module-panel active" data-panel="image" role="tabpanel">
           <div class="module-stack mode-workspace" data-mode-root="v1" data-current-mode="professional">
-            <div class="mode-switch-row" aria-label="V1 工作模式">
-              <div class="mode-switch-copy">
-                <p class="eyebrow">Mode</p>
-                <strong>V1 工作模式</strong>
-              </div>
+            <div class="mode-switch-row">
+              <strong>V1 工作模式</strong>
               <div class="segmented mode-switch" role="radiogroup" aria-label="V1 工作模式">
                 <button class="segment" data-mode-switch="v1" data-mode-value="simple" role="radio" aria-checked="false" type="button">极简模式</button>
                 <button class="segment active" data-mode-switch="v1" data-mode-value="professional" role="radio" aria-checked="true" type="button">专业模式</button>
@@ -124,7 +121,6 @@
             <section id="v1SimplePanel" class="simple-mode-panel flow-section" data-simple-panel="v1" hidden>
               <div class="simple-mode-hero">
                 <div>
-                  <p class="eyebrow">Simple Mode</p>
                   <h3>一句话生成 V1 图片</h3>
                 </div>
                 <span class="state-pill">自动参数</span>
@@ -162,7 +158,6 @@
             <section class="studio-panel flow-section" data-mode-area="v1-professional">
               <div class="panel-head section-title">
                 <div>
-                  <p class="eyebrow">01 / Workbench</p>
                   <h3>工作台</h3>
                 </div>
                 <span id="modeBadge" class="state-pill">OpenAI</span>
@@ -557,11 +552,8 @@
 
         <section id="v2Tab" class="module-panel" data-panel="v2" role="tabpanel" hidden>
           <div class="module-stack v2-workbench mode-workspace" data-mode-root="v2" data-current-mode="professional">
-            <div class="mode-switch-row" aria-label="V2 工作模式">
-              <div class="mode-switch-copy">
-                <p class="eyebrow">Mode</p>
-                <strong>V2 工作模式</strong>
-              </div>
+            <div class="mode-switch-row">
+              <strong>V2 工作模式</strong>
               <div class="segmented mode-switch" role="radiogroup" aria-label="V2 工作模式">
                 <button class="segment" data-mode-switch="v2" data-mode-value="simple" role="radio" aria-checked="false" type="button">极简模式</button>
                 <button class="segment active" data-mode-switch="v2" data-mode-value="professional" role="radio" aria-checked="true" type="button">专业模式</button>
@@ -571,7 +563,6 @@
             <section id="v2SimplePanel" class="simple-mode-panel flow-section" data-simple-panel="v2" hidden>
               <div class="simple-mode-hero">
                 <div>
-                  <p class="eyebrow">Simple Mode</p>
                   <h3>一句话交给 V2 Agent</h3>
                 </div>
                 <span class="state-pill">自动案例</span>
@@ -633,8 +624,7 @@
             <section class="panel flow-section v2-agent-area" data-mode-area="v2-professional">
               <div class="panel-head section-title">
                 <div>
-                  <p class="eyebrow">02 / AI Agent Studio</p>
-                  <h3>AI Agent 生图区</h3>
+                  <h3>生图工作台</h3>
                 </div>
               </div>
 
@@ -644,7 +634,7 @@
                     <span>你的需求</span>
                     <textarea id="v2PromptInput" rows="6" placeholder="例如：为一款高端香水生成电商主图，画面干净、质感高级，突出瓶身与光影。"></textarea>
                   </label>
-                  <div id="v2NoticeBar" class="notice-bar" role="status" aria-live="polite">V2.0 Agent 中枢待命。</div>
+                  <div id="v2NoticeBar" class="notice-bar" role="status" aria-live="polite"></div>
                   <div id="v2ProgressPanel" class="v2-progress-panel" aria-live="polite" hidden>
                     <div class="v2-progress-head">
                       <strong id="v2ProgressTitle">待命</strong>
@@ -658,7 +648,7 @@
                   </div>
                   <div class="composer-actions">
                     <button id="v2RunBtn" class="button primary" type="button">生成图片</button>
-                    <span id="v2SelectedTemplateLabel" class="micro-copy">未选择模板</span>
+                    <span id="v2SelectedTemplateLabel" class="micro-copy"></span>
                   </div>
                 </div>
 
@@ -785,21 +775,19 @@
             <section class="gallery-wrap flow-section">
               <div class="panel-head section-title">
                 <div>
-                  <p class="eyebrow">03 / Result</p>
                   <h3>生成结果</h3>
                 </div>
-                <span id="v2TraceId" class="state-pill">-</span>
               </div>
 
-              <div id="v2Outputs" class="v2-output-grid empty-v2-list"></div>
+              <div id="v2Outputs" class="v2-output-grid empty-v2-list">生成后的图片会显示在这里。</div>
             </section>
 
             <section class="panel flow-section v2-orchestration-detail">
               <div class="panel-head section-title">
                 <div>
-                  <p class="eyebrow">04 / Agent Trace</p>
-                  <h3>中枢详情</h3>
+                  <h3>生成详情</h3>
                 </div>
+                <span id="v2TraceId" class="state-pill">-</span>
               </div>
 
               <div class="v2-output-layout">
@@ -1130,9 +1118,7 @@
             <section class="panel flow-section v3-mobile-projects-panel">
               <div class="panel-head section-title">
                 <div>
-                  <p class="eyebrow">Recent projects</p>
                   <h3>最近项目</h3>
-                  <p class="section-subcopy">点卡片进入项目，继续生成会读取同项目上下文。</p>
                 </div>
                 <span id="mobileV3ProjectCount" class="state-pill">0</span>
               </div>
@@ -1142,20 +1128,16 @@
             <section id="mobileV3ProjectDetail" class="panel flow-section v3-mobile-detail-panel" hidden>
               <div class="panel-head section-title">
                 <div>
-                  <p class="eyebrow">Project</p>
                   <h3 id="mobileV3ProjectTitle">项目详情</h3>
                   <p id="mobileV3ProjectGoal" class="section-subcopy">打开项目后继续生成。</p>
                 </div>
-                <div class="v3-mobile-detail-actions">
-                  <button id="mobileV3BackToProjectsBtn" class="button compact ghost" type="button">返回列表</button>
-                  <button id="mobileV3DeleteProjectBtn" class="button compact danger" type="button">删除项目</button>
-                </div>
+                <button id="mobileV3DeleteProjectBtn" class="button compact danger" type="button">删除项目</button>
               </div>
 
               <div class="mobile-summary-grid v3-mobile-action-grid">
                 <button class="mobile-entry-card" data-mobile-open="v3-compose" type="button">
-                  <span>继续生产</span>
-                  <strong id="mobileV3ComposeSummary">写一句目标，继续生成</strong>
+                  <strong>继续生成</strong>
+                  <small id="mobileV3ComposeSummary" hidden></small>
                 </button>
                 <button class="mobile-entry-card" data-mobile-open="v3-workflow" type="button">
                   <span>工作流</span>
@@ -1171,7 +1153,6 @@
                 <div id="mobileV3ProjectStyleChips" class="v3-mobile-style-chips" aria-live="polite"></div>
               </div>
 
-              <div id="mobileV3ProjectSnapshot" class="v3-mobile-project-snapshot empty-v2-list" aria-live="polite">打开项目后，这里会用最简单的方式说明当前状态。</div>
               <section id="mobileV3ProjectCurrentOperation" class="v3-mobile-current-operation" aria-live="polite" hidden></section>
 
               <div class="v3-mobile-output-head">
@@ -1189,9 +1170,9 @@
 
               <details class="v3-mobile-timeline-details">
                 <summary>
-                  <span>项目记录</span>
-                  <small>点开查看时间线</small>
+                  <span>项目资料与记录</span>
                 </summary>
+                <div id="mobileV3ProjectSnapshot" class="v3-mobile-project-snapshot" aria-live="polite"></div>
                 <div id="mobileV3Timeline" class="v3-mobile-timeline empty-v2-list" aria-live="polite">项目开始后，关键动作会显示在这里。</div>
               </details>
             </section>
@@ -1364,20 +1345,15 @@
             <section id="labHomePanel" class="panel flow-section lab-home-panel">
               <div class="panel-head section-title">
                 <div>
-                  <p class="eyebrow">Alchemy Lab</p>
                   <h3>实验室</h3>
-                  <p class="section-subcopy">探索各种创意玩法</p>
                 </div>
-                <span class="state-pill">1 个模块</span>
               </div>
               <div class="lab-module-grid">
                 <button class="lab-module-card" data-lab-module-open="rare-style-explorer" type="button">
-                  <span>Rare Style Explorer</span>
                   <strong>稀有风格探索器</strong>
                   <small>从 620 个低频视觉亚风格里抽样、筛选并批量生成对比图。</small>
                 </button>
                 <button class="lab-module-card" data-mobile-open="lab-history" type="button">
-                  <span>Lab History</span>
                   <strong>实验室历史</strong>
                   <small>查看所有实验室模块生成的图片，按来源模块保留标记。</small>
                 </button>
@@ -1388,8 +1364,7 @@
             <section class="panel flow-section lab-setup-panel">
               <div class="panel-head section-title">
                 <div>
-                  <p class="eyebrow">Alchemy Lab / Rare Style Explorer</p>
-                  <h3>Rare Style Explorer</h3>
+                  <h3>稀有风格探索器</h3>
                 </div>
                 <div class="lab-module-actions">
                   <button class="button compact ghost lab-back-button" data-lab-home-open type="button">返回实验室</button>
@@ -1403,7 +1378,8 @@
                     <span>画面想法</span>
                     <textarea id="labIdeaInput" rows="6" placeholder="例如：一张甜品店新品海报，主角是草莓千层蛋糕，氛围清爽、有记忆点。"></textarea>
                   </label>
-                  <div id="labNoticeBar" class="notice-bar" role="status" aria-live="polite">输入想法后可自动抽样，也可手选风格生成对比图。</div>
+                  <p class="micro-copy lab-style-help">未选风格时自动抽样。</p>
+                  <div id="labNoticeBar" class="notice-bar" role="status" aria-live="polite"></div>
                   <div id="labIntentSummary" class="lab-intent-summary" role="status" aria-live="polite">
                     <strong id="labIntentSummaryTitle">智能判断</strong>
                     <span id="labIntentSummaryText">调用智能判断理解文字和参考图用途，优先推荐更匹配的风格族与约束；不会覆盖手动选择的风格。</span>

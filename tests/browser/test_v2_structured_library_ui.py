@@ -178,7 +178,24 @@ def test_web_and_h5_keep_old_library_and_select_structured_case(browser, catalog
     page.on("pageerror", lambda err: errors.append(str(err)))
     try:
         page.goto(ORIGIN + path)
+        page.wait_for_function("v2State.loaded && !v2State.loading")
+        notice = page.locator("#v2NoticeBar")
+        expect(notice).to_be_hidden()
         if width == 390:
+            panel = page.locator("#v2Tab .v2-agent-area")
+            prompt = panel.locator("#v2PromptInput")
+            generate = panel.locator("#v2RunBtn")
+            for control in (prompt, generate):
+                assert control.bounding_box()["x"] - panel.bounding_box()["x"] >= 12
+            mode = page.locator("#v2Tab .mode-switch-row")
+            assert mode.get_by_role("radio", name="极简模式").bounding_box()["x"] - mode.bounding_box()["x"] >= 12
+            expect(panel.locator("#v2SelectedTemplateLabel")).to_be_hidden()
+            page.evaluate("message => updateV2Notice(message, 'error')", "案例暂时无法读取。")
+            expect(notice).to_be_visible()
+            expect(notice).to_have_text("案例暂时无法读取。")
+            assert notice.bounding_box()["x"] - panel.bounding_box()["x"] >= 12
+            page.evaluate("updateV2Notice('')")
+            expect(notice).to_be_hidden()
             page.locator('[data-mobile-open="v2-cases"]').click()
         old = page.get_by_role("tab", name="案例库", exact=True)
         new = page.get_by_role("tab", name="结构化模板")

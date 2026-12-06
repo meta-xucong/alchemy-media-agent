@@ -20,6 +20,7 @@
   --danger: #9a4f56;
   --radius: 8px;
   --radius-sm: 6px;
+  --h5-card-inset: clamp(12px, 4vw, 16px);
   --shadow-soft: 0 14px 38px rgba(24, 25, 21, 0.07);
   --shadow-quiet: none;
 }
@@ -161,7 +162,10 @@ p {
 }
 
 #mobileV3Notice { overflow-wrap: anywhere; }
-#mobileV3Notice:empty { display: none; }
+.notice-bar:empty,
+#v2SelectedTemplateLabel:empty {
+  display: none;
+}
 
 .mobile-brand {
   display: flex;
@@ -610,25 +614,21 @@ body.h5-simplified .hero-gallery-lane .case-slide div strong {
 }
 
 .mode-switch-row {
-  display: grid;
-  gap: 8px;
-  padding: 12px 0 2px;
-}
-
-.mode-switch-copy {
   display: flex;
-  align-items: flex-end;
-  justify-content: space-between;
-  gap: 10px;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  padding: 10px var(--h5-card-inset);
 }
 
-.mode-switch-copy strong {
+.mode-switch-row > strong {
   color: var(--ink);
   font-size: 15px;
   font-weight: 560;
 }
 
-.mode-switch {
+.mode-switch-row .mode-switch {
+  flex: 1 1 190px;
   min-height: 42px;
   padding: 4px;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -3008,7 +3008,35 @@ body.h5-simplified .hero-copy h2 {
 }
 
 .flow-section {
-  padding: 19px 0;
+  padding: 16px var(--h5-card-inset);
+}
+
+.alchemy-web .flow-section.mobile-subpage-section {
+  padding-inline: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.notice-bar,
+#v2SelectedTemplateLabel,
+#v2TraceId {
+  overflow-wrap: anywhere;
+}
+
+.v2-orchestration-detail .panel-head {
+  flex-wrap: wrap;
+}
+
+.alchemy-web #v2TraceId {
+  white-space: normal;
+}
+
+.alchemy-web #v2Outputs.empty-v2-list {
+  min-height: 0;
+  place-items: start;
+  padding: 0;
+  background: transparent;
+  text-align: left;
 }
 
 .panel-head {
@@ -3274,7 +3302,7 @@ select:focus {
 }
 
 .h5-advanced-panel {
-  padding: 16px 0;
+  padding-block: 16px;
 }
 
 .h5-advanced-summary {
@@ -3553,8 +3581,8 @@ select:focus {
   min-width: max-content;
 }
 
-.lab-home-panel {
-  min-height: 180px;
+.lab-style-help {
+  margin: 6px 0 0;
 }
 
 .lab-home-panel[hidden] {
@@ -3752,7 +3780,7 @@ select:focus {
   border: 1px solid rgba(116, 130, 105, 0.18);
   border-radius: 14px;
   color: var(--ink-soft);
-  background: rgba(246, 249, 241, 0.72);
+  background: var(--ui-tile, var(--surface));
 }
 
 .lab-intent-summary {
@@ -4941,12 +4969,18 @@ button.lab-style-preview {
   gap: 14px;
 }
 
-.v3-mobile-detail-actions {
-  display: flex;
+.v3-mobile-detail-panel > .panel-head {
   align-items: center;
-  justify-content: flex-end;
-  gap: 8px;
-  flex-wrap: wrap;
+  margin-bottom: 0;
+}
+
+.v3-mobile-detail-panel > .panel-head h3,
+.v3-mobile-detail-panel > .panel-head p {
+  overflow-wrap: anywhere;
+}
+
+.v3-mobile-detail-panel > .panel-head > .button {
+  flex-shrink: 0;
 }
 
 #v3Tab > .v3-mobile-workbench > .v3-mobile-detail-panel,
@@ -5543,23 +5577,21 @@ body.v3-mobile-loading-active {
   grid-template-columns: 1fr;
 }
 
-.v3-mobile-primary-entry {
-  border-color: rgba(98, 125, 72, 0.56);
-  background:
-    linear-gradient(180deg, rgba(153, 180, 123, 0.96), rgba(109, 138, 79, 0.98));
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.24),
-    0 12px 24px rgba(74, 90, 53, 0.24);
+.alchemy-web .mobile-entry-card.v3-mobile-primary-entry {
+  min-height: 48px;
+  align-content: center;
+  gap: 4px;
+  border-color: var(--ui-accent);
+  color: var(--ui-on-accent);
+  background: var(--ui-accent);
 }
 
-.v3-mobile-primary-entry span {
-  color: rgba(255, 255, 255, 0.78);
+.v3-mobile-primary-entry > :is(strong, small) {
+  color: inherit;
 }
 
-.v3-mobile-primary-entry strong {
-  color: #fff;
-  font-size: 16px;
-  line-height: 1.28;
+.v3-mobile-primary-entry:disabled {
+  opacity: 0.65;
 }
 
 .v3-mobile-mode-grid .mobile-entry-card.active {
@@ -6323,7 +6355,7 @@ body.v3-mobile-loading-active {
   padding: 10px 12px;
   border: 1px solid var(--line);
   border-radius: 14px;
-  background: rgba(255, 255, 255, 0.72);
+  background: var(--ui-tile, var(--surface));
 }
 
 .v3-mobile-process-details {
@@ -6381,7 +6413,7 @@ body.v3-mobile-loading-active {
   font-size: 11px;
 }
 
-.v3-mobile-timeline {
+.v3-mobile-timeline-details > :is(.v3-mobile-project-snapshot, .v3-mobile-timeline) {
   margin-top: 8px;
 }
 
