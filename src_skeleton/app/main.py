@@ -701,21 +701,23 @@ def _v3_payload_with_veyra_owner(payload: dict, user_id: int | None) -> dict:
 
 
 _SUBMISSION_KEY_DESCRIPTION = (
-    "Optional UUID v4, generated once per new submission with crypto.randomUUID(). "
-    "Reuse the same key and request body when retrying it."
+    "Optional hyphenated UUID v4. Generate it once per new submission with crypto.randomUUID() "
+    "or randomUUID() from node:crypto. Save and reuse the same key and request body on retries."
 )
 _SUBMISSION_KEY_EXAMPLE = "12345678-1234-4123-a123-1234567890ab"
+_SUBMISSION_KEY_SCHEMA = {"format": "uuid", "pattern": r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89aAbB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$"}
 SubmissionKeyHeader = Annotated[str | None, Header(
     alias="Idempotency-Key", description=_SUBMISSION_KEY_DESCRIPTION, examples=[_SUBMISSION_KEY_EXAMPLE],
+    json_schema_extra=_SUBMISSION_KEY_SCHEMA,
 )]
 
 
-def _workbench_submission_id(key: str | None, *, normalize_case: bool = False) -> str | None:
+def _workbench_submission_id(key: str | None) -> str | None:
     if key is None:
         return None
     try:
         value = UUID(key)
-        if value.version != 4 or str(value) != (key.lower() if normalize_case else key):
+        if value.version != 4 or str(value) != key.lower():
             raise ValueError
     except ValueError:
         raise HTTPException(422, detail={
@@ -2337,8 +2339,9 @@ async def v3_create_project_job_endpoint(
     authorization: str = Header(default=""),
     idempotency_key: Annotated[str | None, Header(
         alias="Idempotency-Key",
-        description=f"{_SUBMISSION_KEY_DESCRIPTION} Applied to General Template requests with auto_generate.",
+        description=f"{_SUBMISSION_KEY_DESCRIPTION} Applies to General Template requests with auto_generate.",
         examples=[_SUBMISSION_KEY_EXAMPLE],
+        json_schema_extra=_SUBMISSION_KEY_SCHEMA,
     )] = None,
 ):
     user_id = _require_v3_project_visible(request, project_id, authorization)
@@ -2358,7 +2361,6 @@ async def v3_create_project_job_endpoint(
         payload,
         auto_generate_payload if isinstance(auto_generate_payload, dict) else None,
     )
-    submission = _workbench_submission_id(idempotency_key)
     # Preserve the established synchronous Product Job API for explicit
     # programmatic planning calls. Browser creation always carries
     # ``auto_generate`` and therefore receives the durable pre-Job lifecycle
@@ -2369,6 +2371,7 @@ async def v3_create_project_job_endpoint(
             project_id,
             planning_payload,
         )
+    submission = _workbench_submission_id(idempotency_key)
     operation = _run_v3_handler(
         v3_route_handlers.begin_project_planning_operation,
         project_id,
@@ -2771,7 +2774,7 @@ async def create_rare_style_explorer_session(
     idempotency_key: SubmissionKeyHeader = None,
 ):
     user_id = _veyra_user_id_from_request(request, authorization)
-    submission_id = _workbench_submission_id(idempotency_key, normalize_case=True)
+    submission_id = _workbench_submission_id(idempotency_key)
     try:
         if submission_id is None:
             session = await create_exploration_session(body, veyra_user_id=user_id)

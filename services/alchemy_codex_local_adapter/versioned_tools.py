@@ -57,7 +57,10 @@ _WEB_SELECTION_FIELDS = {
     "v1": {"work_intensity"}, "v2": {"prompt_transform_mode", *_V2_VARIABLE_LABELS},
     "v3": {*_V3_REFERENCE_SWITCHES, *_V3_BRAND_FIELDS}, "lab": set(_LAB_SETTINGS),
 }
-_SUBMISSION_ID = {"type": "string", "pattern": r"^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+_SUBMISSION_ID = {
+    "type": "string",
+    "pattern": r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89aAbB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$",
+}
 _SELECTION_PARAMETERS = _tool("", "", ["product"], product=_WORKBENCH_PRODUCT, aspect_ratio=_RATIO,
     template_case_id=_ID_SCHEMA, count={"type": "integer", "minimum": 1, "maximum": 10},
     selected_style_ids={"type": "array", "items": _ID_SCHEMA},
@@ -388,7 +391,7 @@ class VersionedTools:
         if not args["user_confirmed"]:
             raise VersionedToolError("workbench_generation_requires_instruction")
         selection = args["selection"]
-        key, params = selection["selection_id"], selection["parameters"]
+        key, params = selection["selection_id"].lower(), selection["parameters"]
         web_settings = selection.get("settings_version") == 2
         product = params["product"]
         ratio = {"aspect_ratio": params["aspect_ratio"]} if "aspect_ratio" in params else {}
