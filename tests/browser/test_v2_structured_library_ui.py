@@ -392,6 +392,13 @@ def test_packaged_workbench_brings_structured_id_ratio_and_count_to_draft(browse
         page.goto(ORIGIN + "/desktop-fixture")
         panel = page.frame_locator("iframe")
         expect(panel.locator("#catalog")).to_contain_text(LEGACY["title"])
+        legacy_columns = {}
+        for width in (360, 494, 920):
+            page.set_viewport_size({"width": width, "height": 800})
+            columns = panel.locator("#catalog").evaluate("(grid) => getComputedStyle(grid).gridTemplateColumns")
+            assert len(columns.split()) >= 3, (width, columns)
+            legacy_columns[width] = columns
+
         legacy_card = panel.locator("#catalog .v2-gallery-card")
         assert_image_first_card(legacy_card)
         expect(legacy_card.locator("img")).to_have_css("object-fit", "contain")
@@ -410,6 +417,12 @@ def test_packaged_workbench_brings_structured_id_ratio_and_count_to_draft(browse
         panel.get_by_role("tab", name="结构化模板").click()
         cards = panel.locator(".sv2-card")
         expect(cards).to_have_count(24)
+        structured_grid = panel.locator(".sv2-content .v2-gallery-grid")
+        for width, columns in legacy_columns.items():
+            page.set_viewport_size({"width": width, "height": 800})
+            expect(structured_grid).to_have_css("grid-template-columns", columns)
+            assert cards.nth(2).bounding_box()["y"] == pytest.approx(cards.first.bounding_box()["y"], abs=1)
+            assert panel.locator("html").evaluate("(root) => root.scrollWidth === root.clientWidth")
         expect(panel.get_by_role("group", name="浏览方式")).to_have_count(0)
         panel.get_by_role("button", name="加载更多（24/453）").evaluate("(button) => button.click()")
         expect(cards).to_have_count(48)
