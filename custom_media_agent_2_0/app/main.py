@@ -34,7 +34,8 @@ from app.schemas import (
     HealthIsolation,
     HealthResponse,
     ImageHistoryResponse,
-    SearchPromptCasesRequest,
+    EvolinkCaseSearchRequest,
+    EvolinkCaseSearchResponse,
     V2RuntimeModelSettingsRequest,
     V2RuntimeModelSettingsResponse,
     VeyraBillingSettingsRequest,
@@ -44,12 +45,12 @@ from app.services.bootstrap import bootstrap_v2_repository
 from app.services.access_bridge import verify_access_headers
 from app.services.case_assets import read_case_asset, read_case_thumbnail
 from app.services import case_intelligence
+from app.services.evolink_search import CaseSearchCursorError, prewarm_evolink_search_index, search_evolink_cases
 from app.services.case_intelligence import (
     build_case_profile,
     get_prompt_case,
     list_templates,
     prewarm_case_search_index,
-    search_prompt_cases,
 )
 from app.services.claude_orchestrator import get_orchestrator_status
 from app.services.generation import create_image_job
@@ -193,6 +194,11 @@ async def lifespan(_: FastAPI):
 
 
 async def _prewarm_case_search_index() -> None:
+    try:
+        count = await asyncio.to_thread(prewarm_evolink_search_index)
+        logger.info("V2 EvolinkAI browse index prewarmed: %d cases", count)
+    except Exception:
+        logger.exception("V2 EvolinkAI browse index prewarm failed")
     try:
         stats = await asyncio.to_thread(prewarm_case_search_index)
         logger.info("V2 case search index prewarmed: %s", stats)
@@ -913,10 +919,21 @@ def get_creative_run(run_id: str, request: Request, authorization: str = Header(
     return run
 
 
-@app.post("/api/v2/prompt-cases/search")
-def search_cases(body: SearchPromptCasesRequest, request: Request, authorization: str = Header(default="")):
+@app.post("/api/v2/prompt-cases/search", response_model=EvolinkCaseSearchResponse)
+def search_cases(body: EvolinkCaseSearchRequest, request: Request, authorization: str = Header(default="")):
     _require_veyra_user_if_enabled(request, authorization)
-    return search_prompt_cases(body)
+    try:
+        return search_evolink_cases(body)
+    except CaseSearchCursorError as exc:
+        if exc.stale:
+            raise HTTPException(status_code=409, detail={
+                "error_code": "case_search_index_changed",
+                "message": "The catalog was updated. Start the same search at the first page.",
+            }) from exc
+        raise HTTPException(status_code=422, detail={
+            "error_code": "invalid_case_search_cursor",
+            "message": "Use the cursor returned for the same query and filters.",
+        }) from exc
 
 
 @app.get("/api/v2/case-profiles/{case_id}")
