@@ -20409,7 +20409,7 @@ function openImageLightbox({ id, title, url, downloadUrl, thumbnailUrl, previewU
     originalUrl: v2Preview ? url : "",
   });
   els.lightboxImage.dataset.shareTitle = title || "Alchemy 生成图片";
-  els.lightboxImage.dataset.shareImage = url || "";
+  els.lightboxImage.dataset.shareImage = v2Preview ? originalDownloadUrl : url || "";
   els.lightboxImage.dataset.shareThumb = thumbnailUrl || shareThumbFromImageUrl(url);
   els.lightboxImage.dataset.shareDesc = shareDescriptionFromPrompt(promptText);
   els.lightboxMeta.textContent = meta || id || "-";
@@ -20448,6 +20448,7 @@ function closeImageLightbox() {
     els.imageLightbox.close();
   }
   els.imageLightbox.hidden = true;
+  els.imageLightbox.querySelector(".share-poster-sheet")?.remove();
   lightboxPreviewController?.abort();
   lightboxPreviewController = null;
   authenticatedImageLoadControllers.get(els.lightboxImage)?.abort();
@@ -20525,7 +20526,7 @@ function buildSharePosterUrl({ imageUrl, thumbUrl, desc, shareUrl }) {
 }
 
 function showSharePosterPanel({ posterUrl, shareUrl, title, desc }) {
-  document.querySelector(".share-poster-sheet")?.remove();
+  els.imageLightbox.querySelector(".share-poster-sheet")?.remove();
   const sheet = document.createElement("section");
   sheet.className = "share-poster-sheet";
   sheet.setAttribute("role", "dialog");
@@ -20561,7 +20562,7 @@ function showSharePosterPanel({ posterUrl, shareUrl, title, desc }) {
   sheet.querySelector(".share-poster-copy-link").addEventListener("click", async () => {
     await shareOrCopyLink(shareUrl, "Alchemy Media Agent");
   });
-  document.body.appendChild(sheet);
+  els.imageLightbox.appendChild(sheet);
   if (!isWeChatBrowser()) {
     showGlobalToast("分享图已生成，可下载后发微信。");
   }
@@ -20699,11 +20700,15 @@ async function handleDownloadLinkClick(event) {
 function normalizeOriginalDownloadUrl(url = "") {
   const value = String(url || "").trim();
   if (!value || value === "#") return value;
-  return value
+  const original = value
     .replace(/^([^?#]*\/api\/v3\/creative-agent\/outputs\/[^/?#]+\/)(?:thumbnail|preview)(?=[?#]|$)/, "$1download")
     .replace(/\/v1\/outputs\/([^/?#]+)\/(?:thumbnail|preview)(?=([?#]|$))/, "/v1/outputs/$1/download")
     .replace(/\/api\/v2\/image\/history\/([^/?#]+)\/(?:thumbnail|preview)(?=([?#]|$))/, "/api/v2/outputs/$1/download")
     .replace(/\/image\/history\/([^/?#]+)\/(?:thumbnail|preview)(?=([?#]|$))/, "/outputs/$1/download");
+  if (!/^(?:https?:\/\/[^/?#]+)?\/api\/v2\/outputs\/[^/?#]+\/download(?:[?#]|$)/.test(original)) return original;
+  const directUrl = new URL(original, window.location.href);
+  directUrl.searchParams.set("direct", "true");
+  return directUrl.href;
 }
 
 async function downloadImageFile(url, filename, link) {

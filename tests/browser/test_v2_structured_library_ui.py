@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import base64
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import mimetypes
 import os
@@ -9,7 +10,8 @@ from pathlib import Path
 import re
 import subprocess
 import sys
-from urllib.parse import urlsplit
+from threading import Thread
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
 from PIL import Image
@@ -34,10 +36,46 @@ LEGACY = {
     "is_active": True,
 }
 KEY = "synthetic-v2-catalog-browser"
+REVIEW_DOWNLOAD = "/api/v2/outputs/review-fixture/download"
+
+
+@pytest.fixture
+def native_download_origin():
+    pixels = PREVIEW_FIXTURE.read_bytes()
+
+    class DownloadHandler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            url = urlsplit(self.path)
+            if url.path != REVIEW_DOWNLOAD:
+                self.send_error(404)
+                return
+            if parse_qs(url.query).get("direct") != ["true"]:
+                self.send_response(302)
+                self.send_header("Location", "http://media.unreachable.invalid/original")
+                self.end_headers()
+                return
+            self.send_response(200)
+            self.send_header("Content-Type", "image/jpeg")
+            self.send_header("Content-Length", str(len(pixels)))
+            self.send_header("Content-Disposition", 'attachment; filename="review-fixture.jpg"')
+            self.end_headers()
+            self.wfile.write(pixels)
+
+        def log_message(self, *_args):
+            pass
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), DownloadHandler) as server:
+        thread = Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            yield f"http://127.0.0.1:{server.server_port}"
+        finally:
+            server.shutdown()
+            thread.join()
 
 
 @pytest.mark.parametrize("width", [320, 390, 1280], ids=["narrow-h5", "h5", "desktop"])
-def test_v2_image_preview_keeps_long_review_separate_from_actions(browser, width):
+def test_v2_image_preview_keeps_long_review_separate_from_actions(browser, native_download_origin, width):
     mobile = width < 600
     folder, script, url_prefix = ("mobile_static", "mobile.js", "/mobile-static/") if mobile else (
         "static", "app.js", "/static/"
@@ -45,37 +83,42 @@ def test_v2_image_preview_keeps_long_review_separate_from_actions(browser, width
     directory = APP / folder
     html = re.sub(r"<script\b[^>]*\bsrc=[^>]*></script>", "", (directory / "index.html").read_text(encoding="utf-8"))
     image_url = "/api/v2/image/history/review-fixture/preview"
-    download_url = "/api/v2/outputs/review-fixture/download"
+    thumb_url = "/api/v2/image/history/review-fixture/thumbnail"
+    origin = native_download_origin
     pixels = PREVIEW_FIXTURE.read_bytes()
     reason = "Verify the reference placement and preserve the requested layout. " * 10 + "检查版式与标识位置。" + "A" * 128
     output = {
         "output_id": "review-fixture",
         "created_at": "2026-12-07T09:21:00Z",
         "preview_url": image_url,
-        "thumbnail_url": image_url,
-        "download_url": download_url,
+        "thumbnail_url": thumb_url,
+        "download_url": REVIEW_DOWNLOAD,
+        "format": "jpeg",
         "prompt": "重新设计菜单海报",
         "review": {"analysis_mode": "vision_model", "decision": "needs_review", "revision_directives": [reason]},
     }
 
     def route_request(route):
         url = urlsplit(route.request.url)
-        if f"{url.scheme}://{url.netloc}" != ORIGIN or route.request.method != "GET":
+        if f"{url.scheme}://{url.netloc}" != origin or route.request.method != "GET":
             route.abort()
         elif url.path == "/":
             route.fulfill(body=html, content_type="text/html; charset=utf-8")
-        elif url.path == image_url:
+        elif url.path in {image_url, thumb_url, "/share/poster"}:
             route.fulfill(body=pixels, content_type="image/jpeg")
+        elif url.path == REVIEW_DOWNLOAD:
+            route.continue_()
         elif url.path.startswith(url_prefix) and url.path.endswith(".css"):
             route.fulfill(path=directory / url.path.removeprefix(url_prefix), content_type="text/css")
         else:
             route.abort()
 
-    with browser.new_context(viewport={"width": width, "height": 850}, is_mobile=mobile, has_touch=mobile) as context:
+    with browser.new_context(viewport={"width": width, "height": 680}, is_mobile=mobile, has_touch=mobile) as context:
         page = context.new_page()
         page.set_default_timeout(4000)
         page.route("**/*", route_request)
-        page.goto(ORIGIN)
+        page.goto(origin)
+        page.evaluate("origin => { window.ALCHEMY_V2_MEDIA_BASE = origin + '/api/v2'; }", origin)
         page.add_script_tag(content=(directory / script).read_text(encoding="utf-8"))
         page.evaluate("bindControls()")
         review = page.locator("#lightboxV2Review")
@@ -101,12 +144,24 @@ def test_v2_image_preview_keeps_long_review_separate_from_actions(browser, width
             expect(details.locator("p")).to_have_text(reason)
             assert details.evaluate("element => element.scrollWidth <= element.clientWidth")
             assert download.bounding_box()["height"] < 90
-            prompt.click()
+            prompt.tap() if mobile else prompt.click()
             expect(page.locator("#lightboxPromptText")).to_contain_text(output["prompt"])
-            expect(page.locator("#lightboxPromptText")).to_be_visible()
+            expect(page.locator("#lightboxPromptText")).to_be_in_viewport()
             page.locator("#closePromptPanelBtn").click()
-            expect(download).to_have_attribute("href", ORIGIN + download_url)
-            download.click(trial=True)
+            share_button = page.locator("#lightboxActionBar").get_by_role("button", name="分享", exact=True)
+            share_button.tap() if mobile else share_button.click()
+            share = page.locator(".share-poster-sheet")
+            expect(share.locator("img")).not_to_have_js_property("naturalWidth", 0)
+            poster_url = share.locator("img").get_attribute("src")
+            assert parse_qs(urlsplit(poster_url).query)["image"] == [origin + REVIEW_DOWNLOAD + "?direct=true"]
+            share.get_by_role("button", name="关闭", exact=True).click()
+            expect(share).to_have_count(0)
+
+            expect(download).to_have_attribute("href", origin + REVIEW_DOWNLOAD + "?direct=true")
+            with page.expect_download() as received:
+                download.tap() if mobile else download.click()
+            assert received.value.path().read_bytes() == pixels
+            expect(download).to_have_text("下载原图")
             page.locator("#closeImageLightboxBtn").click()
 
         page.evaluate("item => openV2HistoryLightbox(item)", {

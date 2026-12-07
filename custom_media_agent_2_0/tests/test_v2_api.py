@@ -6708,6 +6708,15 @@ def test_v2_media_acceleration_redirects_v2_native_output() -> None:
     assert "expires=" in location
     assert "md5=" in location
 
+    from app.services.output_storage import read_output_content
+
+    direct_response = client.get(f"/api/v2/outputs/{output_id}/download?direct=true", follow_redirects=False)
+    assert direct_response.status_code == 200
+    assert "location" not in direct_response.headers
+    original, media_type = read_output_content(output_id)
+    assert direct_response.headers["content-type"] == media_type
+    assert direct_response.content == original
+
 
 def test_v2_media_acceleration_falls_back_when_remote_file_missing(monkeypatch) -> None:
     client = fresh_client()
