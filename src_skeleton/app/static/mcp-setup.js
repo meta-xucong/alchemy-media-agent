@@ -1,0 +1,35 @@
+(() => {
+  function installationInstructions(origin) {
+    return [
+      "请帮我在这台电脑上安装并配置 Alchemy API MCP。",
+      `Alchemy 服务地址 ${origin}`,
+      `安装包（ZIP） ${origin}/static/downloads/alchemy-api-mcp-v1.zip`,
+      `安装指南 ${origin}/mcp-download/guide.md`,
+      "请读取安装指南，从上面的 Alchemy 地址下载并解压到固定用户目录，使用 Python 3.10 或更高版本配置本地 STDIO 服务 alchemy_api。请保留现有 Codex 配置。",
+      "请告诉我在 Codex 的本机 MCP 设置中填写 API 密钥的位置。密钥留在本机设置里。",
+      "配置后用 alchemy_list_capabilities 验证连接，安装验收只做查询。",
+    ].join("\n");
+  }
+
+  window.alchemyMcpInstallInstructions = installationInstructions;
+
+  const button = document.querySelector("#copyMcpInstallInstructions");
+  if (!button) return;
+  const manual = document.querySelector("#mcpInstallManualCopy");
+  const feedback = document.querySelector("#mcpInstallCopyFeedback");
+  button.addEventListener("click", async () => {
+    const instructions = installationInstructions(location.origin);
+    feedback.hidden = false;
+    try {
+      await navigator.clipboard.writeText(instructions);
+      manual.hidden = true;
+      feedback.textContent = "已复制。请粘贴到 Codex 会话。";
+    } catch {
+      manual.value = instructions;
+      manual.hidden = false;
+      manual.focus();
+      manual.select();
+      feedback.textContent = "安装指令已选中。请使用系统复制，再粘贴到 Codex 会话。";
+    }
+  });
+})();

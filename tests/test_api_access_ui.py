@@ -20,7 +20,7 @@ def browser():
         instance.close()
 
 
-def open_ui(native, browser, *, admin=False, width=1280, token=None, failure=None):
+def open_ui(native, browser, *, admin=False, width=1280, token=None, failure=None, path=None):
     page = browser.new_page(viewport={"width":width,"height":960})
     token = token if token is not None else ("session-admin" if admin else "session-a")
     page.add_init_script("localStorage.setItem('alchemy_veyra_access_token',"+json.dumps(token)+"); window.__clipboardValue=''; Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async value=>{window.__clipboardValue=value;}}});")
@@ -38,7 +38,7 @@ def open_ui(native, browser, *, admin=False, width=1280, token=None, failure=Non
         route.fulfill(status=result.status_code,body=result.content,
             headers={k:v for k,v in result.headers.items() if k.lower() not in {"content-length","content-encoding"}})
     page.route("**/*",route_handler)
-    page.goto("https://ui.test"+("/admin/api-access" if admin else "/api-access"))
+    page.goto("https://ui.test"+(path or ("/admin/api-access" if admin else "/api-access")))
     return page,calls,errors
 
 
@@ -84,6 +84,13 @@ def test_user_create_native_copy_revoke_and_responsive_layout(native,browser,wid
         assert page.evaluate("window.__clipboardValue") == api_example
         page.click("#copyMcp")
         expect(page.locator("#copyMcp")).to_have_text("已复制 ✓")
+        install = page.evaluate("window.__clipboardValue")
+        assert "https://ui.test/static/downloads/alchemy-api-mcp-v1.zip" in install
+        assert "https://ui.test/mcp-download/guide.md" in install
+        assert "alchemy_list_capabilities" in install
+        assert secret not in install
+        page.click("#copyMcpEnv")
+        expect(page.locator("#copyMcpEnv")).to_have_text("已复制 ✓")
         config=json.loads(page.locator("#manualCopy").input_value())
         assert config["env"]["ALCHEMY_PRODUCT_SESSION_TOKEN"]==secret
         assert config["env"]["ALCHEMY_PRODUCT_API_BASE_URL"]=="https://ui.test"
@@ -216,7 +223,35 @@ def test_home_header_keeps_account_entry_without_legacy_api_link(browser,mobile,
         assert page.locator('a[href="/api-access"]').count()==0
         account_button=page.locator("#mobileHeaderAccountBtn" if mobile else "#headerAccountBtn")
         expect(account_button).to_be_visible()
+        installer = page.get_by_role("link", name="MCP 安装")
+        expect(installer).to_have_attribute("href", "/mcp-download")
+        expect(installer).to_be_in_viewport()
         box=account_button.bounding_box()
         assert box["x"]>=0 and box["x"]+box["width"]<=width
         assert page.evaluate("document.documentElement.scrollWidth<=innerWidth+1")
     finally:page.close()
+
+
+def test_public_mcp_install_can_be_copied_without_an_account(native, browser):
+    page, calls, errors = open_ui(native, browser, width=320, token="", path="/mcp-download")
+    try:
+        button = page.locator("#copyMcpInstallInstructions")
+        button.click()
+        expect(page.locator("#mcpInstallCopyFeedback")).to_have_text("已复制。请粘贴到 Codex 会话。")
+        copied = page.evaluate("window.__clipboardValue")
+        assert "https://ui.test/static/downloads/alchemy-api-mcp-v1.zip" in copied
+        assert "https://ui.test/mcp-download/guide.md" in copied
+        assert "本机 MCP 设置" in copied
+        assert not any(path.startswith("/api/access/") for _, path in calls)
+        page.evaluate("Object.defineProperty(navigator, 'clipboard', {configurable: true, value: undefined})")
+        button.click()
+        manual = page.locator("#mcpInstallManualCopy")
+        expect(manual).to_be_visible()
+        expect(manual).to_have_value(copied)
+        overflow = page.evaluate("""() => [...document.querySelectorAll('body *')]
+          .filter((element) => element.getBoundingClientRect().right > innerWidth + 1)
+          .map((element) => element.id || element.tagName)""")
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth + 1"), overflow
+        assert not errors, errors
+    finally:
+        page.close()

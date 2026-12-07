@@ -8,6 +8,7 @@
   <link rel="stylesheet" href="/static/api-access.css?v=__API_ACCESS_CSS_VERSION__">
     <link rel="stylesheet" href="/static/alchemy-appearance.css?v=__ALCHEMY_APPEARANCE_CSS_VERSION__" />
     <script src="/static/alchemy-appearance.js?v=__ALCHEMY_APPEARANCE_JS_VERSION__"></script>
+  <script src="/static/mcp-setup.js?v=__MCP_SETUP_JS_VERSION__" defer></script>
   <script src="/static/api-access.js?v=__API_ACCESS_JS_VERSION__" defer></script>
 </head>
 <body class="access-body">
@@ -21,8 +22,8 @@
     <a id="loginLink" class="access-button" href="/" hidden>前往登录</a>
     <section class="access-card access-download" aria-labelledby="mcpDownloadTitle">
       <div><span class="access-step">MCP / CODEX</span><h2 id="mcpDownloadTitle">下载 Alchemy MCP</h2>
-        <p>为 Codex 下载独立 MCP 包，连接 Alchemy 账户后即可调用 API 工具。无需安装整套 Alchemy 项目。</p>
-        <p class="access-muted">需要 Windows、macOS 或 Linux 上的 Python 3.10+ 和 Codex。下载包不包含账户密钥；安装后在 Codex MCP 配置中填写本页创建的 API 密钥。</p>
+        <p>从 Alchemy 下载独立安装包，或把安装指令复制到 Codex 会话，让 Codex 帮你配置。</p>
+        <p class="access-muted">需要 Python 3.10+ 和 Codex。将本页创建的 API 密钥填入本机 MCP 设置。</p>
       </div>
       <div class="access-download-actions">
         <a class="access-button" href="/mcp-download">下载与安装</a>
@@ -45,7 +46,7 @@
       <div id="keyList" class="access-key-list" aria-live="polite"><p class="access-empty">正在读取…</p></div>
       <div id="keyPagination" class="access-pagination" hidden><button id="prevKeys" class="access-button secondary" type="button">上一页</button><span id="pageCount"></span><button id="nextKeys" class="access-button secondary" type="button">下一页</button></div>
     </section>
-    <details id="usageHelp" class="access-card access-help"><summary>第一次使用？只需两步</summary><p>① 创建后保存密钥。② 在调用工具中填入本页的服务地址和密钥。</p><p>已经安装 Alchemy MCP 的用户，可复制「MCP 连接配置」，填入原插件的环境配置；无需更换工具或模型。尚未安装插件，请先按项目的 MCP 安装说明完成一次安装。</p><p>API 密钥可调用授权范围内的产品接口，V2 案例示例见下方。密钥停用后，新请求立即被拒绝；已受理任务沿用原任务流程。</p><label for="serviceAddress">服务地址</label><input id="serviceAddress" readonly><button id="copyAddress" class="access-button secondary" type="button">复制地址</button></details>
+    <details id="usageHelp" class="access-card access-help"><summary>第一次使用？只需两步</summary><p>① 创建后保存密钥。② 在调用工具中填入本页的服务地址和密钥。</p><p>首次连接 Codex 时，请打开 <a href="/mcp-download">MCP 下载与安装</a>。已安装的用户可将「本机连接配置」填入已有 MCP 服务的环境变量。</p><p>API 密钥可调用授权范围内的产品接口，V2 案例示例见下方。密钥停用后，新请求立即被拒绝；已受理任务沿用原任务流程。</p><label for="serviceAddress">服务地址</label><input id="serviceAddress" readonly><button id="copyAddress" class="access-button secondary" type="button">复制地址</button></details>
     <details id="v2-template-guide" class="access-card access-help">
       <summary>V2 API 指定案例模板</summary>
       <p>示例使用有 V2 权限的 API 密钥。将下面的 <code>YOUR_API_KEY</code> 换成自己的密钥。<a href="https://github.com/meta-xucong/alchemy-media-agent/blob/main/custom_media_agent_2_0_docs/specs/openapi.yaml">V2 OpenAPI 规范</a></p>
@@ -158,8 +159,9 @@ export async function submitSavedTask(baseUrl, apiKey, task) {
   <dialog id="secretDialog" class="access-dialog" aria-labelledby="secretTitle">
     <div class="access-dialog-body"><span class="access-step">已创建</span><h2 id="secretTitle">保存好，这把钥匙只显示一次</h2><p>离开或关闭此窗口后无法找回。不要分享密钥、示例或包含它的配置。</p>
       <label for="newSecret">完整密钥</label><textarea id="newSecret" class="access-code" readonly rows="2" spellcheck="false"></textarea>
-      <div class="access-actions"><button id="copySecret" class="access-button" type="button">选中密钥并复制</button></div>
-      <details class="access-help"><summary>接下来怎么用？</summary><p><strong>API：</strong>给脚本或自动化程序使用，可以创建项目、生成图片、查询状态和下载结果。</p><div class="access-actions"><button id="copyApi" class="access-button" type="button">复制 V3 API 生图示例</button></div><p>首次运行会提交一笔 V3 生图。重试使用原任务文件，另起任务时指定其他文件。只想让 Codex 使用，请选择 MCP。</p><p><strong>MCP：</strong>让已安装的 Alchemy MCP 插件调用你的账户。</p><div class="access-actions"><button id="copyMcp" class="access-button secondary" type="button">复制 MCP 配置</button></div><p>复制的 MCP 配置不包含安装命令；尚未安装插件时，请先完成 MCP 安装。</p></details>
+      <p>首次安装时，把安装指令粘贴到 Codex 会话。密钥请填在本机 MCP 设置中。</p>
+      <div class="access-actions"><button id="copySecret" class="access-button secondary" type="button">复制密钥</button><button id="copyMcp" class="access-button" type="button">复制给 Codex 安装</button></div>
+      <details class="access-help"><summary>API 示例和本机连接配置</summary><p>首次运行 API 示例会提交一笔 V3 生图。重试时请沿用原任务文件。</p><div class="access-actions"><button id="copyApi" class="access-button secondary" type="button">复制 V3 API 生图示例</button><button id="copyMcpEnv" class="access-button secondary" type="button">复制本机连接配置</button></div><p>示例和本机连接配置含密钥，请保存在本机。</p></details>
       <p id="secretFeedback" role="status" aria-live="polite"></p><textarea id="manualCopy" class="access-code" aria-label="请手动复制以下内容" readonly rows="5" hidden></textarea>
       <button id="closeSecret" class="access-button secondary access-wide" type="button">我已保存，关闭</button>
     </div>

@@ -364,7 +364,10 @@ for (;;) { const project = await call(\`/api/v3/creative-agent/projects/\${proje
     $("#accountAccessRevokeDialog")?.addEventListener("close", () => { state.revokeTarget = null; });
     $("[data-account-access-copy-secret]")?.addEventListener("click", (event) => selectForCopy(state.secret, event.currentTarget));
     $("[data-account-access-copy-api]")?.addEventListener("click", (event) => selectForCopy(apiGenerationExample(location.origin, state.secret), event.currentTarget));
-    $("[data-account-access-copy-mcp]")?.addEventListener("click", (event) => selectForCopy(mcpConfig(location.origin, state.secret), event.currentTarget));
+    $("[data-account-access-copy-mcp]")?.addEventListener("click", (event) => selectForCopy(
+      window.alchemyMcpInstallInstructions(location.origin), event.currentTarget, "安装指令已复制。请粘贴到 Codex 会话。",
+    ));
+    $("[data-account-access-copy-mcp-env]")?.addEventListener("click", (event) => selectForCopy(mcpConfig(location.origin, state.secret), event.currentTarget));
     $("[data-account-access-copy-address]")?.addEventListener("click", (event) => selectForCopy(location.origin, event.currentTarget, "服务地址已复制到剪贴板。"));
     document.addEventListener("click", (event) => {
       const viewButton = event.target.closest("[data-account-view-target]");

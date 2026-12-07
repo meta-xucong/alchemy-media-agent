@@ -295,7 +295,8 @@ for (;;) {
     $("confirmRevoke").addEventListener("click", revoke);
     $("copySecret").addEventListener("click", (event) => selectForCopy(secret, event.currentTarget));
     $("copyApi").addEventListener("click", (event) => { if (secret) selectForCopy(apiGenerationExample(location.origin, secret), event.currentTarget); });
-    $("copyMcp").addEventListener("click", (event) => { if (secret) selectForCopy(JSON.stringify({ env: { ALCHEMY_PRODUCT_API_BASE_URL: location.origin, ALCHEMY_PRODUCT_SESSION_TOKEN: secret } }, null, 2), event.currentTarget); });
+    $("copyMcp").addEventListener("click", (event) => selectForCopy(window.alchemyMcpInstallInstructions(location.origin), event.currentTarget));
+    $("copyMcpEnv").addEventListener("click", (event) => { if (secret) selectForCopy(JSON.stringify({ env: { ALCHEMY_PRODUCT_API_BASE_URL: location.origin, ALCHEMY_PRODUCT_SESSION_TOKEN: secret } }, null, 2), event.currentTarget); });
     $("copyAddress").addEventListener("click", async (event) => {
       try {
         await navigator.clipboard.writeText(location.origin);

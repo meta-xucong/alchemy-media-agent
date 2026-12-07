@@ -4,6 +4,9 @@ from io import BytesIO
 import json
 from pathlib import Path
 import re
+import subprocess
+import sys
+import zipfile
 
 import pytest
 from fastapi.testclient import TestClient
@@ -66,10 +69,45 @@ def test_codex_workbench_and_installer_point_at_current_assets():
         assert "javascript" in response.headers["content-type"]
     installer = client.get("/mcp-download")
     assert installer.status_code == 200
-    for filename in ("alchemy-api-mcp-v1.zip", "ALCHEMY_MCP_INSTALL.md"):
-        version = _shell_asset_version(app_main.STATIC_DIR / "downloads" / filename)
-        assert f"/static/downloads/{filename}?v={version}" in installer.text
+    zip_version = _shell_asset_version(app_main.STATIC_DIR / "downloads" / "alchemy-api-mcp-v1.zip")
+    guide_version = _shell_asset_version(app_main.STATIC_DIR / "downloads" / "ALCHEMY_MCP_INSTALL.md")
+    assert f"/static/downloads/alchemy-api-mcp-v1.zip?v={zip_version}" in installer.text
+    assert f"/mcp-download/guide.md?v={guide_version}" in installer.text
     assert 'href="/codex-workbench"' in installer.text
+
+
+def test_public_alchemy_download_starts_local_mcp_without_repo_checkout(tmp_path):
+    client = TestClient(app)
+    guide = client.get("/mcp-download/guide.md")
+    bundle = client.get("/static/downloads/alchemy-api-mcp-v1.zip")
+    assert guide.status_code == bundle.status_code == 200
+    assert guide.headers["content-type"].startswith("text/plain")
+    assert bundle.headers["content-type"] in {"application/zip", "application/x-zip-compressed"}
+    assert "[mcp_servers.alchemy_api]" in guide.text
+    assert "alchemy_list_capabilities" in guide.text
+    install_dir = tmp_path / "Alchemy MCP"
+    with zipfile.ZipFile(BytesIO(bundle.content)) as archive:
+        assert archive.read("README.md").decode("utf-8").splitlines() == guide.text.splitlines()
+        archive.extractall(install_dir)
+
+    messages = [
+        {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-03-26"}},
+        {"jsonrpc": "2.0", "method": "notifications/initialized"},
+        {"jsonrpc": "2.0", "id": 2, "method": "tools/list"},
+    ]
+    process = subprocess.run(
+        [sys.executable, "-m", "alchemy_api_mcp.server"],
+        cwd=install_dir,
+        input="\n".join(map(json.dumps, messages)) + "\n",
+        text=True,
+        encoding="utf-8",
+        capture_output=True,
+        check=True,
+        timeout=10,
+    )
+    responses = {message["id"]: message for message in map(json.loads, process.stdout.splitlines())}
+    assert responses[1]["result"]["serverInfo"]["name"]
+    assert "alchemy_list_capabilities" in {tool["name"] for tool in responses[2]["result"]["tools"]}
 
 
 @pytest.mark.parametrize("shell", ["/?desktop=1", "/h5", "/api-access", "/admin/billing", "/mcp-download"])

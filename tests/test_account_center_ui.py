@@ -94,6 +94,12 @@ def test_account_center_opens_and_contains_api_mcp(native, account_browser, mobi
         assert "/api/v3/creative-agent/projects" in page.evaluate("window.__clipboardValue")
         page.locator("[data-account-access-copy-mcp]").click()
         expect(page.locator("[data-account-access-copy-mcp]")).to_have_text("已复制 ✓")
+        install = page.evaluate("window.__clipboardValue")
+        assert "https://ui.test/static/downloads/alchemy-api-mcp-v1.zip" in install
+        assert "https://ui.test/mcp-download/guide.md" in install
+        assert secret not in install
+        page.locator("[data-account-access-copy-mcp-env]").click()
+        expect(page.locator("[data-account-access-copy-mcp-env]")).to_have_text("已复制 ✓")
         mcp = json.loads(page.locator("#accountAccessManualCopy").input_value())
         assert mcp["env"]["ALCHEMY_PRODUCT_API_BASE_URL"] == "https://ui.test"
         assert mcp["env"]["ALCHEMY_PRODUCT_SESSION_TOKEN"] == secret
@@ -142,6 +148,7 @@ def test_home_only_exposes_account_center_api_mcp_entry(native, account_browser,
             expect(page.locator("#accountCenterTitle")).to_be_visible()
         expect(page.locator("#accountAccessPanel")).to_be_visible()
         expect(page.locator("#accountAccessState")).to_have_text("已接入")
+        expect(page.locator('#accountAccessPanel a[href="/mcp-download"]')).to_be_visible()
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth + 1")
     finally:
         page.close()

@@ -445,6 +445,7 @@ def _shell_versioned_assets() -> dict[str, Path]:
         "__API_ACCESS_JS_VERSION__": STATIC_DIR / "api-access.js",
         "__API_ACCESS_CSS_VERSION__": STATIC_DIR / "api-access.css",
         "__ACCOUNT_ACCESS_VERSION__": STATIC_DIR / "account-access.js",
+        "__MCP_SETUP_JS_VERSION__": STATIC_DIR / "mcp-setup.js",
         "__NODE_REWARDS_VERSION__": STATIC_DIR / "node-rewards.js",
         "__MOBILE_STYLES_VERSION__": MOBILE_STATIC_DIR / "mobile.css",
         "__MOBILE_APP_VERSION__": MOBILE_STATIC_DIR / "mobile.js",
@@ -4600,6 +4601,15 @@ def mcp_download_page():
     response.headers["Referrer-Policy"] = "no-referrer"
     response.headers["Content-Security-Policy"] = "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
     return response
+
+
+@app.get("/mcp-download/guide.md", include_in_schema=False)
+def mcp_install_guide():
+    return FileResponse(
+        STATIC_DIR / "downloads" / "ALCHEMY_MCP_INSTALL.md",
+        media_type="text/plain",
+        headers={"Cache-Control": "no-cache"},
+    )
 
 
 @app.get("/codex-workbench", include_in_schema=False)

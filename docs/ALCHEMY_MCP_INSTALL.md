@@ -1,25 +1,40 @@
 # Alchemy API MCP 安装指南（Codex）
 
-此独立安装包通过 Codex 本地 STDIO MCP 连接 Alchemy 已有的认证 API。运行需要 Python 3.10+，只使用 Python 标准库；无需下载或安装完整 Alchemy 项目，也不需要额外安装 Python 包。
+独立安装包通过 Codex 本地 STDIO MCP 连接 Alchemy。它使用 Python 3.10 或更高版本的标准库，解压后即可使用。
 
-工具包含 V3 产品 API，以及由当前 API 密钥授权的 V1、V2 和 Alchemy Lab API。此包不包含原有本地 Native ImageGen 规划与 handoff 工具。
+工具范围由账户的 API 密钥决定，涵盖 V1、V2、V3 和 Alchemy Lab。
 
-## 安装步骤
+## 让 Codex 帮你安装
 
-1. 下载并解压 `alchemy-api-mcp-v1.zip` 到固定目录，例如 Windows 的 `%USERPROFILE%\AlchemyMCP`。
-2. 登录 Alchemy，打开 `https://alchemy.aiself.vip/api-access` 创建 API 密钥。密钥只显示一次，请妥善保存。默认永久有效，也可以在创建时选择有限期限。
-3. 在 Codex 中打开 **Settings → MCP Servers → Add server**，添加本地 STDIO 服务：
-   - **Command**：Python 可执行文件。Windows 可填 `py`（若 Codex 找不到它，请填写 `python.exe` 的完整路径）；macOS/Linux 可填 `python3` 或完整路径。
-   - **Arguments**：分别添加 `-m`、`alchemy_api_mcp.server`。
-   - **Working directory**：解压目录，也就是其中包含 `alchemy_api_mcp` 文件夹的目录。
-4. 在 MCP 服务的环境变量中添加：
-   - `ALCHEMY_PRODUCT_API_BASE_URL` = `https://alchemy.aiself.vip`
-   - `ALCHEMY_PRODUCT_SESSION_TOKEN` = 你的 Alchemy API 密钥
+1. 打开 [Alchemy MCP 下载与安装](https://alchemy.aiself.vip/mcp-download)，点击「复制给 Codex 安装」，粘贴到 Codex 会话。账户的「API 与 MCP」中新建密钥时也有这个按钮。
+2. Codex 可以打开安装指南和 [主站 ZIP](https://alchemy.aiself.vip/static/downloads/alchemy-api-mcp-v1.zip)，解压并配置本机 STDIO 服务 `alchemy_api`。
+3. 登录 [Alchemy API 与 MCP](https://alchemy.aiself.vip/api-access)，创建并保存一把 API 密钥。完整密钥只显示一次，请将它填在 Codex 的本机 MCP 设置内。
+4. 保存配置并重新打开 Codex 会话。请 Codex 调用 `alchemy_list_capabilities` 查看账户权限。这个调用只查询信息。
 
-   值中不要加 `Bearer ` 前缀。不要把密钥放进对话或工具参数；只保存在本机 MCP 配置中。
-5. 保存配置并重启 Codex。确认工具列表出现 `alchemy_list_capabilities`，调用它可查看此密钥能使用的 API 范围。
+## 手动安装
 
-连接自建 Alchemy 服务时，将服务地址改成该服务的 origin。
+1. 从 [Alchemy 主站下载 ZIP](https://alchemy.aiself.vip/static/downloads/alchemy-api-mcp-v1.zip)，解压到固定用户目录。工作目录应当直接包含 `alchemy_api_mcp` 文件夹。若是自建站，使用该站的安装页和下载地址。
+2. 在 Codex 设置中添加名为 `alchemy_api` 的本机 STDIO 服务，或编辑实际生效的 `~/.codex/config.toml`。把以下内容加入现有配置，在 `cwd` 填写解压后的绝对路径。
+
+```toml
+[mcp_servers.alchemy_api]
+command = "py"
+args = ["-3", "-m", "alchemy_api_mcp.server"]
+cwd = 'C:\Users\你的用户名\AlchemyMCP'
+
+[mcp_servers.alchemy_api.env]
+ALCHEMY_PRODUCT_API_BASE_URL = "https://alchemy.aiself.vip"
+ALCHEMY_PRODUCT_SESSION_TOKEN = "在本机填入你的 Alchemy API 密钥"
+```
+
+在 Windows 上可运行 `py -3 --version` 检查解释器。如果使用 `python.exe` 的完整路径，将 `command` 改成该路径，并从 `args` 中移除 `-3`。在 macOS 和 Linux 上可使用 `python3`，参数同样从 `-m` 开始。
+
+3. 将 API 密钥原样填入 `ALCHEMY_PRODUCT_SESSION_TOKEN`，省略 `Bearer ` 前缀。自建 Alchemy 时，将 `ALCHEMY_PRODUCT_API_BASE_URL` 填成实际的站点地址。
+4. 保存并重新打开 Codex。CLI 可用 `codex mcp list` 检查是否已登记，再在会话中调用 `alchemy_list_capabilities` 验证密钥与服务地址。
+
+如果 Python 启动时提示找不到 `alchemy_api_mcp`，检查 `cwd` 指向解压后的那一层目录。如果权限查询收到 HTTP 401，检查密钥是否过期或已停用，以及站点地址是否与密钥的创建站点一致。
+
+Codex 的配置字段见 [OpenAI 官方 MCP 配置说明](https://learn.chatgpt.com/docs/extend/mcp?surface=cli)。
 
 ## Codex 生图工作台
 
