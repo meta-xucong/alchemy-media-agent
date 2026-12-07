@@ -368,6 +368,75 @@ html.alchemy-web[data-alchemy-theme="dark"] body::before {
   font-variant-numeric: tabular-nums;
 }
 
+.v2-card-review {
+  min-inline-size: 0;
+  color: var(--ui-muted);
+  font-size: 11px;
+}
+
+.v2-history-meta > .v2-review-badge,
+.v2-card-review > summary {
+  display: flex;
+  align-items: center;
+  min-block-size: 24px;
+}
+
+.v2-card-review > summary {
+  inline-size: 100%;
+  justify-content: space-between;
+  gap: 6px;
+  list-style: none;
+  border-radius: 4px;
+}
+
+.v2-card-review > summary::-webkit-details-marker {
+  display: none;
+}
+
+.v2-card-review > summary:focus-visible {
+  outline: 2px solid var(--ui-focus);
+  outline-offset: 2px;
+}
+
+.v2-card-review > summary .v2-review-trigger {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  padding-inline-end: 3px;
+  color: var(--ui-quiet-text);
+  font-size: 10px;
+  line-height: 1.35;
+}
+
+.v2-review-trigger::after {
+  content: "";
+  inline-size: 4px;
+  block-size: 4px;
+  border: solid currentColor;
+  border-width: 0 1px 1px 0;
+  transform: translateY(-1px) rotate(45deg);
+}
+
+.v2-card-review[open] .v2-review-trigger::after {
+  transform: translateY(1px) rotate(225deg);
+}
+
+.v2-card-review > summary:is(:hover, :focus-visible) .v2-review-trigger,
+.v2-card-review[open] .v2-review-trigger {
+  color: var(--ui-accent);
+}
+
+.v2-card-review > p {
+  padding: 6px 8px;
+  border-radius: 5px;
+  background: var(--ui-inset);
+}
+
+.v2-output-meta .v2-card-review:not([open]) {
+  flex: 0 1 auto;
+}
+
 .alchemy-web .access-body :is(a:not(.access-button), summary) { color: var(--ui-accent); }
 .alchemy-web .access-body :is(label, p, small, .access-key code, .access-status, .access-step, .access-eyebrow, .access-empty, .access-footer, #accountLabel) { color: var(--ui-muted); }
 .alchemy-web .access-body :is(.access-card h2, .access-stat strong) { color: var(--ui-ink); }

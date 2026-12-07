@@ -17957,18 +17957,24 @@ function appendV2ReviewDetails(container, review) {
   const label = document.createElement("span");
   label.className = "v2-review-badge";
   label.textContent = v2ReviewShortText(review);
-  container.appendChild(label);
   const explanation = v2ReviewExplanation(review);
-  if (explanation) {
-    const details = document.createElement("details");
-    details.className = "v2-review-details";
-    const summary = document.createElement("summary");
-    summary.textContent = "查看审核原因";
-    const text = document.createElement("p");
-    text.textContent = explanation;
-    details.append(summary, text);
-    container.appendChild(details);
+  if (!explanation) {
+    container.appendChild(label);
+    return;
   }
+
+  const details = document.createElement("details");
+  details.className = "v2-review-details v2-card-review";
+  const summary = document.createElement("summary");
+  summary.ariaLabel = `${label.textContent}，查看审核原因`;
+  const trigger = document.createElement("span");
+  trigger.className = "v2-review-trigger";
+  trigger.textContent = "原因";
+  summary.append(label, trigger);
+  const text = document.createElement("p");
+  text.textContent = explanation;
+  details.append(summary, text);
+  container.appendChild(details);
 }
 
 function v2ReviewLabel(decision) {

@@ -75,7 +75,7 @@ def native_download_origin():
 
 
 @pytest.mark.parametrize("width", [320, 390, 1280], ids=["narrow-h5", "h5", "desktop"])
-def test_v2_image_preview_keeps_long_review_separate_from_actions(browser, native_download_origin, width):
+def test_v2_cards_and_preview_keep_long_review_separate_from_actions(browser, native_download_origin, width):
     mobile = width < 600
     folder, script, url_prefix = ("mobile_static", "mobile.js", "/mobile-static/") if mobile else (
         "static", "app.js", "/static/"
@@ -108,6 +108,8 @@ def test_v2_image_preview_keeps_long_review_separate_from_actions(browser, nativ
             route.fulfill(body=pixels, content_type="image/jpeg")
         elif url.path == REVIEW_DOWNLOAD:
             route.continue_()
+        elif url.path == "/static/alchemy-appearance.css":
+            route.fulfill(path=APP / "static/alchemy-appearance.css", content_type="text/css")
         elif url.path.startswith(url_prefix) and url.path.endswith(".css"):
             route.fulfill(path=directory / url.path.removeprefix(url_prefix), content_type="text/css")
         else:
@@ -121,6 +123,36 @@ def test_v2_image_preview_keeps_long_review_separate_from_actions(browser, nativ
         page.evaluate("origin => { window.ALCHEMY_V2_MEDIA_BASE = origin + '/api/v2'; }", origin)
         page.add_script_tag(content=(directory / script).read_text(encoding="utf-8"))
         page.evaluate("bindControls()")
+        page.evaluate("""item => {
+            document.querySelector("[data-panel].active")?.classList.remove("active");
+            const panel = document.querySelector("#v2Tab");
+            panel.hidden = false;
+            panel.classList.add("active");
+            renderV2History([item, {
+                ...item,
+                output_id: "review-without-reason",
+                review: { analysis_mode: "vision_model", decision: "pass" },
+            }]);
+        }""", output)
+        cards = page.locator("#v2HistoryGrid .v2-history-card")
+        card_details = cards.first.locator("details")
+        summary = card_details.locator("summary")
+        trigger = summary.get_by_text("原因", exact=True)
+        expect(trigger).to_have_css("font-size", "10px")
+        expect(summary).to_have_accessible_name("需确认，查看审核原因")
+        expect(card_details.locator("p")).to_be_hidden()
+        expect(cards.last.locator("details")).to_have_count(0)
+        assert 24 <= summary.bounding_box()["height"] <= 28
+        first_meta = cards.first.locator(".v2-history-meta").bounding_box()
+        last_meta = cards.last.locator(".v2-history-meta").bounding_box()
+        assert abs(first_meta["height"] - last_meta["height"]) <= 1
+        summary.tap() if mobile else summary.press("Enter")
+        expect(card_details.locator("p")).to_be_visible()
+        expect(card_details.locator("p")).to_have_text(reason)
+        assert card_details.evaluate("element => element.scrollWidth <= element.clientWidth")
+        summary.tap() if mobile else summary.press("Enter")
+        expect(card_details.locator("p")).to_be_hidden()
+
         review = page.locator("#lightboxV2Review")
         status = review.locator("#lightboxV2ReviewStatus")
         details = review.locator("details")
