@@ -1098,6 +1098,36 @@ def test_claimed_openai_unit_sends_one_post_with_the_original_request_id(monkeyp
     assert calls == ["original-unit"]
 
 
+def test_claimed_openai_422_logs_structured_diagnostics_without_the_response_body(monkeypatch, caplog):
+    from app.providers.images.base import V2ImageProviderRequest, V2ImageProviderRuntimeError
+    from app.providers.images import openai_gpt_image_2 as provider
+
+    class Rejected(Exception):
+        status_code = 422
+        request_id = "req_gateway_422"
+        body = {"error": {"type": "invalid_request_error", "code": "invalid_value", "param": "size",
+                          "message": "private-upstream-response"}}
+
+    async def generate(**kwargs):
+        raise Rejected("private-upstream-response")
+
+    async def acquire(**kwargs):
+        return {}
+
+    monkeypatch.setattr(provider._openai_image_rate_limiter, "acquire", acquire)
+    client = SimpleNamespace(images=SimpleNamespace(generate=generate))
+    arg = V2ImageProviderRequest(prompt_plan=request().prompt_plan, client_request_id="original-unit")
+    with pytest.raises(V2ImageProviderRuntimeError) as error:
+        asyncio.run(provider.V2OpenAIGPTImage2Provider()._generate_one(client, arg, index=0))
+
+    assert error.value.detail["http_status"] == 422
+    assert "client_request_id=original-unit" in caplog.text
+    assert "upstream_request_id=req_gateway_422" in caplog.text
+    assert "upstream_error_code=invalid_value" in caplog.text
+    assert "upstream_error_param=size" in caplog.text
+    assert "private-upstream-response" not in caplog.text
+
+
 def test_explicit_edit_without_source_stops_before_claude_or_image_dispatch(isolated, monkeypatch):
     from app.agents import runtime
     from app.schemas import CreateCreativeRunRequest

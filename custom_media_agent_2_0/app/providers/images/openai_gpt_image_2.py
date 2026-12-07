@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import math
 import re
 import time
@@ -28,6 +29,7 @@ from app.services.uploaded_assets import uploaded_asset_path
 _openai_generation_lock = asyncio.Lock()
 _OPENAI_TRANSIENT_MAX_ATTEMPTS = 3
 _OPENAI_TRANSIENT_BASE_DELAY_SECONDS = 1.5
+_logger = logging.getLogger(__name__)
 
 
 class _V2OpenAIImageRateLimiter:
@@ -253,6 +255,7 @@ class V2OpenAIGPTImage2Provider:
                 operation="images.generate",
                 index=index,
                 timeout_seconds=_effective_openai_image_timeout_seconds(plan),
+                client_request_id=request.client_request_id,
             ) from exc
         outputs = await _outputs_from_openai_response(response, plan, index=index, operation="images.generate", reference_count=0)
         return _with_reference_delivery_receipt(outputs, receipt)
@@ -333,6 +336,7 @@ class V2OpenAIGPTImage2Provider:
                 operation="images.edit",
                 index=index,
                 timeout_seconds=_effective_openai_image_timeout_seconds(plan),
+                client_request_id=request.client_request_id,
             ) from exc
         outputs = await _outputs_from_openai_response(
             response,
@@ -398,9 +402,13 @@ def _openai_error(
     operation: str,
     index: int,
     timeout_seconds: float | None = None,
+    client_request_id: str | None = None,
 ):
     message = str(exc)
     retryable = _is_retryable_openai_error(exc)
+    status = getattr(exc, "status_code", None)
+    if status in (415, 422):
+        _log_image_request_rejection(exc, status, operation, client_request_id)
     detail_message = message[:1000]
     effective_timeout = (
         max(1.0, float(timeout_seconds))
@@ -411,7 +419,7 @@ def _openai_error(
         detail_message = f"OpenAI image request timed out after {effective_timeout:g} seconds."
     detail = {
         "error_type": type(exc).__name__,
-        "http_status": getattr(exc, "status_code", None),
+        "http_status": status,
         "message": detail_message,
         "operation": operation,
         "request_index": index,
@@ -426,6 +434,28 @@ def _openai_error(
         provider=provider,
         detail=detail,
         retryable=retryable,
+    )
+
+
+def _log_image_request_rejection(
+    exc: Exception, status: int, operation: str, client_request_id: str | None,
+) -> None:
+    def safe_token(value: object) -> str:
+        if isinstance(value, str) and re.fullmatch(r"[A-Za-z0-9_.\[\]-]{1,180}", value):
+            return value
+        return "-"
+
+    body = getattr(exc, "body", None)
+    error = body.get("error", body) if isinstance(body, dict) else {}
+    if not isinstance(error, dict):
+        error = {}
+    headers = _headers_from_exception(exc) or {}
+    upstream_request_id = getattr(exc, "request_id", None) or headers.get("x-request-id")
+    _logger.warning(
+        "V2 image API rejected request: operation=%s http_status=%d client_request_id=%s "
+        "upstream_request_id=%s upstream_error_type=%s upstream_error_code=%s upstream_error_param=%s",
+        operation, status, safe_token(client_request_id), safe_token(upstream_request_id),
+        safe_token(error.get("type")), safe_token(error.get("code")), safe_token(error.get("param")),
     )
 
 
