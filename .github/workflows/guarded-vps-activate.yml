@@ -516,6 +516,28 @@ jobs:
             return 1
           }
 
+          wait_for_previous_nginx_workers() {
+            local previous_workers="$1" worker attempt
+            for ((attempt = 0; attempt < 15; attempt++)); do
+              local busy=0
+              for worker in $previous_workers; do
+                if kill -0 "$worker" 2>/dev/null; then busy=1; break; fi
+              done
+              [ "$busy" = 0 ] && return 0
+              sleep 1
+            done
+            return 1
+          }
+
+          inspect_active_work() {
+            python3 "$candidate_release/scripts/vps_cutover_guard.py" inspect-active-work \
+              --v1-database "$v1_media/repository.sqlite3" --v2-queue-database "$v2_queue_db" \
+              --bridge-state-root "$bridge_state" --bridge-frozen-root "$v2_data/render_bridge_primary/requests" \
+              --v2-repository "$v2_data/repository.sqlite3" \
+              --v3-projects-root "$v1_media/v3_projects" \
+              --v3-container-started-at "$v1_container_started_at"
+          }
+
           route_ok() {
             case "$1" in
               200|302|303|307) return 0 ;;
@@ -620,6 +642,21 @@ jobs:
               }
               printf 'GUARDED_ACTIVATE_FORWARD_RECOVERY_REQUIRED=1|active=%s\n' \
                 "$(realpath "$deploy_link" 2>/dev/null)" >&2
+              exit 1
+            fi
+            if [ "$writers_stopped" = 0 ]; then
+              # A failed admission check must leave the current writers alive.
+              if [ "$maintenance_timer_was_active" = 1 ]; then
+                systemctl start alchemy-v3-storage-maintenance.timer >/dev/null || \
+                  echo GUARDED_ACTIVATE_ABORT_WARNING=old_maintenance_timer_restore_failed >&2
+              fi
+              if install -m 644 "$nginx_config_backup" "$nginx_config" \
+                && nginx -t && rm -f "$maintenance_flag" && systemctl reload nginx \
+                && wait_for_200 "$public_base_url/api/v2/health"; then
+                printf 'GUARDED_ACTIVATE_ADMISSION_RESTORED=1|reason=%s\n' "$reason"
+              else
+                printf 'GUARDED_ACTIVATE_ADMISSION_RESTORE_FAILED=1|reason=%s\n' "$reason" >&2
+              fi
               exit 1
             fi
             touch "$maintenance_flag" || { keep_closed maintenance_flag_restore_failed; exit 1; }
@@ -755,12 +792,7 @@ jobs:
           require_disk_floor "$maintenance_backup_root" || stop_pre backup_disk_floor_not_met
           verify_v3_runtime_storage_roots "$old_env" || stop_pre v3_storage_roots_unverified
           verify_v3_runtime_storage_roots "$candidate_release/src_skeleton/.env" || stop_pre candidate_v3_storage_roots_unverified
-          python3 "$candidate_release/scripts/vps_cutover_guard.py" inspect-active-work \
-            --v1-database "$v1_media/repository.sqlite3" --v2-queue-database "$v2_queue_db" \
-            --bridge-state-root "$bridge_state" --bridge-frozen-root "$v2_data/render_bridge_primary/requests" \
-            --v2-repository "$v2_data/repository.sqlite3" \
-            --v3-projects-root "$v1_media/v3_projects" \
-            --v3-container-started-at "$v1_container_started_at" || stop_pre active_or_unknown_work_requires_drain
+          inspect_active_work || stop_pre active_or_unknown_work_requires_drain
           systemctl is-active --quiet alchemy-v3-storage-maintenance.service && stop_pre storage_maintenance_service_active
           maintenance_timer_was_active=0
           if systemctl is-active --quiet alchemy-v3-storage-maintenance.timer; then maintenance_timer_was_active=1; fi
@@ -821,6 +853,13 @@ jobs:
           fi
           cp -p /etc/alchemy/alchemy-v2.env "$runtime_contract_backup/alchemy-v2.env" || stop_pre v2_environment_backup_failed
 
+          nginx_master_pid="$(systemctl show nginx --property=MainPID --value)" || stop_pre nginx_master_unavailable
+          [[ "$nginx_master_pid" =~ ^[1-9][0-9]*$ ]] || stop_pre nginx_master_unavailable
+          previous_nginx_workers="$(ps -o pid=,args= --ppid "$nginx_master_pid" \
+            | awk '$2 == "nginx:" && $3 == "worker" && $4 == "process" { print $1 }')" \
+            || stop_pre nginx_worker_inventory_unavailable
+          [ -n "$previous_nginx_workers" ] || stop_pre nginx_worker_inventory_unavailable
+          inspect_active_work || stop_pre active_or_unknown_work_requires_drain
           maintenance_active=1
           install -m 644 "$candidate_release/alchemy-media-agent.nginx.conf" "$nginx_config" || stop_pre candidate_nginx_install_failed
           touch "$maintenance_flag"
@@ -828,6 +867,8 @@ jobs:
           nginx -t || stop_pre maintenance_nginx_config_invalid
           systemctl reload nginx || stop_pre maintenance_nginx_reload_failed
           wait_for_maintenance_gate || stop_pre public_maintenance_gate_not_active
+          wait_for_previous_nginx_workers "$previous_nginx_workers" || stop_pre ingress_requests_still_draining
+          inspect_active_work || stop_pre active_or_unknown_work_after_admission_closed
 
           if [ "$maintenance_timer_was_active" = 1 ]; then systemctl stop alchemy-v3-storage-maintenance.timer || stop_pre maintenance_timer_stop_failed; fi
           if systemctl is-active --quiet alchemy-v3-storage-maintenance.service; then
@@ -847,12 +888,7 @@ jobs:
           systemctl is-active --quiet alchemy-v3-storage-maintenance.service && stop_pre maintenance_service_restarted
           verify_v3_runtime_storage_roots "$old_env" || stop_pre durable_v3_storage_roots_changed_while_fencing
           verify_v3_runtime_storage_roots "$candidate_release/src_skeleton/.env" || stop_pre candidate_v3_storage_roots_changed_while_fencing
-          python3 "$candidate_release/scripts/vps_cutover_guard.py" inspect-active-work \
-            --v1-database "$v1_media/repository.sqlite3" --v2-queue-database "$v2_queue_db" \
-            --bridge-state-root "$bridge_state" --bridge-frozen-root "$v2_data/render_bridge_primary/requests" \
-            --v2-repository "$v2_data/repository.sqlite3" \
-            --v3-projects-root "$v1_media/v3_projects" \
-            --v3-container-started-at "$v1_container_started_at" || stop_pre durable_work_changed_while_fencing
+          inspect_active_work || stop_pre durable_work_changed_while_fencing
           if [ -n "$bridge_legacy_control" ]; then
             bridge_v2_config="$(python3 -c 'import runpy,sys; from pathlib import Path; ns=runpy.run_path(sys.argv[1]); key="ALCHEMY_RENDER_BRIDGE_PRIMARY_CONFIG"; print(ns["_read_v3_bootstrap_environment"](Path(sys.argv[2]), {key}).get(key, ""))' "$candidate_release/scripts/vps_cutover_guard.py" /etc/alchemy/alchemy-v2.env)" || stop_pre v2_bridge_config_read_failed
             if [ "$(grep -c '^ALCHEMY_RENDER_BRIDGE_PRIMARY_CONFIG=' /etc/alchemy/alchemy-v2.env || true)" -gt 1 ]; then

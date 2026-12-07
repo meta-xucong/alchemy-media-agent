@@ -74,7 +74,7 @@ def test_activation_orders_fence_backup_prepare_verify_and_admission() -> None:
     ]
     assert positions == sorted(positions)
     stopped_verification = workflow.index(
-        'python3 "$candidate_release/scripts/vps_cutover_guard.py" inspect-active-work',
+        "inspect_active_work || stop_pre durable_work_changed_while_fencing",
         workflow.index("docker stop --time 45"),
     )
     assert workflow.index("docker stop --time 45") < stopped_verification < workflow.index("backup_stores ||")
@@ -98,10 +98,8 @@ def test_activation_orders_fence_backup_prepare_verify_and_admission() -> None:
         if workflow.startswith("verify_v3_runtime_storage_roots \"", index)
     ]
     assert len(v3_root_checks) == 5
-    first_v3_scan = workflow.index('python3 "$candidate_release/scripts/vps_cutover_guard.py" inspect-active-work')
-    second_v3_scan = workflow.index(
-        'python3 "$candidate_release/scripts/vps_cutover_guard.py" inspect-active-work', first_v3_scan + 1
-    )
+    first_v3_scan = workflow.index("inspect_active_work || stop_pre active_or_unknown_work_requires_drain")
+    second_v3_scan = workflow.index("inspect_active_work || stop_pre durable_work_changed_while_fencing")
     docker_stop = workflow.rindex("docker stop --time 45", 0, second_v3_scan)
     assert v3_root_checks[0] < first_v3_scan
     assert docker_stop < v3_root_checks[2] < second_v3_scan
@@ -136,19 +134,37 @@ def test_activation_orders_fence_backup_prepare_verify_and_admission() -> None:
     assert stopped_verification_block.index('systemctl stop alchemy-v3-storage-maintenance.service') < stopped_verification_block.index('writers_stopped=1')
 
 
-def test_activation_uses_one_v3_container_lifetime_for_both_work_inventories() -> None:
+def test_activation_uses_one_v3_container_lifetime_for_all_work_inventories() -> None:
     workflow = (ROOT / ".github" / "workflows" / "guarded-vps-activate.yml").read_text(encoding="utf-8")
 
     assert "v1_container_identity" in workflow
     assert "v1_container_started_at" in workflow
-    assert workflow.count('--v3-container-started-at "$v1_container_started_at"') == 2
+    assert workflow.count('--v3-container-started-at "$v1_container_started_at"') == 1
     stopped_verification = workflow.index(
-        'python3 "$candidate_release/scripts/vps_cutover_guard.py" inspect-active-work',
+        "inspect_active_work || stop_pre durable_work_changed_while_fencing",
         workflow.index('docker stop --time 45 "$v1_container" >/dev/null || stop_pre'),
     )
     assert workflow.index("v1_container_identity_changed_while_fencing") < stopped_verification
     guard = (ROOT / "scripts" / "vps_cutover_guard.py").read_text(encoding="utf-8")
     assert "v3_container_start_time_unreadable" in guard
+
+
+def test_cutover_rechecks_work_after_ingress_drains_and_reopens_without_restarting() -> None:
+    workflow = (ROOT / ".github" / "workflows" / "guarded-vps-activate.yml").read_text(encoding="utf-8")
+    gate_closed = workflow.index("wait_for_maintenance_gate || stop_pre public_maintenance_gate_not_active")
+    drained = workflow.index('wait_for_previous_nginx_workers "$previous_nginx_workers" || stop_pre')
+    idle = workflow.index("inspect_active_work || stop_pre active_or_unknown_work_after_admission_closed")
+    first_writer_stop = workflow.index("writers_stopped=1", gate_closed)
+    assert gate_closed < drained < idle < first_writer_stop
+    fallback = workflow[
+        workflow.index('if [ "$writers_stopped" = 0 ]; then'):
+        workflow.index('touch "$maintenance_flag" || { keep_closed maintenance_flag_restore_failed')
+    ]
+    assert 'rm -f "$maintenance_flag" && systemctl reload nginx' in fallback
+    assert 'wait_for_200 "$public_base_url/api/v2/health"' in fallback
+    assert "exit 1" in fallback
+    for disruptive_command in ("remove_v1", "restart_v2", "keep_closed", "atomic_repoint", "systemctl stop"):
+        assert disruptive_command not in fallback
 
 
 def test_offline_v2_history_maintenance_does_not_read_provider_auth_files() -> None:
@@ -246,7 +262,10 @@ def test_api_background_worker_ownership_is_durable_and_survives_rollback() -> N
 
 def test_rollback_keeps_public_gate_closed_until_old_stack_is_fully_verified() -> None:
     workflow = (ROOT / ".github" / "workflows" / "guarded-vps-activate.yml").read_text(encoding="utf-8")
-    rollback = workflow[workflow.index("          rollback() {"):workflow.index("          fail_post() {")]
+    rollback = workflow[
+        workflow.index('touch "$maintenance_flag" || { keep_closed maintenance_flag_restore_failed'):
+        workflow.index("          fail_post() {")
+    ]
 
     assert "rollback_ok" not in rollback
     assert "store_restore_failed; exit 1" in rollback
@@ -395,7 +414,10 @@ def test_candidate_and_activation_reject_staged_and_untracked_source_changes() -
 
 def test_rollback_restores_inactive_timer_and_service_before_reopening_public_gate() -> None:
     workflow = (ROOT / ".github" / "workflows" / "guarded-vps-activate.yml").read_text(encoding="utf-8")
-    rollback = workflow[workflow.index("          rollback() {"):workflow.index("          fail_post() {")]
+    rollback = workflow[
+        workflow.index('touch "$maintenance_flag" || { keep_closed maintenance_flag_restore_failed'):
+        workflow.index("          fail_post() {")
+    ]
     inactive = rollback[rollback.index("else", rollback.index('if [ "$maintenance_timer_was_active" = 1 ]; then')):]
     assert "systemctl stop alchemy-v3-storage-maintenance.timer" in inactive
     assert "systemctl stop alchemy-v3-storage-maintenance.service" in inactive
