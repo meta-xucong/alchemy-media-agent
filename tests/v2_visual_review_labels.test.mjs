@@ -75,8 +75,8 @@ for (const path of ['../src_skeleton/app/static/app.js', '../src_skeleton/app/mo
     assert.equal(grid.children[0].children[0].children[0].url,'/same-image');
     context.openV2HistoryLightbox(item);
     assert.equal(lightbox.url,'/same-image');
-    assert.match(lightbox.meta,/需确认/);
-    assert.match(lightbox.meta,/Only the left shoulder/);
+    assert.equal(lightbox.v2Review,review);
+    assert.doesNotMatch(lightbox.meta,/Only the left shoulder/);
     const notices = [];
     const finished = [];
     const sourceFile = {name:'original.png'};

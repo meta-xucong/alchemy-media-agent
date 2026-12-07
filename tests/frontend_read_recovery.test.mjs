@@ -245,6 +245,7 @@ for (const [surface, file] of [
     let download;
     const els = {
       lightboxTitle: {}, lightboxImage: { dataset: {} }, lightboxMeta: {}, lightboxPromptText: {},
+      lightboxV2Review: {}, lightboxV2ReviewStatus: {}, lightboxV2ReviewDetails: {}, lightboxV2ReviewReason: {},
       lightboxPromptBtn: { classList: { toggle() {} } }, copyPromptBtn: {}, imageLightbox: {},
       closeImageLightboxBtn: { focus() {} },
     };
@@ -255,7 +256,7 @@ for (const [surface, file] of [
       normalizeOriginalDownloadUrl: (url) => url,
       shareDescriptionFromPrompt: () => "", shareCurrentLightboxImage() {},
       setPromptCopyState() {}, closeLightboxPrompt() {}, resetLightboxZoom() {}, renderLightboxActions() {},
-    }, ["openImageLightbox"]);
+    }, ["v2ReviewText", "v2ReviewExplanation", "openImageLightbox"]);
     openImageLightbox({ url: original, thumbnailUrl: thumb, previewUrl: preview, v2Preview: true });
     assert.equal(loadOptions.displayUrl, preview);
     assert.equal(loadOptions.thumbnailUrl, thumb);
@@ -266,6 +267,7 @@ for (const [surface, file] of [
     openImageLightbox({ url: original, thumbnailUrl: thumb, previewUrl: preview });
     assert.equal(loadOptions.displayUrl, original);
     assert.equal(loadOptions.recoverPreview, false);
+    assert.equal(els.lightboxV2Review.hidden, true);
   });
 
   test(surface + " V2 lightbox retries only the stalled preview and cancels when closed", async () => {

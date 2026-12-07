@@ -6,6 +6,7 @@ import json
 import mimetypes
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 from urllib.parse import urlsplit
@@ -33,6 +34,87 @@ LEGACY = {
     "is_active": True,
 }
 KEY = "synthetic-v2-catalog-browser"
+
+
+@pytest.mark.parametrize("width", [320, 390, 1280], ids=["narrow-h5", "h5", "desktop"])
+def test_v2_image_preview_keeps_long_review_separate_from_actions(browser, width):
+    mobile = width < 600
+    folder, script, url_prefix = ("mobile_static", "mobile.js", "/mobile-static/") if mobile else (
+        "static", "app.js", "/static/"
+    )
+    directory = APP / folder
+    html = re.sub(r"<script\b[^>]*\bsrc=[^>]*></script>", "", (directory / "index.html").read_text(encoding="utf-8"))
+    image_url = "/api/v2/image/history/review-fixture/preview"
+    download_url = "/api/v2/outputs/review-fixture/download"
+    pixels = PREVIEW_FIXTURE.read_bytes()
+    reason = "Verify the reference placement and preserve the requested layout. " * 10 + "检查版式与标识位置。" + "A" * 128
+    output = {
+        "output_id": "review-fixture",
+        "created_at": "2026-12-07T09:21:00Z",
+        "preview_url": image_url,
+        "thumbnail_url": image_url,
+        "download_url": download_url,
+        "prompt": "重新设计菜单海报",
+        "review": {"analysis_mode": "vision_model", "decision": "needs_review", "revision_directives": [reason]},
+    }
+
+    def route_request(route):
+        url = urlsplit(route.request.url)
+        if f"{url.scheme}://{url.netloc}" != ORIGIN or route.request.method != "GET":
+            route.abort()
+        elif url.path == "/":
+            route.fulfill(body=html, content_type="text/html; charset=utf-8")
+        elif url.path == image_url:
+            route.fulfill(body=pixels, content_type="image/jpeg")
+        elif url.path.startswith(url_prefix) and url.path.endswith(".css"):
+            route.fulfill(path=directory / url.path.removeprefix(url_prefix), content_type="text/css")
+        else:
+            route.abort()
+
+    with browser.new_context(viewport={"width": width, "height": 850}, is_mobile=mobile, has_touch=mobile) as context:
+        page = context.new_page()
+        page.set_default_timeout(4000)
+        page.route("**/*", route_request)
+        page.goto(ORIGIN)
+        page.add_script_tag(content=(directory / script).read_text(encoding="utf-8"))
+        page.evaluate("bindControls()")
+        review = page.locator("#lightboxV2Review")
+        status = review.locator("#lightboxV2ReviewStatus")
+        details = review.locator("details")
+        prompt = page.locator("#lightboxPromptBtn")
+        download = page.locator("#lightboxDownload")
+        for open_lightbox in (
+            "item => openV2HistoryLightbox(item)",
+            "item => { renderV2Outputs([item], { prompt_plan: { prompt: item.prompt } }); "
+            "document.querySelector('#v2Outputs .v2-live-preview').click(); }",
+        ):
+            page.evaluate(open_lightbox, output)
+            expect(page.locator("#lightboxImage")).not_to_have_js_property("naturalWidth", 0)
+            assert prompt.bounding_box()["height"] < 90, "Long review stretched the prompt action"
+            expect(status).to_have_text("视觉审核需确认，图片已保留")
+            expect(details.locator("p")).to_be_hidden()
+            assert details.evaluate("element => element.open") is False
+            expect(prompt).not_to_contain_text("Verify the reference placement")
+            assert download.bounding_box()["height"] < 90
+
+            details.locator("summary").click()
+            expect(details.locator("p")).to_have_text(reason)
+            assert details.evaluate("element => element.scrollWidth <= element.clientWidth")
+            assert download.bounding_box()["height"] < 90
+            prompt.click()
+            expect(page.locator("#lightboxPromptText")).to_contain_text(output["prompt"])
+            expect(page.locator("#lightboxPromptText")).to_be_visible()
+            page.locator("#closePromptPanelBtn").click()
+            expect(download).to_have_attribute("href", ORIGIN + download_url)
+            download.click(trial=True)
+            page.locator("#closeImageLightboxBtn").click()
+
+        page.evaluate("item => openV2HistoryLightbox(item)", {
+            **output, "review": {"analysis_mode": "vision_model", "decision": "pass"},
+        })
+        expect(status).to_have_text("视觉审核通过")
+        expect(details).to_be_hidden()
+        assert details.evaluate("element => element.open") is False
 
 
 @pytest.fixture(scope="module")

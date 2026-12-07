@@ -576,6 +576,10 @@ const els = {
   lightboxImage: document.querySelector("#lightboxImage"),
   lightboxTitle: document.querySelector("#lightboxTitle"),
   lightboxMeta: document.querySelector("#lightboxMeta"),
+  lightboxV2Review: document.querySelector("#lightboxV2Review"),
+  lightboxV2ReviewStatus: document.querySelector("#lightboxV2ReviewStatus"),
+  lightboxV2ReviewDetails: document.querySelector("#lightboxV2ReviewDetails"),
+  lightboxV2ReviewReason: document.querySelector("#lightboxV2ReviewReason"),
   lightboxPromptBtn: document.querySelector("#lightboxPromptBtn"),
   lightboxPromptPanel: document.querySelector("#lightboxPromptPanel"),
   lightboxPromptText: document.querySelector("#lightboxPromptText"),
@@ -12321,7 +12325,8 @@ function renderV2Outputs(outputs, job) {
           previewUrl: v2OutputPreviewCandidates(output)[0] || v2OutputImageUrl(output),
           v2Preview: true,
           format: v2OutputFormat(output),
-          meta: [v2ProviderResultText(job, output), v2ReviewText(output.review), v2ReviewExplanation(output.review)].filter(Boolean).join(" · "),
+          meta: v2ProviderResultText(job, output),
+          v2Review: output.review,
           promptText: v2PromptTextFromJob(job),
         });
       });
@@ -12433,7 +12438,8 @@ function openV2HistoryLightbox(item, index = 0, card = null) {
     previewUrl: v2HistoryPreviewCandidates(item)[0] || v2HistoryImageUrl(item),
     v2Preview: true,
     format: v2HistoryFormat(item),
-    meta: [historyDetailText(historyRecordLabel(item), v2HistoryProviderResultText(item), formatDate(item.created_at || item.updated_at)), v2ReviewText(item.review), v2ReviewExplanation(item.review)].filter(Boolean).join(" · "),
+    meta: historyDetailText(historyRecordLabel(item), v2HistoryProviderResultText(item), formatDate(item.created_at || item.updated_at)),
+    v2Review: item.review,
     promptText: v2PromptTextFromHistory(item),
     actions,
   });
@@ -15598,7 +15604,7 @@ function selectHistoryItem(item, card) {
   showNotice("历史图片已选中，可以在“继续修改”里生成新版本。", "success");
 }
 
-function openImageLightbox({ id, title, url, downloadUrl, thumbnailUrl, loadedThumbnailUrl, previewUrl, v2Preview = false, format, meta, promptText, actions = [] }) {
+function openImageLightbox({ id, title, url, downloadUrl, thumbnailUrl, loadedThumbnailUrl, previewUrl, v2Preview = false, v2Review, format, meta, promptText, actions = [] }) {
   els.lightboxTitle.textContent = title || "图片预览";
   els.lightboxImage.alt = title || "放大预览图";
   els.lightboxImage.dataset.fullUrl = url || "";
@@ -15622,6 +15628,12 @@ function openImageLightbox({ id, title, url, downloadUrl, thumbnailUrl, loadedTh
   els.lightboxImage.dataset.shareThumb = thumbnailUrl || shareThumbFromImageUrl(url);
   els.lightboxImage.dataset.shareDesc = shareDescriptionFromPrompt(promptText);
   els.lightboxMeta.textContent = meta || id || "-";
+  const reviewReason = v2Preview ? v2ReviewExplanation(v2Review) : "";
+  els.lightboxV2Review.hidden = !v2Preview;
+  els.lightboxV2ReviewStatus.textContent = v2Preview ? v2ReviewText(v2Review) : "";
+  els.lightboxV2ReviewDetails.open = false;
+  els.lightboxV2ReviewDetails.hidden = !reviewReason;
+  els.lightboxV2ReviewReason.textContent = reviewReason;
   const fullPrompt = promptText || "";
   els.lightboxPromptText.textContent = fullPrompt || "这张图片没有记录到提示词。";
   els.lightboxPromptText.scrollTop = 0;

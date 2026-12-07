@@ -2572,6 +2572,29 @@ body.h5-simplified .mobile-v2-home-results {
   display: none;
 }
 
+.lightbox-panel:has(> .lightbox-v2-review:not([hidden])) {
+  grid-auto-rows: max-content;
+}
+
+.lightbox-v2-review {
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.lightbox-v2-review > p {
+  margin: 0;
+  font-weight: 600;
+}
+
+.lightbox-v2-review .v2-review-details {
+  margin-top: 4px;
+}
+
 .lightbox-danger-action {
   color: var(--danger);
 }
@@ -6639,12 +6662,12 @@ body.v3-mobile-loading-active {
   font-size: 11px;
 }
 
-.v2-output-meta .v2-review-details summary {
+.v2-review-details summary {
   width: fit-content;
   cursor: pointer;
 }
 
-.v2-output-meta .v2-review-details p {
+.v2-review-details p {
   margin: 6px 0 0;
   overflow-wrap: anywhere;
   line-height: 1.5;

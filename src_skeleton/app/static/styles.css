@@ -3599,6 +3599,26 @@ button.v2-live-preview:focus-visible {
   display: none;
 }
 
+.lightbox-v2-review {
+  min-width: 0;
+  margin: 0 18px 16px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.lightbox-v2-review > p {
+  margin: 0;
+  font-weight: 600;
+}
+
+.lightbox-v2-review .v2-review-details {
+  margin-top: 4px;
+}
+
 .lightbox-action-bar .button {
   min-width: 96px;
 }
@@ -11411,12 +11431,12 @@ button.v3-history-project-preview {
   font-size: 11px;
 }
 
-.v2-output-meta .v2-review-details summary {
+.v2-review-details summary {
   width: fit-content;
   cursor: pointer;
 }
 
-.v2-output-meta .v2-review-details p {
+.v2-review-details p {
   margin: 6px 0 0;
   overflow-wrap: anywhere;
   line-height: 1.5;
