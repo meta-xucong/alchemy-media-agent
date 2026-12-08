@@ -151,12 +151,12 @@ def test_cache_covers_survive_empty_lightweight_summaries_and_preview_url_is_dis
                     [{ project_id: "p1", latest_thumbnail_urls: [], visible_output_count: 0 }],
                     [{ project_id: "p1", latest_thumbnail_urls: ["http://image.test/cached.png"], visible_output_count: 4 }],
                   )[0],
-                  previewUrl: v3OutputStrictThumbImageUrl({ preview_url: "http://image.test/preview.png" }),
+                  previewUrl: v3OutputStrictThumbImageUrl({ preview_url: "http://image.test/api/v3/creative-agent/outputs/saved/preview" }),
                 })
                 """,
             )
             assert result["merged"]["latest_thumbnail_urls"] == ["http://image.test/cached.png"]
-            assert result["previewUrl"] == "http://image.test/preview.png"
+            assert result["previewUrl"] == "http://image.test/api/v3/creative-agent/outputs/saved/thumbnail"
         finally:
             browser.close()
 
@@ -318,7 +318,7 @@ def test_desktop_load_more_requests_only_new_project_previews_and_keeps_old_cove
             )
             assert "project_ids=new-page-project" in result["previewRequest"]
             assert "old-output" in result["outputIds"]
-            assert "new-output" in result["outputIds"]
+            page.wait_for_function("v3State.imageHistory.some((item) => item.output_id === 'new-output')")
             assert "new-page-project" in result["projects"]
         finally:
             browser.close()
@@ -403,7 +403,7 @@ def test_mobile_load_more_requests_only_new_project_previews_and_keeps_old_cover
             )
             assert "project_ids=mobile-new-page-project" in result["previewRequest"]
             assert "mobile-old-output" in result["outputIds"]
-            assert "mobile-new-output" in result["outputIds"]
+            page.wait_for_function("mobileV3State.outputs.some((item) => item.output_id === 'mobile-new-output')")
             assert "mobile-new-page-project" in result["projects"]
         finally:
             browser.close()

@@ -1841,31 +1841,37 @@ for (const shell of shells) {
     assert.equal(requests.length, 3);
   });
 
-  test(shell.name + ": V3 home requests its first two covers independently of the remaining projects", async () => {
+  test(shell.name + ": V3 home continues in small batches and splits a stalled pair", async () => {
     const batches = [];
     const first = deferred();
     const rest = deferred();
     const makeRequest = (batch) => {
       batches.push([...batch]);
-      return batch[0] === "p1" ? first.promise : rest.promise;
+      if (batch[0] === "p1") return first.promise;
+      return batch.length === 2 && batch[0] === "p3" ? rest.promise : Promise.resolve();
     };
     const context = vm.createContext({
       getVeyraToken: () => "fixture",
-      v3State: { projects: ["p1", "p2", "p3", "p4"].map((project_id) => ({ project_id })) },
+      v3State: { projects: ["p1", "p2", "p3", "p4", "p5", "p6"].map((project_id) => ({ project_id })) },
       v3HomePreviewCacheMaxAgeMs: 5 * 60_000,
       v3ProjectHomeThumbnailUrls: () => [],
       v3HomePreviewsPending: new Set(),
       mobileV3HomePreviewsPending: new Set(),
       loadV3ProjectOutputs: ({ projectIds }) => makeRequest(projectIds),
       loadMobileV3HomePreviewBatch: (projectIds) => makeRequest(projectIds),
+      v3TransientReadError: (error) => error.name === "TimeoutError",
+      markV3HomePreviewStale: () => assert.fail("the individual cover reads recover the pair"),
+      markMobileV3HomePreviewStale: () => assert.fail("the individual cover reads recover the pair"),
     });
     const name = shell.name === "desktop" ? "loadV3HomePreviews" : "loadMobileV3HomePreviews";
     vm.runInContext(extractFunction(shell.source, name), context);
-    const result = context[name](["p1", "p2", "p3", "p4"]);
+    const result = context[name](["p1", "p2", "p3", "p4", "p5", "p6"]);
     assert.deepEqual(batches, [["p1", "p2"], ["p3", "p4"]]);
     await context[name](["p1", "p3"]);
     assert.equal(batches.length, 2);
-    rest.resolve();
+    rest.reject(Object.assign(new Error("cover request stalled"), { name: "TimeoutError" }));
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.deepEqual(batches, [["p1", "p2"], ["p3", "p4"], ["p3"], ["p4"], ["p5", "p6"]]);
     first.resolve();
     await result;
   });

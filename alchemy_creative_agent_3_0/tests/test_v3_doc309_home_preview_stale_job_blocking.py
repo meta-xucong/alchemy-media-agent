@@ -74,8 +74,8 @@ def test_doc309_contract_and_frontend_timeouts_are_present() -> None:
     assert "mobileV3HomePreviewRequestTimeoutMs = 30000" in mobile_source
     assert "mobileV3RequestWithTimeout(" in mobile_source
     assert "mobileV3HomePreviewRequestTimeoutMs" in mobile_source
-    assert "let homePreviewSettled = false" in mobile_source
-    assert "if (!homePreviewSettled) renderMobileV3ProjectCards();" in mobile_source
+    assert "void loadMobileV3HomePreviews(previewProjectIds);" in mobile_source
+    assert "await loadMobileV3HomePreviews(previewProjectIds);" not in mobile_source
     assert "does not change Brain or Provider" in doc
     assert "stale historical job" in doc
     assert "GitHub" in doc and "VPS" in doc

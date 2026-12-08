@@ -173,6 +173,21 @@ for (const [surface, file] of [
 ]) {
   const source = readFileSync(new URL(file, import.meta.url), "utf8").replaceAll("\r\n", "\n");
 
+  test(surface + " V3 home cover always uses the output thumbnail route", () => {
+    const coverName = surface === "desktop" ? "v3OutputStrictThumbImageUrl" : "mobileV3HomeThumbUrl";
+    const urlName = surface === "desktop" ? "v3HomeThumbnailUrl" : "mobileV3HomeThumbnailUrl";
+    const { [coverName]: cover } = install(source, {
+      v3MediaUrl: (url) => url,
+      mobileV3MediaUrl: (url) => url,
+      uniqueNonEmpty: (values) => [...new Set(values.filter(Boolean))],
+    }, [coverName, urlName]);
+    const base = "/api/v3/creative-agent/outputs/saved";
+    assert.equal(cover({ preview_url: base + "/preview.webp" }), base + "/thumbnail");
+    assert.equal(cover({ thumbnail_url: base + "/download" }), base + "/thumbnail");
+    assert.equal(cover({ thumbnail_url: "https://media.example/saved.png", download_url: base + "/download" }), "");
+    assert.equal(cover({ metadata: { thumbnail_url: base + "/thumbnail" } }), base + "/thumbnail");
+  });
+
   test(surface + " retries a stalled read with the same URL", async () => {
     const window = clock();
     const { readWithTimeout } = install(source, { window, DOMException, AbortController }, [

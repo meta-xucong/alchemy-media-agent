@@ -4064,19 +4064,35 @@ async function loadMobileV3HomePreviews(projectIds) {
   const token = getVeyraToken();
   const ownsRead = () => token === getVeyraToken();
   ids.forEach((id) => mobileV3HomePreviewsPending.add(id));
-  const batches = [ids.slice(0, 2), ids.slice(2)].filter((batch) => batch.length);
-  await Promise.all(batches.map(async (batch) => {
+  const readBatch = async (batch) => {
     try {
       await loadMobileV3HomePreviewBatch(batch, ownsRead);
     } catch (error) {
       if (!ownsRead()) return;
-      markMobileV3HomePreviewStale(batch);
-      mobileV3State.outputError = friendlyError(error);
-      renderMobileV3ProjectCards();
-    } finally {
-      batch.forEach((id) => mobileV3HomePreviewsPending.delete(id));
+      if (batch.length > 1 && v3TransientReadError(error)) {
+        for (const id of batch) {
+          if (ownsRead()) await readBatch([id]);
+        }
+      } else {
+        markMobileV3HomePreviewStale(batch);
+        mobileV3State.outputError = friendlyError(error);
+        renderMobileV3ProjectCards();
+      }
     }
-  }));
+  };
+  let next = 0;
+  const readNext = async () => {
+    while (ownsRead() && next < ids.length) {
+      const start = next;
+      next += 2;
+      await readBatch(ids.slice(start, next));
+    }
+  };
+  try {
+    await Promise.all([readNext(), readNext()]);
+  } finally {
+    ids.forEach((id) => mobileV3HomePreviewsPending.delete(id));
+  }
 }
 
 async function loadMobileV3HomePreviewBatch(projectIds, ownsRead) {
@@ -4285,11 +4301,13 @@ function markMobileV3HomePreviewStale(projectIds = null) {
 function expandMobileV3ProjectRenderWindow() {
   const currentLimit = Math.max(1, Number(mobileV3State.projectRenderLimit) || mobileV3ProjectPageSize);
   const loadedProjectCount = Array.isArray(mobileV3State.projects) ? mobileV3State.projects.length : 0;
-  const loadedHistoryCount = mobileV3ProjectGroupsFromProjects().length;
+  const groups = mobileV3ProjectGroupsFromProjects();
+  const loadedHistoryCount = groups.length;
   const availableCount = Math.max(loadedProjectCount, loadedHistoryCount);
   if (availableCount <= currentLimit) return false;
   mobileV3State.projectRenderLimit = Math.min(availableCount, currentLimit + mobileV3ProjectPageSize);
   renderMobileV3ProjectCards();
+  void loadMobileV3HomePreviews(groups.slice(currentLimit, mobileV3State.projectRenderLimit).map((group) => group.projectId));
   return true;
 }
 
@@ -4458,7 +4476,6 @@ async function loadMobileV3Projects({ silent = true, force = false, loadMore = f
     );
   }
   updateMobileV3Status("同步中");
-  let homePreviewSettled = false;
   try {
     const cursor = requestingMore ? `&cursor=${encodeURIComponent(mobileV3State.projectsNextCursor)}` : "";
     const projectsPayload = await readWithTimeout(mobileV3Request, `/projects?limit=${mobileV3ProjectFetchLimit}&view=summary${cursor}`, { retry: true });
@@ -4498,8 +4515,7 @@ async function loadMobileV3Projects({ silent = true, force = false, loadMore = f
     if (!mobileV3ProjectDetailLoadingActive()) setMobileV3LoadingLayer(false);
     const projectCount = mobileV3VisibleProjects().length;
     updateMobileV3Status(mobileV3ProjectCountLabel(projectCount));
-    await loadMobileV3HomePreviews(previewProjectIds);
-    homePreviewSettled = true;
+    void loadMobileV3HomePreviews(previewProjectIds);
   } catch (error) {
     if (!mobileV3ProjectDetailLoadingActive()) setMobileV3LoadingLayer(false);
     if (requestingMore) {
@@ -4537,7 +4553,7 @@ async function loadMobileV3Projects({ silent = true, force = false, loadMore = f
     mobileV3State.loading = false;
     mobileV3State.projectsLoadingMore = false;
     if (!mobileV3ProjectDetailLoadingActive()) setMobileV3LoadingLayer(false);
-    if (!homePreviewSettled) renderMobileV3ProjectCards();
+    renderMobileV3ProjectCards();
     if (mobileV3State.projects.length && !mobileV3State.projectsLoadError && !mobileV3State.outputError) {
       updateMobileV3Status(mobileV3ProjectCountLabel(mobileV3VisibleProjects().length));
     }
@@ -4888,12 +4904,12 @@ function renderMobileV3ProjectCards({ deferImages = false } = {}) {
       finalOutputs.length,
     );
     const visualCountLabel = mobileV3ProjectImageCountLabel(group);
-    const stackCount = Math.min(Math.max(Number(visualCount || 0), 1), 5);
+    const stackCount = thumb ? Math.min(Math.max(0, visualCount - 1), 5) : 0;
     const card = document.createElement("article");
     card.className = "v3-mobile-project-card v3-mobile-project-stack-card";
     card.dataset.mobileV3ProjectId = projectId;
     card.innerHTML = `
-      <button class="v3-mobile-project-preview" type="button" data-mobile-v3-open-project="${escapeHtml(projectId)}" aria-label="查看项目图片：${escapeHtml(mobileV3ProjectTitle(project))}">
+      <button class="v3-mobile-project-preview${stackCount ? " has-image-stack" : ""}" type="button" data-mobile-v3-open-project="${escapeHtml(projectId)}" aria-label="查看项目图片：${escapeHtml(mobileV3ProjectTitle(project))}">
         <span class="v3-mobile-history-stack" aria-hidden="true">${Array.from({ length: stackCount }, () => "<span></span>").join("")}</span>
         ${thumb ? `<img alt="${escapeHtml(mobileV3ProjectTitle(project))}" loading="lazy" decoding="async" data-mobile-v3-home-thumb="true" />` : `<span class="v3-mobile-empty-thumb">${visualCount ? "封面待加载" : "新项目"}</span>`}
       </button>
@@ -8542,7 +8558,7 @@ function mobileV3ProjectThumbnailItem(project) {
 
 function mobileV3ProjectHomeFormalThumbnailUrls(project) {
   const thumbnails = Array.isArray(project?.latest_thumbnail_urls)
-    ? project.latest_thumbnail_urls.filter(Boolean)
+    ? project.latest_thumbnail_urls.map(mobileV3HomeThumbnailUrl).filter(Boolean)
     : [];
   const formalEmpty = mobileV3ProjectVisibleOutputCountKnown(project)
     && mobileV3ProjectVisibleOutputCount(project) === 0
@@ -8554,7 +8570,7 @@ function mobileV3ProjectHomeFormalThumbnailUrls(project) {
 function mobileV3ProjectHomeThumbnailUrls(project) {
   const formalThumbnails = mobileV3ProjectHomeFormalThumbnailUrls(project);
   const reviewThumbnails = Array.isArray(project?.latest_review_thumbnail_urls)
-    ? project.latest_review_thumbnail_urls.filter(Boolean)
+    ? project.latest_review_thumbnail_urls.map(mobileV3HomeThumbnailUrl).filter(Boolean)
     : [];
   return [...formalThumbnails, ...reviewThumbnails];
 }
@@ -8886,13 +8902,18 @@ function mobileV3ThumbUrl(item) {
 }
 
 function mobileV3HomeThumbUrl(item) {
-  return mobileV3MediaUrl(
-    item?.thumbnail_url
-      || item?.metadata?.thumbnail_url
-      || item?.preview_url
-      || item?.metadata?.preview_url
-      || "",
-  );
+  return [
+    item?.thumbnail_url,
+    item?.metadata?.thumbnail_url,
+    item?.preview_url,
+    item?.metadata?.preview_url,
+  ].map(mobileV3HomeThumbnailUrl).find(Boolean) || "";
+}
+
+function mobileV3HomeThumbnailUrl(value) {
+  const url = String(value || "").trim();
+  const match = url.match(/^((?:https?:\/\/[^/]+)?\/api\/v3\/creative-agent\/outputs\/[^/?#]+\/)(thumbnail|preview(?:\.webp)?|download|original)(?:[?#].*)?$/);
+  return match ? mobileV3MediaUrl(match[2] === "thumbnail" ? url : `${match[1]}thumbnail`) : "";
 }
 
 function mobileV3PreviewUrl(item) {

@@ -96,12 +96,14 @@ def test_load_more_expands_cached_items_and_resets_loading_button_state() -> Non
     assert "v3State.projectsLoadingMore = false;" in desktop
     assert "renderV3History();" in desktop_loader
     assert "renderV3HeroHistory();" in desktop
-    assert "loadedHistoryCount = v3ProjectImageGroups().length" in desktop_window
+    assert "const groups = v3ProjectImageGroups();" in desktop_window
+    assert "void loadV3HomePreviews(groups.slice(currentLimit," in desktop_window
 
     assert "expandMobileV3ProjectRenderWindow()" in mobile_loader
     assert "mobileV3State.projectsLoadingMore = false;" in mobile
     assert "renderMobileV3ProjectCards();" in mobile_loader
-    assert "loadedHistoryCount = mobileV3ProjectGroupsFromProjects().length" in mobile_window
+    assert "const groups = mobileV3ProjectGroupsFromProjects();" in mobile_window
+    assert "void loadMobileV3HomePreviews(groups.slice(currentLimit," in mobile_window
 
 
 def test_load_more_can_expand_cached_items_before_initial_request_guard() -> None:

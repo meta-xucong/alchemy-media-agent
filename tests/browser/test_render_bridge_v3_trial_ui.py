@@ -166,7 +166,9 @@ class TrialFixture:
 @pytest.fixture(scope="module")
 def browser():
     with sync_playwright() as playwright:
-        browser = playwright.chromium.launch(headless=True)
+        browser = playwright.chromium.launch(
+            headless=True, executable_path=os.getenv("ALCHEMY_TEST_CHROMIUM_EXECUTABLE") or None,
+        )
         yield browser
         browser.close()
 
@@ -433,7 +435,7 @@ def test_host_v3_more_pages_while_covers_wait_and_reuses_fresh_cached_cover(brow
             route.fulfill(json={
                 "items": [{"project_id": value, "thumbnail_url": cover_url(value),
                            "metadata": {"actual_provider": "codex-image"}} for value in ids],
-                "project_output_counts": {value: 1 for value in ids},
+                "project_output_counts": {value: 3 if value == PROJECT_B else 1 for value in ids},
             })
 
         page.route(ORIGIN + prefix + "/**", browsing_route)
@@ -450,6 +452,8 @@ def test_host_v3_more_pages_while_covers_wait_and_reuses_fresh_cached_cover(brow
         finish_covers(*cover_requests[1])
         finish_covers(*cover_requests[0])
         expect(card(PROJECT_B).locator("img")).to_have_attribute("data-cover-url", cover_url(PROJECT_B))
+        expect(card(PROJECT_B).locator(".v3-history-stack > span")).to_have_count(2)
+        expect(card(PROJECT_B).locator(".v3-history-project-preview img")).to_have_count(1)
         expect(card(PROJECT_A).locator("img")).to_have_attribute("data-cover-url", cover_url(PROJECT_A))
         page.wait_for_function("v3HomePreviewsPending.size === 0")
 

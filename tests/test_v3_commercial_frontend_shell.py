@@ -487,7 +487,7 @@ def test_v3_frontend_assets_use_v3_namespace_and_card_module_styles() -> None:
     catalog_loaded = mobile_shell_body.index("mobileV3State.loaded = true;")
     cards_ready = mobile_shell_body.index("renderMobileV3ProjectCards();", catalog_loaded)
     loading_released = mobile_shell_body.index("setMobileV3LoadingLayer(false);", cards_ready)
-    preview_request = mobile_shell_body.index("await loadMobileV3HomePreviews(previewProjectIds);", cards_ready)
+    preview_request = mobile_shell_body.index("void loadMobileV3HomePreviews(previewProjectIds);", cards_ready)
     assert cards_ready < loading_released < preview_request
     mobile_preview_body = mobile_script.text.split("async function loadMobileV3HomePreviews(", 1)[1].split(
         "function resumeMobileV3HomePreviews(", 1,

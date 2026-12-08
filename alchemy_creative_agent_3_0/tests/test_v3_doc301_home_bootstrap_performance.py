@@ -209,11 +209,11 @@ def test_mobile_home_bootstrap_releases_interaction_after_project_catalog() -> N
     assert "loadMobileV3HomePreviews" in loader
     assert "await mobileV3Request(`/project-outputs?limit=${mobileV3ProjectPageSize}&compact=true`)" not in loader
     assert "await waitForMobileV3FirstHomePreviewImage()" not in loader
-    assert "await loadMobileV3HomePreviews" in loader
+    assert "void loadMobileV3HomePreviews" in loader
     assert "waitForMobileV3HomePreviewImages" not in source
     assert "setMobileV3LoadingLayer(false)" in loader
     assert loader.index("renderMobileV3ProjectCards();") < loader.index("setMobileV3LoadingLayer(false)")
-    assert loader.index("setMobileV3LoadingLayer(false)") < loader.index("await loadMobileV3HomePreviews")
+    assert loader.index("setMobileV3LoadingLayer(false)") < loader.index("void loadMobileV3HomePreviews")
     assert "previewProjectIds" in source
     assert "已有封面 · 数量同步中" in source
 
@@ -336,7 +336,7 @@ def test_mobile_home_releases_mask_before_slow_first_page_image_settles() -> Non
                     body=base64.b64decode(ONE_PIXEL_PNG),
                 )
 
-            page.route("http://image.test/mobile-home-cover.png", fulfill_slow_image)
+            page.route("http://image.test/api/v3/creative-agent/outputs/mobile-home-cover/thumbnail", fulfill_slow_image)
             result = page.evaluate(
                 """
                 async () => {
@@ -366,7 +366,7 @@ def test_mobile_home_releases_mask_before_slow_first_page_image_settles() -> Non
                     project_id: project.project_id,
                     delivery_state: "final_delivery",
                     created_at: "2026-09-14T00:02:00Z",
-                    thumbnail_url: "http://image.test/mobile-home-cover.png",
+                    thumbnail_url: "http://image.test/api/v3/creative-agent/outputs/mobile-home-cover/thumbnail",
                   };
                   window.fetch = async (input) => {
                     const url = String(input);
@@ -400,6 +400,7 @@ def test_mobile_home_releases_mask_before_slow_first_page_image_settles() -> Non
                   mobileV3State.outputsLoaded = false;
                   mobileV3State.outputsSurface = "none";
                   mobileV3State.outputError = "";
+                  document.querySelector("#v3Tab").hidden = false;
                   const bootstrap = loadMobileV3Projects({ silent: true, force: true });
                   await Promise.race([
                     previewFetchStarted,
@@ -410,6 +411,7 @@ def test_mobile_home_releases_mask_before_slow_first_page_image_settles() -> Non
                   const during = {
                     maskHidden: Boolean(document.querySelector("#mobileV3LoadingLayer")?.hidden),
                     imageComplete: Boolean(document.querySelector("img[data-mobile-v3-home-thumb='true']")?.complete),
+                    projectsUnlocked: !mobileV3State.loading && !mobileV3State.projectsLoadingMore,
                   };
                   releasePreviewFetch();
                   await bootstrap;
@@ -423,7 +425,9 @@ def test_mobile_home_releases_mask_before_slow_first_page_image_settles() -> Non
             )
             assert result["during"]["maskHidden"] is True
             assert result["during"]["imageComplete"] is False
+            assert result["during"]["projectsUnlocked"] is True
             assert result["maskHidden"] is True
+            page.locator("img[data-mobile-v3-home-thumb='true']").scroll_into_view_if_needed()
             page.wait_for_function(
                 "Boolean(document.querySelector(\"img[data-mobile-v3-home-thumb='true']\")?.naturalWidth)",
                 timeout=3000,
