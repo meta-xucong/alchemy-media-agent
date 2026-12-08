@@ -40,6 +40,14 @@ preview.
 
 ## 3. Frozen correction model
 
+Desktop and mobile home cards request `surface=home_preview&cover_only=true`.
+This projection chooses the newest displayable image by output creation time
+using the existing delivery, review, and legacy history predicates. It returns
+one thumbnail per project and stops checking as soon as it finds a second
+displayable image to enable the card stack. Counts and full media are read in
+project detail. The count-bearing `home_preview` response remains available to
+existing clients that omit `cover_only`.
+
 ### 3.1 Separate three public facts
 
 The home response gains two additive fields:

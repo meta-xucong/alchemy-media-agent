@@ -2721,10 +2721,11 @@ class V3ProjectModeService:
         project_id: str | None = None,
         surface: str | None = None,
         project_ids: list[str] | None = None,
+        cover_only: bool = False,
     ) -> dict[str, Any]:
         return drive_browse_reads(
             self.iter_project_output_reads(
-                limit, owner_user_id, compact, project_id, surface, project_ids,
+                limit, owner_user_id, compact, project_id, surface, project_ids, cover_only,
             ),
             getattr(self, "product_service", None),
         )
@@ -2737,6 +2738,7 @@ class V3ProjectModeService:
         project_id: str | None = None,
         surface: str | None = None,
         project_ids: list[str] | None = None,
+        cover_only: bool = False,
     ) -> Generator[Any, Any, dict[str, Any]]:
         bounded_limit = max(1, min(int(limit or 60), 200))
         requested_surface = str(surface or "").strip().lower()
@@ -2899,6 +2901,8 @@ class V3ProjectModeService:
                 include_declared_job_output_fallback=True,
                 project_index_limit=_HOME_PREVIEW_MAX_INDEX_RECORDS,
             ))
+            if cover_only:
+                return self._project_home_covers(preview_projects, snapshot, owner_user_id, bounded_limit)
             project_output_counts: dict[str, int] = {}
             project_review_counts: dict[str, int] = {}
             project_history_counts: dict[str, int] = {}
@@ -3183,6 +3187,112 @@ class V3ProjectModeService:
                 project_index_limit=project_index_limit,
             ), getattr(self, "product_service", None),
         )
+
+    def _project_home_covers(
+        self,
+        projects: list[ProjectRecord],
+        snapshot: dict[str, Any],
+        owner_user_id: int | None,
+        limit: int,
+    ) -> dict[str, Any]:
+        """Take the first displayable image in time order and probe for one more."""
+        covers: dict[str, list[dict[str, Any]]] = {
+            "items": [],
+            "history_items": [],
+            "project_review_preview_items": [],
+        }
+        for project in projects:
+            records = sorted(
+                snapshot["records_by_project"].get(project.project_id, []),
+                key=lambda record: str(record.created_at or ""),
+                reverse=True,
+            )
+            by_job: dict[str, list[Any]] = {}
+            for record in records:
+                by_job.setdefault(record.job_id, []).append(record)
+            declared_jobs = set(project.job_ids)
+            read_kwargs = {
+                "owner_user_id": owner_user_id,
+                "compact": True,
+                "output_records_by_job": by_job,
+                "job_status_by_id": snapshot["job_status_by_id"],
+                "job_record_by_id": snapshot["job_record_by_id"],
+                "job_read_failures": snapshot["job_read_failures"],
+            }
+            displayable_by_job: dict[str, dict[str, tuple[str, dict[str, Any]]]] = {}
+            first_cover = None
+            has_stack = False
+            for record in records:
+                if not self._output_record_has_usable_image(record):
+                    continue
+                if not self._project_output_record_visible_to_owner(project, record, owner_user_id):
+                    continue
+                job_id = record.job_id
+                if job_id not in displayable_by_job:
+                    if len(displayable_by_job) >= _HOME_PREVIEW_MAX_JOB_STATES:
+                        break
+                    job_records = by_job[job_id]
+                    formal = []
+                    job_project = project.model_copy(update={"job_ids": [job_id]})
+                    if job_id in declared_jobs or not declared_jobs:
+                        formal = self._project_output_items(job_project, limit=len(job_records), **read_kwargs)
+                    other = []
+                    if job_id in declared_jobs:
+                        other_kind = "project_review_preview_items"
+                        if len(formal) < len(job_records):
+                            other = self._project_review_output_items(
+                                job_project, limit=len(job_records), final_items=formal, **read_kwargs,
+                            )
+                    else:
+                        other_kind = "history_items"
+                        other = self._project_legacy_history_items(
+                            project, limit=len(job_records), project_records=job_records,
+                            final_items=formal, **read_kwargs,
+                        )
+                    displayable_by_job[job_id] = {
+                        item["output_id"]: (kind, item)
+                        for kind, output_items in (("items", formal), (other_kind, other))
+                        for item in output_items
+                    }
+                eligible = displayable_by_job[job_id].get(record.output_id)
+                if eligible is None:
+                    continue
+                if first_cover is None:
+                    first_cover = (record, *eligible)
+                elif record.output_id != first_cover[0].output_id:
+                    has_stack = True
+                    break
+            if first_cover is None:
+                continue
+            record, kind, item = first_cover
+            _, thumbnail_url, _ = self._canonical_output_urls(record)
+            cover_kind = {"items": "formal", "history_items": "history", "project_review_preview_items": "review"}[kind]
+            covers[kind].append({
+                "project_id": project.project_id,
+                "output_id": record.output_id,
+                "job_id": record.job_id,
+                "created_at": record.created_at,
+                "thumbnail_url": thumbnail_url,
+                **({"history_only": True} if cover_kind == "history" else {}),
+                **({"review_only": True} if cover_kind == "review" else {}),
+                "home_cover": {"kind": cover_kind, "has_stack": has_stack},
+                "metadata": {
+                    "project_id": project.project_id,
+                    "display_only_project_cover": True,
+                    **({"home_review_preview": True} if cover_kind == "review" else {}),
+                    "provider": (item.get("metadata") or {}).get("provider"),
+                },
+            })
+            if sum(map(len, covers.values())) >= limit:
+                break
+        return {
+            "api_namespace": API_NAMESPACE,
+            "route": f"{API_NAMESPACE}/project-outputs",
+            "limit": limit,
+            "total": len(covers["items"]),
+            **covers,
+            "metadata": {**self._metadata(), "surface": "home_preview", "complete": False},
+        }
 
     def _project_output_read_snapshot_steps(
         self,
@@ -12326,6 +12436,7 @@ class V3ProjectModeService:
         job_status_by_id: dict[str, ProductJobStatus | None] | None = None,
         job_record_by_id: dict[str, Any] | None = None,
         job_read_failures: set[str] | None = None,
+        final_items: list[dict[str, Any]] | None = None,
     ) -> list[dict[str, Any]]:
         """Return generated pixels kept for project review, never delivery.
 
@@ -12352,17 +12463,17 @@ class V3ProjectModeService:
             job_record_by_id=job_record_by_id,
             job_read_failures=job_read_failures,
         )
-        final_items = self._project_output_items(
-            project,
-            limit=max(1, int(limit or 60)),
-            include_hidden=False,
-            owner_user_id=owner_user_id,
-            compact=compact,
-            output_records_by_job=output_records_by_job,
-            job_status_by_id=job_status_by_id,
-            job_record_by_id=job_record_by_id,
-            job_read_failures=job_read_failures,
-        )
+        if final_items is None:
+            final_items = self._project_output_items(
+                project,
+                limit=max(1, int(limit or 60)),
+                owner_user_id=owner_user_id,
+                compact=compact,
+                output_records_by_job=output_records_by_job,
+                job_status_by_id=job_status_by_id,
+                job_record_by_id=job_record_by_id,
+                job_read_failures=job_read_failures,
+            )
         final_ids = {
             self._public_project_output_identity(item)
             for item in final_items
@@ -13186,6 +13297,7 @@ class V3ProjectModeService:
         job_status_by_id: dict[str, ProductJobStatus | None] | None = None,
         job_record_by_id: dict[str, Any] | None = None,
         job_read_failures: set[str] | None = None,
+        final_items: list[dict[str, Any]] | None = None,
     ) -> list[dict[str, Any]]:
         """Expose readable output-only legacy pixels as non-delivery history.
 
@@ -13205,22 +13317,23 @@ class V3ProjectModeService:
             for job_id in (getattr(project, "job_ids", []) or [])
             if str(job_id or "").strip()
         }
-        effective_project = self._project_with_indexed_output_jobs(project, records)
-        formal_items = []
-        if declared_job_ids or effective_project is not project:
-            formal_items = self._project_output_items(
-                effective_project,
-                limit=max(1, len(records)),
-                owner_user_id=owner_user_id,
-                compact=compact,
-                output_records_by_job=output_records_by_job,
-                job_status_by_id=job_status_by_id,
-                job_record_by_id=job_record_by_id,
-                job_read_failures=job_read_failures,
-            )
+        if final_items is None:
+            effective_project = self._project_with_indexed_output_jobs(project, records)
+            final_items = []
+            if declared_job_ids or effective_project is not project:
+                final_items = self._project_output_items(
+                    effective_project,
+                    limit=len(records),
+                    owner_user_id=owner_user_id,
+                    compact=compact,
+                    output_records_by_job=output_records_by_job,
+                    job_status_by_id=job_status_by_id,
+                    job_record_by_id=job_record_by_id,
+                    job_read_failures=job_read_failures,
+                )
         formal_ids = {
             self._public_project_output_identity(item)
-            for item in formal_items
+            for item in final_items
             if self._public_project_output_identity(item)
         }
         history_items: list[dict[str, Any]] = []

@@ -1847,6 +1847,7 @@ async def v3_project_outputs_endpoint(
     project_id: str | None = None,
     surface: str | None = None,
     project_ids: str | None = None,
+    cover_only: bool = False,
     authorization: str = Header(default=""),
 ):
     user_id = _require_veyra_user_if_enabled(request, authorization)
@@ -1895,6 +1896,7 @@ async def v3_project_outputs_endpoint(
         project_id,
         surface,
         requested_project_ids,
+        cover_only,
     )
 
 

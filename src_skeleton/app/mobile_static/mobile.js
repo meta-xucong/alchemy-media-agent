@@ -4097,7 +4097,7 @@ async function loadMobileV3HomePreviews(projectIds) {
 
 async function loadMobileV3HomePreviewBatch(projectIds, ownsRead) {
   const payload = await mobileV3RequestWithTimeout(
-    `/project-outputs?limit=${projectIds.length}&compact=true&surface=home_preview&project_ids=${encodeURIComponent(projectIds.join(","))}`,
+    `/project-outputs?limit=${projectIds.length}&compact=true&surface=home_preview&project_ids=${encodeURIComponent(projectIds.join(","))}&cover_only=true`,
     mobileV3HomePreviewRequestTimeoutMs,
   );
   if (!ownsRead()) return;
@@ -4234,7 +4234,9 @@ function syncMobileV3HomeProjectProjection({
       const projectId = String(item?.project_id || item?.metadata?.project_id || "").trim();
       const thumbnail = item?.thumbnail_url || item?.metadata?.thumbnail_url
         || item?.preview_url || item?.metadata?.preview_url || "";
-      if (projectId && thumbnail && !target.has(projectId)) target.set(projectId, thumbnail);
+      if (projectId && thumbnail && !target.has(projectId)) {
+        target.set(projectId, { thumbnail, home_cover: item.home_cover });
+      }
     });
   };
   collectCovers(displayItems, displayCovers);
@@ -4266,6 +4268,8 @@ function syncMobileV3HomeProjectProjection({
     const formal = readCount(formalCounts, projectId);
     const history = readCount(historyCounts, projectId);
     const review = readCount(reviewCounts, projectId);
+    const displayCover = displayCovers.get(projectId);
+    const reviewCover = reviewCovers.get(projectId);
     return {
       ...project,
       visible_output_count: formal.value,
@@ -4274,8 +4278,9 @@ function syncMobileV3HomeProjectProjection({
       history_output_count_known: history.known,
       review_output_count: review.value,
       review_output_count_known: review.known,
-      latest_thumbnail_urls: displayCovers.has(projectId) ? [displayCovers.get(projectId)] : [],
-      latest_review_thumbnail_urls: reviewCovers.has(projectId) ? [reviewCovers.get(projectId)] : [],
+      latest_thumbnail_urls: displayCover ? [displayCover.thumbnail] : [],
+      latest_review_thumbnail_urls: reviewCover ? [reviewCover.thumbnail] : [],
+      home_cover: (displayCover || reviewCover)?.home_cover || null,
       home_preview_stale: false,
     };
   });
@@ -4735,6 +4740,12 @@ function mobileV3GroupFromProject(project, outputGroup = null) {
 }
 
 function mobileV3ProjectImageCountLabel(group) {
+  const cover = group?.project?.home_cover;
+  if (mobileV3State.outputsSurface === "home_preview" && cover) {
+    if (cover.kind === "review") return "待复核图片";
+    if (cover.kind === "history") return "历史图片";
+    return "项目图片";
+  }
   const formalKnown = mobileV3ProjectVisibleOutputCountKnown(group?.project);
   const formalCount = mobileV3ProjectVisibleOutputCount(group?.project);
   const historyCount = mobileV3ProjectHistoryOutputCount(group?.project);
@@ -4904,7 +4915,9 @@ function renderMobileV3ProjectCards({ deferImages = false } = {}) {
       finalOutputs.length,
     );
     const visualCountLabel = mobileV3ProjectImageCountLabel(group);
-    const stackCount = thumb ? Math.min(Math.max(0, visualCount - 1), 5) : 0;
+    const stackCount = thumb
+      ? Math.min(Math.max(0, visualCount - 1, project.home_cover?.has_stack ? 1 : 0), 5)
+      : 0;
     const card = document.createElement("article");
     card.className = "v3-mobile-project-card v3-mobile-project-stack-card";
     card.dataset.mobileV3ProjectId = projectId;

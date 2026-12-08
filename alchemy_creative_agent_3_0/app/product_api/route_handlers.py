@@ -150,6 +150,7 @@ class V3ProductRouteHandlers:
         project_id: str | None = None,
         surface: str | None = None,
         project_ids: list[str] | None = None,
+        cover_only: bool = False,
     ) -> dict[str, Any]:
         return self.project_service.list_project_outputs(
             limit=limit,
@@ -158,6 +159,7 @@ class V3ProductRouteHandlers:
             project_id=project_id,
             surface=surface,
             project_ids=project_ids,
+            cover_only=cover_only,
         )
 
     def post_projects(self, payload: dict[str, Any], *, project_id: str | None = None) -> dict[str, Any]:

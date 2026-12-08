@@ -1,5 +1,6 @@
 """Regression contracts for honest V3 home review-only image projection."""
 
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -18,6 +19,7 @@ from alchemy_creative_agent_3_0.tests.test_v3_doc263_ecommerce_ui_recovery_brows
     _browser_page,
 )
 from alchemy_creative_agent_3_0.tests.test_v3_doc311_legacy_project_output_projection import (
+    _ONE_PIXEL_PNG,
     _service_with_legacy_output,
 )
 
@@ -456,6 +458,73 @@ def test_home_preview_keeps_formal_and_review_count_maps_independent(tmp_path: P
     assert response["project_review_counts"] == {project.project_id: 0}
     assert response["project_review_preview_items"] == []
     assert [item["output_id"] for item in response["items"]] == [record.output_id]
+
+
+def test_home_cover_uses_newest_displayable_output_and_stops_after_two(tmp_path, monkeypatch) -> None:
+    service, project, formal = _service_with_legacy_output(tmp_path, closed=True)
+    output_store = service.product_service.output_store
+
+    def save_image(job_id: str, owner: int = 7):
+        return output_store.save_base64_output(
+            job_id=job_id, candidate_id=job_id, asset_id=job_id, provider="fixture_provider",
+            model="fixture_model", encoded_image=_ONE_PIXEL_PNG,
+            metadata={"project_id": project.project_id, "veyra_user_id": owner},
+        )
+
+    review = save_image("new-review")
+    foreign = save_image("foreign-image", owner=8)
+    running = save_image("in-flight")
+    old = save_image("cold-old-job")
+    records = [old, formal, review, foreign, running]
+    records = [
+        replace(record, created_at=f"2026-09-14T00:00:0{index}Z")
+        for index, record in enumerate(records)
+    ]
+    # Deliberately put the two latest images before the formal Job in the
+    # persisted membership. Cover order comes from image timestamps.
+    project.job_ids = [old.job_id, review.job_id, running.job_id, formal.job_id, foreign.job_id]
+    service.project_store.save_project(project)
+    monkeypatch.setattr(output_store, "list_by_project_and_jobs", lambda *_args, **_kwargs: records)
+    get_job_snapshot = service.product_service.get_job_read_snapshot
+    jobs_read = []
+
+    def read_job(job_id):
+        jobs_read.append(job_id)
+        if job_id == running.job_id:
+            return SimpleNamespace(job_id=job_id, status=ProductJobStatusValue.GENERATING, metadata={}), None
+        return get_job_snapshot(job_id)
+
+    monkeypatch.setattr(service.product_service, "get_job_read_snapshot", read_job)
+    response = service.list_project_outputs(
+        limit=1, owner_user_id=7, compact=True, surface="home_preview",
+        project_ids=[project.project_id], cover_only=True,
+    )
+
+    assert response["items"] == response["history_items"] == []
+    [cover] = response["project_review_preview_items"]
+    assert cover["output_id"] == review.output_id
+    assert cover["thumbnail_url"] == review.thumbnail_url
+    assert cover["home_cover"] == {"kind": "review", "has_stack": True}
+    assert cover["review_only"] is True
+    assert "download_url" not in cover and "preview_url" not in cover
+    assert "project_output_counts" not in response
+    assert "project_review_counts" not in response
+    assert "project_history_counts" not in response
+    assert jobs_read == [running.job_id, review.job_id, formal.job_id]
+
+
+def test_home_cover_keeps_output_only_legacy_thumbnail(tmp_path: Path) -> None:
+    service, project, record = _service_with_legacy_output(tmp_path)
+    response = service.list_project_outputs(
+        limit=1, owner_user_id=7, compact=True, surface="home_preview",
+        project_ids=[project.project_id], cover_only=True,
+    )
+
+    assert response["items"] == response["project_review_preview_items"] == []
+    [cover] = response["history_items"]
+    assert cover["history_only"] is True
+    assert cover["home_cover"] == {"kind": "history", "has_stack": False}
+    assert cover["thumbnail_url"] == record.thumbnail_url
 
 
 def test_desktop_home_labels_review_only_count_and_renders_review_cover() -> None:

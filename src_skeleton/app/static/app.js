@@ -3741,7 +3741,8 @@ async function loadV3ProjectOutputs({
   const projectIdsQuery = requestedHomeProjectIds
     ? `&project_ids=${encodeURIComponent(requestedHomeProjectIds.join(","))}`
     : "";
-  const outputRequestPath = `${v3ApiBase}/project-outputs?limit=${boundedLimit}&compact=true${scoped}${surfaceQuery}${projectIdsQuery}${cacheBust}`;
+  const coverQuery = homePreview ? "&cover_only=true" : "";
+  const outputRequestPath = `${v3ApiBase}/project-outputs?limit=${boundedLimit}&compact=true${scoped}${surfaceQuery}${projectIdsQuery}${coverQuery}${cacheBust}`;
   const applyPayload = (payload) => {
     const items = Array.isArray(payload.items) ? payload.items : [];
     const reviewItems = Array.isArray(payload.review_items) ? payload.review_items : [];
@@ -4098,6 +4099,7 @@ function syncV3HomeProjectProjection({
           thumbnail_url: thumbnail,
           created_at: item.created_at || item.updated_at || item.metadata?.created_at || "",
           route: generatedImageRoute(item),
+          home_cover: item.home_cover,
         });
       }
     });
@@ -4145,6 +4147,7 @@ function syncV3HomeProjectProjection({
       latest_thumbnail_urls: displayCover ? [displayCover.thumbnail_url] : [],
       latest_review_thumbnail_urls: reviewCover ? [reviewCover.thumbnail_url] : [],
       home_preview_cover: displayCover || reviewCover || null,
+      home_cover: (displayCover || reviewCover)?.home_cover || null,
       home_preview_checked_at: checkedAt,
       home_preview_stale: false,
     };
@@ -4331,6 +4334,12 @@ function v3ProjectEmptyImageLabel(project) {
 }
 
 function v3ProjectImageCountLabel(group) {
+  const cover = group?.project?.home_cover;
+  if (v3State.imageHistorySurface === "home_preview" && cover) {
+    if (cover.kind === "review") return "待复核图片";
+    if (cover.kind === "history") return "历史图片";
+    return "项目图片";
+  }
   const formalKnown = v3ProjectVisibleOutputCountKnown(group?.project);
   const formalCount = v3ProjectVisibleOutputCount(group?.project);
   const historyCount = v3ProjectHistoryOutputCount(group?.project);
@@ -4662,7 +4671,9 @@ function renderV3History() {
   }
   visibleGroups.forEach((group) => {
     const previewUrl = v3OutputStrictThumbImageUrl(group.latestItem || v3ProjectThumbnailItem(group.project));
-    const stackCount = previewUrl ? Math.min(Math.max(0, group.count - 1), 5) : 0;
+    const stackCount = previewUrl
+      ? Math.min(Math.max(0, group.count - 1, group.project?.home_cover?.has_stack ? 1 : 0), 5)
+      : 0;
     const stack = stackCount
       ? `<span class="v3-history-stack" aria-hidden="true">${"<span></span>".repeat(stackCount)}</span>`
       : "";
