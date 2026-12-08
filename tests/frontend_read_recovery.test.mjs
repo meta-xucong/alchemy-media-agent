@@ -37,6 +37,76 @@ function clock() {
   };
 }
 
+function desktopStartupFixture({ search = "?module=v3", token = "existing-session" } = {}) {
+  const html = readFileSync(new URL("../src_skeleton/app/static/index.html", import.meta.url), "utf8");
+  const source = html.match(/<script>([\s\S]*?)<\/script>/)[1];
+  const origin = "https://alchemy.example";
+  const requests = [];
+  const window = { location: new URL(origin + "/" + search), setTimeout() {} };
+  const document = { head: { appendChild() {} }, createElement: () => ({ setAttribute() {} }) };
+  const fetch = (path, options) => new Promise((resolve) => requests.push({ path, options, resolve }));
+  vm.runInNewContext(source, {
+    window, document, fetch, URL, URLSearchParams, AbortController, DOMException,
+    navigator: { userAgent: "Desktop" }, localStorage: { getItem: () => token },
+  });
+  return { requests, window, origin, changeToken: (value) => { token = value; } };
+}
+
+test("V3 desktop startup overlaps policy and session, then hands off the catalog and first cover request", async () => {
+  const { requests, window, origin } = desktopStartupFixture();
+  const take = window.takeAlchemyV3StartupResponse;
+  const bearer = "Bearer existing-session";
+  const policy = "/api/v2/veyra/auth-policy";
+  const cookie = "/api/v2/veyra/session-cookie";
+  const catalog = "/api/v3/creative-agent/projects?limit=9&view=summary";
+  const covers = "/api/v3/creative-agent/project-outputs?limit=2&compact=true&surface=home_preview&project_ids=first%2Csecond&cover_only=true";
+  assert.deepEqual(requests.map(({ path }) => path), [policy, cookie]);
+  assert.equal(requests[0].options.headers, undefined);
+  assert.equal(requests[1].options.headers.Authorization, bearer);
+
+  requests[0].resolve(Response.json({ enabled: true }));
+  assert.deepEqual(await (await take(origin + policy, "GET", "")).json(), { enabled: true });
+  assert.equal(requests.length, 2);
+  assert.equal(take(origin + catalog, "GET", "Bearer other-session"), null);
+  const pendingCatalog = take(origin + catalog, "GET", bearer);
+  requests[1].resolve(Response.json({ ok: true, user_id: 12 }));
+  await new Promise(setImmediate);
+  assert.equal(requests[2].path, catalog);
+  const projects = [{ project_id: "first" }, { project_id: "second" }, { project_id: "third" }];
+  requests[2].resolve(Response.json({ projects }));
+  assert.deepEqual(await (await pendingCatalog).json(), { projects });
+  assert.equal(take(origin + catalog, "GET", bearer), null);
+  assert.equal(requests[3].path, covers);
+  const pendingCover = take(origin + covers + "&t=123", "GET", bearer);
+  requests[3].resolve(Response.json({ items: [] }));
+  assert.deepEqual(await (await pendingCover).json(), { items: [] });
+  assert.equal(requests.length, 4);
+});
+
+test("V3 desktop startup skips ticket login and discards prefetched results after an account change", async () => {
+  assert.deepEqual(desktopStartupFixture({ search: "?module=v3&ticket=fixture" }).requests, []);
+  assert.deepEqual(desktopStartupFixture({ token: "" }).requests, []);
+  const { requests, window, origin, changeToken } = desktopStartupFixture();
+  const catalog = "/api/v3/creative-agent/projects?limit=9&view=summary";
+  const catalogRead = window.takeAlchemyV3StartupResponse(origin + catalog, "GET", "Bearer existing-session");
+  requests[0].resolve(Response.json({ enabled: true }));
+  changeToken("other-session");
+  requests[1].resolve(Response.json({ ok: true }));
+  await assert.rejects(catalogRead, { name: "AbortError" });
+  assert.equal(requests.length, 2);
+});
+
+test("V3 desktop startup leaves the catalog to the normal login flow when cookie sync fails", async () => {
+  const { requests, window, origin } = desktopStartupFixture();
+  const pending = window.takeAlchemyV3StartupResponse(
+    origin + "/api/v3/creative-agent/projects?limit=9&view=summary", "GET", "Bearer existing-session",
+  );
+  requests[0].resolve(Response.json({ enabled: true }));
+  requests[1].resolve(new Response(null, { status: 401 }));
+  assert.equal(await pending, null);
+  assert.equal(requests.length, 2);
+});
+
 async function loadGuideExample(id) {
   const guide = readFileSync(new URL("../src_skeleton/app/static/api-access.html", import.meta.url), "utf8");
   const example = guide.match(new RegExp('<code id="' + id + '">([\\s\\S]+?)</code>'));

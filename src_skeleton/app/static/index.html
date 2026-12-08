@@ -11,19 +11,98 @@
     <script>
       (() => {
         const params = new URLSearchParams(window.location.search);
-        const normalizedPath = window.location.pathname.replace(/\/+$/, "") || "/";
-        if (normalizedPath !== "/" || params.get("desktop") === "1") {
-          return;
+        const path = window.location.pathname.replace(/\/+$/, "") || "/";
+        if (path === "/" && params.get("desktop") !== "1") {
+          const mobileUserAgent = /Android|iPhone|iPod|BlackBerry|IEMobile|Opera Mini|Windows Phone|Mobile/i.test(
+            navigator.userAgent || "",
+          );
+          const coarseSmallScreen = window.matchMedia?.("(hover: none) and (pointer: coarse) and (max-width: 820px)").matches;
+          if (mobileUserAgent || coarseSmallScreen) {
+            window.location.replace(`/h5${window.location.search}${window.location.hash}`);
+            return;
+          }
         }
-        const mobileUserAgent = /Android|iPhone|iPod|BlackBerry|IEMobile|Opera Mini|Windows Phone|Mobile/i.test(
-          navigator.userAgent || "",
-        );
-        const coarseSmallScreen =
-          window.matchMedia &&
-          window.matchMedia("(hover: none) and (pointer: coarse) and (max-width: 820px)").matches;
-        if (mobileUserAgent || coarseSmallScreen) {
-          window.location.replace(`/h5${window.location.search}${window.location.hash}`);
+        const module = String(params.get("module") || params.get("tab") || window.location.hash)
+          .replace(/^#/, "").toLowerCase();
+        const v3Home = path === "/creative-agent-v3" || (path === "/" && ["v3", "3.0", "creative-agent-v3", "creative_agent_v3"].includes(module));
+        if (!v3Home || params.has("ticket") || params.has("project") || params.has("project_id")
+          || params.get("workspace") === "professional" || window.ALCHEMY_V2_API_BASE || window.ALCHEMY_V3_API_BASE) return;
+
+        const appScript = document.createElement("link");
+        appScript.rel = "preload";
+        appScript.as = "script";
+        appScript.href = "/static/app.js?v=__STATIC_APP_VERSION__";
+        appScript.setAttribute("fetchpriority", "high");
+        document.head.appendChild(appScript);
+
+        function readToken() {
+          try { return localStorage.getItem("alchemy_veyra_access_token") || ""; } catch { return ""; }
         }
+
+        const token = readToken();
+        if (!token) return;
+        const bearer = `Bearer ${token}`;
+        const requests = new Map();
+        const controller = new AbortController();
+        window.setTimeout(() => { requests.clear(); controller.abort(); }, 8000);
+
+        function keyFor(url, method) {
+          const address = new URL(url, window.location.origin);
+          if (address.pathname === "/api/v3/creative-agent/project-outputs") address.searchParams.delete("t");
+          return `${method} ${address.href}`;
+        }
+
+        function read(path, method, authorization) {
+          return fetch(path, {
+            method, credentials: "include", signal: controller.signal,
+            headers: authorization ? { Authorization: authorization } : undefined,
+          }).catch(() => null);
+        }
+
+        function keep(path, method, authorization, response) {
+          requests.set(keyFor(path, method), { authorization, response });
+          return response;
+        }
+
+        window.takeAlchemyV3StartupResponse = (url, method, authorization, signal) => {
+          if (!requests.size || readToken() !== token) return null;
+          const key = keyFor(url, method);
+          const entry = requests.get(key);
+          if (!entry || entry.authorization !== authorization) return null;
+          if (signal?.aborted) return Promise.reject(signal.reason);
+          requests.delete(key);
+          const response = entry.response.then((value) => {
+            if (readToken() !== token) throw new DOMException("Session changed", "AbortError");
+            return value;
+          });
+          if (!signal) return response;
+          return new Promise((resolve, reject) => {
+            const abort = () => reject(signal.reason);
+            signal.addEventListener("abort", abort, { once: true });
+            response.then(resolve, reject).finally(() => signal.removeEventListener("abort", abort));
+          });
+        };
+
+        const policyPath = "/api/v2/veyra/auth-policy";
+        const sessionPath = "/api/v2/veyra/session-cookie";
+        // Match the desktop catalog and its first cover batch. The app takes each response once.
+        const catalogPath = "/api/v3/creative-agent/projects?limit=9&view=summary";
+        const policy = keep(policyPath, "GET", "", read(policyPath, "GET", ""));
+        const session = keep(sessionPath, "POST", bearer, read(sessionPath, "POST", bearer));
+        const policyDetails = policy.then((response) => response?.ok ? response.clone().json() : null);
+        const projectRead = Promise.all([policyDetails, session]).then(async ([authPolicy, sessionResponse]) => {
+          if (authPolicy?.enabled !== true || !sessionResponse?.ok || readToken() !== token) return null;
+          const response = await read(catalogPath, "GET", bearer);
+          if (!response?.ok || readToken() !== token) return response;
+          const projects = (await response.clone().json()).projects;
+          const ids = (projects || []).slice(0, 2).map((project) => project.project_id).filter(Boolean);
+          if (ids.length && readToken() === token) {
+            const covers = `/api/v3/creative-agent/project-outputs?limit=${ids.length}&compact=true&surface=home_preview&project_ids=${encodeURIComponent(ids.join(","))}&cover_only=true`;
+            keep(covers, "GET", bearer, read(covers, "GET", bearer));
+          }
+          return response;
+        }).catch(() => null);
+        keep(catalogPath, "GET", bearer, projectRead);
       })();
     </script>
     <link rel="stylesheet" href="/static/styles.css?v=__STATIC_STYLES_VERSION__" />

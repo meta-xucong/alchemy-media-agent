@@ -18909,8 +18909,12 @@ async function v2Request(path, options = {}) {
   if (token && !options.skipVeyraAuth && !headers.Authorization) {
     headers.Authorization = `Bearer ${token}`;
   }
-  const response = await fetch(`${v2ApiBase}${path}`, {
-    method: options.method || "GET",
+  const url = `${v2ApiBase}${path}`;
+  const method = options.method || "GET";
+  const started = !options.body && !options.headers
+    && globalThis.takeAlchemyV3StartupResponse?.(url, method, headers.Authorization || "", options.signal);
+  const response = (started && await started) || await fetch(url, {
+    method,
     headers: Object.keys(headers).length ? headers : undefined,
     body: options.body ? JSON.stringify(options.body) : undefined,
     credentials: "include",
@@ -21254,8 +21258,11 @@ async function request(path, options = {}) {
   if (token && !headers.Authorization) {
     headers.Authorization = `Bearer ${token}`;
   }
-  const response = await fetch(path, {
-    method: options.method || "GET",
+  const method = options.method || "GET";
+  const started = !options.body && !options.headers
+    && globalThis.takeAlchemyV3StartupResponse?.(path, method, headers.Authorization || "", options.signal);
+  const response = (started && await started) || await fetch(path, {
+    method,
     headers: Object.keys(headers).length ? headers : undefined,
     body: options.body ? JSON.stringify(options.body) : undefined,
     credentials: "include",
