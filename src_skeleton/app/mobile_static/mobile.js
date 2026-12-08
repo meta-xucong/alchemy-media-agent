@@ -4057,6 +4057,39 @@ function mergeMobileV3ProjectItems(primaryItems, fallbackItems) {
 }
 
 const mobileV3HomePreviewsPending = new Set();
+let mobileV3HomeCountReads = Promise.resolve();
+
+function queueMobileV3HomeProjectCounts(projectIds, token) {
+  scheduleIdleTask(() => {
+    mobileV3HomeCountReads = mobileV3HomeCountReads.then(async () => {
+      for (let start = 0; start < projectIds.length; start += 2) {
+        if (token !== getVeyraToken() || activePanelName() !== "v3") return;
+        const batch = projectIds.slice(start, start + 2);
+        const projects = mobileV3State.projects.filter((project) => batch.includes(project.project_id)
+          && !mobileV3HomePreviewsPending.has(project.project_id)
+          && !(mobileV3ProjectVisibleOutputCountKnown(project) && mobileV3ProjectHistoryOutputCountKnown(project)
+            && mobileV3ProjectReviewOutputCountKnown(project)));
+        if (!projects.length) continue;
+        const ids = projects.map((project) => project.project_id);
+        const path = `/project-outputs?limit=${ids.length}&compact=true&surface=home_preview&project_ids=${encodeURIComponent(ids.join(","))}`;
+        const payload = await withRequestDeadline((signal) => mobileV3Request(path, { signal, priority: "low" })).catch(() => null);
+        if (!payload || token !== getVeyraToken()) continue;
+        const unchanged = new Set(mobileV3State.projects.filter((project) => projects.includes(project)).map((project) => project.project_id));
+        const scopedCounts = (counts) => Object.fromEntries(Object.entries(counts || {}).filter(([id]) => unchanged.has(id)));
+        syncMobileV3HomeProjectCounts(scopedCounts(payload.project_output_counts));
+        syncMobileV3HomeProjectHistoryCounts(scopedCounts(payload.project_history_counts));
+        syncMobileV3HomeProjectReviewCounts(scopedCounts(payload.project_review_counts));
+
+        const groups = new Map(mobileV3ProjectGroupsFromProjects().map((group) => [group.projectId, group]));
+        for (const card of document.querySelectorAll("#mobileV3ProjectGrid article[data-mobile-v3-project-id]")) {
+          const id = card.dataset.mobileV3ProjectId;
+          const label = card.querySelector("[data-v3-home-image-count]");
+          if (label && unchanged.has(id) && groups.has(id)) label.textContent = mobileV3ProjectImageCountLabel(groups.get(id));
+        }
+      }
+    }).catch(() => {});
+  });
+}
 
 async function loadMobileV3HomePreviews(projectIds) {
   const ids = [...new Set(projectIds)].filter((id) => id && !mobileV3HomePreviewsPending.has(id));
@@ -4093,6 +4126,7 @@ async function loadMobileV3HomePreviews(projectIds) {
   } finally {
     ids.forEach((id) => mobileV3HomePreviewsPending.delete(id));
   }
+  if (ownsRead()) queueMobileV3HomeProjectCounts(ids, token);
 }
 
 async function loadMobileV3HomePreviewBatch(projectIds, ownsRead) {
@@ -4740,12 +4774,7 @@ function mobileV3GroupFromProject(project, outputGroup = null) {
 }
 
 function mobileV3ProjectImageCountLabel(group) {
-  const cover = group?.project?.home_cover;
-  if (mobileV3State.outputsSurface === "home_preview" && cover) {
-    if (cover.kind === "review") return "待复核图片";
-    if (cover.kind === "history") return "历史图片";
-    return "项目图片";
-  }
+  const cover = mobileV3State.outputsSurface === "home_preview" ? group?.project?.home_cover : null;
   const formalKnown = mobileV3ProjectVisibleOutputCountKnown(group?.project);
   const formalCount = mobileV3ProjectVisibleOutputCount(group?.project);
   const historyCount = mobileV3ProjectHistoryOutputCount(group?.project);
@@ -4784,7 +4813,7 @@ function mobileV3ProjectImageCountLabel(group) {
     if (parts.length) return parts.join(" · ");
     return `${formalCount} 张图片`;
   } else {
-    if (observedFormalCount > 0 || (formalKnown && observedHistoryCount === 0 && observedReviewCount === 0)) {
+    if (observedFormalCount > 0 || (!cover && formalKnown && observedHistoryCount === 0 && observedReviewCount === 0)) {
       parts.push(`${formalCount || observedFormalCount} 张图片`);
     }
     if (observedHistoryCount > 0) parts.push(`${observedHistoryCount} 张历史图片`);
@@ -4792,6 +4821,11 @@ function mobileV3ProjectImageCountLabel(group) {
       parts.push(parts.length ? `${observedReviewCount} 张待复核` : `${observedReviewCount} 张待复核图片`);
     }
     if (parts.length) return parts.join(" · ");
+    if (cover) {
+      if (cover.kind === "review") return "待复核图片";
+      if (cover.kind === "history") return "历史图片";
+      return "项目图片";
+    }
     if (formalKnown) return `${formalCount} 张图片`;
   }
   if (group?.previewOnly && group?.items?.length) {
@@ -4929,7 +4963,7 @@ function renderMobileV3ProjectCards({ deferImages = false } = {}) {
       <button class="v3-mobile-project-copy v3-mobile-project-open" type="button" data-mobile-v3-open-project-detail="${escapeHtml(projectId)}" aria-label="打开项目主页：${escapeHtml(mobileV3ProjectTitle(project))}">
         <strong>${escapeHtml(mobileV3ProjectTitle(project))}</strong>
         <span>${escapeHtml(mobileV3ProjectDisplayGoal(project))}</span>
-        <small>${visualCountLabel} · 生成方式：${escapeHtml(generatedImageSourceText(latest, project))} · ${formatDate(latest?.created_at || project.updated_at || project.created_at)}</small>
+        <small><span data-v3-home-image-count>${visualCountLabel}</span> · 生成方式：${escapeHtml(generatedImageSourceText(latest, project))} · ${formatDate(latest?.created_at || project.updated_at || project.created_at)}</small>
       </button>
       <button class="button compact secondary" type="button" data-mobile-v3-open-project="${escapeHtml(projectId)}">查看图片</button>
     `;
@@ -16477,6 +16511,7 @@ async function request(path, options = {}) {
     body: options.body ? JSON.stringify(options.body) : undefined,
     credentials: "include",
     signal: options.signal,
+    ...(options.priority ? { priority: options.priority } : {}),
   });
   if (!response.ok) {
     const detail = await response.text();

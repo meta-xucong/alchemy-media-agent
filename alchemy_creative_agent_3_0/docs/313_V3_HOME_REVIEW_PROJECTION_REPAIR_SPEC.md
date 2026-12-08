@@ -44,9 +44,10 @@ Desktop and mobile home cards request `surface=home_preview&cover_only=true`.
 This projection chooses the newest displayable image by output creation time
 using the existing delivery, review, and legacy history predicates. It returns
 one thumbnail per project and stops checking as soon as it finds a second
-displayable image to enable the card stack. Counts and full media are read in
-project detail. The count-bearing `home_preview` response remains available to
-existing clients that omit `cover_only`.
+displayable image to enable the card stack. After rendering the covers, the
+browser reads the exact counts in small background batches from the existing
+count-bearing `home_preview` projection. The count response updates the card
+labels without replacing the cover. Full media still loads in project detail.
 
 ### 3.1 Separate three public facts
 

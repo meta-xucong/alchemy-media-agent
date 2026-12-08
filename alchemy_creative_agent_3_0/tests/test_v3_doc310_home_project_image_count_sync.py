@@ -171,6 +171,7 @@ def test_desktop_home_count_projection_renders_numeric_count_and_known_zero() ->
                   });
                   v3State.workspaceMode = "standard";
                   v3State.projects = [base("count-four", "Four images"), base("count-zero", "No images")];
+                  v3State.projects[0].home_cover = { kind: "formal", has_stack: true };
                   v3State.projectRenderLimit = 4;
                   v3State.projectsHasMore = false;
                   v3State.projectsLoading = false;
@@ -224,6 +225,7 @@ def test_mobile_home_count_projection_renders_numeric_count_and_known_zero() -> 
                   });
                   mobileV3State.workspaceMode = "standard";
                   mobileV3State.projects = [base("mobile-four", "Four images"), base("mobile-zero", "No images")];
+                  mobileV3State.projects[0].home_cover = { kind: "formal", has_stack: true };
                   mobileV3State.projectRenderLimit = 4;
                   mobileV3State.projectsHasMore = false;
                   mobileV3State.outputs = [{

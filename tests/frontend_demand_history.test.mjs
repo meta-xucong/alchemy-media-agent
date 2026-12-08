@@ -1843,6 +1843,7 @@ for (const shell of shells) {
 
   test(shell.name + ": V3 home continues in small batches and splits a stalled pair", async () => {
     const batches = [];
+    const countBatches = [];
     const first = deferred();
     const rest = deferred();
     const makeRequest = (batch) => {
@@ -1859,6 +1860,8 @@ for (const shell of shells) {
       mobileV3HomePreviewsPending: new Set(),
       loadV3ProjectOutputs: ({ projectIds }) => makeRequest(projectIds),
       loadMobileV3HomePreviewBatch: (projectIds) => makeRequest(projectIds),
+      queueV3HomeProjectCounts: (projectIds) => countBatches.push([...projectIds]),
+      queueMobileV3HomeProjectCounts: (projectIds) => countBatches.push([...projectIds]),
       v3TransientReadError: (error) => error.name === "TimeoutError",
       markV3HomePreviewStale: () => assert.fail("the individual cover reads recover the pair"),
       markMobileV3HomePreviewStale: () => assert.fail("the individual cover reads recover the pair"),
@@ -1872,7 +1875,9 @@ for (const shell of shells) {
     rest.reject(Object.assign(new Error("cover request stalled"), { name: "TimeoutError" }));
     await new Promise((resolve) => setImmediate(resolve));
     assert.deepEqual(batches, [["p1", "p2"], ["p3", "p4"], ["p3"], ["p4"], ["p5", "p6"]]);
+    assert.deepEqual(countBatches, []);
     first.resolve();
     await result;
+    assert.deepEqual(countBatches, [["p1", "p2", "p3", "p4", "p5", "p6"]]);
   });
 }

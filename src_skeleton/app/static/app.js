@@ -3594,11 +3594,53 @@ async function loadV3Projects({ silent = false, force = false, loadMore = false 
 }
 
 const v3HomePreviewsPending = new Set();
+let v3HomeCountReads = Promise.resolve();
+
+function queueV3HomeProjectCounts(projectIds, token) {
+  scheduleIdleTask(() => {
+    v3HomeCountReads = v3HomeCountReads.then(async () => {
+      for (let start = 0; start < projectIds.length; start += 2) {
+        if (token !== getVeyraToken() || activePanelName() !== "v3") return;
+        const batch = projectIds.slice(start, start + 2);
+        const projects = v3State.projects.filter((project) => batch.includes(project.project_id)
+          && !v3HomePreviewsPending.has(project.project_id)
+          && !(v3ProjectVisibleOutputCountKnown(project) && v3ProjectHistoryOutputCountKnown(project)
+            && v3ProjectReviewOutputCountKnown(project)));
+        if (!projects.length) continue;
+        const ids = projects.map((project) => project.project_id);
+        const path = `${v3ApiBase}/project-outputs?limit=${ids.length}&compact=true&surface=home_preview&project_ids=${encodeURIComponent(ids.join(","))}`;
+        const payload = await withRequestDeadline((signal) => request(path, { signal, priority: "low" })).catch(() => null);
+        if (!payload || token !== getVeyraToken()) continue;
+        const unchanged = new Set(v3State.projects.filter((project) => projects.includes(project)).map((project) => project.project_id));
+        const scopedCounts = (counts) => Object.fromEntries(Object.entries(counts || {}).filter(([id]) => unchanged.has(id)));
+        syncV3HomeProjectCounts(scopedCounts(payload.project_output_counts));
+        syncV3HomeProjectHistoryCounts(scopedCounts(payload.project_history_counts));
+        syncV3HomeProjectReviewCounts(scopedCounts(payload.project_review_counts));
+
+        const groups = new Map(v3ProjectImageGroups().map((group) => [group.projectId, group]));
+        for (const card of els.v3HistoryList?.querySelectorAll("article[data-v3-history-project-group]") || []) {
+          const id = card.dataset.v3HistoryProjectGroup;
+          const label = card.querySelector("[data-v3-home-image-count]");
+          if (label && unchanged.has(id) && groups.has(id)) label.textContent = v3ProjectImageCountLabel(groups.get(id));
+        }
+        for (const card of els.v3ProjectList?.querySelectorAll("article[data-v3-project-id]") || []) {
+          const id = card.dataset.v3ProjectId;
+          const label = card.querySelector("[data-v3-home-image-count]");
+          const project = groups.get(id)?.project;
+          if (label && project && unchanged.has(id)) {
+            label.textContent = `${v3ProjectImageCountText(project)} · ${Number(project.job_count || 0)} 次生成 · ${Number(project.selected_asset_count || 0)} 个已选`;
+          }
+        }
+      }
+    }).catch(() => {});
+  });
+}
 
 async function loadV3HomePreviews(projectIds, { force = false } = {}) {
   const projectsById = new Map(v3State.projects.map((project) => [project.project_id, project]));
   const freshSince = Date.now() - v3HomePreviewCacheMaxAgeMs;
-  const ids = [...new Set(projectIds)].filter((id) => {
+  const requested = [...new Set(projectIds)].filter((id) => projectsById.has(id));
+  const ids = requested.filter((id) => {
     const project = projectsById.get(id);
     return project && !v3HomePreviewsPending.has(id) && (
       force || project.home_preview_stale === true
@@ -3606,8 +3648,12 @@ async function loadV3HomePreviews(projectIds, { force = false } = {}) {
       || !v3ProjectHomeThumbnailUrls(project).length
     );
   });
-  if (!ids.length) return;
   const token = getVeyraToken();
+  if (!ids.length) {
+    const ready = requested.filter((id) => !v3HomePreviewsPending.has(id));
+    if (ready.length) queueV3HomeProjectCounts(ready, token);
+    return;
+  }
   const ownsRead = () => token === getVeyraToken();
   ids.forEach((id) => v3HomePreviewsPending.add(id));
   const readBatch = async (batch) => {
@@ -3647,6 +3693,7 @@ async function loadV3HomePreviews(projectIds, { force = false } = {}) {
   } finally {
     ids.forEach((id) => v3HomePreviewsPending.delete(id));
   }
+  if (ownsRead()) queueV3HomeProjectCounts(requested, token);
 }
 
 async function loadV3History(options = {}) {
@@ -4334,12 +4381,7 @@ function v3ProjectEmptyImageLabel(project) {
 }
 
 function v3ProjectImageCountLabel(group) {
-  const cover = group?.project?.home_cover;
-  if (v3State.imageHistorySurface === "home_preview" && cover) {
-    if (cover.kind === "review") return "待复核图片";
-    if (cover.kind === "history") return "历史图片";
-    return "项目图片";
-  }
+  const cover = v3State.imageHistorySurface === "home_preview" ? group?.project?.home_cover : null;
   const formalKnown = v3ProjectVisibleOutputCountKnown(group?.project);
   const formalCount = v3ProjectVisibleOutputCount(group?.project);
   const historyCount = v3ProjectHistoryOutputCount(group?.project);
@@ -4378,7 +4420,7 @@ function v3ProjectImageCountLabel(group) {
     if (parts.length) return parts.join(" · ");
     return `${formalCount} 张图片`;
   } else {
-    if (observedFormalCount > 0 || (formalKnown && observedHistoryCount === 0 && observedReviewCount === 0)) {
+    if (observedFormalCount > 0 || (!cover && formalKnown && observedHistoryCount === 0 && observedReviewCount === 0)) {
       parts.push(`${formalCount || observedFormalCount} 张图片`);
     }
     if (observedHistoryCount > 0) parts.push(`${observedHistoryCount} 张历史图片`);
@@ -4386,6 +4428,11 @@ function v3ProjectImageCountLabel(group) {
       parts.push(parts.length ? `${observedReviewCount} 张待复核` : `${observedReviewCount} 张待复核图片`);
     }
     if (parts.length) return parts.join(" · ");
+    if (cover) {
+      if (cover.kind === "review") return "待复核图片";
+      if (cover.kind === "history") return "历史图片";
+      return "项目图片";
+    }
     if (formalKnown) return `${formalCount} 张图片`;
   }
   if (v3State.imageHistorySurface === "home_preview" && group?.items?.length) {
@@ -4618,7 +4665,7 @@ function renderV3Projects() {
       </div>
       <div class="v3-history-meta">
         <span>${escapeHtml(v3ProjectTemplateLabel(item))}</span>
-        <span>${escapeHtml(v3ProjectImageCountText(item))} · ${Number(item.job_count || 0)} 次生成 · ${Number(item.selected_asset_count || 0)} 个已选</span>
+        <span data-v3-home-image-count>${escapeHtml(v3ProjectImageCountText(item))} · ${Number(item.job_count || 0)} 次生成 · ${Number(item.selected_asset_count || 0)} 个已选</span>
       </div>
       <div class="v3-project-card-actions">
         <button type="button" class="button compact secondary" data-v3-project-action="open_project" data-v3-project-id="${escapeHtml(item.project_id)}">继续项目</button>
@@ -4695,7 +4742,7 @@ function renderV3History() {
         <strong>${escapeHtml(v3ShortText(groupTitle, 32))}</strong>
         <div class="v3-history-meta">
           <span>${escapeHtml(v3TemplatePlainLabel(group.templateId || "general_template"))}</span>
-          <span>${countLabel}</span>
+          <span data-v3-home-image-count>${countLabel}</span>
           ${group.latestItem ? `<span class="v3-source-badge" title="生成方式">${escapeHtml(generatedImageSourceText(group.latestItem, group.project))}</span>` : ""}
           ${group.latestAt ? `<span>${escapeHtml(formatDate(group.latestAt))}</span>` : ""}
         </div>
@@ -21267,6 +21314,7 @@ async function request(path, options = {}) {
     body: options.body ? JSON.stringify(options.body) : undefined,
     credentials: "include",
     signal: options.signal,
+    ...(options.priority ? { priority: options.priority } : {}),
   });
   if (!response.ok) {
     const detail = await response.text();
