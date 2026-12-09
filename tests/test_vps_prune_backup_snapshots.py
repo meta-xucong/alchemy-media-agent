@@ -205,15 +205,19 @@ def test_completed_cutover_discards_only_release_snapshots_after_live_check(tmp_
     assert [item['state'] for item in receipt if item['operation'] == 'retire_completed_cutover_snapshot'] == ['intent', 'removed']
 
 
-def test_activation_discards_temporary_rollback_snapshot_only_after_public_acceptance():
+def test_activation_retains_the_latest_rollback_snapshot_before_post_release_cleanup():
     workflow = (Path(__file__).parents[1] / '.github/workflows/guarded-vps-activate.yml').read_text(encoding='utf-8')
-    finalization = workflow.index('--mode finalize-cutover')
-    assert workflow.index('protected_ok "$project_status" || fail_public_open v3_projects_not_protected') < finalization
-    assert workflow.index('fail_public_open maintenance_timer_restore_unverified') < finalization
-    assert finalization < workflow.index('GUARDED_ACTIVATE_RESULT=pass')
-    assert '--confirmation DISCARD-COMPLETED-CUTOVER-SNAPSHOTS' in workflow
+    retention = workflow.index('--mode retain-latest')
+    cleanup = workflow.index('-m scripts.vps_post_release_cleanup')
+    assert workflow.index('protected_ok "$project_status" || fail_public_open v3_projects_not_protected') < retention
+    assert workflow.index('fail_public_open maintenance_timer_restore_unverified') < retention
+    assert workflow.index('GUARDED_ACTIVATE_WATCHDOG=active') < workflow.index('GUARDED_ACTIVATE_RESULT=pass') < retention
+    assert retention < workflow.index('GUARDED_ACTIVATE_BACKUP_RETENTION=pass') < cleanup
+    assert '--confirmation RETAIN-ONE-ROLLBACK-SNAPSHOT' in workflow
+    assert '--mode finalize-cutover' not in workflow
     assert '--keep-name "${maintenance_backup##*/}"' in workflow
     assert 'GUARDED_ACTIVATE_BACKUP_RETENTION=blocked' in workflow
+    assert 'GUARDED_ACTIVATE_POST_RELEASE_CLEANUP=skipped_without_verified_backup' in workflow
 
 
 def test_archive_name_and_metadata_are_bound_in_the_inspection_selection(tmp_path):

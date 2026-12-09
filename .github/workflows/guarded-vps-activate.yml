@@ -1003,26 +1003,6 @@ jobs:
           fi
 
           rollback_sha="$(git -C "$old_release" rev-parse HEAD)" || fail_public_open rollback_revision_unavailable
-          if backup_retention_output="$(python3 "$candidate_release/scripts/vps_prune_backup_snapshots.py" \
-            --expected-active-sha "$expected_sha" \
-            --expected-rollback-sha "$rollback_sha" \
-            --keep-name "${maintenance_backup##*/}" \
-            --mode finalize-cutover \
-            --confirmation DISCARD-COMPLETED-CUTOVER-SNAPSHOTS 2>&1)"; then
-            printf '%s\n' "$backup_retention_output"
-            printf 'GUARDED_ACTIVATE_BACKUP_RETENTION=pass\n'
-          else
-            printf '%s\n' "$backup_retention_output" >&2
-            printf 'GUARDED_ACTIVATE_BACKUP_RETENTION=blocked\n' >&2
-          fi
-          printf 'GUARDED_ACTIVATE_RESULT=pass\n'
-          printf 'GUARDED_ACTIVATE_TARGET_SHA=%s\n' "$expected_sha"
-          printf 'GUARDED_ACTIVATE_OLD_RELEASE=%s\n' "$old_release"
-          printf 'GUARDED_ACTIVATE_ACTIVE_RELEASE=%s\n' "$(realpath "$deploy_link")"
-          printf 'GUARDED_ACTIVATE_HEALTH=v1_v2_local_public_200\n'
-          printf 'GUARDED_ACTIVATE_FRONTEND=desktop_h5_static_markers_verified\n'
-          printf 'GUARDED_ACTIVATE_PROTECTION=v3_projects_%s\n' "$project_status"
-          printf 'GUARDED_ACTIVATE_ROLLBACK=not_needed\n'
           # A supervisor install failure must not close the healthy live app.
           if install -m 644 "$candidate_release"/ops/vps-release/alchemy-media-agent-watchdog.{service,timer} /etc/systemd/system/ \
             && systemctl daemon-reload \
@@ -1032,5 +1012,39 @@ jobs:
           else
             printf 'GUARDED_ACTIVATE_WATCHDOG=install_failed\n' >&2
             exit 1
+          fi
+
+          printf 'GUARDED_ACTIVATE_RESULT=pass\n'
+          printf 'GUARDED_ACTIVATE_TARGET_SHA=%s\n' "$expected_sha"
+          printf 'GUARDED_ACTIVATE_OLD_RELEASE=%s\n' "$old_release"
+          printf 'GUARDED_ACTIVATE_ACTIVE_RELEASE=%s\n' "$(realpath "$deploy_link")"
+          printf 'GUARDED_ACTIVATE_HEALTH=v1_v2_local_public_200\n'
+          printf 'GUARDED_ACTIVATE_FRONTEND=desktop_h5_static_markers_verified\n'
+          printf 'GUARDED_ACTIVATE_PROTECTION=v3_projects_%s\n' "$project_status"
+          printf 'GUARDED_ACTIVATE_ROLLBACK=not_needed\n'
+          # The release is serving traffic. Housekeeping shares the release
+          # lock, but any failure here is reported without invoking rollback.
+          trap - ERR
+          if backup_retention_output="$(nice -n 15 ionice -c 3 python3 "$candidate_release/scripts/vps_prune_backup_snapshots.py" \
+            --expected-active-sha "$expected_sha" \
+            --expected-rollback-sha "$rollback_sha" \
+            --keep-name "${maintenance_backup##*/}" \
+            --mode retain-latest \
+            --confirmation RETAIN-ONE-ROLLBACK-SNAPSHOT 2>&1)"; then
+            printf '%s\n' "$backup_retention_output"
+            printf 'GUARDED_ACTIVATE_BACKUP_RETENTION=pass\n'
+            if cleanup_output="$(cd "$candidate_release" && nice -n 15 ionice -c 3 python3 -B -m scripts.vps_post_release_cleanup \
+              --active-sha "$expected_sha" --previous-sha "$rollback_sha" \
+              --keep-snapshot "${maintenance_backup##*/}" --apply 2>&1)"; then
+              printf '%s\n' "$cleanup_output"
+              printf 'GUARDED_ACTIVATE_POST_RELEASE_CLEANUP=pass\n'
+            else
+              printf '%s\n' "$cleanup_output" >&2
+              printf 'GUARDED_ACTIVATE_POST_RELEASE_CLEANUP=blocked\n' >&2
+            fi
+          else
+            printf '%s\n' "$backup_retention_output" >&2
+            printf 'GUARDED_ACTIVATE_BACKUP_RETENTION=blocked\n' >&2
+            printf 'GUARDED_ACTIVATE_POST_RELEASE_CLEANUP=skipped_without_verified_backup\n' >&2
           fi
           REMOTE_SCRIPT
