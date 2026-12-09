@@ -1,0 +1,22 @@
+{
+  "case_github_evolinkai_ad_creative_0177_007c39": {
+    "slots": [
+      {"role": "title", "box": [0.15, 0.055, 0.70, 0.115], "align": "center", "family": "sans", "ink": ["#294523", "#faf3de", "#172416"]}
+    ]
+  },
+  "case_github_evolinkai_ecommerce_0154_ddd143": {
+    "slots": [
+      {"role": "title", "box": [0.065, 0.071, 0.52, 0.105], "align": "left", "family": "serif", "ink": ["#4c3021", "#fff1d6"]},
+      {"role": "footer", "box": [0.10, 0.902, 0.80, 0.065], "align": "center", "family": "sans", "ink": ["#4c3021", "#fff1d6"]}
+    ]
+  },
+  "case_structured_532": {
+    "panel_grid": [2, 3]
+  },
+  "case_structured_545": {
+    "slots": [
+      {"role": "title", "box": [0.17, 0.82, 0.66, 0.057], "align": "center", "family": "serif", "ink": ["#f7eacc", "#152e43"]},
+      {"role": "subtitle", "box": [0.27, 0.887, 0.46, 0.04], "align": "center", "family": "serif", "ink": ["#f7eacc", "#152e43"]}
+    ]
+  }
+}
