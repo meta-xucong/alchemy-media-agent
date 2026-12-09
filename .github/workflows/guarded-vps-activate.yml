@@ -291,6 +291,7 @@ jobs:
           }
 
           backup_stores() {
+            bash "$candidate_release/ops/vps-release/verify-backup-mount.sh" || return 1
             local inventory_file="$maintenance_backup/database-inventory.bin"
             inventory_databases > "$inventory_file" || return 1
             require_backup_capacity "$inventory_file" || return 1
@@ -788,7 +789,7 @@ jobs:
           require_disk_floor "$v1_media" || stop_pre v1_disk_floor_not_met
           require_disk_floor "$v2_data" || stop_pre v2_disk_floor_not_met
           require_disk_floor "$v2_history_dir" || stop_pre v2_history_disk_floor_not_met
-          mkdir -p "$maintenance_backup_root"
+          bash "$candidate_release/ops/vps-release/verify-backup-mount.sh" || stop_pre release_backup_data_mount_unavailable
           require_disk_floor "$maintenance_backup_root" || stop_pre backup_disk_floor_not_met
           verify_v3_runtime_storage_roots "$old_env" || stop_pre v3_storage_roots_unverified
           verify_v3_runtime_storage_roots "$candidate_release/src_skeleton/.env" || stop_pre candidate_v3_storage_roots_unverified

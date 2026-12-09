@@ -1,0 +1,12 @@
+[Unit]
+Description=Alchemy release backups on the data disk
+RequiresMountsFor=/mnt/alchemy-data
+
+[Mount]
+What=/mnt/alchemy-data/alchemy-release-backups
+Where=/var/backups/alchemy
+Type=none
+Options=bind
+
+[Install]
+WantedBy=local-fs.target

@@ -98,6 +98,9 @@ jobs:
           [ "$(git -C "$active_release" rev-parse origin/main)" = "$expected_sha" ] || stop origin_main_target_mismatch
           [ "$(git -C "$active_release" cat-file -t "${expected_sha}^{commit}")" = commit ] || stop target_commit_unavailable
           git -C "$active_release" diff --quiet || stop active_release_changed_after_fetch
+          git -C "$active_release" show "$expected_sha:ops/vps-release/verify-backup-mount.sh" \
+            | bash || stop release_backup_data_mount_unavailable
+          printf 'GUARDED_PREFLIGHT_BACKUP_MOUNT=%s\n' "$(findmnt -rn -M /var/backups/alchemy -o SOURCE,TARGET)"
           printf 'GUARDED_PREFLIGHT_RESULT=pass\n'
           printf 'GUARDED_PREFLIGHT_TARGET_SHA=%s\n' "$expected_sha"
           printf 'GUARDED_PREFLIGHT_ACTIVE_RELEASE=%s\n' "$active_release"

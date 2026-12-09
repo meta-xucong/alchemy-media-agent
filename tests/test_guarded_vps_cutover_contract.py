@@ -18,6 +18,22 @@ def test_activation_requires_explicit_maintenance_and_disk_budget() -> None:
     assert "VPS_HOST" in workflow
 
 
+def test_release_requires_the_persistent_backup_mount_before_fencing() -> None:
+    workflows = ROOT / ".github" / "workflows"
+    preflight = (workflows / "guarded-vps-preflight.yml").read_text(encoding="utf-8")
+    activate = (workflows / "guarded-vps-activate.yml").read_text(encoding="utf-8")
+    guard = "ops/vps-release/verify-backup-mount.sh"
+    unit = (ROOT / "ops" / "vps-release" / "var-backups-alchemy.mount").read_text(encoding="utf-8")
+
+    assert "RequiresMountsFor=/mnt/alchemy-data\n" in unit
+    assert "What=/mnt/alchemy-data/alchemy-release-backups\n" in unit
+    assert "Where=/var/backups/alchemy\n" in unit
+    assert "WantedBy=local-fs.target\n" in unit
+    assert preflight.index(guard) < preflight.index("GUARDED_PREFLIGHT_RESULT=pass")
+    assert activate.index("stop_pre release_backup_data_mount_unavailable") < activate.index("maintenance_active=1")
+    assert activate.index(guard, activate.index("backup_stores()")) < activate.index("inventory_databases >")
+
+
 def test_activation_targets_the_enabled_nginx_config_file() -> None:
     workflow = (ROOT / ".github" / "workflows" / "guarded-vps-activate.yml").read_text(encoding="utf-8")
 
