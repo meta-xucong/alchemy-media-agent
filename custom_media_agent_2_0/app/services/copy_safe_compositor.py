@@ -16,6 +16,7 @@ _FONTS = {
     "serif": (("NotoSerifCJK-Regular.ttc", 2), ("NotoSerifSC-VF.ttf", 0), ("simsun.ttc", 0)),
 }
 _INK_HEIGHT = {"title": (0.024, 0.042), "subtitle": (0.017, 0.026), "footer": (0.017, 0.024)}
+_FONT_WEIGHT = {"title": 500, "subtitle": 400, "footer": 400}
 
 
 def typography_fonts_ready() -> bool:
@@ -39,6 +40,17 @@ def _font(family: str):
 def _luminance(rgb: tuple[int, int, int]) -> float:
     linear = [c / 3294.6 if c <= 10 else ((c / 255 + 0.055) / 1.055) ** 2.4 for c in rgb]
     return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2]
+
+
+def _set_role_weight(font, role: str) -> None:
+    try:
+        axes = font.get_variation_axes()
+    except OSError:
+        return  # A static Regular face already has its role's base weight.
+    values = [min(axis["maximum"], max(axis["minimum"], _FONT_WEIGHT[role]))
+              if axis["name"] == b"Weight" else axis["default"] for axis in axes]
+    if values:
+        font.set_variation_by_axes(values)
 
 
 def _panel_ink(panel, palette: list[str]) -> tuple[str | None, str | None]:
@@ -80,6 +92,7 @@ def _fit_slot(draw, text: str, font, role: str, panel: tuple[int, int, int, int]
     while low <= high:
         trial = (low + high) // 2
         trial_font = font.font_variant(size=trial)
+        _set_role_weight(trial_font, role)
         box = draw.textbbox((0, 0), text, font=trial_font)
         width, height = box[2] - box[0], box[3] - box[1]
         if width <= max_width and height <= max_height:

@@ -135,6 +135,22 @@ def test_contrast_uses_measured_background_and_approved_ink_colors():
     assert compositor._panel_ink(panel, ["#294523", "#faf3de"]) == (None, "insufficient_text_contrast")
 
 
+def test_role_weight_sets_variable_font_axis_without_changing_other_axes():
+    class Font:
+        def get_variation_axes(self):
+            return [{"name": b"Weight", "minimum": 100, "default": 100, "maximum": 900},
+                    {"name": b"Width", "minimum": 75, "default": 100, "maximum": 125}]
+
+        def set_variation_by_axes(self, values):
+            self.values = values
+
+    font = Font()
+    compositor._set_role_weight(font, "title")
+    assert font.values == [500, 100]
+    compositor._set_role_weight(font, "footer")
+    assert font.values == [400, 100]
+
+
 def test_no_partial_render_if_footer_cannot_fit(monkeypatch):
     monkeypatch.setattr(compositor, "_font", lambda _: ImageFont.load_default(size=32))
     layout = plan(GRAIN, 'Headline "GRAIN". Footer "Smooth grain drink".').user_variables["typography_layout"]
