@@ -113,15 +113,22 @@ def test_text_only_poster_checks_layout_and_retains_reviewed_image(job, monkeypa
     (True, True, True, None),
 ])
 def test_typography_gates_are_independent_of_overall_vision_pass(job, monkeypatch, layout_ok, copy_ok, composed, risk):
-    job.prompt_plan.user_variables = {"typography_layout": {
-        "profile": "image_led", "panel_grid": [2, 3], "declared_copy": {"title": "LATTE"}, "slots": [{"role": "title"}],
-    }}
+    job.prompt_plan.user_variables = {
+        "typography_layout": {"profile": "image_led", "panel_grid": [2, 3], "declared_copy": {"title": "LATTE"},
+                              "slots": [{"role": "title"}]},
+        "user_prompt": "Title LATTE",
+        "generation_prompt": "Leave the title rectangle blank and draw no letters.",
+    }
     if composed:
         job.outputs[0].metadata["typography_composition"] = {"state": "composed"}
 
     def handler(request):
         parts = json.loads(request.content)["messages"][0]["content"]
         assert '"panel_grid":[2,3]' in parts[0]["text"]
+        assert '"final_composition"' in parts[0]["text"]
+        assert "planned title and supporting copy must be visible" in parts[0]["text"]
+        assert "Leave the title rectangle blank" not in parts[0]["text"]
+        assert "Title LATTE" in parts[0]["text"]
         assert parts[2]["text"].startswith("Small rendition")
         return reply({"decision": "pass", "references_match": True, "notes": [], "issues": [],
                       "typography_design_matches": True, "per_canvas_layout_matches": layout_ok,

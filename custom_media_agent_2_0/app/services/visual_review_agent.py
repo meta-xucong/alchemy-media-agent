@@ -198,6 +198,14 @@ def _review_content(output: ImageOutput, job: ImageJob) -> list[dict]:
             "Set typography_copy_matches true only after reading each declared text role on the full-size result "
             "and confirming exact spelling, characters and punctuation in a single occurrence. Line wrapping may vary. "
         )
+    if typography_layout.get("slots"):
+        typography_gates += (
+            "The first image is the finished delivery image. The planned title and supporting copy must be visible in their "
+            "final areas. A composed receipt means the text was placed by the local compositor. Judge the result with the copy present. "
+        )
+    generation_context = {"generation_context": variables.get("generation_prompt") or job.prompt_plan.prompt}
+    if typography_layout.get("slots"):
+        generation_context = {"final_composition": output.metadata.get("typography_composition") or {}}
     poster_checks = (
         "For this poster, use the user's original copy to check material omissions, wrong text, numbers or offers. "
         "Check information hierarchy between headline, supporting copy and call to action, legibility of lists, "
@@ -230,7 +238,7 @@ def _review_content(output: ImageOutput, job: ImageJob) -> list[dict]:
         + poster_checks + layout_checks + typography_check + typography_gates
         + "\n"
         + json.dumps({"user_request": user_request,
-                      "generation_context": variables.get("generation_prompt") or job.prompt_plan.prompt,
+                      **generation_context,
                       "explicit_template_lock": bool(variables.get("template_lock_enabled") and (variables.get("template_lock_contract") or {}).get("locked_case_id")),
                       "reference_image_count": len(references),
                       **({"template_layout_regions": layout_regions} if layout_regions else {}),

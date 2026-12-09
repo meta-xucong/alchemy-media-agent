@@ -124,6 +124,22 @@ def typography_layout_guidance(layout: dict) -> str:
     return " ".join(lines)
 
 
+def project_typography_base_scene(text: str, layout: dict) -> str:
+    """Keep approved copy as final layout data instead of renderer lettering."""
+    for slot in layout.get("slots", []):
+        role, copy = slot["role"], slot["text"]
+        marker = f"[reserved {role} area]"
+        explicit = _ROLE_COPY[role] + _COPY_LINK + re.escape(copy)
+        text = re.sub(explicit, marker, text, flags=re.I)
+        for left, right in (("「", "」"), ("『", "』"), ("“", "”"), ('"', '"'), ("'", "'")):
+            text = text.replace(f"{left}{copy}{right}", marker)
+        # Preserve semantic subject mentions such as the food name in prose.
+        # Capitalized display copy and multi-part straplines belong to the slot.
+        if (copy.isascii() and copy.isupper() and " " in copy) or (role == "footer" and len(copy) >= 8):
+            text = text.replace(copy, marker)
+    return text
+
+
 def build_typography_profile(
     user_prompt: str, *, template: PromptCase | None, layout_regions: list[dict] | None = None,
 ) -> str | None:

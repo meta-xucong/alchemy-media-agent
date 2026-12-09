@@ -14,6 +14,7 @@ from app.services.typography_design import (
     TYPOGRAPHY_LAYOUT_INTENT_ID,
     build_typography_layout,
     build_typography_profile,
+    project_typography_base_scene,
     typography_generation_guidance,
     typography_layout_guidance,
 )
@@ -230,8 +231,16 @@ def compose_prompt_plan(
             "title": "TYPOGRAPHY DESIGN",
             "text": typography_generation_guidance(typography_profile),
         })
+    renderer_request = user_prompt
+    if typography_layout and typography_layout["slots"]:
+        renderer_request = project_typography_base_scene(user_prompt, typography_layout)
+        creative_prompt = project_typography_base_scene(creative_prompt, typography_layout)
+        template_section = project_typography_base_scene(template_section, typography_layout)
+        visual_grammar_section = project_typography_base_scene(visual_grammar_section, typography_layout)
+        control_sections = [{**section, "text": project_typography_base_scene(section["text"], typography_layout)}
+                            for section in control_sections]
     prompt, prompt_integrity = compile_prompt_artifact(
-        user_prompt=user_prompt,
+        user_prompt=renderer_request,
         creative_prompt=creative_prompt,
         creative_source=prompt_source,
         template_section=template_section,

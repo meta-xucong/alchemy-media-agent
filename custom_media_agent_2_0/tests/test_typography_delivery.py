@@ -44,15 +44,20 @@ def test_matcha_plan_owns_title_and_keeps_required_reserve():
     assert layout["declared_copy"] == {"title": "MATCHA GRANOLA"}
     assert [s["text"] for s in layout["slots"]] == ["MATCHA GRANOLA"]
     assert "do not draw this reserved wording" in result.prompt.lower()
+    assert "MATCHA GRANOLA" in result.user_variables["user_prompt"]
+    assert "MATCHA GRANOLA" not in result.prompt
     assert "intent_typography_layout" in result.user_variables["prompt_integrity"]["manifest"]["required_intent_ids"]
 
 
 def test_grain_separates_exact_footer_copy_from_title():
-    result = plan(GRAIN, "做一张商品海报。标题区「五谷杂粮粉」，底部卖点条「焢香浓郁 · 冲调方便」。")
+    result = plan(GRAIN, "为炒香的五谷杂粮粉做一张商品海报。标题区「五谷杂粮粉」，底部卖点条「焢香浓郁 · 冲调方便」。")
     title, footer = result.user_variables["typography_layout"]["slots"]
     assert (title["role"], title["text"]) == ("title", "五谷杂粮粉")
     assert (footer["role"], footer["text"]) == ("footer", "焢香浓郁 · 冲调方便")
     assert title["box"][1] < footer["box"][1]
+    assert "炒香的五谷杂粮粉" in result.prompt
+    assert "「五谷杂粮粉」" not in result.prompt
+    assert "焢香浓郁 · 冲调方便" not in result.prompt
 
 
 def test_number_of_images_does_not_duplicate_latte_panels():
