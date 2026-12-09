@@ -4718,7 +4718,12 @@ function renderV3History() {
   }
   visibleGroups.forEach((group) => {
     const previewUrl = v3OutputStrictThumbImageUrl(group.latestItem || v3ProjectThumbnailItem(group.project));
-    const hasImageStack = Boolean(previewUrl && (group.count > 1 || group.project?.home_cover?.has_stack));
+    const stackCount = previewUrl
+      ? Math.min(Math.max(0, group.count - 1, group.project?.home_cover?.has_stack ? 1 : 0), 5)
+      : 0;
+    const stack = stackCount
+      ? `<span class="v3-history-stack" aria-hidden="true">${"<span></span>".repeat(stackCount)}</span>`
+      : "";
     const emptyImageLabel = v3ProjectEmptyImageLabel(group.project);
     const countLabel = v3ProjectImageCountLabel(group);
     const groupTitle = v3ReadableText(group.title, group.goal || "V3 项目图片");
@@ -4731,7 +4736,7 @@ function renderV3History() {
       : `<span class="v3-history-empty-thumb">${escapeHtml(emptyImageLabel)}</span>`;
     card.innerHTML = `
       ${canView
-        ? `<button class="v3-history-project-preview${hasImageStack ? " has-image-stack" : ""}" type="button" data-v3-history-project-group="${escapeHtml(group.projectId)}" aria-label="查看 ${escapeHtml(groupTitle)} 的图片">${cover}</button>`
+        ? `<button class="v3-history-project-preview${stack ? " has-image-stack" : ""}" type="button" data-v3-history-project-group="${escapeHtml(group.projectId)}" aria-label="查看 ${escapeHtml(groupTitle)} 的图片">${stack}${cover}</button>`
         : `<div class="v3-history-project-preview">${cover}</div>`}
       <div class="v3-history-body">
         <strong>${escapeHtml(v3ShortText(groupTitle, 32))}</strong>

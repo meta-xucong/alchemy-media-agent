@@ -8508,8 +8508,8 @@ body.v3-page-loading-active {
 
 .v3-history-list {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 16px;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 12.25rem), 1fr));
+  gap: 12px;
 }
 
 .v3-project-create {
@@ -8628,30 +8628,41 @@ button.v3-history-project-preview {
 .v3-history-project-preview > img {
   position: absolute;
   inset: 0;
-  border-radius: inherit;
-  background: var(--paper-deep);
-}
-
-.v3-history-project-preview.has-image-stack {
-  --stack-peek: 7px;
-}
-
-.v3-history-project-preview.has-image-stack::before {
-  content: "";
-  position: absolute;
-  inset: 3px 2px 2px 4px;
-  z-index: 1;
-  border: 1px solid var(--line);
-  border-radius: inherit;
-  background: color-mix(in srgb, var(--paper-deep) 85%, var(--ink));
-  transform: rotate(1deg);
-  pointer-events: none;
 }
 
 .v3-history-project-preview.has-image-stack > img {
-  width: calc(100% - var(--stack-peek));
-  height: calc(100% - var(--stack-peek));
+  inset: 9% 12%;
+  width: 76%;
+  height: 82%;
+  z-index: 3;
+  border: 5px solid #fff;
+  border-radius: 5px;
+  box-shadow: 0 12px 24px rgba(23, 20, 17, 0.22);
+  object-fit: cover;
+  transform: rotate(5deg);
 }
+
+.v3-history-stack {
+  position: absolute;
+  inset: 10% 13%;
+  z-index: 1;
+  pointer-events: none;
+}
+
+.v3-history-stack > span {
+  position: absolute;
+  inset: 0;
+  border: 1px solid rgba(23, 20, 17, 0.14);
+  border-radius: 5px;
+  background: #fff;
+  box-shadow: 0 8px 16px rgba(23, 20, 17, 0.14);
+  transform: translate(-9%, 3%) rotate(-7deg);
+}
+
+.v3-history-stack > span:nth-child(2) { transform: translate(-5%, -4%) rotate(-4deg); }
+.v3-history-stack > span:nth-child(3) { transform: translate(2%, 6%) rotate(2deg); }
+.v3-history-stack > span:nth-child(4) { transform: translate(6%, -1%) rotate(4deg); }
+.v3-history-stack > span:nth-child(5) { transform: translate(10%, 4%) rotate(7deg); }
 
 .v3-history-preview span,
 .v3-history-empty-thumb {
@@ -11161,6 +11172,10 @@ button.v3-history-project-preview {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 
+  .v3-history-list {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
   .v3-project-history-grid {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
@@ -11187,12 +11202,6 @@ button.v3-history-project-preview {
 
   .v3-reference-priority-grid {
     grid-template-columns: minmax(0, 1fr);
-  }
-}
-
-@media (max-width: 900px) {
-  .v3-history-list {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 
@@ -11241,6 +11250,7 @@ button.v3-history-project-preview {
   .v3-photography-role-grid { grid-template-columns: minmax(0, 1fr); }
   .v3-photography-role-heading { align-items: stretch; flex-direction: column; }
 
+  .v3-history-list,
   .v3-project-history-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
