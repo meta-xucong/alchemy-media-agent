@@ -4949,15 +4949,12 @@ function renderMobileV3ProjectCards({ deferImages = false } = {}) {
       finalOutputs.length,
     );
     const visualCountLabel = mobileV3ProjectImageCountLabel(group);
-    const stackCount = thumb
-      ? Math.min(Math.max(0, visualCount - 1, project.home_cover?.has_stack ? 1 : 0), 5)
-      : 0;
+    const hasImageStack = Boolean(thumb && (visualCount > 1 || project.home_cover?.has_stack));
     const card = document.createElement("article");
     card.className = "v3-mobile-project-card v3-mobile-project-stack-card";
     card.dataset.mobileV3ProjectId = projectId;
     card.innerHTML = `
-      <button class="v3-mobile-project-preview${stackCount ? " has-image-stack" : ""}" type="button" data-mobile-v3-open-project="${escapeHtml(projectId)}" aria-label="查看项目图片：${escapeHtml(mobileV3ProjectTitle(project))}">
-        <span class="v3-mobile-history-stack" aria-hidden="true">${Array.from({ length: stackCount }, () => "<span></span>").join("")}</span>
+      <button class="v3-mobile-project-preview${hasImageStack ? " has-image-stack" : ""}" type="button" data-mobile-v3-open-project="${escapeHtml(projectId)}" aria-label="查看项目图片：${escapeHtml(mobileV3ProjectTitle(project))}">
         ${thumb ? `<img alt="${escapeHtml(mobileV3ProjectTitle(project))}" loading="lazy" decoding="async" data-mobile-v3-home-thumb="true" />` : `<span class="v3-mobile-empty-thumb">${visualCount ? "封面待加载" : "新项目"}</span>`}
       </button>
       <button class="v3-mobile-project-copy v3-mobile-project-open" type="button" data-mobile-v3-open-project-detail="${escapeHtml(projectId)}" aria-label="打开项目主页：${escapeHtml(mobileV3ProjectTitle(project))}">
