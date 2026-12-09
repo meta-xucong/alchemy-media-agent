@@ -44,6 +44,37 @@ def reply(verdict=None):
         verdict or {'decision': 'pass', 'references_match': True, 'notes': ['Visible result meets the request.'], 'issues': []})}}]})
 
 
+@pytest.mark.parametrize(("profile", "typography_verdict", "expected_risk"), [
+    ("image_led", False, "typography_design_mismatch"),
+    ("image_led", None, "typography_design_unverified"),
+    ("type_led", True, None),
+    (None, None, None),
+])
+def test_designed_copy_needs_a_separate_pixel_verdict(job, monkeypatch, profile, typography_verdict, expected_risk):
+    if profile:
+        job.prompt_plan.user_variables = {"typography_design_profile": profile}
+
+    def handler(request):
+        parts = json.loads(request.content)["messages"][0]["content"]
+        assert ('"typography_design_matches"' in parts[0]["text"]) == bool(profile)
+        if profile == "type_led":
+            assert "Honor the requested dominant lettering" in parts[0]["text"]
+        verdict = {"decision": "pass", "references_match": True, "notes": ["Copy is spelled correctly."], "issues": []}
+        if typography_verdict is not None:
+            verdict["typography_design_matches"] = typography_verdict
+        return reply(verdict)
+
+    install_response(monkeypatch, handler)
+    reviewed = asyncio.run(vision.review_generated_job(review_image_job(job)))
+    result, = reviewed.outputs
+    assert result.url == job.outputs[0].url
+    assert reviewed.status == "completed"
+    assert result.review.decision == ("needs_review" if expected_risk else "pass")
+    if expected_risk:
+        assert expected_risk in result.review.detected_risks
+        assert any("文字排版" in line for line in result.review.revision_directives)
+
+
 def test_text_only_poster_checks_layout_and_retains_reviewed_image(job, monkeypatch):
     from app.services.reference_delivery import build_reference_delivery_contract
 
@@ -146,9 +177,10 @@ def test_claude_and_kimi_completion_reasons_are_safe_and_gpt_remains_last(job, m
 
 def test_visual_review_uses_persisted_worker_queue_as_single_authority(tmp_path, monkeypatch):
     from app.services import runtime_model_settings
-    from app.services.model_routing import visual_review_models
+    from app.services.model_routing import AISELF_WOKEY_CLAUDE_MODEL, visual_review_models
 
     worker_settings = replace(runtime_model_settings.settings, data_dir=tmp_path,
+        llm_gateway_base_url='https://aiself.vip/v1',
         claude_orchestrator_model='claude-sonnet-5-5',
         claude_orchestrator_multimodal_model='claude-sonnet-5-5',
         claude_orchestrator_fallback_models=('environment-only-model', 'gpt-6.1-sol'))
@@ -160,7 +192,7 @@ def test_visual_review_uses_persisted_worker_queue_as_single_authority(tmp_path,
     runtime_model_settings.apply_persisted_runtime_model_settings()
 
     assert visual_review_models(worker_settings) == [
-        'claude-sonnet-5-5', 'kimi-k3', 'gpt-6.1-sol',
+        AISELF_WOKEY_CLAUDE_MODEL, 'kimi-k3', 'gpt-6.1-sol',
     ]
 
 

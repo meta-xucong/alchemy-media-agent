@@ -9,6 +9,7 @@ from app.services.intent_integrity import compile_prompt_artifact
 from app.services.ids import new_id
 from app.services.poster_layout import requests_blank_poster_qr_space
 from app.services.reference_delivery import build_reference_delivery_contract, reference_delivery_prompt_section
+from app.services.typography_design import TYPOGRAPHY_INTENT_ID, build_typography_profile, typography_generation_guidance
 from app.services.visual_signals import build_case_visual_signals
 from app.services.visual_grammar_lock import TEMPLATE_LAYOUT_RULE, build_visual_grammar_contract
 
@@ -196,6 +197,17 @@ def compose_prompt_plan(
                 "text": reference_delivery_section,
             }
         )
+    typography_profile = build_typography_profile(
+        user_prompt, template=primary if mode == "template_customize" else None, layout_regions=layout_regions,
+    )
+    if typography_profile:
+        control_sections.append({
+            "intent_id": TYPOGRAPHY_INTENT_ID,
+            "source": "v2_typography_design",
+            "priority": "soft",
+            "title": "TYPOGRAPHY DESIGN",
+            "text": typography_generation_guidance(typography_profile),
+        })
     prompt, prompt_integrity = compile_prompt_artifact(
         user_prompt=user_prompt,
         creative_prompt=creative_prompt,
@@ -208,6 +220,7 @@ def compose_prompt_plan(
     )
     if prompt_source == "claude_final_prompt":
         prompt_source = "compiled_from_claude_and_manifest"
+    typography_included = TYPOGRAPHY_INTENT_ID in prompt_integrity["manifest"]["included_intent_ids"]
     count = int(provider_parameters.get("count", 1))
     count = max(1, min(count, 8))
     provider_parameters["count"] = count
@@ -267,6 +280,7 @@ def compose_prompt_plan(
             "visual_grammar_contract": visual_grammar_contract,
             "information_integrity_lock_enabled": bool(information_integrity.get("active")),
             "information_integrity_contract": information_integrity,
+            **({"typography_design_profile": typography_profile} if typography_included else {}),
             "aspect_lock": aspect_lock,
             "language_lock": language_lock,
             "prompt_transform_mode": prompt_transform_request.get("transform_mode"),

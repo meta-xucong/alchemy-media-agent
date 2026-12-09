@@ -17,6 +17,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from app.config import settings
 from app.schemas import ImageJob, ImageOutput, ImageReviewDecision
 from app.services.model_routing import visual_review_models
+from app.services.typography_design import typography_pixel_check
 
 TERMINAL_MODES = {"vision_model", "vision_unavailable"}
 
@@ -29,6 +30,7 @@ class VisionVerdict(BaseModel):
     issues: list[str] = Field(max_length=5)
     verified_source_fields: list[str] = Field(default_factory=list, max_length=128)
     template_layout_matches: bool | None = None
+    typography_design_matches: bool | None = None
 
 
 class ReviewModelError(ValueError):
@@ -159,6 +161,8 @@ def _review_content(output: ImageOutput, job: ImageJob) -> list[dict]:
         if layout_regions else ""
     )
     layout_field = ',"template_layout_matches":true' if layout_regions else ""
+    typography_check = typography_pixel_check(variables.get("typography_design_profile"))
+    typography_field = ',"typography_design_matches":true' if typography_check else ""
     poster_checks = (
         "For this poster, use the user's original copy to check material omissions, wrong text, numbers or offers. "
         "Check information hierarchy between headline, supporting copy and call to action, legibility of lists, "
@@ -183,11 +187,11 @@ def _review_content(output: ImageOutput, job: ImageJob) -> list[dict]:
         "Flag only concrete visible problems or genuinely unverifiable hard requirements. "
         "Do not recommend generating another full set. Return ONE compact JSON object, no markdown: "
         '{"decision":"pass|needs_review","references_match":true,"notes":["brief evidence"],"issues":["concrete defect"],"verified_source_fields":["field_id"]'
-        + layout_field + '}. '
+        + layout_field + typography_field + '}. '
         "Only list a source field ID after checking its exact supplied value is visibly and legibly preserved in the generated image. "
         "Use at most 5 short notes/issues each, in Chinese for the user. references_match is false when required supplied references cannot be verified. "
         "A pass must have no issues. "
-        + poster_checks + layout_checks
+        + poster_checks + layout_checks + typography_check
         + "\n"
         + json.dumps({"user_request": user_request,
                       "generation_context": variables.get("generation_prompt") or job.prompt_plan.prompt,
@@ -339,6 +343,15 @@ async def review_generated_job(job: ImageJob) -> ImageJob:
                 risks.append("template_layout_mismatch" if verdict.template_layout_matches is False else "template_layout_unverified")
                 if not issues:
                     issues.append("未能确认手选模板的分区及其位置，请查看成图。")
+            typography_check = typography_pixel_check(job.prompt_plan.user_variables.get("typography_design_profile"))
+            if typography_check and verdict.typography_design_matches is not True:
+                if verdict.typography_design_matches is False:
+                    risks.append("typography_design_mismatch")
+                    if not verdict.issues:
+                        issues.append("文字排版需调整。请检查标题与辅助文字的比例、字重和留白，保留原文案和构图。")
+                else:
+                    risks.append("typography_design_unverified")
+                    issues.append("视觉审核未确认文字排版，请查看成图。")
             if verdict.references_match:
                 risks = [risk for risk in risks if risk != "reference_adherence_unverified"]
             contract = job.prompt_plan.user_variables.get("reference_delivery") or {}
@@ -350,7 +363,12 @@ async def review_generated_job(job: ImageJob) -> ImageJob:
             if acceptance.get("source_text_evidence_ready") and required_ids and required_ids.issubset(verified_ids):
                 risks = [risk for risk in risks if risk not in {"required_source_text_unverified", "reference_pixel_review_unavailable"}]
             # A broad vision pass cannot certify missing source/file evidence.
-            hard_risks = {"reference_delivery_output_unreadable", "source_text_evidence_unavailable", "source_text_evidence_missing", "required_source_text_unverified", "provider_input_images_missing", "logo_surface_reference_missing"}
+            hard_risks = {
+                "reference_delivery_output_unreadable", "source_text_evidence_unavailable",
+                "source_text_evidence_missing", "required_source_text_unverified",
+                "provider_input_images_missing", "logo_surface_reference_missing",
+                "typography_design_mismatch", "typography_design_unverified",
+            }
             passed = verdict.decision == "pass" and not issues and not hard_risks.intersection(risks)
             passed = passed and (not reference_required or verdict.references_match)
             decision = review.decision if review.decision in {"failed", "retry_recommended"} else "pass" if passed else "needs_review"
