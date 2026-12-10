@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import base64
 import io
-from hashlib import sha256
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote
@@ -12,7 +11,7 @@ from PIL import Image, ImageOps
 from app.config import settings
 from app.repositories import repository
 from app.schemas import ImageHistoryItem, ImageOutput
-from app.services.copy_safe_compositor import apply_deterministic_text_overlay, compose_planned_typography
+from app.services.copy_safe_compositor import apply_deterministic_text_overlay
 from app.services.qr_preservation import QrPreservationResult, preserve_requested_qr_code
 
 
@@ -22,24 +21,13 @@ PREVIEW_SIZE = (1600, 1600)
 PREVIEW_QUALITY = 84
 
 
-def save_provider_output(*, job_id: str, output: ImageOutput, encoded: str, output_format: str, mime_type: str,
-                         _qr_preservation_enabled: bool = False, typography_layout: dict | None = None) -> ImageOutput:
+def save_provider_output(*, job_id: str, output: ImageOutput, encoded: str, output_format: str, mime_type: str, _qr_preservation_enabled: bool = False) -> ImageOutput:
     content = base64.b64decode(encoded)
-    fmt = _normalize_format(output_format, mime_type)
     private_delivery_contract = output.metadata.get("_reference_delivery_private") if isinstance(output.metadata, dict) else None
     provenance = output.metadata.get("render_bridge_primary")
     preserve_original = (output.metadata.get("preserve_original_bytes") is True
                          and isinstance(provenance, dict) and provenance.get("route") == "bridge")
-    typography_receipt = None
-    provider_source = None
-    if (typography_layout or {}).get("slots") and not _qr_preservation_enabled:
-        base = content
-        content, typography_receipt = compose_planned_typography(content, layout=typography_layout, output_format=fmt)
-        overlay_receipt = {"applied": typography_receipt["state"] == "composed", "reason": typography_receipt.get("reason")}
-        if overlay_receipt["applied"] and preserve_original:
-            provider_source = base
-            typography_receipt["provider_source_sha256"] = sha256(provider_source).hexdigest()
-    elif preserve_original:
+    if preserve_original:
         overlay_receipt = {"applied": False, "reason": "bridge_original_bytes"}
     else:
         content, overlay_receipt = apply_deterministic_text_overlay(
@@ -47,6 +35,7 @@ def save_provider_output(*, job_id: str, output: ImageOutput, encoded: str, outp
             delivery_contract=private_delivery_contract if isinstance(private_delivery_contract, dict) else None,
             output_format=output_format,
         )
+    fmt = _normalize_format(output_format, mime_type)
     # A disabled QR stage does not even call the helper. The normal overlay,
     # storage and derivative-image path remains unchanged.
     qr_result = QrPreservationResult(content=content)
@@ -65,8 +54,6 @@ def save_provider_output(*, job_id: str, output: ImageOutput, encoded: str, outp
     output_dir = settings.storage_dir / "outputs" / job_id
     output_dir.mkdir(parents=True, exist_ok=True)
     output_path = output_dir / f"{output.output_id}.{fmt}"
-    if provider_source is not None:
-        _provider_source_path(output_path).write_bytes(provider_source)
     output_path.write_bytes(content)
     thumbnail_path = _write_thumbnail(output.output_id, content)
     preview_path = _write_preview(output.output_id, content)
@@ -83,10 +70,6 @@ def save_provider_output(*, job_id: str, output: ImageOutput, encoded: str, outp
         "format": fmt,
         "deterministic_text_overlay": overlay_receipt,
     }
-    if typography_receipt is not None:
-        metadata["typography_composition"] = typography_receipt
-        if provider_source is not None:
-            metadata["preserve_original_bytes"] = False
     # Provider metadata and old receipts never attest that this call edited pixels.
     prior = metadata.get("pixel_preservation")
     if isinstance(prior, dict):
@@ -173,7 +156,6 @@ def delete_output_storage(output_id: str, metadata: dict[str, Any] | None = None
     thumbnail_path = _path_from_metadata(metadata, "thumbnail_path") or _thumbnail_path(output_id)
     preview_path = _path_from_metadata(metadata, "preview_path") or _preview_path(output_id)
     if output_path:
-        _safe_unlink(_provider_source_path(output_path), settings.storage_dir)
         deleted_output = _safe_unlink(output_path, settings.storage_dir)
         _prune_empty_output_parent(output_path)
     if thumbnail_path:
@@ -181,10 +163,6 @@ def delete_output_storage(output_id: str, metadata: dict[str, Any] | None = None
     if preview_path:
         deleted_preview = _safe_unlink(preview_path, settings.storage_dir)
     return {"deleted_file": deleted_output, "deleted_thumbnail": deleted_thumbnail, "deleted_preview": deleted_preview}
-
-
-def _provider_source_path(output_path: Path) -> Path:
-    return output_path.with_name(f"{output_path.stem}.provider{output_path.suffix}")
 
 
 def _output_path_and_type(output_id: str) -> tuple[Path | None, str]:

@@ -591,16 +591,9 @@ def _require_creative_asset_count(raw_assets) -> None:
 
 
 def _image_job_with_veyra_user(body: CreateImageJobRequest, request: Request, authorization: str) -> CreateImageJobRequest:
-    user_id = _veyra_user_id_from_request(request, authorization) if settings.veyra_auth_enabled else None
-    # The direct image endpoint accepts a caller-authored plan. Only the
-    # template-bound creative compiler can approve local composition areas.
-    variables = body.prompt_plan.user_variables
-    if "typography_layout" not in variables:
-        return body.model_copy(update={"veyra_user_id": user_id})
-    prompt_plan = body.prompt_plan.model_copy(update={
-        "user_variables": {key: value for key, value in variables.items() if key != "typography_layout"},
-    })
-    return body.model_copy(update={"veyra_user_id": user_id, "prompt_plan": prompt_plan})
+    if not settings.veyra_auth_enabled:
+        return body.model_copy(update={"veyra_user_id": None})
+    return body.model_copy(update={"veyra_user_id": _veyra_user_id_from_request(request, authorization)})
 
 
 def _v2_output_owner_id(output_id: str) -> int | None:

@@ -9,15 +9,7 @@ from app.services.intent_integrity import compile_prompt_artifact
 from app.services.ids import new_id
 from app.services.poster_layout import requests_blank_poster_qr_space
 from app.services.reference_delivery import build_reference_delivery_contract, reference_delivery_prompt_section
-from app.services.typography_design import (
-    TYPOGRAPHY_INTENT_ID,
-    TYPOGRAPHY_LAYOUT_INTENT_ID,
-    build_typography_layout,
-    build_typography_profile,
-    project_typography_base_scene,
-    typography_generation_guidance,
-    typography_layout_guidance,
-)
+from app.services.typography_design import TYPOGRAPHY_INTENT_ID, build_typography_profile, typography_generation_guidance
 from app.services.visual_signals import build_case_visual_signals
 from app.services.visual_grammar_lock import TEMPLATE_LAYOUT_RULE, build_visual_grammar_contract
 
@@ -205,25 +197,10 @@ def compose_prompt_plan(
                 "text": reference_delivery_section,
             }
         )
-    count = max(1, min(int(provider_parameters.get("count", 1)), 8))
-    provider_parameters["count"] = count
-    typography_template = primary if mode == "template_customize" else None
-    typography_profile = build_typography_profile(user_prompt, template=typography_template, layout_regions=layout_regions)
-    typography_layout = None
+    typography_profile = build_typography_profile(
+        user_prompt, template=primary if mode == "template_customize" else None, layout_regions=layout_regions,
+    )
     if typography_profile:
-        typography_layout = build_typography_layout(
-            user_prompt, profile=typography_profile, template=typography_template, output_count=count,
-            can_compose=(not (asset_context or {}).get("uploaded_assets")
-                         and not reference_delivery.get("deterministic_text_overlay")
-                         and not (orchestrator_decision and orchestrator_decision.qr_preservation_enabled)),
-        )
-        control_sections.append({
-            "intent_id": TYPOGRAPHY_LAYOUT_INTENT_ID,
-            "source": "v2_typography_layout",
-            "priority": "required",
-            "title": "PER-CANVAS LAYOUT AND LETTERING",
-            "text": typography_layout_guidance(typography_layout),
-        })
         control_sections.append({
             "intent_id": TYPOGRAPHY_INTENT_ID,
             "source": "v2_typography_design",
@@ -231,16 +208,8 @@ def compose_prompt_plan(
             "title": "TYPOGRAPHY DESIGN",
             "text": typography_generation_guidance(typography_profile),
         })
-    renderer_request = user_prompt
-    if typography_layout and typography_layout["slots"]:
-        renderer_request = project_typography_base_scene(user_prompt, typography_layout)
-        creative_prompt = project_typography_base_scene(creative_prompt, typography_layout)
-        template_section = project_typography_base_scene(template_section, typography_layout)
-        visual_grammar_section = project_typography_base_scene(visual_grammar_section, typography_layout)
-        control_sections = [{**section, "text": project_typography_base_scene(section["text"], typography_layout)}
-                            for section in control_sections]
     prompt, prompt_integrity = compile_prompt_artifact(
-        user_prompt=renderer_request,
+        user_prompt=user_prompt,
         creative_prompt=creative_prompt,
         creative_source=prompt_source,
         template_section=template_section,
@@ -252,6 +221,9 @@ def compose_prompt_plan(
     if prompt_source == "claude_final_prompt":
         prompt_source = "compiled_from_claude_and_manifest"
     typography_included = TYPOGRAPHY_INTENT_ID in prompt_integrity["manifest"]["included_intent_ids"]
+    count = int(provider_parameters.get("count", 1))
+    count = max(1, min(count, 8))
+    provider_parameters["count"] = count
     style_basis = [
         {
             "case_id": case.case_id,
@@ -309,7 +281,6 @@ def compose_prompt_plan(
             "information_integrity_lock_enabled": bool(information_integrity.get("active")),
             "information_integrity_contract": information_integrity,
             **({"typography_design_profile": typography_profile} if typography_included else {}),
-            **({"typography_layout": typography_layout} if typography_layout else {}),
             "aspect_lock": aspect_lock,
             "language_lock": language_lock,
             "prompt_transform_mode": prompt_transform_request.get("transform_mode"),

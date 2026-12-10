@@ -106,43 +106,6 @@ def test_text_only_poster_checks_layout_and_retains_reviewed_image(job, monkeypa
     assert 'The reserved QR area is missing.' in reviewed.outputs[0].review.revision_directives
 
 
-@pytest.mark.parametrize(("layout_ok", "copy_ok", "composed", "risk"), [
-    (False, True, True, "typography_canvas_layout_mismatch"),
-    (True, False, True, "typography_copy_mismatch"),
-    (True, True, False, "typography_composition_pending"),
-    (True, True, True, None),
-])
-def test_typography_gates_are_independent_of_overall_vision_pass(job, monkeypatch, layout_ok, copy_ok, composed, risk):
-    job.prompt_plan.user_variables = {
-        "typography_layout": {"profile": "image_led", "panel_grid": [2, 3], "declared_copy": {"title": "LATTE"},
-                              "slots": [{"role": "title"}]},
-        "user_prompt": "Title LATTE",
-        "generation_prompt": "Leave the title rectangle blank and draw no letters.",
-    }
-    if composed:
-        job.outputs[0].metadata["typography_composition"] = {"state": "composed"}
-
-    def handler(request):
-        parts = json.loads(request.content)["messages"][0]["content"]
-        assert '"panel_grid":[2,3]' in parts[0]["text"]
-        assert '"final_composition"' in parts[0]["text"]
-        assert "planned title and supporting copy must be visible" in parts[0]["text"]
-        assert "Leave the title rectangle blank" not in parts[0]["text"]
-        assert "Title LATTE" in parts[0]["text"]
-        assert parts[2]["text"].startswith("Small rendition")
-        return reply({"decision": "pass", "references_match": True, "notes": [], "issues": [],
-                      "typography_design_matches": True, "per_canvas_layout_matches": layout_ok,
-                      "typography_copy_matches": copy_ok})
-
-    install_response(monkeypatch, handler)
-    reviewed = asyncio.run(vision.review_generated_job(review_image_job(job)))
-    result, = reviewed.outputs
-    assert result.url == job.outputs[0].url
-    assert result.review.decision == ("needs_review" if risk else "pass")
-    if risk:
-        assert risk in result.review.detected_risks
-
-
 def test_review_follows_brain_queue_gpt_last_and_reuses_valid_needs_review(job, monkeypatch):
     from app.services.model_routing import visual_review_models
     monkeypatch.setattr(vision, 'settings', replace(vision.settings,

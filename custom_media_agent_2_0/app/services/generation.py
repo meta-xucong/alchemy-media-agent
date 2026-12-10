@@ -464,7 +464,6 @@ def _job_from_result(
                 output_format=item.format,
                 mime_type=item.mime_type,
                 _qr_preservation_enabled=_qr_preservation_enabled is True,
-                typography_layout=request.prompt_plan.user_variables.get("typography_layout"),
             )
         )
     return ImageJob(

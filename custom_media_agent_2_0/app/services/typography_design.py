@@ -1,17 +1,13 @@
 """Art direction and pixel-review criteria for V2's designed copy."""
 from __future__ import annotations
 
-import json
 import re
-from functools import lru_cache
-from pathlib import Path
 
 from app.schemas import PromptCase
 from app.services.poster_layout import is_poster_request
 
 
 TYPOGRAPHY_INTENT_ID = "intent_typography_design"
-TYPOGRAPHY_LAYOUT_INTENT_ID = "intent_typography_layout"
 CLAUDE_TYPOGRAPHY_GUIDANCE = (
     "For designed copy, choose a font character, relative size and weight by role, and alignment, line spacing and margins "
     "that fit the text area and support the visual hierarchy. Preserve the selected layout and exact required copy."
@@ -56,88 +52,6 @@ _DESIGN_GUIDANCE = {
         "letterforms deliberate line breaks, spacing and margins."
     ),
 }
-
-_ROLE_COPY = {
-    "title": r"(?:主标题|短标题|标题区|(?<!副)标题|headline|(?<!sub)title)",
-    "subtitle": r"(?:副标题|题签第二行|subtitle)",
-    "footer": r"(?:底部卖点条|底栏文案|底部文案|footer copy|footer)",
-}
-_COPY_LINK = r"\s*(?:(?:用|写|为|是|改成|改为|写成|reads?|is)\s*)?[:：]?\s*"
-_QUOTED = r"(?:「([^」\n]+)」|『([^』\n]+)』|“([^”\n]+)”|\"([^\"\n]+)\")"
-_PLAIN_LATIN = r"([A-Za-z0-9][A-Za-z0-9 &+'’\-]{0,70})(?=[。.!！,，\n]|$)"
-_OMIT_COPY = re.compile(r"(?:\b(?:no|omit|without|do not use)\s*|(?:不要|不加|去掉|移除|删除)(?:使用|添加)?\s*)$", re.I)
-
-
-@lru_cache(maxsize=1)
-def _approved_layouts() -> dict:
-    path = Path(__file__).resolve().parents[2] / "provider_data" / "typography_layouts.json"
-    return json.loads(path.read_text(encoding="utf-8"))
-
-
-def _explicit_copy(brief: str, role: str) -> str | None:
-    prefix = _ROLE_COPY[role] + _COPY_LINK
-    matches = set()
-    for pattern, quoted in ((prefix + _QUOTED, True), (prefix + _PLAIN_LATIN, False)):
-        for match in re.finditer(pattern, brief, re.I):
-            if _OMIT_COPY.search(brief[max(0, match.start() - 30):match.start()]):
-                continue
-            words = next(value for value in match.groups() if value is not None).strip()
-            if words and (quoted or words.isupper()):
-                matches.add(words)
-    return next(iter(matches)) if len(matches) == 1 else None
-
-
-def build_typography_layout(
-    brief: str, *, profile: str, template: PromptCase | None, output_count: int, can_compose: bool,
-) -> dict:
-    approved = _approved_layouts().get(template.case_id, {}) if template else {}
-    declared_copy = {role: text for role in _ROLE_COPY if (text := _explicit_copy(brief, role))}
-    layout = {"profile": profile, "output_count": output_count, "panel_grid": approved.get("panel_grid"),
-              "declared_copy": declared_copy, "slots": []}
-    if can_compose and profile != "type_led":
-        specs = approved.get("slots", [])
-        slots = [{**spec, "text": declared_copy.get(spec["role"])} for spec in specs]
-        if all(slot["text"] for slot in slots):
-            layout["slots"] = slots
-    return layout
-
-
-def typography_layout_guidance(layout: dict) -> str:
-    lines = [
-        f"The job requests {layout['output_count']} image file(s). Draw exactly one complete design on each canvas. "
-        "Treat requests for multiple versions as alternatives across files. Do not put parallel versions, duplicated titles, "
-        "or multiple copies of the design into one image. Preserve the selected layout's internal panels and any requested "
-        "comparison or sequence that belongs inside a single design."
-    ]
-    if grid := layout.get("panel_grid"):
-        lines.append(f"This canvas has exactly {grid[0]} columns by {grid[1]} rows of image panels and one shared title. Do not repeat the grid.")
-    if slots := layout.get("slots"):
-        lines.append(
-            "Draw the artwork and leave the following template-owned caption rectangles clean, quiet and free of any letters, "
-            "marks or objects. Keep a near-uniform solid color within each rectangle. The wording for those areas is added after "
-            "generation. Instructions elsewhere to draw those titles or captions describe the finished design. Do not draw this "
-            "reserved wording anywhere on the artwork. Keep other required copy and surface lettering."
-        )
-        for slot in slots:
-            x, y, width, height = slot["box"]
-            lines.append(f"Reserve {slot['role']} at left {x:.0%}, top {y:.0%}, width {width:.0%}, height {height:.0%}.")
-    return " ".join(lines)
-
-
-def project_typography_base_scene(text: str, layout: dict) -> str:
-    """Keep approved copy as final layout data instead of renderer lettering."""
-    for slot in layout.get("slots", []):
-        role, copy = slot["role"], slot["text"]
-        marker = f"[reserved {role} area]"
-        explicit = _ROLE_COPY[role] + _COPY_LINK + re.escape(copy)
-        text = re.sub(explicit, marker, text, flags=re.I)
-        for left, right in (("「", "」"), ("『", "』"), ("“", "”"), ('"', '"'), ("'", "'")):
-            text = text.replace(f"{left}{copy}{right}", marker)
-        # Preserve semantic subject mentions such as the food name in prose.
-        # Capitalized display copy and multi-part straplines belong to the slot.
-        if (copy.isascii() and copy.isupper() and " " in copy) or (role == "footer" and len(copy) >= 8):
-            text = text.replace(copy, marker)
-    return text
 
 
 def build_typography_profile(

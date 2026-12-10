@@ -484,25 +484,6 @@ jobs:
             fi
           }
 
-          install_v2_typography_fonts() (
-            set -euo pipefail
-            local image="$1" directory=/usr/local/share/fonts/alchemy-v2 staging font
-            install -d -m 755 "$directory" || exit 1
-            staging="$(mktemp "$directory/.font.XXXXXX")" || exit 1
-            trap 'rm -f -- "$staging"' EXIT
-            for font in NotoSansCJK-Regular.ttc NotoSerifCJK-Regular.ttc; do
-              [ -s "$directory/$font" ] && continue
-              docker run --rm --network none --entrypoint /bin/cat "$image" "/usr/share/fonts/opentype/noto/$font" > "$staging" || exit 1
-              [ -s "$staging" ] || exit 1
-              install -m 644 "$staging" "$directory/$font" || exit 1
-            done
-            if [ ! -s "$directory/COPYRIGHT" ]; then
-              docker run --rm --network none --entrypoint /bin/cat "$image" /usr/share/doc/fonts-noto-cjk/copyright > "$staging" || exit 1
-              [ -s "$staging" ] || exit 1
-              install -m 644 "$staging" "$directory/COPYRIGHT" || exit 1
-            fi
-          )
-
           wait_for_200() {
             local url="$1"
             local attempt=1
@@ -819,11 +800,7 @@ jobs:
           docker image inspect "$candidate_image" >/dev/null 2>&1 || stop_pre exact_candidate_image_missing
           candidate_revision="$(docker image inspect "$candidate_image" --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}')"
           [ "$candidate_revision" = "$expected_sha" ] || stop_pre candidate_image_revision_mismatch
-          install_v2_typography_fonts "$candidate_image" || stop_pre v2_typography_font_install_failed
           prepare_v2_runtime_for_release "$candidate_release" "$candidate_release/ops/vps-release/v2_runtime_guard.py" || stop_pre candidate_v2_runtime_prepare_failed
-          (cd "$candidate_release/custom_media_agent_2_0" && runuser -u alchemy -- env PYTHONDONTWRITEBYTECODE=1 \
-            .venv/bin/python -c 'from app.services.copy_safe_compositor import typography_fonts_ready; assert typography_fonts_ready()') \
-            || stop_pre v2_typography_fonts_unreadable
           python3 "$candidate_release/ops/vps-release/v2_runtime_guard.py" --release "$candidate_release" --verify || stop_pre candidate_v2_runtime_invalid
           v2_case_snapshots="$(v2_env_value V2_REMOTE_SNAPSHOT_DIR)" || stop_pre v2_case_snapshot_path_ambiguous
           [ -n "$v2_case_snapshots" ] || v2_case_snapshots="$candidate_release/custom_media_agent_2_0/.v2_data/remote_snapshots"
