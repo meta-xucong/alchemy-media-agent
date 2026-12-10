@@ -29,8 +29,10 @@ def test_image_led_design_reaches_generation_with_exact_copy_and_locked_template
     assert "LOCKED TEMPLATE LAYOUT" in effective
     assert "rows 10-12" in effective
     assert "TYPOGRAPHY DESIGN" in effective
-    assert "per headline line" in effective
-    assert "subtitle clearly smaller" in effective
+    assert "alignment to a nearby image, panel or color-block edge" in effective
+    assert "supporting copy a quieter weight" in effective
+    assert "Preserve exact wording, language, punctuation" in effective
+    assert "3–5% of canvas height" not in effective
     assert "explicit type treatment govern" in effective
 
 
@@ -46,7 +48,7 @@ def test_art_direction_follows_the_copy_roles(brief, profile, guidance):
     assert brief in plan.prompt
     assert guidance in plan.prompt
     if profile == "type_led":
-        assert "per headline line" not in plan.prompt
+        assert "Keep the main image visually dominant" not in plan.prompt
 
 
 @pytest.mark.parametrize(("brief", "case_id"), [
