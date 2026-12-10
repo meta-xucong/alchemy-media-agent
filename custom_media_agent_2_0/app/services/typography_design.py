@@ -9,8 +9,8 @@ from app.services.poster_layout import is_poster_request
 
 TYPOGRAPHY_INTENT_ID = "intent_typography_design"
 CLAUDE_TYPOGRAPHY_GUIDANCE = (
-    "Follow the template's reading order and text areas. Specify alignment, letterform or weight and spacing as needed. "
-    "Preserve layout and exact wording, language and punctuation."
+    "At first mention, give headline style, weight and two traits, e.g. fine horizontals and short serifs for warm print. "
+    "Default image-led titles to medium weight. Honor template type and exact copy."
 )
 
 _NO_DESIGNED_TEXT = re.compile(
@@ -40,7 +40,8 @@ _INFORMATION_LED = re.compile(
 _DESIGN_GUIDANCE = {
     "image_led": (
         "Keep the main image visually dominant. Let the title read clearly at the intended viewing size, with room "
-        "around it and alignment to a nearby image, panel or color-block edge. Give supporting copy a quieter weight "
+        "around it and alignment to a nearby image, panel or color-block edge. Use medium headline weight if no weight "
+        "is specified. Give supporting copy a quieter weight "
         "and group it by proximity. Render a shared heading once in its intended position on the canvas."
     ),
     "information_led": (
@@ -81,7 +82,8 @@ def typography_generation_guidance(profile: str) -> str:
         "Style only the designed copy already called for. Preserve exact wording, language, punctuation, and any logos "
         "or surface lettering that must carry over. The selected layout and its explicit type treatment govern these defaults. "
         f"{_DESIGN_GUIDANCE[profile]} "
-        "Choose letterforms that suit the artwork and use natural spacing and meaningful line breaks for the script. "
+        "Carry the chosen headline's stroke contrast, terminals and weight into the visible letterforms. "
+        "Use natural spacing and meaningful line breaks for the script. "
         "Pick an ink color from the artwork's palette with clear contrast. Use a subtle finish only where it belongs to "
         "the surface carrying the text. Keep glyph edges clear."
     )
