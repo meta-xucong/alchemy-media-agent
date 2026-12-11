@@ -9,8 +9,9 @@ from app.services.poster_layout import is_poster_request
 
 TYPOGRAPHY_INTENT_ID = "intent_typography_design"
 CLAUDE_TYPOGRAPHY_GUIDANCE = (
-    "Choose type for required copy even on plain briefs. Match light, materials and mood. Size the headline against "
-    "the visual focus or grid. Give weight and two visible traits. Honor template type and exact copy."
+    "Choose type for required copy even on plain briefs. Match light, materials and mood. Scale the full headline "
+    "against the focus or grid. Compare width to width and height to height. Give weight and two visible traits. "
+    "Honor template type and exact copy."
 )
 
 _NO_DESIGNED_TEXT = re.compile(
@@ -39,10 +40,10 @@ _INFORMATION_LED = re.compile(
 
 _DESIGN_GUIDANCE = {
     "image_led": (
-        "Keep the main image visually dominant. Compare the full headline block's width and height to the focal "
-        "subject. When scale is open, keep that footprint secondary and legible at the intended viewing size. "
-        "Leave room around the title and align it to a nearby image, panel or color-block edge. Give supporting "
-        "copy a quieter weight and group it by proximity. Render a shared heading once on the canvas."
+        "Keep the main image visually dominant. When scale is open, make the full headline block visually secondary "
+        "in size and weight. A title that outweighs the focal subject even without overlap disrupts the hierarchy. "
+        "Keep it legible, leave room around it and align it to a nearby image, panel or color-block edge. Give "
+        "supporting copy a quieter weight and group it by proximity. Render a shared heading once on the canvas."
     ),
     "information_led": (
         "Give the title, section labels and details distinct reading levels. Size heading blocks against the "
@@ -83,6 +84,7 @@ def typography_generation_guidance(profile: str) -> str:
         "Style only the designed copy already called for. Preserve exact wording, language, punctuation, and any logos "
         "or surface lettering that must carry over. The selected layout and its explicit type treatment govern these defaults. "
         f"{_DESIGN_GUIDANCE[profile]} "
+        "When redesigning typography, use the existing text region as space for a new scale. "
         "Carry the chosen headline's stroke contrast, terminals and weight into the visible letterforms. "
         "Let supporting copy echo the headline's proportions or stroke rhythm at its own scale. Where multiple scripts "
         "are requested, pair them by visual weight and rhythm. Space and break lines naturally for each script. "

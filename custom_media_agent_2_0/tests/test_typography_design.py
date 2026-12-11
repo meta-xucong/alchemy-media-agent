@@ -8,6 +8,7 @@ from app.services.claude_orchestrator import _build_inline_json_prompt, _checkpo
 from app.services.intent_integrity import compile_prompt_artifact
 from app.services.prompt_transform.transformer import transform_prompt_plan
 from app.services.structured_templates import get_structured_case
+from app.services.typography_design import typography_pixel_check
 
 
 def compose(brief, case_id=None):
@@ -32,8 +33,7 @@ def test_image_led_design_reaches_generation_with_exact_copy_and_locked_template
     assert "rows 10-12" in effective
     assert "TYPOGRAPHY DESIGN" in effective
     assert "align it to a nearby image, panel or color-block edge" in effective
-    assert "full headline block's width and height to the focal subject" in effective
-    assert "keep that footprint secondary and legible" in effective
+    assert "full headline block visually secondary in size and weight" in effective
     assert "stroke contrast, terminals and weight" in effective
     assert "supporting copy echo the headline's proportions or stroke rhythm" in effective
     assert "Where multiple scripts are requested" in effective
@@ -52,10 +52,25 @@ def test_plain_brief_gets_app_selected_typography_in_both_planning_paths(tmp_pat
     assert inline_payload["user_request"] == brief
     for guidance in (inline_payload["rules"], _checkpoint_stage_instruction("visual_strategy_ultra_micro")):
         assert "Choose type for required copy even on plain briefs" in guidance
-        assert "Size the headline against the visual focus or grid" in guidance
+        assert "Scale the full headline against the focus or grid" in guidance
+        assert "Compare width to width and height to height" in guidance
         assert "weight and two visible traits" in guidance
     for guidance in (inline_payload["rules"], _checkpoint_stage_instruction("final")):
-        assert "chosen typography and relative scale beside" in guidance
+        assert "one concrete size comparison" in guidance
+
+
+def test_typography_revision_uses_text_region_as_space_for_a_new_scale():
+    brief = '保留原构图和包装印字，重新排版标题「新品发布」。'
+    plan = prompting.compose_prompt_plan(mode="revision", user_prompt=brief, cases=[], output={})
+
+    assert brief in plan.prompt
+    assert "use the existing text region as space for a new scale" in plan.prompt
+    assert "surface lettering that must carry over" in plan.prompt
+
+
+def test_image_led_review_checks_dominance_even_when_text_does_not_overlap():
+    assert "outweighs the focal subject even without overlap" in typography_pixel_check("image_led")
+    assert "outweighs the focal subject even without overlap" not in typography_pixel_check("type_led")
 
 
 @pytest.mark.parametrize(("brief", "profile", "guidance"), [
@@ -71,7 +86,7 @@ def test_art_direction_follows_the_copy_roles(brief, profile, guidance):
     assert guidance in plan.prompt
     if profile == "type_led":
         assert "Keep the main image visually dominant" not in plan.prompt
-        assert "keep that footprint secondary" not in plan.prompt
+        assert "full headline block visually secondary" not in plan.prompt
 
 
 @pytest.mark.parametrize(("brief", "case_id"), [
