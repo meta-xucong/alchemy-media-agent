@@ -9,13 +9,16 @@ from app.services.poster_layout import is_poster_request
 
 TYPOGRAPHY_INTENT_ID = "intent_typography_design"
 CLAUDE_TYPOGRAPHY_GUIDANCE = (
-    "Choose type for required copy even on plain briefs. Match light, materials and mood. Size the full headline "
-    "against one named subject or grid span. Compare width to width and height to height. Give weight and two visible traits. "
-    "Honor template type and exact copy."
+    "Choose type for required copy even on plain briefs. Match light, mood and materials; give two visible traits. Compare "
+    "the whole title to its focus or grid by width, stacked height, weight and contrast. Recheck hierarchy after wrapping. "
+    "Honor exact copy and template type."
 )
 CLAUDE_TYPOGRAPHY_FINAL_GUIDANCE = (
-    "In final_prompt give the chosen type and one concrete size comparison. "
-    "For resize edits, clear the old lettering before setting the new copy."
+    "For headlines, set block width and height in final_prompt. To shrink existing type, clear old glyphs and use a visibly smaller block."
+)
+_HEADLINE_FOOTPRINT_GUIDANCE = (
+    "Judge the whole headline against the focal subject or grid by width, total height including line gaps, "
+    "stroke weight and contrast. A narrower title can draw more attention after wrapping."
 )
 
 _NO_DESIGNED_TEXT = re.compile(
@@ -46,7 +49,8 @@ _DESIGN_GUIDANCE = {
     "image_led": (
         "Keep the main image visually dominant. When scale is open, make the full headline block visually secondary "
         "in size and weight. A title that outweighs the focal subject even without overlap disrupts the hierarchy. "
-        "Keep it legible, leave room around it and align it to a nearby image, panel or color-block edge. Give "
+        "If a wrap makes the title dominate, reduce its scale or weight. Keep it legible, leave room around it and "
+        "align it to a nearby image, panel or color-block edge. Give "
         "supporting copy a quieter weight and group it by proximity. Render a shared heading once on the canvas."
     ),
     "information_led": (
@@ -87,9 +91,11 @@ def typography_generation_guidance(profile: str) -> str:
     return (
         "Style only the designed copy already called for. Preserve exact wording, language, punctuation, and any logos "
         "or surface lettering that must carry over. The selected layout and its explicit type treatment govern these defaults. "
+        f"{_HEADLINE_FOOTPRINT_GUIDANCE} "
         f"{_DESIGN_GUIDANCE[profile]} "
         "When resizing existing text, clear the full old lettering, restore the exposed background and set the copy once at "
-        "the new scale. On typography edits, keep explicitly locked dimensions and unaffected content. "
+        "the new scale. When shrinking a heading, leave visibly more open space than the original. "
+        "On typography edits, keep explicitly locked dimensions and unaffected content. "
         "Carry the chosen headline's stroke contrast, terminals and weight into the visible letterforms. "
         "Let supporting copy echo the headline's proportions or stroke rhythm at its own scale. Where multiple scripts "
         "are requested, pair them by visual weight and rhythm. Space and break lines naturally for each script. "
@@ -105,6 +111,7 @@ def typography_pixel_check(profile: object) -> str:
         "Explicitly assess typography_design_matches on the pixels of designed copy, excluding protected logos and "
         "lettering on objects. If no designed copy was requested and none is present, mark it true. "
         "Follow the selected layout and its intended typography, including intentionally large display text. "
+        f"{_HEADLINE_FOOTPRINT_GUIDANCE} "
         f"When layout and copy allow it, use this design guidance: {_DESIGN_GUIDANCE[profile]} "
         "On typography edits, compare with any supplied original. Use generation_context as evidence of the intended scale. "
         "Flag residual old glyphs or a materially unchanged footprint that defeats the intended hierarchy. "

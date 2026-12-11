@@ -153,11 +153,11 @@ def _review_content(output: ImageOutput, job: ImageJob) -> list[dict]:
                     for item in contract.get("source_evidence", []) if isinstance(item, dict)]
     layout_regions = _locked_layout_regions(job)
     layout_checks = (
-        "Compare the result against each template_layout_regions position and role. "
-        "Check that those regions remain visually distinct and in their required relative positions. "
-        "Judge the layout independently of the generation_context; updated or replaced content is allowed within each region. "
-        "Set template_layout_matches to true only when all regions are visibly present in the right positions. "
-        "For a missing, merged, or misplaced region, set decision to needs_review and name the affected position and role in issues. "
+        "Compare each template_layout_regions position and role with the actual pixels. Regions must be distinct and serve their role. "
+        "A border, empty background or scattered decoration does not fulfill a content role. Honor intentional blank reserves. "
+        "Judge independently of generation_context; replacement content is allowed if it serves the region's role. "
+        "If any required region is empty, missing, merged or misplaced, set template_layout_matches to false and "
+        "decision to needs_review. Name its position and role in issues. "
         if layout_regions else ""
     )
     layout_field = ',"template_layout_matches":true' if layout_regions else ""

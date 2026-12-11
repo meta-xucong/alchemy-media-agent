@@ -85,9 +85,9 @@ QR_EXCLUSION_PATTERN = re.compile(
 )
 TEMPLATE_REPLACEMENT_RELATIONSHIPS = {"replace_template_subject", "replace_template_food_subject"}
 TEMPLATE_LAYOUT_RULE = (
-    "Keep every region in its listed position. Fit user content into the regions; "
-    "a request for a main image defines the hero region of a composite board. "
-    "Replace omitted or forbidden content within its region without removing the region or copying template copy."
+    "Keep every region in position and fulfill its role; a requested main image defines the hero. "
+    "Fill content panels with role-appropriate visuals even when no copy is allowed. "
+    "Preserve intentional blank reserves. Use requested copy in its region without copying template wording."
 )
 
 _LAYOUT_REGION_ROLES = (

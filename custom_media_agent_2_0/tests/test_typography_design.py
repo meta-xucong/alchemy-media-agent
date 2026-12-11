@@ -34,6 +34,8 @@ def test_image_led_design_reaches_generation_with_exact_copy_and_locked_template
     assert "TYPOGRAPHY DESIGN" in effective
     assert "align it to a nearby image, panel or color-block edge" in effective
     assert "full headline block visually secondary in size and weight" in effective
+    assert "total height including line gaps" in effective
+    assert "A narrower title can draw more attention after wrapping" in effective
     assert "stroke contrast, terminals and weight" in effective
     assert "supporting copy echo the headline's proportions or stroke rhythm" in effective
     assert "Where multiple scripts are requested" in effective
@@ -52,12 +54,12 @@ def test_plain_brief_gets_app_selected_typography_in_both_planning_paths(tmp_pat
     assert inline_payload["user_request"] == brief
     for guidance in (inline_payload["rules"], _checkpoint_stage_instruction("visual_strategy_ultra_micro")):
         assert "Choose type for required copy even on plain briefs" in guidance
-        assert "Size the full headline against one named subject or grid span" in guidance
-        assert "Compare width to width and height to height" in guidance
-        assert "weight and two visible traits" in guidance
+        assert "width, stacked height, weight and contrast" in guidance
+        assert "Recheck hierarchy after wrapping" in guidance
+        assert "two visible traits" in guidance
     for guidance in (inline_payload["rules"], _checkpoint_stage_instruction("final")):
-        assert "one concrete size comparison" in guidance
-        assert "clear the old lettering before setting the new copy" in guidance
+        assert "For headlines, set block width and height in final_prompt" in guidance
+        assert "clear old glyphs and use a visibly smaller block" in guidance
 
 
 @pytest.mark.parametrize("with_retrieved_case", [False, True])
@@ -70,6 +72,7 @@ def test_typography_revision_replaces_the_old_lettering_inside_the_text_region(w
     assert brief in effective
     assert "restore the exposed background" in effective
     assert "set the copy once at the new scale" in effective
+    assert "leave visibly more open space than the original" in effective
     assert "keep explicitly locked dimensions and unaffected content" in effective
     assert "surface lettering that must carry over" in effective
     if with_retrieved_case:
@@ -86,6 +89,8 @@ def test_typography_review_checks_the_replacement_visually():
     review = typography_pixel_check("image_led")
 
     assert "compare with any supplied original" in review
+    assert "total height including line gaps" in review
+    assert "A narrower title can draw more attention after wrapping" in review
     assert "Flag residual old glyphs or a materially unchanged footprint that defeats the intended hierarchy" in review
 
 

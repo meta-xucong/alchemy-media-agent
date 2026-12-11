@@ -65,11 +65,16 @@ def test_manual_layout_survives_claude_compression_and_provider_prompt(template,
         payload = json.loads(brain._build_checkpoint_stage_prompt(tmp_path, stage_name=stage).split("\n", 1)[1])
         assert payload.get("visual_grammar_contract", {})["template_layout_regions"] == regions
         assert "keep every region" in payload["rules"].lower()
+        assert "Fill content panels with role-appropriate visuals" in payload["rules"]
+        assert "Preserve intentional blank reserves" in payload["rules"]
     inline = json.loads(brain._build_inline_json_prompt(tmp_path).split("\n", 1)[1])
     assert inline["visual_grammar_contract"]["template_layout_regions"] == regions
+    assert "Fill content panels with role-appropriate visuals" in inline["rules"]
 
     compiled_layout = plan.prompt.split("LOCKED TEMPLATE LAYOUT:", 1)[1].split("\n\n", 1)[0]
     assert all(region["position"] in compiled_layout for region in regions)
+    assert "Fill content panels with role-appropriate visuals" in compiled_layout
+    assert "even when no copy is allowed" in compiled_layout
     assert "Old Brand" not in compiled_layout and "Old Slogan" not in compiled_layout
     assert "intent_locked_template_layout" in plan.user_variables["prompt_integrity"]["manifest"]["required_intent_ids"]
 
@@ -82,7 +87,7 @@ def test_auto_retrieval_does_not_lock_layout(template):
 
 @pytest.mark.parametrize(("matches", "issues", "expected"), [
     (True, [], "pass"),
-    (False, ["The top-right product details area is missing."], "needs_review"),
+    (False, ["The top-right product details area has a border but no product details."], "needs_review"),
     (None, [], "needs_review"),
 ])
 def test_review_checks_locked_regions_in_same_call_and_keeps_image(plan, tmp_path, monkeypatch, matches, issues, expected):
@@ -113,6 +118,8 @@ def test_review_checks_locked_regions_in_same_call_and_keeps_image(plan, tmp_pat
     assert len(calls) == 1 and len(calls[0]) == 2
     instruction, data = calls[0][0]["text"].split("\n", 1)
     assert "template_layout_matches" in instruction
+    assert "A border, empty background or scattered decoration does not fulfill a content role" in instruction
+    assert "Honor intentional blank reserves" in instruction
     assert json.loads(data)["template_layout_regions"] == plan.user_variables["visual_grammar_contract"]["template_layout_regions"]
     result, = reviewed.outputs
     assert reviewed.status == "completed" and result.url == output.url
