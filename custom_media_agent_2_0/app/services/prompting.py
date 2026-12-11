@@ -367,6 +367,7 @@ def _visual_grammar_section_for_compiler(contract: dict | None) -> str:
         "Visual Grammar Lock is active.",
         f"Frame anchor: {title}.",
         "Preserve the frame's composition discipline, spatial hierarchy, lighting logic, background density, mood, layout rhythm, and typography treatment.",
+        "A requested type redesign can change the lettering footprint within its frame, subject to explicit user and selected-template constraints.",
         "User semantic content controls the actual subject, product, face, logo, copy, offer, and business meaning; required uploaded references remain binding evidence. Adapt compatible template slots instead of deleting those facts.",
     ]
     if anchor:

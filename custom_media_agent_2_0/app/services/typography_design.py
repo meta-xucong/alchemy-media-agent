@@ -9,9 +9,13 @@ from app.services.poster_layout import is_poster_request
 
 TYPOGRAPHY_INTENT_ID = "intent_typography_design"
 CLAUDE_TYPOGRAPHY_GUIDANCE = (
-    "Choose type for required copy even on plain briefs. Match light, materials and mood. Scale the full headline "
-    "against the focus or grid. Compare width to width and height to height. Give weight and two visible traits. "
+    "Choose type for required copy even on plain briefs. Match light, materials and mood. Size the full headline "
+    "against one named subject or grid span. Compare width to width and height to height. Give weight and two visible traits. "
     "Honor template type and exact copy."
+)
+CLAUDE_TYPOGRAPHY_FINAL_GUIDANCE = (
+    "In final_prompt give the chosen type and one concrete size comparison. "
+    "For resize edits, clear the old lettering before setting the new copy."
 )
 
 _NO_DESIGNED_TEXT = re.compile(
@@ -84,7 +88,8 @@ def typography_generation_guidance(profile: str) -> str:
         "Style only the designed copy already called for. Preserve exact wording, language, punctuation, and any logos "
         "or surface lettering that must carry over. The selected layout and its explicit type treatment govern these defaults. "
         f"{_DESIGN_GUIDANCE[profile]} "
-        "When redesigning typography, use the existing text region as space for a new scale. "
+        "When resizing existing text, clear the full old lettering, restore the exposed background and set the copy once at "
+        "the new scale. On typography edits, keep explicitly locked dimensions and unaffected content. "
         "Carry the chosen headline's stroke contrast, terminals and weight into the visible letterforms. "
         "Let supporting copy echo the headline's proportions or stroke rhythm at its own scale. Where multiple scripts "
         "are requested, pair them by visual weight and rhythm. Space and break lines naturally for each script. "
@@ -101,6 +106,8 @@ def typography_pixel_check(profile: object) -> str:
         "lettering on objects. If no designed copy was requested and none is present, mark it true. "
         "Follow the selected layout and its intended typography, including intentionally large display text. "
         f"When layout and copy allow it, use this design guidance: {_DESIGN_GUIDANCE[profile]} "
+        "On typography edits, compare with any supplied original. Use generation_context as evidence of the intended scale. "
+        "Flag residual old glyphs or a materially unchanged footprint that defeats the intended hierarchy. "
         "Mark false for a concrete material defect such as type crowding the focal image, competing heading weights, "
         "poor spacing, misalignment, or distorted letterforms. A correctly spelled result can still fail this check. "
         "Do not enforce exact measurements or penalize harmless stylistic variation. Describe the affected text role "

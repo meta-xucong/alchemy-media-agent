@@ -37,7 +37,7 @@ from app.schemas import (
 from app.services.ids import new_id
 from app.services.model_routing import AISELF_WOKEY_CLAUDE_MODEL, resolve_claude_model
 from app.services.poster_layout import poster_layout_requirements
-from app.services.typography_design import CLAUDE_TYPOGRAPHY_GUIDANCE
+from app.services.typography_design import CLAUDE_TYPOGRAPHY_FINAL_GUIDANCE, CLAUDE_TYPOGRAPHY_GUIDANCE
 from app.services import task_queue
 from app.services.task_queue import StaleTaskClaim
 from app.services.asset_binding import build_asset_context
@@ -2217,10 +2217,7 @@ def _checkpoint_stage_instruction(stage_name: str) -> str:
             "typography plan, and template fidelity gates. Do not write the final image prompt yet."
             f" {CLAUDE_TYPOGRAPHY_GUIDANCE}"
         )
-    return (
-        "Using prior checkpoints, output the final concise image prompt package for the provider. "
-        "Preserve hard constraints. For designed copy, put chosen typography and one concrete size comparison in final_prompt."
-    )
+    return f"Write from checkpoints. Preserve hard constraints. {CLAUDE_TYPOGRAPHY_FINAL_GUIDANCE}"
 
 
 def _compress_checkpoint_decision(
@@ -3270,7 +3267,7 @@ def _build_file_tool_prompt() -> str:
             "For multi-upload replacement tasks, do not merely say every upload is visible; decide how their relative scale and slot roles preserve the selected template's hierarchy. If the template has a hero/background visual and uploads do not supply it, use virtual_content_directive to synthesize it.",
             "If the selected template is a recipe/process/infographic poster, module_narrative_directive should preserve that narrative grammar: hero, ingredient/process evidence, benefit or serving notes, and closing offer rhythm as appropriate to the user's content.",
             "If the selected template has a refined typography or information-graphic system, typography_directive must preserve that system while replacing placeholder language with the user's requested visible copy.",
-            CLAUDE_TYPOGRAPHY_GUIDANCE + " Put chosen typography and one concrete size comparison beside the copy in final_prompt.",
+            f"{CLAUDE_TYPOGRAPHY_GUIDANCE} {CLAUDE_TYPOGRAPHY_FINAL_GUIDANCE}",
             "若 fusion_mode=composite_content_source，上传图是内容证据而不是主画面参考；不得复制它的整页布局、菜单网格、截图结构或背景密度；不得为了通用 CTA 凭空添加二维码或扫码占位。",
             "若视觉语法锚点需要关键主视觉而上传素材没有对应素材，自动生成符合用户主题的虚拟主视觉补齐。",
             "若 Logo 的 fusion_mode=logo_product_surface，final_prompt 必须要求 uploaded reference image 中的 Logo 被自然印刷/刺绣/贴附到目标物体表面，并明确禁止被放成海报下方、角标、水印或独立贴片。",
@@ -3325,10 +3322,9 @@ def _build_inline_json_prompt(workspace: Path) -> str:
             "If task_relationship_model says replace_template_food_subject or replace_template_subject, uploads are replacement subjects for existing template slots. "
             "Carry template frame, asset placement and virtual content in task_intent or final_prompt. "
             "Keep non-catalog layouts out of equal-card grids. "
-            f"{CLAUDE_TYPOGRAPHY_GUIDANCE} Put chosen typography and one concrete size comparison beside the copy in final_prompt. "
-            f"If anchor needs a hero/key visual and uploads lack it, synthesize suitable virtual content. If template uses labels/cards, ban garbled text, not all text. final_prompt<={_CLAUDE_INLINE_FINAL_PROMPT_CHAR_BUDGET}; "
-            f"negative<={_CLAUDE_INLINE_NEGATIVE_PROMPT_CHAR_BUDGET}; rationale<={_CLAUDE_INLINE_RATIONALE_CHAR_BUDGET}; "
-            f"total JSON<={_CLAUDE_INLINE_JSON_CHAR_BUDGET}; no ids/URLs/API/brand copying. "
+            f"{CLAUDE_TYPOGRAPHY_GUIDANCE} {CLAUDE_TYPOGRAPHY_FINAL_GUIDANCE} "
+            "Supply missing hero imagery if the anchor needs it. Preserve legible template labels where required. "
+            f"negative<={_CLAUDE_INLINE_NEGATIVE_PROMPT_CHAR_BUDGET}; rationale<={_CLAUDE_INLINE_RATIONALE_CHAR_BUDGET}; no ids/URLs/API/brand copying. "
             "Follow prompt_transform.claude_instruction."
         ),
         # No source pixels means preservation is impossible, not a semantic
