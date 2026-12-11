@@ -370,7 +370,8 @@ def _visual_grammar_section_for_compiler(contract: dict | None) -> str:
         "Visual Grammar Lock is active.",
         f"Frame anchor: {title}.",
         "Preserve the frame's composition discipline, spatial hierarchy, lighting logic, background density, mood, layout rhythm, and typography treatment.",
-        "On typography edits, preserve text anchors unless the user requests moving them. Within explicit user and selected-template constraints, resize edited lettering inside its original region.",
+        "On typography edits, preserve text anchors unless the user requests moving them. Resize in place. For a local edit retaining a supplied design "
+        "without a hand-selected template, source pixels govern each text position, including supporting copy; ignore conflicting draft placements.",
         "User semantic content controls the actual subject, product, face, logo, copy, offer, and business meaning; required uploaded references remain binding evidence. Adapt compatible template slots instead of deleting those facts.",
     ]
     if anchor:
@@ -382,7 +383,8 @@ def _visual_grammar_section_for_compiler(contract: dict | None) -> str:
         )
     elif mode == "auto_visual_grammar_lock":
         parts.append(
-            "AUTO VISUAL GRAMMAR LOCK is active: use one primary curated case as the main visual grammar anchor. "
+            "AUTO VISUAL GRAMMAR LOCK is active: use one primary curated case as the main visual grammar anchor for a new frame. "
+            "Use it for style only for local edits that retain the supplied frame. "
             "Do not average multiple cases into a vague hybrid."
         )
     elif mode == "uploaded_frame_visual_grammar":
@@ -433,8 +435,9 @@ def _visual_grammar_section_for_compiler(contract: dict | None) -> str:
             else "Food-to-copy and offer-to-product correspondence"
         )
         parts.append(
-            "Source-layout risk detected. CONTENT EXTRACTION LOCK: preserve requested source facts inside the template's own "
+            "Source-layout risk detected. CONTENT EXTRACTION LOCK: For a new frame, preserve source facts inside the template's own "
             "information hierarchy; do not copy its overall grid, full menu grid, or original information architecture. "
+            "For a local edit of the retained frame, preserve its existing positions. "
             f"{correspondence} must remain semantic relationships and must not stretch the canvas."
         )
     if isinstance(information_integrity, dict) and information_integrity.get("active"):
@@ -456,7 +459,9 @@ def _visual_grammar_section_for_compiler(contract: dict | None) -> str:
         )
     if isinstance(frame_strategy, dict) and frame_strategy.get("content_extraction"):
         parts.append(
-            "CONTENT EXTRACTION LOCK: use the selected template for the new visual frame; never make the uploaded source frame dominant, and uploaded source content must not replace the selected template hierarchy."
+            "CONTENT EXTRACTION LOCK: use the selected template for the new visual frame when hand-selected. For a new frame, "
+            "do not make the uploaded source frame dominant; keep its content inside the active hierarchy. "
+            "For a local edit of a retained frame, keep its composition and text anchors."
         )
     return " ".join(part for part in parts if part)
 
@@ -568,7 +573,10 @@ def _asset_role_compiler_rule(*, role: str, fusion_mode: str, target_label: str)
         "logo_reference": "Use it as the logo reference; preserve logo shape and place it on the requested target surface.",
         "background_reference": "Use it as the requested background reference when compatible with the active frame.",
         "style_reference": "Use it only for the explicitly requested compatible style, light, material, color, or mood cues.",
-        "composition_reference": "Use it for the explicitly requested composition or camera relationship without overriding a selected template frame.",
+        "composition_reference": (
+            "Use it for the requested composition or camera relationship without overriding a hand-selected template frame. "
+            "If the edit retains this design, keep each text block at its separate source position unless the brief moves it."
+        ),
         "color_reference": "Use it for the requested palette and accent-color relationship.",
         "negative_reference": "Avoid the visual traits represented by this reference.",
     }

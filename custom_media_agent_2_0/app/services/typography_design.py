@@ -9,18 +9,18 @@ from app.services.poster_layout import is_poster_request
 
 TYPOGRAPHY_INTENT_ID = "intent_typography_design"
 CLAUDE_TYPOGRAPHY_GUIDANCE = (
-    "Choose type for required copy even on plain briefs. Match the artwork; give two visible traits. "
-    "Choose the fewest readable lines. Fit width, stacked height, weight and contrast to the hero or one panel. "
-    "Honor fixed breaks, exact copy and template type."
+    "Choose type for required copy even on plain briefs; give two visible traits that fit the artwork. Honor exact copy and fixed breaks. "
+    "Keep separate text anchors in edits. Set the whole-block limits before wrapping."
 )
 CLAUDE_TYPOGRAPHY_FINAL_GUIDANCE = (
-    "For headlines choose one line count and type treatment. Give block bounds and visual weight in final_prompt. "
-    "Set max width and total height for all lines; keep edit anchors. When image-led and scale is open, size to the hero "
-    "or one panel and replace title-first or heavy draft directions with a smaller, lighter block."
+    "Keep separate text anchors; defer unseen positions to source pixels. In final_prompt give one line count, type treatment and max width "
+    "and total height shared by all lines. On image-led work fit type and backing to the hero or one panel; discard title-first drafts. "
+    "Use standard forms for dense glyphs."
 )
 _HEADLINE_FOOTPRINT_GUIDANCE = (
     "Judge the whole headline against the focal subject or grid by width, total height including line gaps, "
-    "stroke weight, visible ink and contrast. Apply width and total-height limits independently. "
+    "stroke weight, visible ink and contrast. Count any backing dedicated to the title in its visual weight. "
+    "Apply width and total-height limits independently. A wrap shares the original block budget. "
     "Keep explicit line breaks. Fit all lines within the same bounds after wrapping; use smaller letters and tighter leading as needed. "
     "Avoid compensating with wider tracking, heavier strokes or stronger contrast."
 )
@@ -57,6 +57,7 @@ _DESIGN_GUIDANCE = {
         "when scale is open. Reduce an existing title if it competes with the subject and scale is open; visibly reduce "
         "both block size and ink weight relative to the supplied original. "
         "A title that outweighs the focal subject even without overlap disrupts the hierarchy. "
+        "Compare what draws the first glance at thumbnail scale. A larger image alone does not establish visual priority. "
         "Choose the fewest readable lines allowed by the template. Keep it legible, leave room around it and "
         "align it to a nearby image, panel or color-block edge. Give supporting copy a quieter weight in its assigned region. "
         "Render a shared heading once on the canvas."
@@ -101,15 +102,17 @@ def typography_generation_guidance(profile: str) -> str:
         "or surface lettering that must carry over. The selected layout and its explicit type treatment govern these defaults. "
         f"{_HEADLINE_FOOTPRINT_GUIDANCE} "
         f"{_DESIGN_GUIDANCE[profile]} "
-        "On typography edits, keep each text block in its original region unless the brief moves it. Preserve its anchor and alignment where compatible. "
+        "On typography edits, keep each text block in its original region unless the brief moves it. "
+        "Follow its position and alignment in the edit source; keep separate blocks separate and disregard conflicting draft placements. "
         "When resizing existing text, clear the full old lettering, restore the exposed background and set the copy once at "
         "the new scale. When shrinking a heading, leave visible restored background within the old lettering footprint. "
         "On typography edits, keep explicitly locked dimensions and unaffected content. "
         "Carry the chosen headline's stroke contrast, terminals and weight into the visible letterforms. "
         "Let supporting copy echo the headline's proportions or stroke rhythm at its own scale. Where multiple scripts "
         "are requested, pair them by visual weight and rhythm. Space and break lines naturally for each script. "
-        "Pick an ink color from the artwork's palette with clear contrast. Use a subtle finish only where it belongs to "
-        "the surface carrying the text. Keep fine strokes distinct at the final size, especially in complex glyphs."
+        "Pick an ink color from the artwork's palette with clear contrast. Keep fine strokes distinct at the final size. "
+        "Keep each glyph's standard stroke count and component placement. Render dense or uncommon characters with simpler letterforms "
+        "within the same text region when styling would merge strokes. Preserve character identity and punctuation."
     )
 
 
@@ -123,11 +126,14 @@ def typography_pixel_check(profile: object) -> str:
         f"{_HEADLINE_FOOTPRINT_GUIDANCE} "
         f"When layout and copy allow it, use this design guidance: {_DESIGN_GUIDANCE[profile]} "
         "Verify the visual rank from pixels before accepting a draft's claims. State which element dominates and why in notes, "
-        "with approximate width, stacked height and ink weight relative to the hero or panel. Use compatible planned bounds "
-        "to judge fit. Mark typography_design_matches false for a material breach of either bound, even with no overlap "
-        "or with a favorable overall composition. On image-led work, mark false when the complete block competes with the hero. "
-        "On typography edits, compare with any supplied original. If the dominant title was to become secondary, a font change alone "
-        "is insufficient; check for a visible reduction in both block size and ink weight. Flag material drift from protected text anchors, "
-        "residual glyphs, poor spacing, misalignment or distorted letters. A correctly spelled result can still fail. "
-        "Allow small estimation differences. When false, set decision to needs_review and name the visible defect in issues. "
+        "using approximate width, stacked height and the combined effect of ink and backing relative to the hero or panel. Use compatible "
+        "planned bounds to judge fit. Mark typography_design_matches false for a material breach of either bound. "
+        "On image-led work a competing headline fails even if it fits within the draft's limits. "
+        "On typography edits, compare with any supplied original; check each text block separately against its source position. "
+        "A moved text block fails even when its copy is correct, unless the brief moves it. Where the title must recede, a font change alone "
+        "is insufficient; check both block size and ink weight. Read the visible strokes before comparing with the supplied copy. "
+        "Check characters and punctuation exactly, including the components of hard-to-distinguish glyphs. "
+        "Unverifiable required glyphs must fail the check. Flag residual glyphs, poor spacing, misalignment or distorted letters. "
+        "Allow small estimation differences for bounds. "
+        "On a defect or unverifiable requirement, set typography_design_matches false and decision to needs_review; name the visible issue. "
     )

@@ -159,7 +159,8 @@ def build_visual_grammar_contract(
             "Preserve the uploaded layout/composition frame; use retrieved cases only for compatible polish, lighting, materials, and finish. "
             "Do not let the case anchor replace the uploaded frame."
             if uploaded_frame_primary
-            else "Preserve the selected visual grammar over Claude drafts and uploaded source layouts. "
+            else "For a local edit retaining a supplied layout without a hand-selected case, the source owns the frame and each text anchor. "
+            "For new compositions preserve the selected visual grammar over Claude drafts and uploaded source layouts. "
             "Replace semantic content, not composition, spatial hierarchy, mood, or design language. "
             "If the user's assets lack a key visual element required by the anchor, synthesize suitable virtual content."
         ),

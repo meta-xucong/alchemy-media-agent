@@ -58,14 +58,13 @@ def test_plain_brief_gets_app_selected_typography_in_both_planning_paths(tmp_pat
     assert inline_payload["user_request"] == brief
     for guidance in (inline_payload["rules"], _checkpoint_stage_instruction("visual_strategy_ultra_micro")):
         assert "Choose type for required copy even on plain briefs" in guidance
-        assert "width, stacked height, weight and contrast" in guidance
-        assert "Choose the fewest readable lines" in guidance
         assert "two visible traits" in guidance
+        assert "Set the whole-block limits before wrapping" in guidance
     for guidance in (inline_payload["rules"], _checkpoint_stage_instruction("final")):
-        assert "For headlines choose one line count and type treatment" in guidance
-        assert "block bounds and visual weight in final_prompt" in guidance
-        assert "keep edit anchors" in guidance
-        assert "replace title-first or heavy draft directions" in guidance
+        assert "give one line count, type treatment and max width" in guidance
+        assert "total height shared by all lines" in guidance
+        assert "fit type and backing to the hero or one panel" in guidance
+        assert "discard title-first drafts" in guidance
 
 
 @pytest.mark.parametrize("with_retrieved_case", [False, True])
@@ -119,7 +118,45 @@ def test_typography_review_checks_the_replacement_visually():
     assert "one representative content panel on its own" in review
     assert "State which element dominates and why in notes" in review
     assert "Use compatible planned bounds to judge fit" in review
-    assert "Flag material drift from protected text anchors" in review
+    assert "check each text block separately against its source position" in review
+
+
+def test_source_preserving_edits_protect_separate_anchors_even_with_auto_retrieval():
+    grammar = prompting._visual_grammar_section_for_compiler({
+        "mode": "auto_visual_grammar_lock",
+        "source_layout_risk": {"detected": True},
+        "asset_frame_strategy": {"content_extraction": True},
+    })
+    assert "source pixels govern each text position" in grammar
+    assert "For a new frame" in grammar
+    assert "style only for local edits that retain the supplied frame" in grammar
+    for guidance in (_checkpoint_stage_instruction("visual_strategy_micro"), _checkpoint_stage_instruction("final")):
+        assert "Keep separate text anchors" in guidance
+    review = typography_pixel_check("image_led")
+    assert "check each text block separately against its source position" in review
+    assert "A moved text block fails even when its copy is correct" in review
+
+
+def test_wrap_assessment_counts_the_backing_and_judges_first_glance():
+    title = "Image-led poster. Put ‘SUMMER HARVEST’ on two lines."
+    effective = transform_prompt_plan(compose(title)).user_variables["generation_prompt"]
+    review = typography_pixel_check("image_led")
+    assert "A wrap shares the original block budget" in effective
+    assert "Count any backing dedicated to the title in its visual weight" in effective
+    assert "first glance at thumbnail scale" in review
+    assert "A larger image alone does not establish visual priority" in review
+    assert "first glance at thumbnail scale" not in typography_pixel_check("type_led")
+
+
+def test_complex_copy_uses_standard_glyphs_and_requires_visible_verification():
+    brief = '海报原文案「鬱金香慕斯 · 12 元」，沿用原排版。'
+    effective = transform_prompt_plan(compose(brief)).user_variables["generation_prompt"]
+    assert brief in effective
+    assert "Keep each glyph's standard stroke count and component placement" in effective
+    assert "simpler letterforms within the same text region" in effective
+    review = typography_pixel_check("image_led")
+    assert "Read the visible strokes before comparing with the supplied copy" in review
+    assert "Unverifiable required glyphs must fail the check" in review
 
 
 @pytest.mark.parametrize(("brief", "profile", "guidance"), [
