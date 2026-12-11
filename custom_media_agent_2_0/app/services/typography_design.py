@@ -9,8 +9,8 @@ from app.services.poster_layout import is_poster_request
 
 TYPOGRAPHY_INTENT_ID = "intent_typography_design"
 CLAUDE_TYPOGRAPHY_GUIDANCE = (
-    "At first mention, give headline style, weight and two traits, e.g. fine horizontals and short serifs for warm print. "
-    "Default image-led titles to medium weight. Honor template type and exact copy."
+    "Choose headline type from the scene's materials, light and mood. On first mention tie style to a visual cue, "
+    "with weight and two visible traits. Honor template type and exact copy."
 )
 
 _NO_DESIGNED_TEXT = re.compile(
@@ -40,9 +40,9 @@ _INFORMATION_LED = re.compile(
 _DESIGN_GUIDANCE = {
     "image_led": (
         "Keep the main image visually dominant. Let the title read clearly at the intended viewing size, with room "
-        "around it and alignment to a nearby image, panel or color-block edge. Use medium headline weight if no weight "
-        "is specified. Give supporting copy a quieter weight "
-        "and group it by proximity. Render a shared heading once in its intended position on the canvas."
+        "around it and alignment to a nearby image, panel or color-block edge. Use headline weight and contrast "
+        "that keep the subject first in the reading order. Give supporting copy a quieter weight and group it by "
+        "proximity. Render a shared heading once in its intended position on the canvas."
     ),
     "information_led": (
         "Give the title, section labels and details distinct reading levels. Align related rows to the same edge, keep "
@@ -83,7 +83,8 @@ def typography_generation_guidance(profile: str) -> str:
         "or surface lettering that must carry over. The selected layout and its explicit type treatment govern these defaults. "
         f"{_DESIGN_GUIDANCE[profile]} "
         "Carry the chosen headline's stroke contrast, terminals and weight into the visible letterforms. "
-        "Use natural spacing and meaningful line breaks for the script. "
+        "Let supporting copy echo the headline's proportions or stroke rhythm at its own scale. Where multiple scripts "
+        "are requested, pair them by visual weight and rhythm. Space and break lines naturally for each script. "
         "Pick an ink color from the artwork's palette with clear contrast. Use a subtle finish only where it belongs to "
         "the surface carrying the text. Keep glyph edges clear."
     )

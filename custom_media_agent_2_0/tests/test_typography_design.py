@@ -30,8 +30,10 @@ def test_image_led_design_reaches_generation_with_exact_copy_and_locked_template
     assert "rows 10-12" in effective
     assert "TYPOGRAPHY DESIGN" in effective
     assert "alignment to a nearby image, panel or color-block edge" in effective
-    assert "Use medium headline weight if no weight is specified" in effective
+    assert "keep the subject first in the reading order" in effective
     assert "stroke contrast, terminals and weight" in effective
+    assert "supporting copy echo the headline's proportions or stroke rhythm" in effective
+    assert "Where multiple scripts are requested" in effective
     assert "supporting copy a quieter weight" in effective
     assert "Preserve exact wording, language, punctuation" in effective
     assert "3–5% of canvas height" not in effective
@@ -51,7 +53,7 @@ def test_art_direction_follows_the_copy_roles(brief, profile, guidance):
     assert guidance in plan.prompt
     if profile == "type_led":
         assert "Keep the main image visually dominant" not in plan.prompt
-        assert "Use medium headline weight" not in plan.prompt
+        assert "keep the subject first in the reading order" not in plan.prompt
 
 
 @pytest.mark.parametrize(("brief", "case_id"), [
