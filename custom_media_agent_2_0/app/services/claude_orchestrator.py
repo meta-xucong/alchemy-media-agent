@@ -88,6 +88,10 @@ _CLAUDE_INLINE_FINAL_PROMPT_CHAR_BUDGET = 1100
 _CLAUDE_INLINE_NEGATIVE_PROMPT_CHAR_BUDGET = 240
 _CLAUDE_INLINE_RATIONALE_CHAR_BUDGET = 140
 _CLAUDE_CHECKPOINT_MAX_OUTPUT_TOKENS = 4096
+_TEMPLATE_LAYOUT_PLANNING_RULE = (
+    f"{TEMPLATE_LAYOUT_RULE} Assign distinct content to each listed position and role in final_prompt. "
+    "Rewrite checkpoint directions that merge, omit or repurpose locked regions."
+)
 _INTERNAL_GENERATION_KEYS = {
     "prompt",
     "negative_prompt",
@@ -1992,11 +1996,11 @@ def _build_checkpoint_stage_prompt(
     elif not visual_grammar_contract:
         payload.pop("visual_grammar_contract", None)
     if stage_name.startswith("generation_decision"):
-        payload["rules"] += " Final stage: write one dense provider-ready prompt directly; no draft variants, no option analysis."
+        payload["rules"] += " Write one provider prompt. No variants."
     layout_regions = visual_grammar_contract.get("template_layout_regions")
     if layout_regions:
         payload.setdefault("visual_grammar_contract", {})["template_layout_regions"] = layout_regions
-        payload["rules"] += " Apply template_layout_regions. " + TEMPLATE_LAYOUT_RULE
+        payload["rules"] += " Apply template_layout_regions. " + _TEMPLATE_LAYOUT_PLANNING_RULE
     if stage_name.endswith("_micro"):
         payload["rules"] += " This is a retry micro-stage: finish only the missing decision; no broad re-analysis."
     return (
@@ -2204,10 +2208,8 @@ def _checkpoint_stage_instruction(stage_name: str) -> str:
         )
     if stage_name.startswith("visual_strategy") and "ultra_micro" in stage_name:
         return (
-            "From the intent checkpoint only, decide one compact visual strategy: composition, lighting, palette, "
-            "spatial hierarchy, template frame plan, asset slot plan, virtual content, and typography. "
-            "Preserve the selected template's visual grammar; do not turn a non-catalog template into an equal-card catalog. "
-            "Do not compare cases, list alternatives, or write the final image prompt yet."
+            "Use intent to plan composition, light, palette, hierarchy, template frame, asset slots, virtual content and typography. "
+            "Keep the selected frame; do not turn a non-catalog layout into a catalog. Omit case comparisons, alternatives and final wording."
             f" {CLAUDE_TYPOGRAPHY_GUIDANCE}"
         )
     if stage_name.startswith("visual_strategy"):
@@ -2217,7 +2219,7 @@ def _checkpoint_stage_instruction(stage_name: str) -> str:
             "typography plan, and template fidelity gates. Do not write the final image prompt yet."
             f" {CLAUDE_TYPOGRAPHY_GUIDANCE}"
         )
-    return f"Write from checkpoints. Preserve hard constraints. {CLAUDE_TYPOGRAPHY_FINAL_GUIDANCE}"
+    return f"Resolve checkpoint conflicts in favor of the brief and locks. {CLAUDE_TYPOGRAPHY_FINAL_GUIDANCE}"
 
 
 def _compress_checkpoint_decision(
@@ -3150,7 +3152,7 @@ def _build_workspace(
                 "- 如果 context.request.template_case_id 非空，它是用户手选原型，视觉语法强锁，优先级高于自动检索、Claude 草稿和上传图布局。",
                 "- 有手选原型时，selected_case_ids[0] 必须保留该 template_case_id；final_prompt 必须在该原型的视觉语法基础上替换/改写用户主体，不得只借颜色/边框。",
                 "- 有手选原型时，不得把多卡片、信息图、海报版式、注释排版或复杂背景原型简化成普通单人肖像/纯背景棚拍；除非原型本身就是这种结构。",
-                f"- When visual_grammar_contract.json contains template_layout_regions: {TEMPLATE_LAYOUT_RULE}",
+                f"- When visual_grammar_contract.json contains template_layout_regions: {_TEMPLATE_LAYOUT_PLANNING_RULE}",
                 "- 没有手选原型时，从合格候选中选一个主视觉锚点。没有合格候选时，按用户需求构图，selected_case_ids 留空。辅助案例只提供局部风格。",
                 "- 如果手选原型包含 typography、notes、cards、labels、feature sheet 或 infographic，negative_prompt 不要禁止 text；只禁止错误文字、乱码、品牌 logo、水印和签名。",
                 "- 用户补充的感觉、用途、风格词只作为次级约束；如果与手选原型冲突，以手选原型为准。",
@@ -3314,13 +3316,13 @@ def _build_inline_json_prompt(workspace: Path) -> str:
         "rules": (
             "Visual grammar lock: anchor controls composition, main visual presence, layout rhythm, hierarchy, background density, "
             "palette, lighting, mood, text/card treatment, subject relation, and design language; user/assets control semantic content. "
-            "If visual_grammar_contract.mode=uploaded_frame_visual_grammar, uploaded layout/composition controls the frame and cases only supply compatible polish. "
+            "With uploaded_frame_visual_grammar, the upload owns the frame. Cases add compatible polish only. "
             "Template mode: selected_case_ids=[template_case_id] only. Without a template, choose one primary anchor from eligible candidates. "
             "If none are listed, use the user brief for layout and leave selected_case_ids empty. Obey "
             "asset_binding_policy; hard refs stay input images. logo_product_surface means logo on target surface, never "
             "badge/watermark/sticker. composite_content_source means extract content only, do not copy uploaded layout. "
             "If task_relationship_model says replace_template_food_subject or replace_template_subject, uploads are replacement subjects for existing template slots. "
-            "Carry template frame, asset placement and virtual content in task_intent or final_prompt. "
+            "Keep frame, asset placement and virtual content in task_intent or final_prompt. "
             "Keep non-catalog layouts out of equal-card grids. "
             f"{CLAUDE_TYPOGRAPHY_GUIDANCE} {CLAUDE_TYPOGRAPHY_FINAL_GUIDANCE} "
             "Supply missing hero imagery if the anchor needs it. Preserve legible template labels where required. "
@@ -3357,7 +3359,7 @@ def _build_inline_json_prompt(workspace: Path) -> str:
     if asset_instructions:
         payload["user_asset_instructions"] = asset_instructions
     if visual_grammar_contract.get("template_layout_regions"):
-        payload["rules"] += " Apply template_layout_regions. " + TEMPLATE_LAYOUT_RULE
+        payload["rules"] += " Apply template_layout_regions. " + _TEMPLATE_LAYOUT_PLANNING_RULE
     return (
         "Return compact JSON only. final_prompt is the exact image prompt. "
         f"Total JSON <= {_CLAUDE_INLINE_JSON_CHAR_BUDGET} chars; final_prompt <= {_CLAUDE_INLINE_FINAL_PROMPT_CHAR_BUDGET} chars. "

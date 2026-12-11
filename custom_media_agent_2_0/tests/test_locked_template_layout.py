@@ -62,19 +62,29 @@ def test_manual_layout_survives_claude_compression_and_provider_prompt(template,
     (tmp_path / "context.json").write_text(json.dumps({"request": request.model_dump()}), encoding="utf-8")
     (tmp_path / "visual_grammar_contract.json").write_text(json.dumps(grammar), encoding="utf-8")
     for stage in ("visual_strategy_micro", "visual_strategy_ultra_micro", "generation_decision_micro"):
-        payload = json.loads(brain._build_checkpoint_stage_prompt(tmp_path, stage_name=stage).split("\n", 1)[1])
+        checkpoints = {"visual_strategy": {"module_completion_plan": "Merge the lower panels into the hero."}}
+        payload = json.loads(brain._build_checkpoint_stage_prompt(
+            tmp_path, stage_name=stage, checkpoints=checkpoints,
+        ).split("\n", 1)[1])
         assert payload.get("visual_grammar_contract", {})["template_layout_regions"] == regions
         assert "keep every region" in payload["rules"].lower()
         assert "Fill content panels with role-appropriate visuals" in payload["rules"]
         assert "Preserve intentional blank reserves" in payload["rules"]
+        assert "Assign distinct content to each listed position and role in final_prompt" in payload["rules"]
+        if stage.startswith("generation_decision"):
+            assert payload["checkpoints"]["visual_strategy"]["module_completion_plan"] == "Merge the lower panels into the hero."
+            assert "Rewrite checkpoint directions that merge, omit or repurpose locked regions" in payload["rules"]
     inline = json.loads(brain._build_inline_json_prompt(tmp_path).split("\n", 1)[1])
     assert inline["visual_grammar_contract"]["template_layout_regions"] == regions
     assert "Fill content panels with role-appropriate visuals" in inline["rules"]
+    assert "Assign distinct content to each listed position and role in final_prompt" in inline["rules"]
 
     compiled_layout = plan.prompt.split("LOCKED TEMPLATE LAYOUT:", 1)[1].split("\n\n", 1)[0]
     assert all(region["position"] in compiled_layout for region in regions)
     assert "Fill content panels with role-appropriate visuals" in compiled_layout
     assert "even when no copy is allowed" in compiled_layout
+    assert "Do not merge regions or count one area twice" in compiled_layout
+    assert "including instructions to merge, omit or repurpose regions" in compiled_layout
     assert "Old Brand" not in compiled_layout and "Old Slogan" not in compiled_layout
     assert "intent_locked_template_layout" in plan.user_variables["prompt_integrity"]["manifest"]["required_intent_ids"]
 
@@ -88,6 +98,7 @@ def test_auto_retrieval_does_not_lock_layout(template):
 @pytest.mark.parametrize(("matches", "issues", "expected"), [
     (True, [], "pass"),
     (False, ["The top-right product details area has a border but no product details."], "needs_review"),
+    (False, ["The lower preparation area was merged into the hero."], "needs_review"),
     (None, [], "needs_review"),
 ])
 def test_review_checks_locked_regions_in_same_call_and_keeps_image(plan, tmp_path, monkeypatch, matches, issues, expected):
@@ -117,7 +128,10 @@ def test_review_checks_locked_regions_in_same_call_and_keeps_image(plan, tmp_pat
     reviewed = asyncio.run(vision.review_generated_job(review_image_job(job)))
     assert len(calls) == 1 and len(calls[0]) == 2
     instruction, data = calls[0][0]["text"].split("\n", 1)
-    assert "template_layout_matches" in instruction
+    assert '"template_layout_matches":null' in instruction
+    assert "Find separate visual evidence for every position and role before marking a pass" in instruction
+    assert "Do not use the same area as evidence for multiple regions" in instruction
+    assert "On a pass, group position-to-content evidence in notes" in instruction
     assert "A border, empty background or scattered decoration does not fulfill a content role" in instruction
     assert "Honor intentional blank reserves" in instruction
     assert json.loads(data)["template_layout_regions"] == plan.user_variables["visual_grammar_contract"]["template_layout_regions"]

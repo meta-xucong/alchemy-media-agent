@@ -153,16 +153,18 @@ def _review_content(output: ImageOutput, job: ImageJob) -> list[dict]:
                     for item in contract.get("source_evidence", []) if isinstance(item, dict)]
     layout_regions = _locked_layout_regions(job)
     layout_checks = (
-        "Compare each template_layout_regions position and role with the actual pixels. Regions must be distinct and serve their role. "
+        "Audit all template_layout_regions against actual pixels in list order. Find separate visual evidence for every position and role before marking a pass. "
+        "Do not use the same area as evidence for multiple regions. "
         "A border, empty background or scattered decoration does not fulfill a content role. Honor intentional blank reserves. "
-        "Judge independently of generation_context; replacement content is allowed if it serves the region's role. "
+        "Use the listed positions and roles over generation_context. Replacement content must visibly serve its own region. "
         "If any required region is empty, missing, merged or misplaced, set template_layout_matches to false and "
-        "decision to needs_review. Name its position and role in issues. "
+        "decision to needs_review. Name all affected positions and roles in issues; group them if needed. "
+        "Set template_layout_matches to true only after verifying the entire list. On a pass, group position-to-content evidence in notes. "
         if layout_regions else ""
     )
-    layout_field = ',"template_layout_matches":true' if layout_regions else ""
+    layout_field = ',"template_layout_matches":null' if layout_regions else ""
     typography_check = typography_pixel_check(variables.get("typography_design_profile"))
-    typography_field = ',"typography_design_matches":true' if typography_check else ""
+    typography_field = ',"typography_design_matches":null' if typography_check else ""
     poster_checks = (
         "For this poster, use the user's original copy to check material omissions, wrong text, numbers or offers. "
         "Check information hierarchy between headline, supporting copy and call to action, legibility of lists, "

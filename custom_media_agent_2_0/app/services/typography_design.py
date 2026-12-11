@@ -10,11 +10,12 @@ from app.services.poster_layout import is_poster_request
 TYPOGRAPHY_INTENT_ID = "intent_typography_design"
 CLAUDE_TYPOGRAPHY_GUIDANCE = (
     "Choose type for required copy even on plain briefs. Match light, mood and materials; give two visible traits. Compare "
-    "the whole title to its focus or grid by width, stacked height, weight and contrast. Recheck hierarchy after wrapping. "
+    "the whole title to the hero or one content panel by width, stacked height, weight and contrast. Recheck hierarchy after wrapping. "
     "Honor exact copy and template type."
 )
 CLAUDE_TYPOGRAPHY_FINAL_GUIDANCE = (
-    "For headlines, set block width and height in final_prompt. To shrink existing type, clear old glyphs and use a visibly smaller block."
+    "For headlines give width, full height, weight and contrast in final_prompt. If scale is open, keep image-led titles secondary "
+    "to the hero or one panel and shrink competing source type."
 )
 _HEADLINE_FOOTPRINT_GUIDANCE = (
     "Judge the whole headline against the focal subject or grid by width, total height including line gaps, "
@@ -48,7 +49,9 @@ _INFORMATION_LED = re.compile(
 _DESIGN_GUIDANCE = {
     "image_led": (
         "Keep the main image visually dominant. When scale is open, make the full headline block visually secondary "
-        "in size and weight. A title that outweighs the focal subject even without overlap disrupts the hierarchy. "
+        "in size and weight. Use one representative content panel to size a grid heading. Override draft directions that make "
+        "the title dominant when scale is open. Reduce an existing title if it competes with the subject and scale is open. "
+        "A title that outweighs the focal subject even without overlap disrupts the hierarchy. "
         "If a wrap makes the title dominate, reduce its scale or weight. Keep it legible, leave room around it and "
         "align it to a nearby image, panel or color-block edge. Give "
         "supporting copy a quieter weight and group it by proximity. Render a shared heading once on the canvas."
@@ -113,7 +116,9 @@ def typography_pixel_check(profile: object) -> str:
         "Follow the selected layout and its intended typography, including intentionally large display text. "
         f"{_HEADLINE_FOOTPRINT_GUIDANCE} "
         f"When layout and copy allow it, use this design guidance: {_DESIGN_GUIDANCE[profile]} "
-        "On typography edits, compare with any supplied original. Use generation_context as evidence of the intended scale. "
+        "On typography edits, compare with any supplied original. Verify the visual rank from pixels before accepting a draft's claims. "
+        "Set typography_design_matches to true only after verifying the fit and visual weight for the intended hierarchy. "
+        "State which element dominates and why in notes. "
         "Flag residual old glyphs or a materially unchanged footprint that defeats the intended hierarchy. "
         "Mark false for a concrete material defect such as type crowding the focal image, competing heading weights, "
         "poor spacing, misalignment, or distorted letterforms. A correctly spelled result can still fail this check. "

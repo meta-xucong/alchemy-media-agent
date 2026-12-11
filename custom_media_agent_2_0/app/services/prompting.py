@@ -179,7 +179,10 @@ def compose_prompt_plan(
             "source": "selected_template",
             "priority": "required",
             "title": "LOCKED TEMPLATE LAYOUT",
-            "text": f"{TEMPLATE_LAYOUT_RULE} This layout governs any conflicting draft. Regions: {regions}.",
+            "text": (
+                f"{TEMPLATE_LAYOUT_RULE} This layout governs any conflicting draft, including instructions to merge, omit or "
+                f"repurpose regions. Regions: {regions}."
+            ),
         })
     reference_delivery = (
         (asset_context or {}).get("reference_delivery")

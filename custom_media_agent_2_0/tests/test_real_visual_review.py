@@ -57,6 +57,8 @@ def test_designed_copy_needs_a_separate_pixel_verdict(job, monkeypatch, profile,
     def handler(request):
         parts = json.loads(request.content)["messages"][0]["content"]
         assert ('"typography_design_matches"' in parts[0]["text"]) == bool(profile)
+        if profile:
+            assert '"typography_design_matches":null' in parts[0]["text"]
         if profile == "type_led":
             assert "Honor the requested dominant lettering" in parts[0]["text"]
         verdict = {"decision": "pass", "references_match": True, "notes": ["Copy is spelled correctly."], "issues": []}
