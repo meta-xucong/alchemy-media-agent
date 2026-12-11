@@ -3313,13 +3313,13 @@ def _build_inline_json_prompt(workspace: Path) -> str:
         "task": "Return one compact image prompt decision as JSON only.",
         "rules": (
             "Anchor owns frame, hero, rhythm, hierarchy, density, palette, light, mood, text/cards, subject relation and style; brief/assets own content. "
-            "uploaded_frame_visual_grammar gives the upload frame ownership; cases may polish. "
-            "Keep only the selected template ID or one eligible anchor; without either, use the brief and leave selected_case_ids empty. "
+            "In uploaded_frame_visual_grammar the upload owns the frame; cases may polish. "
+            "Use only the selected template or one eligible anchor; with neither, use the brief and leave selected_case_ids empty. "
             "Obey asset_binding_policy. Send hard refs as images. Place logo_product_surface on its surface, never as a badge. "
             "composite_content_source extracts content only. replace_template_food_subject and replace_template_subject fill existing slots. "
             "Preserve frame, placement, virtual content and non-grid layouts. "
             f"{CLAUDE_TYPOGRAPHY_GUIDANCE} {CLAUDE_TYPOGRAPHY_FINAL_GUIDANCE} "
-            "Supply missing hero imagery if the anchor needs it. Preserve legible template labels where required. "
+            "Supply needed hero imagery and keep required labels legible. "
             f"negative<={_CLAUDE_INLINE_NEGATIVE_PROMPT_CHAR_BUDGET}; rationale<={_CLAUDE_INLINE_RATIONALE_CHAR_BUDGET}; no ids/URLs/API/brand copying. "
             "Follow prompt_transform.claude_instruction."
         ),

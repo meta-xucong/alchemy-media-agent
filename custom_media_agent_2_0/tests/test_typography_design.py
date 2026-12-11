@@ -61,10 +61,9 @@ def test_plain_brief_gets_app_selected_typography_in_both_planning_paths(tmp_pat
         assert "two visible traits" in guidance
         assert "Set the whole-block limits before wrapping" in guidance
     for guidance in (inline_payload["rules"], _checkpoint_stage_instruction("final")):
-        assert "give one line count, type treatment and max width" in guidance
-        assert "total height shared by all lines" in guidance
-        assert "fit type and backing to the hero or one panel" in guidance
-        assert "discard title-first drafts" in guidance
+        assert "fix line count, type and block limits shared by all lines" in guidance
+        assert "two-thirds of the visible hero's width" in guidance
+        assert "Keep the image first, including against the title backing" in guidance
 
 
 @pytest.mark.parametrize("with_retrieved_case", [False, True])
@@ -146,6 +145,19 @@ def test_wrap_assessment_counts_the_backing_and_judges_first_glance():
     assert "first glance at thumbnail scale" in review
     assert "A larger image alone does not establish visual priority" in review
     assert "first glance at thumbnail scale" not in typography_pixel_check("type_led")
+
+
+def test_open_image_led_title_uses_local_bounds_instead_of_the_canvas_band():
+    plan = transform_prompt_plan(compose("Product poster with a two-line title, FRESH FARM."))
+    provider = plan.user_variables["generation_prompt"]
+    review = typography_pixel_check("image_led")
+    for instructions in (_checkpoint_stage_instruction("final"), provider, review):
+        assert "two-thirds of the visible hero's width and one-sixth of its height" in instructions
+        assert "whole block" in instructions
+    assert "Unused space in a title band is margin" in provider
+    assert "regular or medium weight" in provider
+    assert "A clear overrun is a defect even without overlap" in review
+    assert "two-thirds of the visible hero's width" not in typography_pixel_check("type_led")
 
 
 def test_complex_copy_uses_standard_glyphs_and_requires_visible_verification():

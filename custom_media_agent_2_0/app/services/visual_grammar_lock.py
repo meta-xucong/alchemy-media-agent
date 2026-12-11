@@ -89,6 +89,9 @@ TEMPLATE_LAYOUT_RULE = (
     "Fill content panels with role-appropriate visuals even when no copy is allowed. Give each role visible, distinct evidence. "
     "For a process role, show a visible action, state change or ordered steps in that panel. "
     "An ingredient still life or finished result alone cannot show a process. "
+    "Label each named item in an information tile with its supplied name. Reserve a readable line inside its own tile. "
+    "A draft's ban on extra text cannot erase required labels. Honor explicitly wordless tiles and exhaustive copy lists; "
+    "visual-only storyboard shots stay caption-free. "
     "Preserve intentional blank reserves. Use requested copy without copying template wording. A requested main image defines the hero."
 )
 
