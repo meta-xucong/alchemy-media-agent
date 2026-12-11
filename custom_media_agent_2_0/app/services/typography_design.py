@@ -9,8 +9,8 @@ from app.services.poster_layout import is_poster_request
 
 TYPOGRAPHY_INTENT_ID = "intent_typography_design"
 CLAUDE_TYPOGRAPHY_GUIDANCE = (
-    "Choose headline type from the scene's materials, light and mood. On first mention tie style to a visual cue, "
-    "with weight and two visible traits. Honor template type and exact copy."
+    "Choose type for required copy even on plain briefs. Use materials, light and mood to set headline style, scale, "
+    "weight and two visible traits. Honor template type and exact copy."
 )
 
 _NO_DESIGNED_TEXT = re.compile(

@@ -1,8 +1,10 @@
+import json
 from functools import partial
 
 import pytest
 
 from app.services import prompting
+from app.services.claude_orchestrator import _build_inline_json_prompt, _checkpoint_stage_instruction
 from app.services.intent_integrity import compile_prompt_artifact
 from app.services.prompt_transform.transformer import transform_prompt_plan
 from app.services.structured_templates import get_structured_case
@@ -38,6 +40,20 @@ def test_image_led_design_reaches_generation_with_exact_copy_and_locked_template
     assert "Preserve exact wording, language, punctuation" in effective
     assert "3–5% of canvas height" not in effective
     assert "explicit type treatment govern" in effective
+
+
+def test_plain_brief_gets_app_selected_typography_in_both_planning_paths(tmp_path):
+    brief = '做一张面霜海报，写「新品首发」。'
+    (tmp_path / "context.json").write_text(json.dumps({"request": {"user_prompt": brief}}), encoding="utf-8")
+    inline = _build_inline_json_prompt(tmp_path)
+    inline_payload = json.loads(inline.split("\n", 1)[1])
+
+    assert inline_payload["user_request"] == brief
+    for guidance in (inline_payload["rules"], _checkpoint_stage_instruction("visual_strategy_ultra_micro")):
+        assert "Choose type for required copy even on plain briefs" in guidance
+        assert "headline style, scale, weight and two visible traits" in guidance
+    for guidance in (inline_payload["rules"], _checkpoint_stage_instruction("final")):
+        assert "chosen typography beside the wording in final_prompt" in guidance
 
 
 @pytest.mark.parametrize(("brief", "profile", "guidance"), [
