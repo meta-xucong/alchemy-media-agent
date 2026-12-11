@@ -9,17 +9,17 @@ from app.services.poster_layout import is_poster_request
 
 TYPOGRAPHY_INTENT_ID = "intent_typography_design"
 CLAUDE_TYPOGRAPHY_GUIDANCE = (
-    "Choose type for required copy even on plain briefs. Match light, mood and materials; give two visible traits. Compare "
-    "the whole title to the hero or one content panel by width, stacked height, weight and contrast. Recheck hierarchy after wrapping. "
-    "Honor exact copy and template type."
+    "Choose type for required copy even on plain briefs. Match light, mood and materials; give two visible traits. "
+    "Choose the fewest readable lines. Fit width, stacked height, weight and contrast to the hero or one panel. "
+    "Honor fixed breaks, exact copy and template type."
 )
 CLAUDE_TYPOGRAPHY_FINAL_GUIDANCE = (
-    "For headlines give width, full height, weight and contrast in final_prompt. If scale is open, keep image-led titles secondary "
-    "to the hero or one panel and shrink competing source type."
+    "For headlines choose one line count and type treatment. Give block bounds and visual weight in final_prompt. "
+    "Keep edit anchors. Shrink competing type when image-led and scale is open."
 )
 _HEADLINE_FOOTPRINT_GUIDANCE = (
     "Judge the whole headline against the focal subject or grid by width, total height including line gaps, "
-    "stroke weight and contrast. A narrower title can draw more attention after wrapping."
+    "stroke weight and contrast. Treat compatible width and height as limits. Fit all lines within the same bounds after wrapping."
 )
 
 _NO_DESIGNED_TEXT = re.compile(
@@ -52,9 +52,10 @@ _DESIGN_GUIDANCE = {
         "in size and weight. Use one representative content panel to size a grid heading. Override draft directions that make "
         "the title dominant when scale is open. Reduce an existing title if it competes with the subject and scale is open. "
         "A title that outweighs the focal subject even without overlap disrupts the hierarchy. "
-        "If a wrap makes the title dominate, reduce its scale or weight. Keep it legible, leave room around it and "
+        "Choose the fewest readable lines allowed by the template. Reduce type size or leading to fit a necessary wrap. "
+        "Keep it legible, leave room around it and "
         "align it to a nearby image, panel or color-block edge. Give "
-        "supporting copy a quieter weight and group it by proximity. Render a shared heading once on the canvas."
+        "supporting copy a quieter weight in its assigned region. Render a shared heading once on the canvas."
     ),
     "information_led": (
         "Give the title, section labels and details distinct reading levels. Size heading blocks against the "
@@ -96,14 +97,15 @@ def typography_generation_guidance(profile: str) -> str:
         "or surface lettering that must carry over. The selected layout and its explicit type treatment govern these defaults. "
         f"{_HEADLINE_FOOTPRINT_GUIDANCE} "
         f"{_DESIGN_GUIDANCE[profile]} "
+        "On typography edits, keep each text block in its original region unless the brief moves it. Preserve its anchor and alignment where compatible. "
         "When resizing existing text, clear the full old lettering, restore the exposed background and set the copy once at "
-        "the new scale. When shrinking a heading, leave visibly more open space than the original. "
+        "the new scale. When shrinking a heading, leave visible restored background within the old lettering footprint. "
         "On typography edits, keep explicitly locked dimensions and unaffected content. "
         "Carry the chosen headline's stroke contrast, terminals and weight into the visible letterforms. "
         "Let supporting copy echo the headline's proportions or stroke rhythm at its own scale. Where multiple scripts "
         "are requested, pair them by visual weight and rhythm. Space and break lines naturally for each script. "
         "Pick an ink color from the artwork's palette with clear contrast. Use a subtle finish only where it belongs to "
-        "the surface carrying the text. Keep glyph edges clear."
+        "the surface carrying the text. Keep fine strokes distinct at the final size, especially in complex glyphs."
     )
 
 
@@ -119,6 +121,7 @@ def typography_pixel_check(profile: object) -> str:
         "On typography edits, compare with any supplied original. Verify the visual rank from pixels before accepting a draft's claims. "
         "Set typography_design_matches to true only after verifying the fit and visual weight for the intended hierarchy. "
         "State which element dominates and why in notes. "
+        "Use compatible planned bounds to judge fit. Flag material drift from protected text anchors or a wrap that exceeds the planned block. "
         "Flag residual old glyphs or a materially unchanged footprint that defeats the intended hierarchy. "
         "Mark false for a concrete material defect such as type crowding the focal image, competing heading weights, "
         "poor spacing, misalignment, or distorted letterforms. A correctly spelled result can still fail this check. "

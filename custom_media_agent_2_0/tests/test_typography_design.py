@@ -37,12 +37,14 @@ def test_image_led_design_reaches_generation_with_exact_copy_and_locked_template
     assert "Use one representative content panel to size a grid heading" in effective
     assert "Override draft directions that make the title dominant" in effective
     assert "total height including line gaps" in effective
-    assert "A narrower title can draw more attention after wrapping" in effective
+    assert "Fit all lines within the same bounds after wrapping" in effective
+    assert "Choose the fewest readable lines" in effective
     assert "stroke contrast, terminals and weight" in effective
     assert "supporting copy echo the headline's proportions or stroke rhythm" in effective
     assert "Where multiple scripts are requested" in effective
-    assert "copy a quieter weight" in effective
+    assert "copy a quieter weight in its assigned region" in effective
     assert "Preserve exact wording, language, punctuation" in effective
+    assert "Keep fine strokes distinct at the final size" in effective
     assert "3–5% of canvas height" not in effective
     assert "explicit type treatment govern" in effective
 
@@ -57,12 +59,13 @@ def test_plain_brief_gets_app_selected_typography_in_both_planning_paths(tmp_pat
     for guidance in (inline_payload["rules"], _checkpoint_stage_instruction("visual_strategy_ultra_micro")):
         assert "Choose type for required copy even on plain briefs" in guidance
         assert "width, stacked height, weight and contrast" in guidance
-        assert "Recheck hierarchy after wrapping" in guidance
+        assert "Choose the fewest readable lines" in guidance
         assert "two visible traits" in guidance
     for guidance in (inline_payload["rules"], _checkpoint_stage_instruction("final")):
-        assert "width, full height, weight and contrast in final_prompt" in guidance
-        assert "secondary to the hero or one panel" in guidance
-        assert "shrink competing source type" in guidance
+        assert "For headlines choose one line count and type treatment" in guidance
+        assert "block bounds and visual weight in final_prompt" in guidance
+        assert "Keep edit anchors" in guidance
+        assert "Shrink competing type when image-led and scale is open" in guidance
 
 
 @pytest.mark.parametrize("with_retrieved_case", [False, True])
@@ -75,13 +78,14 @@ def test_typography_revision_replaces_the_old_lettering_inside_the_text_region(w
     assert brief in effective
     assert "restore the exposed background" in effective
     assert "set the copy once at the new scale" in effective
-    assert "leave visibly more open space than the original" in effective
+    assert "keep each text block in its original region unless the brief moves it" in effective
+    assert "leave visible restored background within the old lettering footprint" in effective
     assert "Reduce an existing title if it competes with the subject" in effective
     assert "keep explicitly locked dimensions and unaffected content" in effective
     assert "surface lettering that must carry over" in effective
     if with_retrieved_case:
         assert "AUTO VISUAL GRAMMAR LOCK" in effective
-        assert "A requested type redesign can change the lettering footprint within its frame" in effective
+        assert "preserve text anchors unless the user requests moving them" in effective
 
 
 def test_image_led_review_checks_dominance_even_when_text_does_not_overlap():
@@ -94,11 +98,13 @@ def test_typography_review_checks_the_replacement_visually():
 
     assert "compare with any supplied original" in review
     assert "total height including line gaps" in review
-    assert "A narrower title can draw more attention after wrapping" in review
+    assert "Fit all lines within the same bounds after wrapping" in review
     assert "Flag residual old glyphs or a materially unchanged footprint that defeats the intended hierarchy" in review
     assert "Verify the visual rank from pixels before accepting a draft's claims" in review
     assert "Use one representative content panel to size a grid heading" in review
     assert "State which element dominates and why in notes" in review
+    assert "Use compatible planned bounds to judge fit" in review
+    assert "Flag material drift from protected text anchors" in review
 
 
 @pytest.mark.parametrize(("brief", "profile", "guidance"), [
