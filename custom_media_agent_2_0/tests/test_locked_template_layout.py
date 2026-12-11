@@ -71,6 +71,7 @@ def test_manual_layout_survives_claude_compression_and_provider_prompt(template,
         assert "Fill content panels with role-appropriate visuals" in payload["rules"]
         assert "Preserve intentional blank reserves" in payload["rules"]
         assert "Assign distinct content to each listed position and role in final_prompt" in payload["rules"]
+        assert "show a visible action, state change or ordered steps" in payload["rules"]
         if stage.startswith("generation_decision"):
             assert payload["checkpoints"]["visual_strategy"]["module_completion_plan"] == "Merge the lower panels into the hero."
             assert "Rewrite checkpoint directions that merge, omit or repurpose locked regions" in payload["rules"]
@@ -78,12 +79,14 @@ def test_manual_layout_survives_claude_compression_and_provider_prompt(template,
     assert inline["visual_grammar_contract"]["template_layout_regions"] == regions
     assert "Fill content panels with role-appropriate visuals" in inline["rules"]
     assert "Assign distinct content to each listed position and role in final_prompt" in inline["rules"]
+    assert "show a visible action, state change or ordered steps" in inline["rules"]
 
     compiled_layout = plan.prompt.split("LOCKED TEMPLATE LAYOUT:", 1)[1].split("\n\n", 1)[0]
     assert all(region["position"] in compiled_layout for region in regions)
     assert "Fill content panels with role-appropriate visuals" in compiled_layout
     assert "even when no copy is allowed" in compiled_layout
     assert "Do not merge regions or count one area twice" in compiled_layout
+    assert "show a visible action, state change or ordered steps" in compiled_layout
     assert "including instructions to merge, omit or repurpose regions" in compiled_layout
     assert "Old Brand" not in compiled_layout and "Old Slogan" not in compiled_layout
     assert "intent_locked_template_layout" in plan.user_variables["prompt_integrity"]["manifest"]["required_intent_ids"]
@@ -99,6 +102,7 @@ def test_auto_retrieval_does_not_lock_layout(template):
     (True, [], "pass"),
     (False, ["The top-right product details area has a border but no product details."], "needs_review"),
     (False, ["The lower preparation area was merged into the hero."], "needs_review"),
+    (False, ["The preparation area shows raw ingredients only and no preparation."], "needs_review"),
     (None, [], "needs_review"),
 ])
 def test_review_checks_locked_regions_in_same_call_and_keeps_image(plan, tmp_path, monkeypatch, matches, issues, expected):
@@ -134,6 +138,8 @@ def test_review_checks_locked_regions_in_same_call_and_keeps_image(plan, tmp_pat
     assert "On a pass, group position-to-content evidence in notes" in instruction
     assert "A border, empty background or scattered decoration does not fulfill a content role" in instruction
     assert "Honor intentional blank reserves" in instruction
+    assert "a filled panel with the wrong content is a mismatch" in instruction
+    assert "A process panel needs a visible action, state change or steps in that panel" in instruction
     assert json.loads(data)["template_layout_regions"] == plan.user_variables["visual_grammar_contract"]["template_layout_regions"]
     result, = reviewed.outputs
     assert reviewed.status == "completed" and result.url == output.url

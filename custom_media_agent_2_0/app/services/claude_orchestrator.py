@@ -1944,12 +1944,10 @@ def _build_checkpoint_stage_prompt(
         payload.pop("uploaded_assets", None)
         payload.pop("asset_binding_policy", None)
         payload["rules"] = (
-            "Claude-led final compression stage. Treat intent and visual_strategy checkpoints as the completed reasoning record; "
-            "do not re-read or re-analyze the full source material. Emit one provider-ready JSON package only. "
-            "First char {, last char }. No analysis/prose/markdown. "
+            "Use intent and visual_strategy as the completed reasoning record. Emit one provider JSON package. "
             f"Total JSON <= {output_limits['total_json_chars']} chars; final_prompt <= {output_limits['final_prompt_chars']} chars. "
-            "Preserve template frame, information integrity, requested CTA/contact placement, explicit/source QR placement only when QR intent exists, and provider count from checkpoints/fallback."
-            " Preserve the compressed template_frame_plan, asset_slot_plan, asset_materialization_plan, virtual_content_plan, typography_plan, module_narrative_plan, module_completion_plan, and template_fidelity_gates from checkpoints."
+            "Preserve template frame, source facts, requested CTA/contact placement, intended source/user QR placement, and provider count. "
+            "Carry forward checkpoint slots, materialization, virtual content, typography, narrative, completion and fidelity gates."
         )
     if "ultra_micro" in stage_name and not uploaded_assets and not template_case_id:
         payload.pop("template_lock_contract", None)
@@ -3314,16 +3312,12 @@ def _build_inline_json_prompt(workspace: Path) -> str:
     payload = {
         "task": "Return one compact image prompt decision as JSON only.",
         "rules": (
-            "Visual grammar lock: anchor controls composition, main visual presence, layout rhythm, hierarchy, background density, "
-            "palette, lighting, mood, text/card treatment, subject relation, and design language; user/assets control semantic content. "
-            "With uploaded_frame_visual_grammar, the upload owns the frame. Cases add compatible polish only. "
-            "Template mode: selected_case_ids=[template_case_id] only. Without a template, choose one primary anchor from eligible candidates. "
-            "If none are listed, use the user brief for layout and leave selected_case_ids empty. Obey "
-            "asset_binding_policy; hard refs stay input images. logo_product_surface means logo on target surface, never "
-            "badge/watermark/sticker. composite_content_source means extract content only, do not copy uploaded layout. "
-            "If task_relationship_model says replace_template_food_subject or replace_template_subject, uploads are replacement subjects for existing template slots. "
-            "Keep frame, asset placement and virtual content in task_intent or final_prompt. "
-            "Keep non-catalog layouts out of equal-card grids. "
+            "Anchor owns frame, hero, rhythm, hierarchy, density, palette, light, mood, text/cards, subject relation and style; brief/assets own content. "
+            "uploaded_frame_visual_grammar gives the upload frame ownership; cases may polish. "
+            "Keep only the selected template ID or one eligible anchor; without either, use the brief and leave selected_case_ids empty. "
+            "Obey asset_binding_policy. Send hard refs as images. Place logo_product_surface on its surface, never as a badge. "
+            "composite_content_source extracts content only. replace_template_food_subject and replace_template_subject fill existing slots. "
+            "Preserve frame, placement, virtual content and non-grid layouts. "
             f"{CLAUDE_TYPOGRAPHY_GUIDANCE} {CLAUDE_TYPOGRAPHY_FINAL_GUIDANCE} "
             "Supply missing hero imagery if the anchor needs it. Preserve legible template labels where required. "
             f"negative<={_CLAUDE_INLINE_NEGATIVE_PROMPT_CHAR_BUDGET}; rationale<={_CLAUDE_INLINE_RATIONALE_CHAR_BUDGET}; no ids/URLs/API/brand copying. "

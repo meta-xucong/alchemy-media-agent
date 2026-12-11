@@ -86,7 +86,9 @@ QR_EXCLUSION_PATTERN = re.compile(
 TEMPLATE_REPLACEMENT_RELATIONSHIPS = {"replace_template_subject", "replace_template_food_subject"}
 TEMPLATE_LAYOUT_RULE = (
     "Keep every region separate, in its listed position and visibly serving its role. Do not merge regions or count one area twice. "
-    "Fill content panels with role-appropriate visuals even when no copy is allowed. "
+    "Fill content panels with role-appropriate visuals even when no copy is allowed. Give each role visible, distinct evidence. "
+    "For a process role, show a visible action, state change or ordered steps in that panel. "
+    "An ingredient still life or finished result alone cannot show a process. "
     "Preserve intentional blank reserves. Use requested copy without copying template wording. A requested main image defines the hero."
 )
 

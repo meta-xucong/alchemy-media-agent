@@ -34,7 +34,7 @@ def test_image_led_design_reaches_generation_with_exact_copy_and_locked_template
     assert "TYPOGRAPHY DESIGN" in effective
     assert "align it to a nearby image, panel or color-block edge" in effective
     assert "full headline block visually secondary in size and weight" in effective
-    assert "Use one representative content panel to size a grid heading" in effective
+    assert "one representative content panel on its own" in effective
     assert "Override draft directions that make the title dominant" in effective
     assert "total height including line gaps" in effective
     assert "Fit all lines within the same bounds after wrapping" in effective
@@ -64,8 +64,8 @@ def test_plain_brief_gets_app_selected_typography_in_both_planning_paths(tmp_pat
     for guidance in (inline_payload["rules"], _checkpoint_stage_instruction("final")):
         assert "For headlines choose one line count and type treatment" in guidance
         assert "block bounds and visual weight in final_prompt" in guidance
-        assert "Keep edit anchors" in guidance
-        assert "Shrink competing type when image-led and scale is open" in guidance
+        assert "keep edit anchors" in guidance
+        assert "replace title-first or heavy draft directions" in guidance
 
 
 @pytest.mark.parametrize("with_retrieved_case", [False, True])
@@ -93,15 +93,30 @@ def test_image_led_review_checks_dominance_even_when_text_does_not_overlap():
     assert "outweighs the focal subject even without overlap" not in typography_pixel_check("type_led")
 
 
+def test_image_led_headline_fit_uses_both_block_limits_and_ink_weight():
+    effective = transform_prompt_plan(compose("Use a two-line title MATCHA GRANOLA on an image-led poster."))
+    generation = effective.user_variables["generation_prompt"]
+    review = typography_pixel_check("image_led")
+    for prompt in (generation, review):
+        assert "width and total-height limits independently" in prompt
+        assert "Keep explicit line breaks" in prompt
+        assert "one representative content panel on its own" in prompt
+    assert "Keep the image first and the title strongest only among the copy" in generation
+    assert "Mark typography_design_matches false for a material breach of either bound" in review
+    assert "font change alone" in review
+    assert "both block size and ink weight" in review
+    assert "Keep the image first and the title strongest only among the copy" not in typography_pixel_check("type_led")
+
+
 def test_typography_review_checks_the_replacement_visually():
     review = typography_pixel_check("image_led")
 
     assert "compare with any supplied original" in review
     assert "total height including line gaps" in review
     assert "Fit all lines within the same bounds after wrapping" in review
-    assert "Flag residual old glyphs or a materially unchanged footprint that defeats the intended hierarchy" in review
+    assert "residual glyphs, poor spacing, misalignment or distorted letters" in review
     assert "Verify the visual rank from pixels before accepting a draft's claims" in review
-    assert "Use one representative content panel to size a grid heading" in review
+    assert "one representative content panel on its own" in review
     assert "State which element dominates and why in notes" in review
     assert "Use compatible planned bounds to judge fit" in review
     assert "Flag material drift from protected text anchors" in review

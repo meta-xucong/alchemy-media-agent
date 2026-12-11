@@ -9,17 +9,20 @@ from app.services.poster_layout import is_poster_request
 
 TYPOGRAPHY_INTENT_ID = "intent_typography_design"
 CLAUDE_TYPOGRAPHY_GUIDANCE = (
-    "Choose type for required copy even on plain briefs. Match light, mood and materials; give two visible traits. "
+    "Choose type for required copy even on plain briefs. Match the artwork; give two visible traits. "
     "Choose the fewest readable lines. Fit width, stacked height, weight and contrast to the hero or one panel. "
     "Honor fixed breaks, exact copy and template type."
 )
 CLAUDE_TYPOGRAPHY_FINAL_GUIDANCE = (
     "For headlines choose one line count and type treatment. Give block bounds and visual weight in final_prompt. "
-    "Keep edit anchors. Shrink competing type when image-led and scale is open."
+    "Set max width and total height for all lines; keep edit anchors. When image-led and scale is open, size to the hero "
+    "or one panel and replace title-first or heavy draft directions with a smaller, lighter block."
 )
 _HEADLINE_FOOTPRINT_GUIDANCE = (
     "Judge the whole headline against the focal subject or grid by width, total height including line gaps, "
-    "stroke weight and contrast. Treat compatible width and height as limits. Fit all lines within the same bounds after wrapping."
+    "stroke weight, visible ink and contrast. Apply width and total-height limits independently. "
+    "Keep explicit line breaks. Fit all lines within the same bounds after wrapping; use smaller letters and tighter leading as needed. "
+    "Avoid compensating with wider tracking, heavier strokes or stronger contrast."
 )
 
 _NO_DESIGNED_TEXT = re.compile(
@@ -49,13 +52,14 @@ _INFORMATION_LED = re.compile(
 _DESIGN_GUIDANCE = {
     "image_led": (
         "Keep the main image visually dominant. When scale is open, make the full headline block visually secondary "
-        "in size and weight. Use one representative content panel to size a grid heading. Override draft directions that make "
-        "the title dominant when scale is open. Reduce an existing title if it competes with the subject and scale is open. "
+        "in size and weight. Keep the image first and the title strongest only among the copy. Compare a grid heading "
+        "with one representative content panel on its own. Override draft directions that make the title dominant "
+        "when scale is open. Reduce an existing title if it competes with the subject and scale is open; visibly reduce "
+        "both block size and ink weight relative to the supplied original. "
         "A title that outweighs the focal subject even without overlap disrupts the hierarchy. "
-        "Choose the fewest readable lines allowed by the template. Reduce type size or leading to fit a necessary wrap. "
-        "Keep it legible, leave room around it and "
-        "align it to a nearby image, panel or color-block edge. Give "
-        "supporting copy a quieter weight in its assigned region. Render a shared heading once on the canvas."
+        "Choose the fewest readable lines allowed by the template. Keep it legible, leave room around it and "
+        "align it to a nearby image, panel or color-block edge. Give supporting copy a quieter weight in its assigned region. "
+        "Render a shared heading once on the canvas."
     ),
     "information_led": (
         "Give the title, section labels and details distinct reading levels. Size heading blocks against the "
@@ -118,13 +122,12 @@ def typography_pixel_check(profile: object) -> str:
         "Follow the selected layout and its intended typography, including intentionally large display text. "
         f"{_HEADLINE_FOOTPRINT_GUIDANCE} "
         f"When layout and copy allow it, use this design guidance: {_DESIGN_GUIDANCE[profile]} "
-        "On typography edits, compare with any supplied original. Verify the visual rank from pixels before accepting a draft's claims. "
-        "Set typography_design_matches to true only after verifying the fit and visual weight for the intended hierarchy. "
-        "State which element dominates and why in notes. "
-        "Use compatible planned bounds to judge fit. Flag material drift from protected text anchors or a wrap that exceeds the planned block. "
-        "Flag residual old glyphs or a materially unchanged footprint that defeats the intended hierarchy. "
-        "Mark false for a concrete material defect such as type crowding the focal image, competing heading weights, "
-        "poor spacing, misalignment, or distorted letterforms. A correctly spelled result can still fail this check. "
-        "Do not enforce exact measurements or penalize harmless stylistic variation. Describe the affected text role "
-        "and visible problem in issues when false. "
+        "Verify the visual rank from pixels before accepting a draft's claims. State which element dominates and why in notes, "
+        "with approximate width, stacked height and ink weight relative to the hero or panel. Use compatible planned bounds "
+        "to judge fit. Mark typography_design_matches false for a material breach of either bound, even with no overlap "
+        "or with a favorable overall composition. On image-led work, mark false when the complete block competes with the hero. "
+        "On typography edits, compare with any supplied original. If the dominant title was to become secondary, a font change alone "
+        "is insufficient; check for a visible reduction in both block size and ink weight. Flag material drift from protected text anchors, "
+        "residual glyphs, poor spacing, misalignment or distorted letters. A correctly spelled result can still fail. "
+        "Allow small estimation differences. When false, set decision to needs_review and name the visible defect in issues. "
     )
