@@ -31,12 +31,13 @@ def test_image_led_design_reaches_generation_with_exact_copy_and_locked_template
     assert "LOCKED TEMPLATE LAYOUT" in effective
     assert "rows 10-12" in effective
     assert "TYPOGRAPHY DESIGN" in effective
-    assert "alignment to a nearby image, panel or color-block edge" in effective
-    assert "keep the subject first in the reading order" in effective
+    assert "align it to a nearby image, panel or color-block edge" in effective
+    assert "full headline block's width and height to the focal subject" in effective
+    assert "keep that footprint secondary and legible" in effective
     assert "stroke contrast, terminals and weight" in effective
     assert "supporting copy echo the headline's proportions or stroke rhythm" in effective
     assert "Where multiple scripts are requested" in effective
-    assert "supporting copy a quieter weight" in effective
+    assert "copy a quieter weight" in effective
     assert "Preserve exact wording, language, punctuation" in effective
     assert "3–5% of canvas height" not in effective
     assert "explicit type treatment govern" in effective
@@ -51,14 +52,15 @@ def test_plain_brief_gets_app_selected_typography_in_both_planning_paths(tmp_pat
     assert inline_payload["user_request"] == brief
     for guidance in (inline_payload["rules"], _checkpoint_stage_instruction("visual_strategy_ultra_micro")):
         assert "Choose type for required copy even on plain briefs" in guidance
-        assert "headline style, scale, weight and two visible traits" in guidance
+        assert "Size the headline against the visual focus or grid" in guidance
+        assert "weight and two visible traits" in guidance
     for guidance in (inline_payload["rules"], _checkpoint_stage_instruction("final")):
-        assert "chosen typography beside the wording in final_prompt" in guidance
+        assert "chosen typography and relative scale beside" in guidance
 
 
 @pytest.mark.parametrize(("brief", "profile", "guidance"), [
     ('做一张文字海报，标题“开场”用超大字。', "type_led", "Honor the requested dominant lettering"),
-    ('周菜单，列出每道菜和价格，标题“本周菜单”。', "information_led", "distinct reading levels"),
+    ('周菜单，列出每道菜和价格，标题“本周菜单”。', "information_led", "information grid so dense details have room to read"),
     ('No text on the bottle. Add the headline MATCHA GRANOLA above it.', "image_led", "main image visually dominant"),
 ])
 def test_art_direction_follows_the_copy_roles(brief, profile, guidance):
@@ -69,7 +71,7 @@ def test_art_direction_follows_the_copy_roles(brief, profile, guidance):
     assert guidance in plan.prompt
     if profile == "type_led":
         assert "Keep the main image visually dominant" not in plan.prompt
-        assert "keep the subject first in the reading order" not in plan.prompt
+        assert "keep that footprint secondary" not in plan.prompt
 
 
 @pytest.mark.parametrize(("brief", "case_id"), [

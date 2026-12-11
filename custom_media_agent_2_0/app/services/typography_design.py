@@ -9,8 +9,8 @@ from app.services.poster_layout import is_poster_request
 
 TYPOGRAPHY_INTENT_ID = "intent_typography_design"
 CLAUDE_TYPOGRAPHY_GUIDANCE = (
-    "Choose type for required copy even on plain briefs. Use materials, light and mood to set headline style, scale, "
-    "weight and two visible traits. Honor template type and exact copy."
+    "Choose type for required copy even on plain briefs. Match light, materials and mood. Size the headline against "
+    "the visual focus or grid. Give weight and two visible traits. Honor template type and exact copy."
 )
 
 _NO_DESIGNED_TEXT = re.compile(
@@ -39,14 +39,15 @@ _INFORMATION_LED = re.compile(
 
 _DESIGN_GUIDANCE = {
     "image_led": (
-        "Keep the main image visually dominant. Let the title read clearly at the intended viewing size, with room "
-        "around it and alignment to a nearby image, panel or color-block edge. Use headline weight and contrast "
-        "that keep the subject first in the reading order. Give supporting copy a quieter weight and group it by "
-        "proximity. Render a shared heading once in its intended position on the canvas."
+        "Keep the main image visually dominant. Compare the full headline block's width and height to the focal "
+        "subject. When scale is open, keep that footprint secondary and legible at the intended viewing size. "
+        "Leave room around the title and align it to a nearby image, panel or color-block edge. Give supporting "
+        "copy a quieter weight and group it by proximity. Render a shared heading once on the canvas."
     ),
     "information_led": (
-        "Give the title, section labels and details distinct reading levels. Align related rows to the same edge, keep "
-        "spacing tighter within groups and give each group a clear margin. Keep dense details readable."
+        "Give the title, section labels and details distinct reading levels. Size heading blocks against the "
+        "information grid so dense details have room to read. Align related rows to the same edge, keep spacing "
+        "tighter within groups and give each group a clear margin."
     ),
     "type_led": (
         "Honor the requested dominant lettering or large headline. Use deliberate line breaks and clear outer margins "
