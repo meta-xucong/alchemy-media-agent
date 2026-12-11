@@ -8,33 +8,42 @@ from app.services.poster_layout import is_poster_request
 
 
 TYPOGRAPHY_INTENT_ID = "intent_typography_design"
-_IMAGE_LED_TITLE_LIMITS = (
+_IMAGE_LED_REVIEW_LIMITS = (
     "When image-led scale is open, cap the whole block at roughly two-thirds of the visible hero's width and one-sixth of its height. "
     "For a grid, use one representative content panel on its own. Default to regular or medium weight."
 )
+_EXACT_GLYPH_RENDERING = (
+    "For dense or easily confused glyphs, use a conventional print form and preserve the standard components, their positions and gaps between strokes. "
+    "Leave enough room to read each component. Use a plainer typeface or more room before losing a stroke. The component names are drawing instructions only. "
+    "Render the supplied characters and punctuation exactly."
+)
+_CLAUDE_EXACT_GLYPHS = (
+    "For an uncommon or ambiguous glyph, identify it from the exact copy and describe its standard components and positions in final_prompt. "
+    "Render only the literal copy."
+)
 CLAUDE_TYPOGRAPHY_GUIDANCE = (
     "Choose type for required copy even on plain briefs; give two visible traits. Keep exact copy, tile labels and fixed breaks. "
-    "Keep separate text anchors. Set the whole-block limits before wrapping."
+    "Keep separate text anchors. Judge all requested lines as one block."
 )
 CLAUDE_TYPOGRAPHY_FINAL_GUIDANCE = (
-    "Keep separate text anchors; defer unseen positions to source pixels. In final_prompt fix line count, type and block limits shared by all lines. "
-    f"{_IMAGE_LED_TITLE_LIMITS} Keep the image first, including against the title backing. Use standard forms for dense glyphs."
+    "Keep separate text anchors. In final_prompt choose a readable scale, weight and natural line widths from the hierarchy, space and copy. "
+    "Honor supplied dimensions. Avoid universal ratios. "
+    f"{_CLAUDE_EXACT_GLYPHS}"
 )
 LOCAL_TYPOGRAPHY_EDIT_SCOPE = (
     "Only the edited source supplies the frame. Preserve the composition, subjects, background, branding and surface lettering "
     "outside the requested edit. Apply the user's exact copy and preserve each text block's own original region and alignment "
-    "unless explicitly changed. Keep the headline and supporting copy separate. For a restyled headline with open size and "
-    "weight, visibly reduce the headline's whole width, height and ink weight relative to the old headline. Use the original "
-    "headline footprint as the comparison. Fit any requested line breaks within that smaller footprint, without heavier "
-    "strokes, extra tracking or a backing panel to fill it. Clear the old lettering and restore the exposed background. "
-    "Leave visible margin inside the old title footprint. Keep the subject visually dominant when hierarchy is open. "
-    "Follow explicit size, weight and placement requirements. Leave untargeted lettering as it appears in the source."
+    "unless explicitly changed. Keep the headline and supporting copy separate. Keep a readable scale that already suits the image. "
+    "If the old headline competes with the subject, rebalance its weight, contrast and spacing; make it smaller only if size is causing the imbalance. "
+    "Give a weak heading enough presence to read. Judge the full block with all requested lines and preserve its anchor. "
+    "Clear the old lettering and restore the exposed background where its footprint changes. Let the intended visual hierarchy guide open decisions. "
+    f"Follow explicit size, weight and placement requirements. Leave untargeted lettering as it appears in the source. {_EXACT_GLYPH_RENDERING}"
 )
 CLAUDE_LOCAL_TYPOGRAPHY_GUIDANCE = (
     f"{LOCAL_TYPOGRAPHY_EDIT_SCOPE} Use the existing output fields. Leave selected_case_ids empty. "
-    "In final_prompt state only the chosen letterform traits and ink treatment for the named copy, based on the source's "
-    "style. The source edit scope supplies positions and scale. Do not restate layout, combine blocks, or request a new scene. "
-    "Limit negative_prompt to concrete lettering defects and the user's explicit exclusions."
+    "In final_prompt state the chosen letterform traits, relative scale and ink treatment for the named copy, based on the source's style. "
+    "Do not restate layout, combine blocks, or request a new scene. "
+    f"{_CLAUDE_EXACT_GLYPHS} Limit negative_prompt to concrete lettering defects and the user's explicit exclusions."
 )
 _HEADLINE_FOOTPRINT_GUIDANCE = (
     "Judge the whole headline against the focal subject or grid by width, total height including line gaps, "
@@ -42,6 +51,21 @@ _HEADLINE_FOOTPRINT_GUIDANCE = (
     "Apply width and total-height limits independently. A wrap shares the original block budget. "
     "Keep explicit line breaks. Fit all lines within the same bounds after wrapping; use smaller letters and tighter leading as needed. "
     "Avoid compensating with wider tracking, heavier strokes or stronger contrast."
+)
+_GENERATION_HEADLINE_GUIDANCE = (
+    "Judge the whole headline by width, total height including line gaps, stroke weight, visible ink and contrast. "
+    "Count any backing dedicated to the title in its visual weight. Keep explicit line breaks and keep the natural line widths. "
+    "Do not stretch shorter lines to equal widths unless requested. Avoid making a wrapped heading heavier through bolder strokes, exaggerated tracking, "
+    "stronger contrast or a new backing."
+)
+_GENERATION_IMAGE_LED_GUIDANCE = (
+    "Keep the main image visually dominant. Set a readable scale for the title's role, line length, viewing size and reserved space. "
+    "Use the actual focal subject or, in a grid, one representative content panel on its own to judge visual balance. "
+    "Honor the intended hierarchy if a draft makes the heading louder than the subject. "
+    "Keep or enlarge a heading that would otherwise be too faint or small to read. If it competes with the subject, "
+    "try weight, spacing and contrast and adjust size only as the composition needs. "
+    "Choose the fewest readable lines allowed by the brief and template. Leave margin and align it to a nearby image, panel or color-block edge. "
+    "Give supporting copy a quieter weight in its assigned region. Render a shared heading once on the canvas."
 )
 
 _NO_DESIGNED_TEXT = re.compile(
@@ -95,7 +119,7 @@ def is_local_typography_edit(context: dict | None) -> bool:
 _DESIGN_GUIDANCE = {
     "image_led": (
         "Keep the main image visually dominant. When scale is open, make the full headline block visually secondary in size and weight. "
-        f"{_IMAGE_LED_TITLE_LIMITS} Unused space in a title band is margin. Scale to the visible hero or panel, even when the draft "
+        f"{_IMAGE_LED_REVIEW_LIMITS} Unused space in a title band is margin. Scale to the visible hero or panel, even when the draft "
         "specifies a larger canvas-relative title. Keep the image first and the title strongest only among the copy. "
         "Override draft directions that make the title dominant when scale is open. Reduce an existing title if it competes "
         "with the subject and scale is open; visibly reduce "
@@ -141,12 +165,12 @@ def build_typography_profile(
 
 
 def typography_generation_guidance(profile: str) -> str:
+    design = _GENERATION_IMAGE_LED_GUIDANCE if profile == "image_led" else _DESIGN_GUIDANCE[profile]
     return (
         "Style only the designed copy called for. Use the supplied names as labels in named information tiles unless the brief excludes that text. "
         "Preserve exact wording, language, punctuation, and any logos "
         "or surface lettering that must carry over. The selected layout and its explicit type treatment govern these defaults. "
-        f"{_HEADLINE_FOOTPRINT_GUIDANCE} "
-        f"{_DESIGN_GUIDANCE[profile]} "
+        f"{_GENERATION_HEADLINE_GUIDANCE} {design} "
         "On typography edits, keep each text block in its original region unless the brief moves it. "
         "Follow its position and alignment in the edit source; keep separate blocks separate and disregard conflicting draft placements. "
         "When resizing existing text, clear the full old lettering, restore the exposed background and set the copy once at "
@@ -156,8 +180,7 @@ def typography_generation_guidance(profile: str) -> str:
         "Let supporting copy echo the headline's proportions or stroke rhythm at its own scale. Where multiple scripts "
         "are requested, pair them by visual weight and rhythm. Space and break lines naturally for each script. "
         "Pick an ink color from the artwork's palette with clear contrast. Keep fine strokes distinct at the final size. "
-        "Keep each glyph's standard stroke count and component placement. Render dense or uncommon characters with simpler letterforms "
-        "within the same text region when styling would merge strokes. Preserve character identity and punctuation."
+        f"{_EXACT_GLYPH_RENDERING}"
     )
 
 

@@ -48,8 +48,8 @@ from app.services import task_queue
 from app.services.task_queue import StaleTaskClaim
 from app.services.asset_binding import build_asset_context
 from app.services.uploaded_assets import get_uploaded_asset
-from app.services.visual_signals import build_case_visual_signals
-from app.services.visual_grammar_lock import TEMPLATE_LAYOUT_RULE, build_visual_grammar_contract
+from app.services.visual_signals import build_case_visual_signals, template_prompt_evidence
+from app.services.visual_grammar_lock import TEMPLATE_COLOR_LAYOUT_GUIDANCE, TEMPLATE_LAYOUT_RULE, build_visual_grammar_contract
 
 
 _RECENT_INVOCATIONS: list[OrchestratorInvocationRecord] = []
@@ -82,7 +82,7 @@ _CLAUDE_CODE_IMMEDIATE_MODEL_FALLBACK_FAILURES = {
     "kimi_upstream_error",
     "upstream_context_canceled",
 }
-_CLAUDE_DECISION_CACHE_SCHEMA = "claude_decision_v13_prompt_canvas_authority"
+_CLAUDE_DECISION_CACHE_SCHEMA = "claude_decision_v14_typography_balance"
 _DECISION_CACHE_MAX_ENTRIES = 128
 _DECISION_CACHE_MAX_BYTES = 8 * 1024 * 1024
 _DECISION_CACHE_MAX_ENTRY_BYTES = 64 * 1024
@@ -2005,6 +2005,8 @@ def _build_checkpoint_stage_prompt(
         payload.pop("visual_grammar_contract", None)
     if stage_name.startswith("generation_decision"):
         payload["rules"] += " Write one provider prompt. No variants."
+    if template_case_id:
+        payload["rules"] += " " + TEMPLATE_COLOR_LAYOUT_GUIDANCE
     layout_regions = visual_grammar_contract.get("template_layout_regions")
     if layout_regions:
         payload.setdefault("visual_grammar_contract", {})["template_layout_regions"] = layout_regions
@@ -3134,6 +3136,11 @@ def _build_workspace(
     asset_context = build_asset_context(request)
     source_selection = _select_claude_source_for_request(request=request, asset_context=asset_context)
     local_typography_edit = is_local_typography_edit(asset_context)
+    if request.template_case_id:
+        candidate_case_details = [
+            template_prompt_evidence(case) if case.case_id == request.template_case_id else case
+            for case in candidate_case_details
+        ]
     visual_grammar_contract = build_visual_grammar_contract(
         mode=fallback.mode,
         user_prompt=request.user_prompt,
@@ -3288,6 +3295,7 @@ def _build_file_tool_prompt(*, local_typography_edit: bool = False) -> str:
             "如果 context.json 中 request.template_case_id 非空，它是用户手选原型，必须作为最高优先级视觉语法锚点，并保留为 selected_case_ids 的第一项。",
             "有手选原型时，不要改选其他案例作为主风格；只能在手选原型基础上融合用户主体和兼容的补充要求。",
             "有手选原型时，必须迁移原型的视觉语法：主体框架、构图重心、空间层级、背景密度、排版/注释处理、主视觉强度和设计语言；不要把海报/信息图/多卡片原型改写成普通单人肖像。",
+            f"When a template is hand-selected: {TEMPLATE_COLOR_LAYOUT_GUIDANCE}",
             "无手选原型时，从合格候选中选一个主视觉锚点。没有合格候选时，按用户需求构图，selected_case_ids 留空。",
             "有视觉语法锚点且存在上传图时，上传图只能填入 replaceable slots：主体、商品身份、Logo、人脸、文字内容、用户明确要求保留的源图二维码、小道具；不得覆盖锚点的构图、光影、整体风格和视觉节奏。",
             "必须遵守 asset_binding_policy 中的 fusion_mode、placement_intent、target_surface 和 review_expectations；这些字段是上传素材的真实意图判定，不是可选说明。",
@@ -3345,14 +3353,10 @@ def _build_inline_json_prompt(workspace: Path) -> str:
     payload = {
         "task": "Return one compact image prompt decision as JSON only.",
         "rules": (
-            "Anchor owns frame, hero, rhythm, hierarchy, density, palette, light, mood, text/cards, subject relation and style; brief/assets own content. "
-            "In uploaded_frame_visual_grammar the upload owns the frame; cases may polish. "
-            "Use only the selected template or one eligible anchor; with neither, use the brief and leave selected_case_ids empty. "
-            "Obey asset_binding_policy. Send hard refs as images. Place logo_product_surface on its surface, never as a badge. "
-            "composite_content_source extracts content only. replace_template_food_subject and replace_template_subject fill existing slots. "
-            "Preserve frame, placement, virtual content and non-grid layouts. "
+            "The selected anchor owns the layout and styling; the brief supplies content. In uploaded_frame_visual_grammar the source owns the frame. "
+            "Use one eligible anchor or leave selected_case_ids empty. Follow asset_binding_policy: send hard refs as images, place surface logos on their surface, "
+            "extract content-only refs and fill existing slots with replacement subjects. "
             f"{CLAUDE_TYPOGRAPHY_GUIDANCE} {CLAUDE_TYPOGRAPHY_FINAL_GUIDANCE} "
-            "Supply needed hero imagery and keep required labels legible. "
             f"negative<={_CLAUDE_INLINE_NEGATIVE_PROMPT_CHAR_BUDGET}; rationale<={_CLAUDE_INLINE_RATIONALE_CHAR_BUDGET}; no ids/URLs/API/brand copying. "
             "Follow prompt_transform.claude_instruction."
         ),
@@ -3385,6 +3389,8 @@ def _build_inline_json_prompt(workspace: Path) -> str:
     asset_instructions = _user_asset_instructions(context)
     if asset_instructions:
         payload["user_asset_instructions"] = asset_instructions
+    if template_case_id:
+        payload["rules"] += " " + TEMPLATE_COLOR_LAYOUT_GUIDANCE
     if visual_grammar_contract.get("template_layout_regions"):
         payload["rules"] += " Apply template_layout_regions. " + _TEMPLATE_LAYOUT_PLANNING_RULE
     if _local_typography_request(context.get("request") or {}):

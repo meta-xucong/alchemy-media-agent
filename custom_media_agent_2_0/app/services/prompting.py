@@ -16,8 +16,8 @@ from app.services.typography_design import (
     is_local_typography_edit,
     typography_generation_guidance,
 )
-from app.services.visual_signals import build_case_visual_signals
-from app.services.visual_grammar_lock import TEMPLATE_LAYOUT_RULE, build_visual_grammar_contract
+from app.services.visual_signals import build_case_visual_signals, template_prompt_evidence
+from app.services.visual_grammar_lock import TEMPLATE_COLOR_LAYOUT_GUIDANCE, TEMPLATE_LAYOUT_RULE, build_visual_grammar_contract
 
 
 _BASE_NEGATIVE_TERMS = [
@@ -69,7 +69,9 @@ def compose_prompt_plan(
     asset_context: dict | None = None,
 ) -> ImagePromptPlan:
     local_typography_edit = is_local_typography_edit(asset_context)
-    reference_cases = cases[:1] if mode == "template_customize" else cases
+    reference_cases = cases
+    if mode == "template_customize" and cases:
+        reference_cases = [template_prompt_evidence(cases[0])]
     if local_typography_edit:
         reference_cases = []
     primary = reference_cases[0] if reference_cases else None
@@ -359,10 +361,8 @@ def _template_frame_section(template: PromptCase) -> str:
         return ""
     return (
         f"TEMPLATE LOCK: use the hand-selected template '{template.title}' as the visual frame. "
-        f"Preserve its composition discipline, spatial hierarchy, lighting logic, background density, layout rhythm, "
-        f"mood, and typography treatment. Reusable visual grammar from the anchor: visual skeleton: {anchor}. "
-        "The template controls the frame only: user-requested subjects, products, faces, logos, copy, and required "
-        "reference assets replace compatible template slots instead of being silently downgraded."
+        "Fit requested subjects, copy and reference assets into existing slots. "
+        f"Reusable visual grammar from the anchor: visual skeleton: {anchor}. {TEMPLATE_COLOR_LAYOUT_GUIDANCE}"
     )
 
 

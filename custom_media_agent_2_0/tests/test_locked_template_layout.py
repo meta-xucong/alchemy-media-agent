@@ -103,6 +103,26 @@ def test_auto_retrieval_does_not_lock_layout(template):
     assert "LOCKED TEMPLATE LAYOUT" not in plan.prompt
 
 
+def test_hand_selected_case_keeps_primary_color_regions_and_excludes_alternate_samples(template, tmp_path):
+    template = template.model_copy(update={
+        "summary": "An overhead poster with a centered hero bordered by ingredients.",
+        "raw_prompt": (
+            "(First design)\n\nOverhead poster with a green field, a central cream package and ingredients around the hero.\n\n"
+            "Prompt : (Alternate design)\nPastel pink background, left title card and a cranberry border."
+        ),
+    })
+    brief = "Keep the selected template's color blocks; replace the hero and use a two-line title."
+    plan = compose_prompt_plan(mode="template_customize", user_prompt=brief, cases=[template], output={})
+    assert "a green field, a central cream package" in plan.prompt
+    assert "preserve their positions, relative areas and shared edges" in plan.prompt
+    assert "A palette does not imply new bands or panels" in plan.prompt
+    assert "pastel pink background" not in plan.prompt.lower()
+    request = CreateCreativeRunRequest(user_prompt=brief, template_case_id=template.case_id)
+    (tmp_path / "context.json").write_text(json.dumps({"request": request.model_dump()}), encoding="utf-8")
+    for prompt in (brain._build_checkpoint_stage_prompt(tmp_path, stage_name="generation_decision_micro"), brain._build_inline_json_prompt(tmp_path)):
+        assert "A palette does not imply new bands or panels" in prompt
+
+
 @pytest.mark.parametrize(("matches", "issues", "expected"), [
     (True, [], "pass"),
     (False, ["The top-right product details area has a border but no product details."], "needs_review"),

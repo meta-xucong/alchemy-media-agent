@@ -84,6 +84,10 @@ QR_EXCLUSION_PATTERN = re.compile(
     re.IGNORECASE,
 )
 TEMPLATE_REPLACEMENT_RELATIONSHIPS = {"replace_template_subject", "replace_template_food_subject"}
+TEMPLATE_COLOR_LAYOUT_GUIDANCE = (
+    "For existing color regions, preserve their positions, relative areas and shared edges around the hero and title. Recolor in place if asked. "
+    "A palette does not imply new bands or panels. Fit type in its region and keep information and process panels intact. Honor requested layout changes."
+)
 TEMPLATE_LAYOUT_RULE = (
     "Keep every region separate, in its listed position and visibly serving its role. Do not merge regions or count one area twice. "
     "Fill content panels with role-appropriate visuals even when no copy is allowed. Give each role visible, distinct evidence. "

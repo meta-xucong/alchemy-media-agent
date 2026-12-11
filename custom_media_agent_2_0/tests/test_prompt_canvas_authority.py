@@ -71,7 +71,8 @@ def test_quoted_non_canvas_content_keeps_existing_control(prompt):
     assert plan(prompt, {'size': '1024x1536'}).provider_parameters['size'] == '1024x1536'
 
 
-def test_old_canvas_policy_cannot_hit_new_exact_or_semantic_cache(monkeypatch):
+@pytest.mark.parametrize("old_schema", ["claude_decision_v12_template_visual_grammar", "claude_decision_v13_prompt_canvas_authority"])
+def test_old_prompt_policy_cannot_hit_new_exact_or_semantic_cache(monkeypatch, old_schema):
     from app.services import claude_orchestrator as brain
     from app.schemas import CreateCreativeRunRequest, CaseRetrievalPlan
     from app.config import settings
@@ -79,8 +80,7 @@ def test_old_canvas_policy_cannot_hit_new_exact_or_semantic_cache(monkeypatch):
     args = dict(request=request, fallback_mode='smart_enhance', candidate_cases=[])
     key_args = dict(**args, fallback_retrieval_plan=CaseRetrievalPlan(query_text='image'))
     new_schema = brain._CLAUDE_DECISION_CACHE_SCHEMA
-    assert new_schema == 'claude_decision_v13_prompt_canvas_authority'
-    monkeypatch.setattr(brain, '_CLAUDE_DECISION_CACHE_SCHEMA', 'claude_decision_v12_template_visual_grammar')
+    monkeypatch.setattr(brain, '_CLAUDE_DECISION_CACHE_SCHEMA', old_schema)
     old_key, old_metadata = brain._cache_key(**key_args), brain._cache_metadata(**args)
     monkeypatch.setattr(brain, '_CLAUDE_DECISION_CACHE_SCHEMA', new_schema)
     new_key, new_metadata = brain._cache_key(**key_args), brain._cache_metadata(**args)

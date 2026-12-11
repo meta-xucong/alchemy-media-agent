@@ -34,6 +34,18 @@ class CaseVisualSignals:
         }
 
 
+def template_prompt_evidence(case: PromptCase) -> PromptCase:
+    """Use the named primary sample when a case includes separately titled variants."""
+    raw = case.raw_prompt or ""
+    primary_heading = re.match(r"\s*[(（][^)）\r\n]+[)）][ \t]*\r?\n", raw)
+    if not primary_heading:
+        return case
+    alternate = re.search(r"^[ \t]*(?:prompt|提示词)[ \t]*[:：][ \t]*[(（][^)）\r\n]+[)）]", raw, re.I | re.M)
+    if not alternate or not raw[primary_heading.end():alternate.start()].strip():
+        return case
+    return case.model_copy(update={"raw_prompt": raw[:alternate.start()].rstrip()})
+
+
 def build_case_visual_signals(case: PromptCase) -> CaseVisualSignals:
     text = _case_search_text(case)
     background = _match_groups(

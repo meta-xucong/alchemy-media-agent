@@ -48,7 +48,8 @@ def test_source_typography_revision_uses_only_the_original_frame(source_type_req
     effective = transformed.user_variables["generation_prompt"]
     assert request.user_prompt in effective
     assert "preserve each text block's own original region" in effective
-    assert "reduce the headline's whole width, height and ink weight" in effective
+    assert "Keep a readable scale that already suits the image" in effective
+    assert "smaller only if size is causing the imbalance" in effective
     assert "restore the exposed background" in effective
     assert all(fragment not in effective for fragment in (
         "VISUAL GRAMMAR", "TEMPLATE FRAME", "REFERENCE DELIVERY CONTRACT", "two-thirds of the visible hero",
@@ -66,7 +67,8 @@ def test_source_typography_rule_replaces_template_rules_in_claude_only_for_local
         inline = _build_inline_json_prompt(tmp_path)
         for compiled in (staged, inline):
             assert ("Only the edited source supplies the frame" in compiled) is (template_case_id is None)
-            assert ("two-thirds of the visible hero" in compiled) is (template_case_id is not None)
+            assert "two-thirds of the visible hero" not in compiled
+            assert "one-sixth of its height" not in compiled
         if template_case_id:
             context = asset_binding.build_asset_context(request)
             plan = prompting.compose_prompt_plan(
@@ -75,7 +77,7 @@ def test_source_typography_rule_replaces_template_rules_in_claude_only_for_local
             effective = transform_prompt_plan(plan).user_variables["generation_prompt"]
             assert context["asset_frame_strategy"]["frame_source"] == "selected_template"
             assert "TEMPLATE LOCK" in effective and "LOCKED TEMPLATE LAYOUT" in effective
-            assert "reduce the headline's whole width, height and ink weight" not in effective
+            assert "Keep a readable scale that already suits the image" not in effective
 
 
 def compose(brief, case_id=None):
@@ -100,11 +102,11 @@ def test_image_led_design_reaches_generation_with_exact_copy_and_locked_template
     assert "rows 10-12" in effective
     assert "TYPOGRAPHY DESIGN" in effective
     assert "align it to a nearby image, panel or color-block edge" in effective
-    assert "full headline block visually secondary in size and weight" in effective
+    assert "Set a readable scale for the title's role" in effective
     assert "one representative content panel on its own" in effective
-    assert "Override draft directions that make the title dominant" in effective
+    assert "Honor the intended hierarchy if a draft makes the heading louder than the subject" in effective
     assert "total height including line gaps" in effective
-    assert "Fit all lines within the same bounds after wrapping" in effective
+    assert "keep the natural line widths" in effective
     assert "Choose the fewest readable lines" in effective
     assert "stroke contrast, terminals and weight" in effective
     assert "supporting copy echo the headline's proportions or stroke rhythm" in effective
@@ -126,11 +128,11 @@ def test_plain_brief_gets_app_selected_typography_in_both_planning_paths(tmp_pat
     for guidance in (inline_payload["rules"], _checkpoint_stage_instruction("visual_strategy_ultra_micro")):
         assert "Choose type for required copy even on plain briefs" in guidance
         assert "two visible traits" in guidance
-        assert "Set the whole-block limits before wrapping" in guidance
+        assert "Judge all requested lines as one block" in guidance
     for guidance in (inline_payload["rules"], _checkpoint_stage_instruction("final")):
-        assert "fix line count, type and block limits shared by all lines" in guidance
-        assert "two-thirds of the visible hero's width" in guidance
-        assert "Keep the image first, including against the title backing" in guidance
+        assert "choose a readable scale" in guidance
+        assert "two-thirds of the visible hero's width" not in guidance
+        assert "one-sixth of its height" not in guidance
 
 
 @pytest.mark.parametrize("with_retrieved_case", [False, True])
@@ -145,7 +147,7 @@ def test_typography_revision_replaces_the_old_lettering_inside_the_text_region(w
     assert "set the copy once at the new scale" in effective
     assert "keep each text block in its original region unless the brief moves it" in effective
     assert "leave visible restored background within the old lettering footprint" in effective
-    assert "Reduce an existing title if it competes with the subject" in effective
+    assert "adjust size only as the composition needs" in effective
     assert "keep explicitly locked dimensions and unaffected content" in effective
     assert "surface lettering that must carry over" in effective
     if with_retrieved_case:
@@ -158,15 +160,16 @@ def test_image_led_review_checks_dominance_even_when_text_does_not_overlap():
     assert "outweighs the focal subject even without overlap" not in typography_pixel_check("type_led")
 
 
-def test_image_led_headline_fit_uses_both_block_limits_and_ink_weight():
+def test_image_led_headline_fit_compares_both_dimensions_and_ink_weight():
     effective = transform_prompt_plan(compose("Use a two-line title MATCHA GRANOLA on an image-led poster."))
     generation = effective.user_variables["generation_prompt"]
     review = typography_pixel_check("image_led")
     for prompt in (generation, review):
-        assert "width and total-height limits independently" in prompt
         assert "Keep explicit line breaks" in prompt
         assert "one representative content panel on its own" in prompt
-    assert "Keep the image first and the title strongest only among the copy" in generation
+    assert "width, total height including line gaps" in generation
+    assert "width and total-height limits independently" not in generation
+    assert "Keep the main image visually dominant" in generation
     assert "Mark typography_design_matches false for a material breach of either bound" in review
     assert "font change alone" in review
     assert "both block size and ink weight" in review
@@ -207,32 +210,33 @@ def test_wrap_assessment_counts_the_backing_and_judges_first_glance():
     title = "Image-led poster. Put ‘SUMMER HARVEST’ on two lines."
     effective = transform_prompt_plan(compose(title)).user_variables["generation_prompt"]
     review = typography_pixel_check("image_led")
-    assert "A wrap shares the original block budget" in effective
+    assert "Do not stretch shorter lines to equal widths" in effective
     assert "Count any backing dedicated to the title in its visual weight" in effective
     assert "first glance at thumbnail scale" in review
     assert "A larger image alone does not establish visual priority" in review
     assert "first glance at thumbnail scale" not in typography_pixel_check("type_led")
 
 
-def test_open_image_led_title_uses_local_bounds_instead_of_the_canvas_band():
+def test_open_image_led_title_uses_design_judgment_without_fixed_ratios():
     plan = transform_prompt_plan(compose("Product poster with a two-line title, FRESH FARM."))
     provider = plan.user_variables["generation_prompt"]
     review = typography_pixel_check("image_led")
-    for instructions in (_checkpoint_stage_instruction("final"), provider, review):
-        assert "two-thirds of the visible hero's width and one-sixth of its height" in instructions
-        assert "whole block" in instructions
-    assert "Unused space in a title band is margin" in provider
-    assert "regular or medium weight" in provider
+    for instructions in (_checkpoint_stage_instruction("final"), provider):
+        assert "two-thirds of the visible hero's width" not in instructions
+        assert "one-sixth of its height" not in instructions
+    assert "Keep or enlarge a heading that would otherwise be too faint or small to read" in provider
+    assert "two-thirds of the visible hero's width and one-sixth of its height" in review
     assert "A clear overrun is a defect even without overlap" in review
     assert "two-thirds of the visible hero's width" not in typography_pixel_check("type_led")
 
 
-def test_complex_copy_uses_standard_glyphs_and_requires_visible_verification():
+def test_complex_copy_gets_component_guidance_without_altering_visible_copy():
     brief = '海报原文案「鬱金香慕斯 · 12 元」，沿用原排版。'
     effective = transform_prompt_plan(compose(brief)).user_variables["generation_prompt"]
     assert brief in effective
-    assert "Keep each glyph's standard stroke count and component placement" in effective
-    assert "simpler letterforms within the same text region" in effective
+    assert "preserve the standard components, their positions and gaps between strokes" in effective
+    assert "component names are drawing instructions only" in effective
+    assert "identify it from the exact copy and describe its standard components" in _checkpoint_stage_instruction("final")
     review = typography_pixel_check("image_led")
     assert "Read the visible strokes before comparing with the supplied copy" in review
     assert "Unverifiable required glyphs must fail the check" in review
