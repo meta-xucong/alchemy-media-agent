@@ -9,7 +9,13 @@ from app.services.intent_integrity import compile_prompt_artifact
 from app.services.ids import new_id
 from app.services.poster_layout import requests_blank_poster_qr_space
 from app.services.reference_delivery import build_reference_delivery_contract, reference_delivery_prompt_section
-from app.services.typography_design import TYPOGRAPHY_INTENT_ID, build_typography_profile, typography_generation_guidance
+from app.services.typography_design import (
+    LOCAL_TYPOGRAPHY_EDIT_SCOPE,
+    TYPOGRAPHY_INTENT_ID,
+    build_typography_profile,
+    is_local_typography_edit,
+    typography_generation_guidance,
+)
 from app.services.visual_signals import build_case_visual_signals
 from app.services.visual_grammar_lock import TEMPLATE_LAYOUT_RULE, build_visual_grammar_contract
 
@@ -62,13 +68,16 @@ def compose_prompt_plan(
     orchestrator_decision: CreativeOrchestratorDecision | None = None,
     asset_context: dict | None = None,
 ) -> ImagePromptPlan:
-    primary = cases[0] if cases else None
-    reference_cases = [primary] if mode == "template_customize" and primary else cases
+    local_typography_edit = is_local_typography_edit(asset_context)
+    reference_cases = cases[:1] if mode == "template_customize" else cases
+    if local_typography_edit:
+        reference_cases = []
+    primary = reference_cases[0] if reference_cases else None
     reusable = [] if mode == "template_customize" and primary else _reusable_elements(reference_cases)
     visual_grammar_contract = build_visual_grammar_contract(
         mode=mode,
         user_prompt=user_prompt,
-        cases=reference_cases if reference_cases else cases,
+        cases=reference_cases,
         asset_context=asset_context,
         orchestrator_decision=orchestrator_decision,
     )
@@ -77,14 +86,14 @@ def compose_prompt_plan(
     if _should_use_claude_final_prompt(orchestrator_decision):
         creative_prompt = _normalise_prompt_text(orchestrator_decision.final_prompt)
         prompt_source = "claude_final_prompt"
-    if not creative_prompt:
+    if not creative_prompt and not local_typography_edit:
         creative_prompt = _build_prompt(user_prompt, primary, reusable, orchestrator_decision=orchestrator_decision)
     template_section = _template_frame_section(primary) if mode == "template_customize" and primary else ""
     asset_sections = _asset_sections_for_compiler(asset_context)
     visual_grammar_section = _visual_grammar_section_for_compiler(visual_grammar_contract)
     qr_excluded = _qr_explicitly_excluded(user_prompt)
     blank_qr_reserve = not (asset_context or {}).get("uploaded_assets") and requests_blank_poster_qr_space(user_prompt)
-    task_intent_payload = _task_intent_payload(orchestrator_decision, asset_context=asset_context)
+    task_intent_payload = {} if local_typography_edit else _task_intent_payload(orchestrator_decision, asset_context=asset_context)
     language_lock = _language_lock_from_task_intent(task_intent_payload)
     information_integrity = (
         visual_grammar_contract.get("information_integrity")
@@ -189,7 +198,7 @@ def compose_prompt_plan(
         if isinstance((asset_context or {}).get("reference_delivery"), dict)
         else build_reference_delivery_contract(asset_context)
     )
-    reference_delivery_section = reference_delivery_prompt_section(reference_delivery)
+    reference_delivery_section = "" if local_typography_edit else reference_delivery_prompt_section(reference_delivery)
     if reference_delivery_section:
         control_sections.append(
             {
@@ -203,13 +212,13 @@ def compose_prompt_plan(
     typography_profile = build_typography_profile(
         user_prompt, template=primary if mode == "template_customize" else None, layout_regions=layout_regions,
     )
-    if typography_profile:
+    if local_typography_edit or typography_profile:
         control_sections.append({
             "intent_id": TYPOGRAPHY_INTENT_ID,
             "source": "v2_typography_design",
-            "priority": "soft",
+            "priority": "required" if local_typography_edit else "soft",
             "title": "TYPOGRAPHY DESIGN",
-            "text": typography_generation_guidance(typography_profile),
+            "text": LOCAL_TYPOGRAPHY_EDIT_SCOPE if local_typography_edit else typography_generation_guidance(typography_profile),
         })
     prompt, prompt_integrity = compile_prompt_artifact(
         user_prompt=user_prompt,
@@ -219,7 +228,7 @@ def compose_prompt_plan(
         asset_sections=asset_sections,
         visual_grammar_section=visual_grammar_section,
         control_sections=control_sections,
-        semantic_user_compaction=creative_prompt if prompt_source == "claude_final_prompt" else "",
+        semantic_user_compaction=creative_prompt if prompt_source == "claude_final_prompt" and not local_typography_edit else "",
     )
     if prompt_source == "claude_final_prompt":
         prompt_source = "compiled_from_claude_and_manifest"
@@ -528,9 +537,16 @@ def _asset_sections_for_compiler(asset_context: dict | None) -> list[dict]:
         target_label = str(placement.get("target_label") or target or "the compatible template slot").strip()
         reference_index = reference_indexes.get(asset_id)
         reference_label = f"Image {reference_index}" if reference_index else "the uploaded reference"
-        role_rule = _asset_role_compiler_rule(role=role, fusion_mode=fusion_mode, target_label=target_label)
         user_note = str(binding.get("asset_notes") or "").strip()
         note_clause = f" User asset note: {user_note}" if user_note else ""
+        if placement.get("mode") == "local_typography_edit":
+            instruction = f"{reference_label} is the original canvas for the requested local lettering edit.{note_clause}"
+        else:
+            role_rule = _asset_role_compiler_rule(role=role, fusion_mode=fusion_mode, target_label=target_label)
+            instruction = (
+                f"{reference_label} is an uploaded reference image with role {role}, {strength} constraint, and fusion mode {fusion_mode}. "
+                f"Fusion policy: {fusion_mode}. {role_rule}{note_clause}"
+            )
         sections.append(
             {
                 "intent_id": f"intent_asset_{asset_id}" if asset_id else f"intent_asset_{len(sections) + 1}",
@@ -540,11 +556,7 @@ def _asset_sections_for_compiler(asset_context: dict | None) -> list[dict]:
                 "constraint_strength": strength,
                 "provider_input_required": bool(binding.get("provider_input_required")),
                 "reference_index": reference_index,
-                "prompt_instruction": (
-                    f"{reference_label} is an uploaded reference image with role {role}, {strength} constraint, and fusion mode {fusion_mode}. "
-                    f"Fusion policy: {fusion_mode}. "
-                    f"{role_rule}{note_clause}"
-                ),
+                "prompt_instruction": instruction,
             }
         )
     return sections

@@ -20,6 +20,22 @@ CLAUDE_TYPOGRAPHY_FINAL_GUIDANCE = (
     "Keep separate text anchors; defer unseen positions to source pixels. In final_prompt fix line count, type and block limits shared by all lines. "
     f"{_IMAGE_LED_TITLE_LIMITS} Keep the image first, including against the title backing. Use standard forms for dense glyphs."
 )
+LOCAL_TYPOGRAPHY_EDIT_SCOPE = (
+    "Only the edited source supplies the frame. Preserve the composition, subjects, background, branding and surface lettering "
+    "outside the requested edit. Apply the user's exact copy and preserve each text block's own original region and alignment "
+    "unless explicitly changed. Keep the headline and supporting copy separate. For a restyled headline with open size and "
+    "weight, visibly reduce the headline's whole width, height and ink weight relative to the old headline. Use the original "
+    "headline footprint as the comparison. Fit any requested line breaks within that smaller footprint, without heavier "
+    "strokes, extra tracking or a backing panel to fill it. Clear the old lettering and restore the exposed background. "
+    "Leave visible margin inside the old title footprint. Keep the subject visually dominant when hierarchy is open. "
+    "Follow explicit size, weight and placement requirements. Leave untargeted lettering as it appears in the source."
+)
+CLAUDE_LOCAL_TYPOGRAPHY_GUIDANCE = (
+    f"{LOCAL_TYPOGRAPHY_EDIT_SCOPE} Use the existing output fields. Leave selected_case_ids empty. "
+    "In final_prompt state only the chosen letterform traits and ink treatment for the named copy, based on the source's "
+    "style. The source edit scope supplies positions and scale. Do not restate layout, combine blocks, or request a new scene. "
+    "Limit negative_prompt to concrete lettering defects and the user's explicit exclusions."
+)
 _HEADLINE_FOOTPRINT_GUIDANCE = (
     "Judge the whole headline against the focal subject or grid by width, total height including line gaps, "
     "stroke weight, visible ink and contrast. Count any backing dedicated to the title in its visual weight. "
@@ -51,6 +67,30 @@ _INFORMATION_LED = re.compile(
     r"|菜[单單]|價格表|价格表|[课課]程表|[议議]程表|信息[图圖]|資訊圖",
     re.I,
 )
+_LOCAL_COPY = r"(?:主标题|副标题|标题|文字|文案|字样|字体|字重|字号|字距|排字|排版)"
+_LOCAL_CHANGE = r"(?:修改|调整|改进|优化|重做|重排|重写|重新排|替换|改成|换成|改得|做得|更有质感|缩小|减重|小一点|细一点)"
+_LOCAL_GAP = r"[^。！？；;，,\n]{0,18}"
+_LOCAL_TYPE_EDIT = re.compile(
+    rf"{_LOCAL_CHANGE}{_LOCAL_GAP}{_LOCAL_COPY}|{_LOCAL_COPY}{_LOCAL_GAP}{_LOCAL_CHANGE}"
+    r"|\b(?:edit|adjust|refine|improve|replace|change|shrink|reduce|restyle|retype|redesign|make)\b"
+    r"[^.!?;,\n]{0,56}\b(?:headlines?|titles?|subtitles?|captions?|lettering|typography|font|type|text|copy)\b",
+    re.I,
+)
+
+
+def local_typography_edit_requested(
+    user_prompt: str, *, edit_source_asset_id: str | None, template_case_id: str | None,
+) -> bool:
+    return bool(edit_source_asset_id and not template_case_id and _LOCAL_TYPE_EDIT.search(user_prompt))
+
+
+def is_local_typography_edit(context: dict | None) -> bool:
+    strategy = (context or {}).get("asset_frame_strategy")
+    return bool(
+        isinstance(strategy, dict)
+        and strategy.get("mode") == "uploaded_frame_primary"
+        and strategy.get("local_typography_edit") is True
+    )
 
 _DESIGN_GUIDANCE = {
     "image_led": (

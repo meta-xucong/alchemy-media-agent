@@ -19,6 +19,7 @@ from app.schemas import (
 from app.services.case_intelligence import get_prompt_case
 from app.services.ids import new_id
 from app.services.reference_delivery import build_reference_delivery_contract
+from app.services.typography_design import is_local_typography_edit, local_typography_edit_requested
 from app.services.uploaded_assets import get_uploaded_asset
 
 
@@ -88,13 +89,16 @@ QR_EXCLUSION_PATTERN = re.compile(
 
 def build_asset_context(request: CreateCreativeRunRequest) -> dict[str, Any]:
     asset_inputs = _normalize_asset_inputs(request.assets)
+    local_typography_edit = local_typography_edit_requested(
+        request.user_prompt, edit_source_asset_id=request.edit_source_asset_id, template_case_id=request.template_case_id,
+    )
     if request.edit_source_asset_id:
         source = next((item for item in asset_inputs if item.asset_id == request.edit_source_asset_id), None)
         if source:
             source = source.model_copy(update={
                 "role": "composition_reference",
                 "constraint_strength": "required",
-                "notes": (
+                "notes": source.notes if local_typography_edit else (
                     "This is the original image selected for editing. Apply the requested changes "
                     "and preserve the unaffected content according to the selected case, if any. "
                     + (source.notes or "")
@@ -107,6 +111,9 @@ def build_asset_context(request: CreateCreativeRunRequest) -> dict[str, Any]:
     uploaded_assets = [_resolve_uploaded_asset(asset_id, veyra_user_id=request.veyra_user_id) for asset_id in inputs_by_id]
     uploaded_assets = [item for item in uploaded_assets if item is not None]
     asset_by_id = {item.asset_id: item for item in uploaded_assets}
+    local_typography_source_id = (
+        request.edit_source_asset_id if local_typography_edit and request.edit_source_asset_id in asset_by_id else None
+    )
     brief_by_id = {item.asset_id: _brief_for(item) for item in uploaded_assets}
     template_lock = _template_lock_contract(request.template_case_id)
     uploaded_asset_contexts = [
@@ -119,6 +126,15 @@ def build_asset_context(request: CreateCreativeRunRequest) -> dict[str, Any]:
         asset_inputs=asset_inputs,
         template_locked=template_lock is not None,
     )
+    if local_typography_source_id:
+        task_relationship_model.update(
+            primary_relationship="free_reference", frame_owner="uploaded_asset", uploaded_asset_role="edit_source",
+            target_surface="source_lettering", target_label="original text regions", content_extraction=False,
+            explicit_extraction_requested=False, provider_input_priority="hard", review_expectations=[], prompt_directive="",
+        )
+        for relationship in task_relationship_model["asset_relationships"]:
+            if relationship["asset_id"] == local_typography_source_id:
+                relationship.update(relationship="free_reference", target_surface="source_lettering", target_label="original text regions")
     binding_plan = _binding_plan(
         asset_inputs,
         brief_by_id,
@@ -126,14 +142,26 @@ def build_asset_context(request: CreateCreativeRunRequest) -> dict[str, Any]:
         asset_by_id=asset_by_id,
         user_prompt=request.user_prompt,
         task_relationship_model=task_relationship_model,
+        local_typography_source_id=local_typography_source_id,
     )
-    asset_frame_strategy = _asset_frame_strategy(
-        user_prompt=request.user_prompt,
-        uploaded_assets=uploaded_asset_contexts,
-        binding_plan=binding_plan,
-        template_locked=template_lock is not None,
-        task_relationship_model=task_relationship_model,
-    )
+    if local_typography_source_id:
+        asset_frame_strategy = {
+            "mode": "uploaded_frame_primary",
+            "frame_source": "uploaded_asset",
+            "local_typography_edit": True,
+            "uploaded_layout_may_override_case": True,
+            "content_extraction": False,
+            "asset_ids": [local_typography_source_id],
+            "reason": "The designated edit source controls the frame for a local typography edit.",
+        }
+    else:
+        asset_frame_strategy = _asset_frame_strategy(
+            user_prompt=request.user_prompt,
+            uploaded_assets=uploaded_asset_contexts,
+            binding_plan=binding_plan,
+            template_locked=template_lock is not None,
+            task_relationship_model=task_relationship_model,
+        )
     context = {
         "user_prompt": request.user_prompt,
         "uploaded_assets": uploaded_asset_contexts,
@@ -150,6 +178,8 @@ def build_asset_context(request: CreateCreativeRunRequest) -> dict[str, Any]:
 
 
 def apply_orchestrator_task_intent(asset_context: dict[str, Any] | None, task_intent: Any) -> dict[str, Any] | None:
+    if is_local_typography_edit(asset_context):
+        return asset_context
     payload = _task_intent_payload(task_intent)
     if not isinstance(asset_context, dict) or not payload:
         return asset_context
@@ -1385,6 +1415,7 @@ def _binding_plan(
     asset_by_id: dict[str, UploadedAsset] | None = None,
     user_prompt: str = "",
     task_relationship_model: dict[str, Any] | None = None,
+    local_typography_source_id: str | None = None,
 ) -> AssetBindingPlan:
     bindings: list[AssetBinding] = []
     conflicts: list[dict[str, Any]] = []
@@ -1398,15 +1429,19 @@ def _binding_plan(
         role_source = "user_explicit" if item.role else (asset.role_source if asset else "system_suggestion")
         reference_mode = item.reference_mode or (asset.reference_mode if asset else "preserve")
         strength: ConstraintStrength = item.constraint_strength or brief.constraint_strength
-        role, strength, intent_upgrade = _role_for_prompt_intent(
-            role=requested_role,
-            strength=strength,
-            user_prompt=user_prompt,
-            notes=item.notes,
-            brief=brief,
-            template_locked=template_lock is not None,
-            task_relationship_model=task_relationship_model,
-        )
+        local_source = item.asset_id == local_typography_source_id
+        if local_source:
+            role, strength, intent_upgrade = "composition_reference", "required", None
+        else:
+            role, strength, intent_upgrade = _role_for_prompt_intent(
+                role=requested_role,
+                strength=strength,
+                user_prompt=user_prompt,
+                notes=item.notes,
+                brief=brief,
+                template_locked=template_lock is not None,
+                task_relationship_model=task_relationship_model,
+            )
         binding_input = item.model_copy(update={"role": role, "constraint_strength": strength})
         brief = _brief_for_binding(brief, binding_input)
         fusion_policy = _fusion_policy(
@@ -1417,6 +1452,7 @@ def _binding_plan(
             notes=item.notes,
             template_locked=template_lock is not None,
             task_relationship_model=task_relationship_model,
+            local_typography_source=local_source,
         )
         provider_required = _provider_input_required_for_binding(
             role=role,
@@ -1496,6 +1532,8 @@ def _prompt_instruction(
     notes: str | None,
     fusion_policy: dict[str, Any] | None = None,
 ) -> str:
+    if (fusion_policy or {}).get("target_surface") == "source_lettering":
+        return "Use the uploaded image as the original canvas for the requested local lettering edit."
     base = brief.visual_summary or f"Use uploaded {role.replace('_', ' ')} image."
     identity = "; ".join(brief.identity_requirements[:4])
     style = "; ".join(brief.style_signals[:4])
@@ -1734,7 +1772,19 @@ def _fusion_policy(
     notes: str | None,
     template_locked: bool,
     task_relationship_model: dict[str, Any] | None = None,
+    local_typography_source: bool = False,
 ) -> dict[str, Any]:
+    if local_typography_source:
+        return {
+            "fusion_mode": "composition_signal",
+            "binding_slot": "source_lettering",
+            "placement_intent": {
+                "mode": "local_typography_edit", "target_surface": "source_lettering",
+                "target_label": "original text regions", "source": "edit_source",
+            },
+            "target_surface": "source_lettering",
+            "provider_input_required": True,
+        }
     source_text, source = _intent_source_text(user_prompt=user_prompt, notes=notes, brief=brief)
     placement = _placement_intent(
         role=role,

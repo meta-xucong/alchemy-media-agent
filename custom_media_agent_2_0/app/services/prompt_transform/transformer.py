@@ -10,6 +10,7 @@ from app.services.prompt_transform.guard import (
 )
 from app.services.prompt_transform.metadata import build_prompt_transform_metadata
 from app.services.prompt_transform.mode import resolve_modes
+from app.services.typography_design import is_local_typography_edit
 
 
 def transform_prompt_plan(plan: ImagePromptPlan) -> ImagePromptPlan:
@@ -24,7 +25,9 @@ def transform_prompt_plan(plan: ImagePromptPlan) -> ImagePromptPlan:
     skipped_for_budget = False
 
     if fidelity == "strict":
-        constraints = extract_constraints(base_prompt)
+        variables = plan.user_variables or {}
+        constraint_source = str(variables.get("user_prompt") or "") if is_local_typography_edit(variables) else base_prompt
+        constraints = extract_constraints(constraint_source)
         guarded_prompt = wrap_guarded_prompt(base_prompt, build_guard_instructions(constraints))
         if len(guarded_prompt) <= PROMPT_BUDGET_CHARS:
             final_prompt = guarded_prompt

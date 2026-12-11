@@ -37,7 +37,13 @@ from app.schemas import (
 from app.services.ids import new_id
 from app.services.model_routing import AISELF_WOKEY_CLAUDE_MODEL, resolve_claude_model
 from app.services.poster_layout import poster_layout_requirements
-from app.services.typography_design import CLAUDE_TYPOGRAPHY_FINAL_GUIDANCE, CLAUDE_TYPOGRAPHY_GUIDANCE
+from app.services.typography_design import (
+    CLAUDE_LOCAL_TYPOGRAPHY_GUIDANCE,
+    CLAUDE_TYPOGRAPHY_FINAL_GUIDANCE,
+    CLAUDE_TYPOGRAPHY_GUIDANCE,
+    is_local_typography_edit,
+    local_typography_edit_requested,
+)
 from app.services import task_queue
 from app.services.task_queue import StaleTaskClaim
 from app.services.asset_binding import build_asset_context
@@ -581,6 +587,7 @@ def _invoke_claude_checkpoint_mode(
         candidate_cases=candidate_cases,
         candidate_case_details=candidate_case_details,
     )
+    local_typography_edit = _local_typography_request(request.model_dump())
     # Shared only within this invocation, so exceptions cannot discard completed stages.
     trace: list[dict[str, Any]] = diagnostics["trace"] if diagnostics is not None else []
     attempts = 0
@@ -603,7 +610,7 @@ def _invoke_claude_checkpoint_mode(
         return None, {"attempts": attempts, "trace": trace}
     _write_json(workspace / "stage_01_intent_checkpoint.json", intent)
 
-    visual_first_stage = "visual_strategy_micro" if request.template_case_id else "visual_strategy_ultra_micro"
+    visual_first_stage = "visual_strategy_micro" if request.template_case_id or local_typography_edit else "visual_strategy_ultra_micro"
     visual, attempt_count = _invoke_checkpoint_stage_with_micro(
         command=command,
         workspace=workspace,
@@ -653,6 +660,7 @@ def _invoke_claude_checkpoint_mode(
             intent=intent,
             visual_strategy=visual,
             fallback=fallback,
+            local_typography_edit=local_typography_edit,
         )
         _write_json(workspace / "stage_02_visual_strategy_checkpoint.json", visual)
         if decision:
@@ -700,6 +708,7 @@ def _invoke_claude_checkpoint_mode(
             intent=intent,
             visual_strategy=visual,
             fallback=fallback,
+            local_typography_edit=local_typography_edit,
         )
         _write_json(workspace / "compressed_decision.json", compressed)
         _write_json(
@@ -717,6 +726,7 @@ def _invoke_claude_checkpoint_mode(
         intent=intent,
         visual_strategy=visual,
         fallback=fallback,
+        local_typography_edit=local_typography_edit,
     )
     _write_json(workspace / "stage_03_generation_decision.json", decision)
     _write_json(workspace / "compressed_decision.json", compressed)
@@ -2001,6 +2011,11 @@ def _build_checkpoint_stage_prompt(
         payload["rules"] += " Apply template_layout_regions. " + _TEMPLATE_LAYOUT_PLANNING_RULE
     if stage_name.endswith("_micro"):
         payload["rules"] += " This is a retry micro-stage: finish only the missing decision; no broad re-analysis."
+    if _local_typography_request(context.get("request") or {}):
+        payload["instruction"] = CLAUDE_LOCAL_TYPOGRAPHY_GUIDANCE
+        payload["rules"] = "Complete the current stage as compact JSON within its output limits. Keep only local type decisions."
+        payload["candidate_cases"] = []
+        payload["fallback"]["selected_case_ids"] = []
     return (
         "Return schema JSON only. Start with { immediately. No prose/markdown/analysis.\n"
         + json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
@@ -2226,6 +2241,7 @@ def _compress_checkpoint_decision(
     intent: dict[str, Any],
     visual_strategy: dict[str, Any],
     fallback: CreativeOrchestratorDecision,
+    local_typography_edit: bool = False,
 ) -> dict[str, Any]:
     selected_case_ids = raw.get("selected_case_ids")
     if not isinstance(selected_case_ids, list) or not selected_case_ids:
@@ -2237,7 +2253,13 @@ def _compress_checkpoint_decision(
     selected_case_ids = _dedupe(selected_case_ids or fallback.selected_case_ids)[:4]
 
     final_prompt = _sanitize_downstream_prompt(_text_value(raw.get("final_prompt")))
-    if not final_prompt:
+    if local_typography_edit:
+        selected_case_ids = []
+        if not final_prompt:
+            final_prompt = _sanitize_downstream_prompt(
+                _text_value(visual_strategy.get("typography_plan")) or _text_value(intent.get("scene_goal"))
+            )
+    elif not final_prompt:
         final_prompt = _fallback_prompt_from_checkpoints(intent=intent, visual_strategy=visual_strategy)
     negative_prompt = _text_value(raw.get("negative_prompt"))
     rationale = _text_value(raw.get("prompt_rationale")) or _text_value(visual_strategy.get("composition"))
@@ -2422,7 +2444,7 @@ def _invoke_claude_file_mode(
     if not _uses_file_tools():
         return _invoke_claude_inline_json(command=command, workspace=workspace, progress_callback=progress_callback)
     source = _claude_code_source_selection(workspace)
-    prompt = _build_file_tool_prompt()
+    prompt = _build_file_tool_prompt(local_typography_edit=_local_typography_request(request.model_dump()))
     command_line = [
         *command,
         "-p",
@@ -3111,14 +3133,20 @@ def _build_workspace(
     workspace.mkdir(parents=True, exist_ok=True)
     asset_context = build_asset_context(request)
     source_selection = _select_claude_source_for_request(request=request, asset_context=asset_context)
+    local_typography_edit = is_local_typography_edit(asset_context)
     visual_grammar_contract = build_visual_grammar_contract(
         mode=fallback.mode,
         user_prompt=request.user_prompt,
-        cases=candidate_case_details,
+        cases=[] if local_typography_edit else candidate_case_details,
         asset_context=asset_context,
         orchestrator_decision=fallback,
     )
     prompt_transform_profile = _prompt_transform_profile(request, fallback_mode=fallback.mode)
+    if local_typography_edit:
+        candidate_cases = []
+        candidate_case_details = []
+        fallback = fallback.model_copy(update={"selected_case_ids": []})
+        prompt_transform_profile.pop("claude_instruction", None)
     _write_json(
         workspace / "context.json",
         {
@@ -3139,7 +3167,7 @@ def _build_workspace(
     _write_json(workspace / "decision_template.json", _decision_template(fallback))
     _write_text(
         workspace / "MISSION.md",
-        "\n".join(
+        CLAUDE_LOCAL_TYPOGRAPHY_GUIDANCE if local_typography_edit else "\n".join(
             [
                 "# Claude Image Creative Orchestrator Mission",
                 "",
@@ -3243,7 +3271,12 @@ def _request_needs_multimodal_claude(*, request: CreateCreativeRunRequest, asset
     return False, "uploaded_assets_soft_reference"
 
 
-def _build_file_tool_prompt() -> str:
+def _build_file_tool_prompt(*, local_typography_edit: bool = False) -> str:
+    if local_typography_edit:
+        return (
+            "Read context.json, uploaded_assets.json, asset_binding_policy.json and OUTPUT_CONTRACT.json. "
+            f"{CLAUDE_LOCAL_TYPOGRAPHY_GUIDANCE} Write the compact decision to decision.json. Output only decision-ready."
+        )
     return QR_PRESERVATION_INSTRUCTION + "\n" + "\n".join(
         [
             "请阅读当前目录内的 MISSION.md、context.json、candidate_cases.json、candidate_case_details.json、fallback_decision.json、OUTPUT_CONTRACT.json、decision_template.json。",
@@ -3354,6 +3387,10 @@ def _build_inline_json_prompt(workspace: Path) -> str:
         payload["user_asset_instructions"] = asset_instructions
     if visual_grammar_contract.get("template_layout_regions"):
         payload["rules"] += " Apply template_layout_regions. " + _TEMPLATE_LAYOUT_PLANNING_RULE
+    if _local_typography_request(context.get("request") or {}):
+        payload["rules"] = CLAUDE_LOCAL_TYPOGRAPHY_GUIDANCE
+        payload["candidate_cases"] = []
+        payload["fallback"]["selected_case_ids"] = []
     return (
         "Return compact JSON only. final_prompt is the exact image prompt. "
         f"Total JSON <= {_CLAUDE_INLINE_JSON_CHAR_BUDGET} chars; final_prompt <= {_CLAUDE_INLINE_FINAL_PROMPT_CHAR_BUDGET} chars. "
@@ -3930,7 +3967,17 @@ def _poster_layout_cache_fields(request: CreateCreativeRunRequest) -> dict[str, 
 
 def _decision_cache_schema(request: CreateCreativeRunRequest) -> str:
     suffix = "_locked_layout" if request.template_case_id else ""
+    if _local_typography_request(request.model_dump()):
+        suffix = "_source_typography"
     return _CLAUDE_DECISION_CACHE_SCHEMA + suffix
+
+
+def _local_typography_request(request: dict[str, Any]) -> bool:
+    return local_typography_edit_requested(
+        str(request.get("user_prompt") or ""),
+        edit_source_asset_id=request.get("edit_source_asset_id"),
+        template_case_id=request.get("template_case_id"),
+    )
 
 
 def _cache_key(
@@ -4147,6 +4194,10 @@ def _request_assets_for_cache(request: CreateCreativeRunRequest) -> list[dict[st
                 reference_mode=payload.get("reference_mode"),
                 notes=payload.get("notes"),
             ))
+    if _local_typography_request(request.model_dump()):
+        for asset in assets:
+            if asset["asset_id"] == request.edit_source_asset_id:
+                asset["edit_source"] = True
     return assets
 
 

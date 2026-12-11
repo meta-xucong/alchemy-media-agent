@@ -1,14 +1,81 @@
 import json
+from datetime import datetime, timezone
 from functools import partial
 
 import pytest
 
-from app.services import prompting
-from app.services.claude_orchestrator import _build_inline_json_prompt, _checkpoint_stage_instruction
+from app.schemas import AssetBrief, CreateCreativeRunRequest, OrchestratorTaskIntent, UploadedAsset
+from app.services import asset_binding, prompting
+from app.services.claude_orchestrator import _build_checkpoint_stage_prompt, _build_inline_json_prompt, _checkpoint_stage_instruction
 from app.services.intent_integrity import compile_prompt_artifact
 from app.services.prompt_transform.transformer import transform_prompt_plan
 from app.services.structured_templates import get_structured_case
 from app.services.typography_design import typography_pixel_check
+
+
+@pytest.fixture
+def source_type_request(monkeypatch):
+    now = datetime.now(timezone.utc)
+    source = UploadedAsset(
+        asset_id="asset_original", filename="original.png", mime_type="image/png", size_bytes=1000,
+        status="ready", created_at=now, updated_at=now,
+        brief=AssetBrief(asset_id="asset_original", role="composition_reference", visual_summary="Bright commercial poster."),
+    )
+    monkeypatch.setattr(asset_binding, "get_uploaded_asset", lambda asset_id, **_: source if asset_id == source.asset_id else None)
+    return CreateCreativeRunRequest(
+        user_prompt="把这张面霜海报的文字排版做得更有质感。主标题「新品首发」，副标题「科研护肤」。保留原构图、面霜罐和外盒、CELISIA 字标和原包装印字。",
+        assets=[source.asset_id], edit_source_asset_id=source.asset_id, mode_hint="revision", output={"count": 1, "aspect_ratio": "3:4"},
+    )
+
+
+def test_source_typography_revision_uses_only_the_original_frame(source_type_request):
+    request = source_type_request
+    context = asset_binding.build_asset_context(request)
+    context = asset_binding.apply_orchestrator_task_intent(
+        context, OrchestratorTaskIntent(primary_relationship="extract_composite_content"),
+    )
+    assert context["asset_frame_strategy"]["frame_source"] == "uploaded_asset"
+    assert context["task_relationship_model"]["frame_owner"] == "uploaded_asset"
+    image, = context["provider_input_images"]
+    assert image["asset_id"] == request.edit_source_asset_id
+    assert image["target_surface"] != "device_surface"
+
+    plan = prompting.compose_prompt_plan(
+        mode="revision", user_prompt=request.user_prompt, cases=[get_structured_case("case_structured_545")],
+        output=request.output, asset_context=context,
+    )
+    transformed = transform_prompt_plan(plan)
+    effective = transformed.user_variables["generation_prompt"]
+    assert request.user_prompt in effective
+    assert "preserve each text block's own original region" in effective
+    assert "reduce the headline's whole width, height and ink weight" in effective
+    assert "restore the exposed background" in effective
+    assert all(fragment not in effective for fragment in (
+        "VISUAL GRAMMAR", "TEMPLATE FRAME", "REFERENCE DELIVERY CONTRACT", "two-thirds of the visible hero",
+        "do not copy its overall grid", "设备外壳", "dates, prices, offer rules",
+    ))
+    assert "intent_typography_design" in plan.user_variables["prompt_integrity"]["manifest"]["required_intent_ids"]
+
+
+def test_source_typography_rule_replaces_template_rules_in_claude_only_for_local_edit(source_type_request, tmp_path):
+    case = get_structured_case("case_structured_545")
+    for template_case_id in (None, case.case_id):
+        request = source_type_request.model_copy(update={"template_case_id": template_case_id})
+        (tmp_path / "context.json").write_text(json.dumps({"request": request.model_dump(mode="json")}), encoding="utf-8")
+        staged = _build_checkpoint_stage_prompt(tmp_path, stage_name="generation_decision_micro")
+        inline = _build_inline_json_prompt(tmp_path)
+        for compiled in (staged, inline):
+            assert ("Only the edited source supplies the frame" in compiled) is (template_case_id is None)
+            assert ("two-thirds of the visible hero" in compiled) is (template_case_id is not None)
+        if template_case_id:
+            context = asset_binding.build_asset_context(request)
+            plan = prompting.compose_prompt_plan(
+                mode="template_customize", user_prompt=request.user_prompt, cases=[case], output=request.output, asset_context=context,
+            )
+            effective = transform_prompt_plan(plan).user_variables["generation_prompt"]
+            assert context["asset_frame_strategy"]["frame_source"] == "selected_template"
+            assert "TEMPLATE LOCK" in effective and "LOCKED TEMPLATE LAYOUT" in effective
+            assert "reduce the headline's whole width, height and ink weight" not in effective
 
 
 def compose(brief, case_id=None):
