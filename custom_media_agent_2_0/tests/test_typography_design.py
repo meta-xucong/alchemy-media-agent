@@ -49,7 +49,9 @@ def test_source_typography_revision_uses_only_the_original_frame(source_type_req
     assert request.user_prompt in effective
     assert "preserve each text block's own original region" in effective
     assert "Keep a readable scale that already suits the image" in effective
-    assert "smaller only if size is causing the imbalance" in effective
+    assert "Choose the first and second reads" in effective
+    assert "Change scale when it improves fit, legibility or reading order" in effective
+    assert "make it smaller" not in effective
     assert "restore the exposed background" in effective
     assert all(fragment not in effective for fragment in (
         "VISUAL GRAMMAR", "TEMPLATE FRAME", "REFERENCE DELIVERY CONTRACT", "two-thirds of the visible hero",
@@ -67,6 +69,8 @@ def test_source_typography_rule_replaces_template_rules_in_claude_only_for_local
         inline = _build_inline_json_prompt(tmp_path)
         for compiled in (staged, inline):
             assert ("Only the edited source supplies the frame" in compiled) is (template_case_id is None)
+            assert "Check the combined effect before writing final_prompt" in compiled
+            assert "make it smaller" not in compiled
             assert "two-thirds of the visible hero" not in compiled
             assert "one-sixth of its height" not in compiled
         if template_case_id:
@@ -104,7 +108,7 @@ def test_image_led_design_reaches_generation_with_exact_copy_and_locked_template
     assert "align it to a nearby image, panel or color-block edge" in effective
     assert "Set a readable scale for the title's role" in effective
     assert "one representative content panel on its own" in effective
-    assert "Honor the intended hierarchy if a draft makes the heading louder than the subject" in effective
+    assert "If the title and subject compete, adjust the property causing the imbalance" in effective
     assert "total height including line gaps" in effective
     assert "keep the natural line widths" in effective
     assert "Choose the fewest readable lines" in effective
@@ -129,8 +133,12 @@ def test_plain_brief_gets_app_selected_typography_in_both_planning_paths(tmp_pat
         assert "Choose type for required copy even on plain briefs" in guidance
         assert "two visible traits" in guidance
         assert "Judge all requested lines as one block" in guidance
+        assert guidance.index("Choose the first and second reads") < guidance.index("Choose type for required copy")
     for guidance in (inline_payload["rules"], _checkpoint_stage_instruction("final")):
         assert "choose a readable scale" in guidance
+        assert "Check the combined effect before writing final_prompt" in guidance
+        assert "one consistent treatment" in guidance
+        assert "so the planned first read leads" in guidance
         assert "two-thirds of the visible hero's width" not in guidance
         assert "one-sixth of its height" not in guidance
 
@@ -144,10 +152,10 @@ def test_typography_revision_replaces_the_old_lettering_inside_the_text_region(w
 
     assert brief in effective
     assert "restore the exposed background" in effective
-    assert "set the copy once at the new scale" in effective
+    assert "set the copy once at the chosen scale" in effective
     assert "keep each text block in its original region unless the brief moves it" in effective
-    assert "leave visible restored background within the old lettering footprint" in effective
-    assert "adjust size only as the composition needs" in effective
+    assert "Keep the restored background clean" in effective
+    assert "Change scale when it improves fit, legibility or reading order" in effective
     assert "keep explicitly locked dimensions and unaffected content" in effective
     assert "surface lettering that must carry over" in effective
     if with_retrieved_case:
@@ -224,7 +232,9 @@ def test_open_image_led_title_uses_design_judgment_without_fixed_ratios():
     for instructions in (_checkpoint_stage_instruction("final"), provider):
         assert "two-thirds of the visible hero's width" not in instructions
         assert "one-sixth of its height" not in instructions
-    assert "Keep or enlarge a heading that would otherwise be too faint or small to read" in provider
+    assert "Change scale when it improves fit, legibility or reading order" in provider
+    for phrase in ("make it smaller", "When shrinking a heading", "too faint or small to read", "minimum headline size"):
+        assert phrase not in provider
     assert "two-thirds of the visible hero's width and one-sixth of its height" in review
     assert "A clear overrun is a defect even without overlap" in review
     assert "two-thirds of the visible hero's width" not in typography_pixel_check("type_led")

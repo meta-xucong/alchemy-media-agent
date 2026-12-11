@@ -21,28 +21,30 @@ _CLAUDE_EXACT_GLYPHS = (
     "For an uncommon or ambiguous glyph, identify it from the exact copy and describe its standard components and positions in final_prompt. "
     "Render only the literal copy."
 )
+_READING_ORDER_GUIDANCE = "Choose the first and second reads from the brief and frame. Give type the lead when the design calls for it."
+_ADAPTIVE_SCALE_GUIDANCE = "Change scale when it improves fit, legibility or reading order."
+_CLAUDE_TYPE_CONSISTENCY = (
+    "Check the combined effect before writing final_prompt: choose a readable scale, weight, spacing and contrast so the planned first read leads "
+    "at the intended viewing size. Rewrite conflicts into one consistent treatment. Honor supplied dimensions."
+)
 CLAUDE_TYPOGRAPHY_GUIDANCE = (
-    "Choose type for required copy even on plain briefs; give two visible traits. Keep exact copy, tile labels and fixed breaks. "
-    "Keep separate text anchors. Judge all requested lines as one block."
+    f"{_READING_ORDER_GUIDANCE} Choose type for required copy even on plain briefs; give two visible traits. "
+    "Keep separate text anchors, exact copy, tile labels and fixed breaks. Judge all requested lines as one block."
 )
 CLAUDE_TYPOGRAPHY_FINAL_GUIDANCE = (
-    "Keep separate text anchors. In final_prompt choose a readable scale, weight and natural line widths from the hierarchy, space and copy. "
-    "Honor supplied dimensions. Avoid universal ratios. "
-    f"{_CLAUDE_EXACT_GLYPHS}"
+    f"Keep separate text anchors. {_CLAUDE_TYPE_CONSISTENCY} {_CLAUDE_EXACT_GLYPHS}"
 )
 LOCAL_TYPOGRAPHY_EDIT_SCOPE = (
     "Only the edited source supplies the frame. Preserve the composition, subjects, background, branding and surface lettering "
     "outside the requested edit. Apply the user's exact copy and preserve each text block's own original region and alignment "
-    "unless explicitly changed. Keep the headline and supporting copy separate. Keep a readable scale that already suits the image. "
-    "If the old headline competes with the subject, rebalance its weight, contrast and spacing; make it smaller only if size is causing the imbalance. "
-    "Give a weak heading enough presence to read. Judge the full block with all requested lines and preserve its anchor. "
-    "Clear the old lettering and restore the exposed background where its footprint changes. Let the intended visual hierarchy guide open decisions. "
+    f"unless explicitly changed. Keep the headline and supporting copy separate. {_READING_ORDER_GUIDANCE} "
+    "Keep a readable scale that already suits the image. Judge the whole block and its contrast against the focal element. "
+    f"{_ADAPTIVE_SCALE_GUIDANCE} Clear the old lettering and restore the exposed background where its footprint changes. "
     f"Follow explicit size, weight and placement requirements. Leave untargeted lettering as it appears in the source. {_EXACT_GLYPH_RENDERING}"
 )
 CLAUDE_LOCAL_TYPOGRAPHY_GUIDANCE = (
-    f"{LOCAL_TYPOGRAPHY_EDIT_SCOPE} Use the existing output fields. Leave selected_case_ids empty. "
-    "In final_prompt state the chosen letterform traits, relative scale and ink treatment for the named copy, based on the source's style. "
-    "Do not restate layout, combine blocks, or request a new scene. "
+    f"{LOCAL_TYPOGRAPHY_EDIT_SCOPE} Use the existing output fields. Leave selected_case_ids empty. {_CLAUDE_TYPE_CONSISTENCY} "
+    "Ground the letterform traits in the source's style. Keep composition and separate anchors. "
     f"{_CLAUDE_EXACT_GLYPHS} Limit negative_prompt to concrete lettering defects and the user's explicit exclusions."
 )
 _HEADLINE_FOOTPRINT_GUIDANCE = (
@@ -53,17 +55,15 @@ _HEADLINE_FOOTPRINT_GUIDANCE = (
     "Avoid compensating with wider tracking, heavier strokes or stronger contrast."
 )
 _GENERATION_HEADLINE_GUIDANCE = (
-    "Judge the whole headline by width, total height including line gaps, stroke weight, visible ink and contrast. "
+    f"{_READING_ORDER_GUIDANCE} Judge the whole headline by width, total height including line gaps, stroke weight, visible ink and contrast. "
     "Count any backing dedicated to the title in its visual weight. Keep explicit line breaks and keep the natural line widths. "
-    "Do not stretch shorter lines to equal widths unless requested. Avoid making a wrapped heading heavier through bolder strokes, exaggerated tracking, "
-    "stronger contrast or a new backing."
+    "Do not stretch shorter lines to equal widths unless requested. Make the combined visual weight of wrapped lines fit their reading role."
 )
 _GENERATION_IMAGE_LED_GUIDANCE = (
     "Keep the main image visually dominant. Set a readable scale for the title's role, line length, viewing size and reserved space. "
     "Use the actual focal subject or, in a grid, one representative content panel on its own to judge visual balance. "
-    "Honor the intended hierarchy if a draft makes the heading louder than the subject. "
-    "Keep or enlarge a heading that would otherwise be too faint or small to read. If it competes with the subject, "
-    "try weight, spacing and contrast and adjust size only as the composition needs. "
+    "If the title and subject compete, adjust the property causing the imbalance in scale, weight, spacing or contrast. "
+    f"{_ADAPTIVE_SCALE_GUIDANCE} "
     "Choose the fewest readable lines allowed by the brief and template. Leave margin and align it to a nearby image, panel or color-block edge. "
     "Give supporting copy a quieter weight in its assigned region. Render a shared heading once on the canvas."
 )
@@ -174,7 +174,7 @@ def typography_generation_guidance(profile: str) -> str:
         "On typography edits, keep each text block in its original region unless the brief moves it. "
         "Follow its position and alignment in the edit source; keep separate blocks separate and disregard conflicting draft placements. "
         "When resizing existing text, clear the full old lettering, restore the exposed background and set the copy once at "
-        "the new scale. When shrinking a heading, leave visible restored background within the old lettering footprint. "
+        "the chosen scale. Keep the restored background clean where the old lettering was exposed. "
         "On typography edits, keep explicitly locked dimensions and unaffected content. "
         "Carry the chosen headline's stroke contrast, terminals and weight into the visible letterforms within the agreed fit. "
         "Let supporting copy echo the headline's proportions or stroke rhythm at its own scale. Where multiple scripts "

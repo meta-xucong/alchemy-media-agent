@@ -71,7 +71,11 @@ def test_quoted_non_canvas_content_keeps_existing_control(prompt):
     assert plan(prompt, {'size': '1024x1536'}).provider_parameters['size'] == '1024x1536'
 
 
-@pytest.mark.parametrize("old_schema", ["claude_decision_v12_template_visual_grammar", "claude_decision_v13_prompt_canvas_authority"])
+@pytest.mark.parametrize("old_schema", [
+    "claude_decision_v12_template_visual_grammar",
+    "claude_decision_v13_prompt_canvas_authority",
+    "claude_decision_v14_typography_balance",
+])
 def test_old_prompt_policy_cannot_hit_new_exact_or_semantic_cache(monkeypatch, old_schema):
     from app.services import claude_orchestrator as brain
     from app.schemas import CreateCreativeRunRequest, CaseRetrievalPlan
