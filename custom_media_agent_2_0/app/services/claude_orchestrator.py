@@ -49,9 +49,7 @@ from app.services.task_queue import StaleTaskClaim
 from app.services.asset_binding import build_asset_context
 from app.services.uploaded_assets import get_uploaded_asset
 from app.services.visual_signals import build_case_visual_signals, template_prompt_evidence
-from app.services.visual_grammar_lock import (
-    TEMPLATE_COLOR_LAYOUT_GUIDANCE, TEMPLATE_LAYOUT_RULE, build_visual_grammar_contract, template_process_cues,
-)
+from app.services.visual_grammar_lock import TEMPLATE_COLOR_LAYOUT_GUIDANCE, TEMPLATE_LAYOUT_RULE, build_visual_grammar_contract
 
 
 _RECENT_INVOCATIONS: list[OrchestratorInvocationRecord] = []
@@ -84,7 +82,7 @@ _CLAUDE_CODE_IMMEDIATE_MODEL_FALLBACK_FAILURES = {
     "kimi_upstream_error",
     "upstream_context_canceled",
 }
-_CLAUDE_DECISION_CACHE_SCHEMA = "claude_decision_v17_literal_copy_and_type_hierarchy"
+_CLAUDE_DECISION_CACHE_SCHEMA = "claude_decision_v18_locked_content_and_type_roles"
 _DECISION_CACHE_MAX_ENTRIES = 128
 _DECISION_CACHE_MAX_BYTES = 8 * 1024 * 1024
 _DECISION_CACHE_MAX_ENTRY_BYTES = 64 * 1024
@@ -99,7 +97,7 @@ _CLAUDE_CHECKPOINT_MAX_OUTPUT_TOKENS = 4096
 _TEMPLATE_LAYOUT_PLANNING_RULE = (
     f"{TEMPLATE_LAYOUT_RULE} Assign distinct content to each listed position and role in final_prompt. "
     "Rewrite checkpoint directions that merge, omit or repurpose locked regions. "
-    "Carry each specified process action and its visible evidence into the visual plan and final_prompt."
+    "Carry specified process cues as distinct actions. Resolve content assignments before styling type."
 )
 _INTERNAL_GENERATION_KEYS = {
     "prompt",
@@ -1960,7 +1958,7 @@ def _build_checkpoint_stage_prompt(
             "Use intent and visual_strategy as the completed reasoning record. Emit one provider JSON package. "
             f"Total JSON <= {output_limits['total_json_chars']} chars; final_prompt <= {output_limits['final_prompt_chars']} chars. "
             "Preserve template frame, source facts, requested CTA/contact placement, intended source/user QR placement, and provider count. "
-            "Carry forward checkpoint slots, materialization, virtual content, narrative, completion and fidelity gates."
+            "Carry forward compatible checkpoint slots, materialization, virtual content, narrative and fidelity gates."
         )
     if "ultra_micro" in stage_name and not uploaded_assets and not template_case_id:
         payload.pop("template_lock_contract", None)
@@ -2013,7 +2011,7 @@ def _build_checkpoint_stage_prompt(
     layout_regions = visual_grammar_contract.get("template_layout_regions")
     if layout_regions:
         payload.setdefault("visual_grammar_contract", {})["template_layout_regions"] = layout_regions
-        payload["rules"] += " Apply template_layout_regions. " + _TEMPLATE_LAYOUT_PLANNING_RULE
+        payload["rules"] += _template_layout_planning_rules(visual_grammar_contract)
     if stage_name.endswith("_micro"):
         payload["rules"] += " This is a retry micro-stage: finish only the missing decision; no broad re-analysis."
     if _local_typography_request(context.get("request") or {}):
@@ -2240,6 +2238,11 @@ def _checkpoint_stage_instruction(stage_name: str) -> str:
     return f"Resolve checkpoint conflicts in favor of the brief and locks. {CLAUDE_TYPOGRAPHY_FINAL_GUIDANCE}"
 
 
+def _template_layout_planning_rules(contract: dict[str, Any]) -> str:
+    cues = contract.get("template_process_cues", "")
+    return f" Apply template_layout_regions. {_TEMPLATE_LAYOUT_PLANNING_RULE} {cues}".rstrip()
+
+
 def _compress_checkpoint_decision(
     raw: dict[str, Any],
     *,
@@ -2328,7 +2331,7 @@ def _visual_strategy_from_partial(
         "virtual_content_plan": "Generate missing template-native hero or background anchor content when the uploaded references do not supply it.",
         "typography_plan": "Preserve the selected template's typography discipline while using the user's requested visible language and copy.",
         "module_narrative_plan": "Map retained modules into the selected template's native narrative sequence instead of an even gallery or catalog.",
-        "module_completion_plan": "Every retained template module must have a clear visual or information role; omitted user-unwanted elements are absorbed into the surrounding layout rather than leaving unresolved reserved areas.",
+        "module_completion_plan": "Fill each retained role with visible content. Excluding copy leaves its visual content in place. Leave only declared negative space blank.",
         "template_fidelity_gates": [
             "selected template frame remains recognizable",
             "uploaded assets fill slots without overriding layout rhythm",
@@ -3165,10 +3168,7 @@ def _build_workspace(
         },
     )
     _write_json(workspace / "candidate_cases.json", [item.model_dump(mode="json") for item in candidate_cases])
-    _write_json(workspace / "candidate_case_details.json", [
-        _case_detail_for_claude(item, selected_template=item.case_id == request.template_case_id)
-        for item in candidate_case_details
-    ])
+    _write_json(workspace / "candidate_case_details.json", [_case_detail_for_claude(item) for item in candidate_case_details])
     _write_json(workspace / "uploaded_assets.json", asset_context.get("uploaded_assets", []))
     _write_json(workspace / "task_relationship_model.json", asset_context.get("task_relationship_model") or {})
     _write_json(workspace / "template_lock_contract.json", asset_context.get("template_lock_contract") or {})
@@ -3199,7 +3199,7 @@ def _build_workspace(
                 "- You must output task_intent as your own central-brain understanding of the user's asset/template relationship. Do not merely echo task_relationship_model.json if the user's natural-language intent says otherwise.",
                 "- task_intent.primary_relationship must be one of: replace_template_food_subject, replace_template_subject, extract_composite_content, fill_template_slots, free_reference, no_uploaded_assets. Use replace_template_food_subject when uploaded food photos should replace food/product content in the selected template; use extract_composite_content only when uploaded assets are source posters/menus/screenshots whose copy, facts, QR, or business information must be extracted.",
                 "- If task_intent says template-slot replacement, include a prompt_directive that preserves each uploaded replacement subject as an identifiable template-native contribution and keeps the selected template's module hierarchy intelligible; do not force literal pasted photo frames unless the user asks for a collage/gallery.",
-                "- For template-driven layouts, task_intent.layout_completion_directive should explain how retained modules stay visually/informationally complete when user-unwanted elements are omitted or replaced.",
+                "- For template-driven layouts, task_intent.layout_completion_directive should assign content to every retained role, including visual content in caption-free modules.",
                 "- For uploaded replacement images, task_intent.asset_materialization_directive should decide whether the upload is re-photographed/adapted as a template-native subject, used as a literal photo surface, or used as source evidence.",
                 "- For selected templates with information/process/story modules, task_intent.module_narrative_directive should map the user's materials into the template's native narrative sequence instead of flattening them into a gallery.",
                 "- If the user's visible copy is in Chinese, task_intent.visible_text_language should say Simplified Chinese and visible_text_policy should forbid inheriting English placeholder recipe labels from the template.",
@@ -3399,7 +3399,7 @@ def _build_inline_json_prompt(workspace: Path) -> str:
     if template_case_id:
         payload["rules"] += " " + TEMPLATE_COLOR_LAYOUT_GUIDANCE
     if visual_grammar_contract.get("template_layout_regions"):
-        payload["rules"] += " Apply template_layout_regions. " + _TEMPLATE_LAYOUT_PLANNING_RULE
+        payload["rules"] += _template_layout_planning_rules(visual_grammar_contract)
     if _local_typography_request(context.get("request") or {}):
         payload["rules"] = CLAUDE_LOCAL_TYPOGRAPHY_GUIDANCE
         payload["candidate_cases"] = []
@@ -3720,9 +3720,8 @@ def _system_prompt() -> str:
     )
 
 
-def _case_detail_for_claude(case: PromptCase, *, selected_template: bool = False) -> dict[str, Any]:
+def _case_detail_for_claude(case: PromptCase) -> dict[str, Any]:
     visual_signals = build_case_visual_signals(case)
-    process_cues = template_process_cues(case.raw_prompt) if selected_template else ""
     return {
         "case_id": case.case_id,
         "title": case.title,
@@ -3736,7 +3735,7 @@ def _case_detail_for_claude(case: PromptCase, *, selected_template: bool = False
         "visual_signal_brief": visual_signals.as_dict(),
         "quality_score": case.quality_score,
         "license_policy": case.license_policy.model_dump(mode="json"),
-        "raw_prompt_excerpt": _truncate(f"{process_cues} {case.raw_prompt}".lstrip(), 900),
+        "raw_prompt_excerpt": _truncate(case.raw_prompt, 900),
     }
 
 

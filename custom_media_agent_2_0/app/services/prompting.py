@@ -17,9 +17,7 @@ from app.services.typography_design import (
     typography_generation_guidance,
 )
 from app.services.visual_signals import build_case_visual_signals, template_prompt_evidence
-from app.services.visual_grammar_lock import (
-    TEMPLATE_COLOR_LAYOUT_GUIDANCE, TEMPLATE_LAYOUT_RULE, build_visual_grammar_contract, template_process_cues,
-)
+from app.services.visual_grammar_lock import TEMPLATE_COLOR_LAYOUT_GUIDANCE, TEMPLATE_LAYOUT_RULE, build_visual_grammar_contract
 
 
 _BASE_NEGATIVE_TERMS = [
@@ -189,7 +187,7 @@ def compose_prompt_plan(
     layout_regions = (visual_grammar_contract or {}).get("template_layout_regions")
     if layout_regions:
         regions = "; ".join(f"{region['position']} ({region['role']})" for region in layout_regions)
-        process_cues = template_process_cues(primary.raw_prompt) if primary else ""
+        process_cues = visual_grammar_contract.get("template_process_cues", "")
         control_sections.append({
             "intent_id": "intent_locked_template_layout",
             "source": "selected_template",
@@ -433,6 +431,8 @@ def _visual_grammar_section_for_compiler(contract: dict | None, *, has_final_art
             ("layout_completion_directive", "Module completion"),
         ):
             if has_final_art_direction and key in {"visual_hierarchy_directive", "typography_directive"}:
+                continue
+            if has_final_art_direction and key == "layout_completion_directive" and contract.get("template_layout_regions"):
                 continue
             value = str(visual_plan.get(key) or "").strip()
             if value:

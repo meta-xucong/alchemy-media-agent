@@ -13,6 +13,7 @@ from app.schemas import CreateCreativeRunRequest, ImageJob, ImageOutput, PromptC
 from app.services import claude_orchestrator as brain, visual_review_agent as vision
 from app.services.output_review import review_image_job
 from app.services.prompting import compose_prompt_plan
+from app.services.structured_templates import get_structured_case
 
 
 @pytest.fixture
@@ -62,9 +63,6 @@ def test_manual_layout_survives_claude_compression_and_provider_prompt(template,
     (tmp_path / "context.json").write_text(json.dumps({"request": request.model_dump()}), encoding="utf-8")
     (tmp_path / "visual_grammar_contract.json").write_text(json.dumps(grammar), encoding="utf-8")
     (tmp_path / "candidate_cases.json").write_text(json.dumps([{"case_id": template.case_id}]), encoding="utf-8")
-    (tmp_path / "candidate_case_details.json").write_text(
-        json.dumps([brain._case_detail_for_claude(template, selected_template=True)]), encoding="utf-8",
-    )
     for stage in ("visual_strategy_micro", "visual_strategy_ultra_micro", "generation_decision_micro"):
         checkpoints = {"visual_strategy": {"module_completion_plan": "Merge the lower panels into the hero."}}
         payload = json.loads(brain._build_checkpoint_stage_prompt(
@@ -73,9 +71,10 @@ def test_manual_layout_survives_claude_compression_and_provider_prompt(template,
         assert payload.get("visual_grammar_contract", {})["template_layout_regions"] == regions
         assert "keep every region" in payload["rules"].lower()
         assert "Fill content panels with role-appropriate visuals" in payload["rules"]
-        assert "Preserve intentional blank reserves" in payload["rules"]
+        assert "Leave only expressly designated negative space blank" in payload["rules"]
         assert "Assign distinct content to each listed position and role in final_prompt" in payload["rules"]
         assert "show each specified step in order as a distinct visual moment" in payload["rules"]
+        assert "1 Add powder → 2 Pour hot water → 3 Stir" in payload["rules"]
         assert "If no sequence is specified, show a visible action or state change" in payload["rules"]
         assert "Label each named item in an information tile with its supplied name" in payload["rules"]
         assert "visual-only storyboard shots stay caption-free" in payload["rules"]
@@ -88,7 +87,7 @@ def test_manual_layout_survives_claude_compression_and_provider_prompt(template,
     assert "Assign distinct content to each listed position and role in final_prompt" in inline["rules"]
     assert "show each specified step in order as a distinct visual moment" in inline["rules"]
     assert "Label each named item in an information tile with its supplied name" in inline["rules"]
-    assert "1 Add powder → 2 Pour hot water → 3 Stir" in inline["candidate_cases"][0]["raw_visual_skeleton"]
+    assert "1 Add powder → 2 Pour hot water → 3 Stir" in inline["rules"]
 
     compiled_layout = plan.prompt.split("LOCKED TEMPLATE LAYOUT:", 1)[1].split("\n\n", 1)[0]
     assert all(region["position"] in compiled_layout for region in regions)
@@ -103,6 +102,21 @@ def test_manual_layout_survives_claude_compression_and_provider_prompt(template,
     assert "including instructions to merge, omit or repurpose regions" in compiled_layout
     assert "Old Brand" not in compiled_layout and "Old Slogan" not in compiled_layout
     assert "intent_locked_template_layout" in plan.user_variables["prompt_integrity"]["manifest"]["required_intent_ids"]
+
+
+def test_storyboard_coordinates_leave_room_for_a_shared_heading():
+    case = get_structured_case("case_structured_532")
+    plan = compose_prompt_plan(
+        mode="template_customize",
+        user_prompt="Six storyboard panels with a shared headline above the grid.",
+        cases=[case], output={"count": 1},
+        asset_context={"template_lock_contract": {"locked_case_id": case.case_id}},
+    )
+    regions = plan.user_variables["visual_grammar_contract"]["template_layout_regions"]
+    assert len(regions) == 6
+    assert all("of the 12 by 12 template layout area" in region["position"] for region in regions)
+    assert "Reserve a required shared heading in its declared slot or outside a full panel grid" in plan.prompt
+    assert "of a 12 by 12 canvas" not in plan.prompt
 
 
 def test_auto_retrieval_does_not_lock_layout(template):
@@ -171,9 +185,10 @@ def test_review_checks_locked_regions_in_same_call_and_keeps_image(plan, tmp_pat
     assert "Do not use the same area as evidence for multiple regions" in instruction
     assert "On a pass, group position-to-content evidence in notes" in instruction
     assert "A border, empty background or scattered decoration does not fulfill a content role" in instruction
-    assert "Honor intentional blank reserves" in instruction
+    assert "A wordless content region still needs its assigned visual" in instruction
     assert "a filled panel with the wrong content is a mismatch" in instruction
     assert "A process panel needs a visible action, state change or steps in that panel" in instruction
+    assert "1 Add powder → 2 Pour hot water → 3 Stir" in instruction
     assert "A picture alone does not verify a required label" in instruction
     assert "check the label against the item in the same tile" in instruction
     assert json.loads(data)["template_layout_regions"] == plan.user_variables["visual_grammar_contract"]["template_layout_regions"]

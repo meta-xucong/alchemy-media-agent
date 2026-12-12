@@ -52,6 +52,8 @@ def test_source_typography_revision_uses_only_the_original_frame(source_type_req
     assert "preserve each text block's own original region" in effective
     assert "Use each block's own position and alignment in the source as its anchor" in effective
     assert "Keep existing decorative elements in place" in effective
+    assert "Retain the source's picture-to-copy hierarchy" in effective
+    assert "Erase glyphs while protecting nearby lines and ornaments" in effective
     assert "Fit each text block to its own area and weigh it against the focal element" in effective
     assert "Change scale when it improves fit, legibility or reading order" in effective
     assert "make it smaller" not in effective
@@ -138,8 +140,8 @@ def test_plain_brief_gets_app_selected_typography_in_both_planning_paths(tmp_pat
         assert guidance.index("Choose the first and second reads") < guidance.index("Give required copy visible letterform traits")
     for guidance in (inline_payload["rules"], _checkpoint_stage_instruction("final")):
         assert "State what gives the intended lead priority at viewing size" in guidance
-        assert "Judge scale, weight, tracking, leading and contrast together across the block" in guidance
-        assert "If secondary type competes, adjust the cue driving it" in guidance
+        assert "Judge scale, weight, tracking, leading and contrast as one block" in guidance
+        assert "Avoid stacking heavy type, wide tracking and strong contrast on secondary copy" in guidance
         assert "Replace conflicting draft styling in final_prompt and transfer notes" in guidance
         assert "two-thirds of the visible hero's width" not in guidance
         assert "one-sixth of its height" not in guidance
@@ -149,6 +151,7 @@ def test_final_claude_art_direction_replaces_the_draft_in_the_provider_prompt():
     case = get_structured_case("case_structured_545")
     draft_hierarchy = "Start with oversized lettering instead of the building."
     draft_type = "Stretch both lines to equal widths with widely spaced heavy lettering."
+    draft_completion = "Leave supporting content panels blank."
     final = "Show the building first. Set the two title lines at their natural widths in a warm-gray serif."
     decision = CreativeOrchestratorDecision(
         decision_id="decision_type",
@@ -162,6 +165,7 @@ def test_final_claude_art_direction_replaces_the_draft_in_the_provider_prompt():
             primary_relationship="replace_template_subject",
             visual_hierarchy_directive=draft_hierarchy,
             typography_directive=draft_type,
+            layout_completion_directive=draft_completion,
             template_frame_directive="Preserve the primary panel and its supporting panels.",
         ),
     )
@@ -176,6 +180,7 @@ def test_final_claude_art_direction_replaces_the_draft_in_the_provider_prompt():
     assert final in plan.prompt
     assert draft_hierarchy not in plan.prompt
     assert draft_type not in plan.prompt
+    assert draft_completion not in plan.prompt
     assert "Preserve the primary panel and its supporting panels." in plan.prompt
     assert "LOCKED TEMPLATE LAYOUT" in plan.prompt
     assert plan.user_variables["template_visual_grammar_plan"]["typography_directive"] == draft_type
@@ -216,9 +221,8 @@ def test_image_led_headline_fit_compares_both_dimensions_and_ink_weight():
     assert "width, total height including line gaps" in generation
     assert "width and total-height limits independently" not in generation
     assert "When imagery is the first read, keep the main image visually dominant" in generation
-    assert "Mark typography_design_matches false for a material breach of either bound" in review
-    assert "font change alone" in review
-    assert "both block size and ink weight" in review
+    assert "Check bounds only when explicitly required" in review
+    assert "If the title and subject compete, adjust the property causing the imbalance" in review
     assert "Keep the image first and the title strongest only among the copy" not in typography_pixel_check("type_led")
 
 
@@ -227,12 +231,12 @@ def test_typography_review_checks_the_replacement_visually():
 
     assert "compare with any supplied original" in review
     assert "total height including line gaps" in review
-    assert "Fit all lines within the same bounds after wrapping" in review
+    assert "Make the combined visual weight of wrapped lines fit their reading role" in review
     assert "residual glyphs, poor spacing, misalignment or distorted letters" in review
     assert "Verify the visual rank from pixels before accepting a draft's claims" in review
     assert "one representative content panel on its own" in review
     assert "State which element dominates and why in notes" in review
-    assert "Use compatible planned bounds to judge fit" in review
+    assert "Check bounds only when explicitly required" in review
     assert "check each text block separately against its source position" in review
 
 
@@ -267,14 +271,13 @@ def test_open_image_led_title_uses_design_judgment_without_fixed_ratios():
     plan = transform_prompt_plan(compose("Product poster with a two-line title, FRESH FARM."))
     provider = plan.user_variables["generation_prompt"]
     review = typography_pixel_check("image_led")
-    for instructions in (_checkpoint_stage_instruction("final"), provider):
+    for instructions in (_checkpoint_stage_instruction("final"), provider, review):
         assert "two-thirds of the visible hero's width" not in instructions
         assert "one-sixth of its height" not in instructions
     assert "Change scale when it improves fit, legibility or reading order" in provider
     for phrase in ("make it smaller", "When shrinking a heading", "too faint or small to read", "minimum headline size"):
         assert phrase not in provider
-    assert "two-thirds of the visible hero's width and one-sixth of its height" in review
-    assert "A clear overrun is a defect even without overlap" in review
+    assert "A title that outweighs the focal subject even without overlap disrupts the hierarchy" in review
     assert "two-thirds of the visible hero's width" not in typography_pixel_check("type_led")
 
 

@@ -97,7 +97,7 @@ def _catalog() -> tuple[dict[str, Any], dict[str, PromptCase]]:
 
 def _position(region: dict[str, Any]) -> str:
     col, row, width, height = region["box"]
-    return f"columns {col}-{col + width - 1} and rows {row}-{row + height - 1} of a 12 by 12 canvas"
+    return f"columns {col}-{col + width - 1} and rows {row}-{row + height - 1} of the 12 by 12 template layout area"
 
 
 def structured_template_catalog() -> dict[str, Any]:

@@ -86,8 +86,14 @@ QR_EXCLUSION_PATTERN = re.compile(
 TEMPLATE_REPLACEMENT_RELATIONSHIPS = {"replace_template_subject", "replace_template_food_subject"}
 TEMPLATE_COLOR_LAYOUT_GUIDANCE = (
     "For existing color regions, preserve their positions, relative areas and shared edges around the hero and title. Recolor in place if asked. "
-    "Keep the original viewpoint. A palette does not imply new bands or panels. Fit type in place. Keep information and process panels intact. "
-    "Honor requested layout changes."
+    "Keep viewpoint and content panels. A palette does not imply new bands or panels. Product colors stay on the product. Honor explicit layout changes."
+)
+TEMPLATE_BLANK_SPACE_RULE = (
+    "Leave only expressly designated negative space blank. A wordless content region still needs its assigned visual."
+)
+TEMPLATE_GRID_SCOPE_RULE = (
+    "Reserve a required shared heading in its declared slot or outside a full panel grid. Fit the grid as one unit, "
+    "preserving its row and column proportions and gaps."
 )
 TEMPLATE_LAYOUT_RULE = (
     "Keep every region separate, in its listed position and visibly serving its role. Do not merge regions or count one area twice. "
@@ -98,7 +104,8 @@ TEMPLATE_LAYOUT_RULE = (
     "Label each named item in an information tile with its supplied name. Reserve a readable line inside its own tile. "
     "A draft's ban on extra text cannot erase required labels. Honor explicitly wordless tiles and exhaustive copy lists; "
     "visual-only storyboard shots stay caption-free. "
-    "Preserve intentional blank reserves. Use requested copy without copying template wording. A requested main image defines the hero."
+    f"{TEMPLATE_BLANK_SPACE_RULE} {TEMPLATE_GRID_SCOPE_RULE} "
+    "Use requested copy without copying template wording. A requested main image defines the hero."
 )
 
 _LAYOUT_REGION_ROLES = (
@@ -184,6 +191,9 @@ def build_visual_grammar_contract(
         )
         if regions:
             contract["template_layout_regions"] = regions
+            process_cues = _template_process_cues(primary.raw_prompt)
+            if process_cues:
+                contract["template_process_cues"] = process_cues
     return contract
 
 
@@ -201,7 +211,7 @@ def _template_layout_regions(raw_prompt: str) -> list[dict[str, str]]:
     return regions
 
 
-def template_process_cues(raw_prompt: str) -> str:
+def _template_process_cues(raw_prompt: str) -> str:
     """Keep numbered template actions available after the raw prompt is compacted."""
     sequences = []
     for section in _template_layout_sections(raw_prompt):

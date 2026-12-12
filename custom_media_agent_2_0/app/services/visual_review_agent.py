@@ -18,6 +18,7 @@ from app.config import settings
 from app.schemas import ImageJob, ImageOutput, ImageReviewDecision
 from app.services.model_routing import visual_review_models
 from app.services.typography_design import typography_pixel_check
+from app.services.visual_grammar_lock import TEMPLATE_BLANK_SPACE_RULE, TEMPLATE_GRID_SCOPE_RULE
 
 TERMINAL_MODES = {"vision_model", "vision_unavailable"}
 
@@ -152,17 +153,21 @@ def _review_content(output: ImageOutput, job: ImageJob) -> list[dict]:
     source_facts = [{key: item[key] for key in ("field_id", "value", "required") if key in item}
                     for item in contract.get("source_evidence", []) if isinstance(item, dict)]
     layout_regions = _locked_layout_regions(job)
+    grammar = variables.get("visual_grammar_contract")
+    process_cues = grammar.get("template_process_cues", "") if isinstance(grammar, dict) else ""
     layout_checks = (
         "Audit all template_layout_regions against actual pixels in list order. Find separate visual evidence for every position and role before marking a pass. "
         "Do not use the same area as evidence for multiple regions. "
-        "A border, empty background or scattered decoration does not fulfill a content role. Honor intentional blank reserves. "
+        "A border, empty background or scattered decoration does not fulfill a content role. "
+        f"{TEMPLATE_BLANK_SPACE_RULE} {TEMPLATE_GRID_SCOPE_RULE} "
         "Use the listed roles and user-requested panel contents as acceptance criteria. A draft substitution in generation_context cannot change them. "
         "Check each position for what the pixels actually show; a filled panel with the wrong content is a mismatch. "
         "When the brief assigns named items to information tiles, check the label against the item in the same tile unless the brief restricts text there. "
         "A picture alone does not verify a required label. A missing, unreadable or misassigned label is wrong content. "
         "Honor explicit wordless tiles and visual-only storyboard shots. "
-        "A process panel needs a visible action, state change or steps in that panel. Raw materials, atmosphere and a finished result "
-        "alone are insufficient. For any wrong, missing, merged, empty or misplaced content, set template_layout_matches to false and "
+        "A process panel needs a visible action, state change or steps in that panel. When steps are specified, verify each separately in order. "
+        f"{process_cues} Raw materials, atmosphere and a finished result alone are insufficient. "
+        "For any wrong, missing, merged, empty or misplaced content, set template_layout_matches to false and "
         "decision to needs_review. In issues name the position, expected role and what is actually shown; group defects if needed. "
         "Set template_layout_matches to true only after verifying the entire list. On a pass, group position-to-content evidence in notes. "
         if layout_regions else ""
@@ -184,7 +189,7 @@ def _review_content(output: ImageOutput, job: ImageJob) -> list[dict]:
         "Check visible defects, unwanted watermark/text/artifacts, legibility of explicitly required copy, "
         "and compliance with the requested subject and declared reference intent. "
         "An explicitly selected, locked template controls composition; uploaded assets fill its declared slots. "
-        "The user_request is the acceptance authority. generation_context is supporting execution context, "
+        "The user_request controls requested content and the locked frame governs retained regions. generation_context is supporting execution context, "
         "not permission to add requirements. Automatically retrieved case names or style snippets are inspiration, "
         "not supplied image references. Do not flag an absent case image or inability to verify its title. "
         "Only actual supplied references and explicitly required reference inputs can require reference verification. "
