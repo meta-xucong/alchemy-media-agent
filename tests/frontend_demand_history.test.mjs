@@ -32,6 +32,50 @@ function extractFunction(source, name) {
   assert.fail(`complete source function ${name} is extractable`);
 }
 
+
+for (const shell of shells) {
+  test(shell.name + ": a new session on V3 opens the default project form without creating a V1 session", async () => {
+    let focused = false;
+    const goal = { value: "previous draft", focus() { focused = true; } };
+    const calls = [];
+    const v3State = { selectedTemplate: "ecommerce_template", selectedBrandMemory: { brand_id: "old" } };
+    const mobileV3State = { selectedTemplate: "photographer_template", workspaceMode: "professional" };
+    const context = vm.createContext({
+      activeTabName: "v3",
+      activePanelName: () => "v3",
+      els: { newSessionBtn: { textContent: "New session" }, v3NewProjectGoalInput: goal },
+      document: { querySelector: (selector) => selector === "#mobileV3GoalInput" ? goal : null },
+      v3State,
+      mobileV3State,
+      openV3Home: ({ focusNewProject }) => {
+        calls.push("v3-home");
+        if (focusNewProject) goal.focus();
+      },
+      setMobileV3WorkspaceMode: (mode) => { mobileV3State.workspaceMode = mode; },
+      normalizeMobileV3HomeSurface: () => calls.push("v3-home"),
+      createSession: async () => calls.push("v1-session"),
+      switchTab: (tab) => calls.push(tab),
+      showNotice: () => {},
+      showGlobalToast: () => {},
+      friendlyError: String,
+    });
+    vm.runInContext(extractFunction(shell.source, "startNewSession"), context);
+
+    await context.startNewSession();
+
+    assert.deepEqual(calls, ["v3-home"]);
+    assert.equal(goal.value, "");
+    assert.equal(focused, true);
+    if (shell.name === "desktop") {
+      assert.equal(v3State.selectedTemplate, "general_template");
+      assert.equal(v3State.selectedBrandMemory, null);
+    } else {
+      assert.equal(mobileV3State.selectedTemplate, "general_template");
+      assert.equal(mobileV3State.workspaceMode, "standard");
+    }
+  });
+}
+
 function extractBootstrap(source) {
   const start = source.indexOf('document.addEventListener("DOMContentLoaded", async () => {');
   assert.ok(start >= 0, "the real DOMContentLoaded entry point is present");

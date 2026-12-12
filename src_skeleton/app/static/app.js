@@ -2467,7 +2467,7 @@ function handleV3ScenarioClick(button) {
   openV3ScenarioWorkspace(scenarioId);
 }
 
-function openV3Home({ silent = false, updateRoute = true } = {}) {
+function openV3Home({ silent = false, updateRoute = true, focusNewProject = false } = {}) {
   window.AlchemyBridgeTrial?.close();
   const cancelledProjectOpening = Boolean(v3State.projectOpening);
   invalidateV3ProjectDetail("");
@@ -2501,7 +2501,11 @@ function openV3Home({ silent = false, updateRoute = true } = {}) {
   renderV3ProjectDetail();
   renderV3Job(null);
   if (updateRoute) syncV3WorkspaceRoute();
-  window.setTimeout(() => window.scrollTo({ top: 0, behavior: "smooth" }), 0);
+  if (focusNewProject) {
+    els.v3NewProjectGoalInput?.focus();
+  } else {
+    window.setTimeout(() => window.scrollTo({ top: 0, behavior: "smooth" }), 0);
+  }
   const shouldLoadProjects = !v3State.projectsLoaded && !v3State.projectsLoading && !v3State.loading;
   if (!shouldLoadProjects) {
     const visibleIds = v3ProjectImageGroups().slice(0, v3State.projectRenderLimit)
@@ -14841,6 +14845,13 @@ async function createSession({ announce = true } = {}) {
 }
 
 async function startNewSession() {
+  if (activeTabName === "v3") {
+    v3State.selectedTemplate = "general_template";
+    v3State.selectedBrandMemory = null;
+    if (els.v3NewProjectGoalInput) els.v3NewProjectGoalInput.value = "";
+    openV3Home({ silent: true, focusNewProject: true });
+    return;
+  }
   const originalText = els.newSessionBtn.textContent;
   els.newSessionBtn.disabled = true;
   els.newSessionBtn.textContent = "创建中";
