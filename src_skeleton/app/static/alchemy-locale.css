@@ -61,3 +61,8 @@ html[lang="en"] .h5-quick-guide span {
   text-align: center;
   white-space: normal;
 }
+
+html[lang="en"] [data-alchemy-lang-only="zh-CN"],
+html:not([lang="en"]) [data-alchemy-lang-only="en"] {
+  display: none;
+}

@@ -142,10 +142,10 @@ def workbench_panel_html() -> str:
         .replace('<script src="/static/lab-quantity.js?v=__LAB_QUANTITY_JS_VERSION__" defer></script>', "")
         .replace('<link rel="stylesheet" href="/static/v2-structured-library.css?v=__V2_STRUCTURED_CSS_VERSION__">', f"<style>{structured_style}</style>")
         .replace('<script src="/static/v2-structured-library.js?v=__V2_STRUCTURED_JS_VERSION__" defer></script>', "")
-        .replace('<link rel="stylesheet" href="/static/alchemy-locale.css?v=1">', f"<style>{locale_style}</style>")
-        .replace('<script src="/static/alchemy-locale-en.js?v=1" defer></script>', "")
+        .replace('<link rel="stylesheet" href="/static/alchemy-locale.css?v=2">', f"<style>{locale_style}</style>")
+        .replace('<script src="/static/alchemy-locale-en.js?v=2" defer></script>', "")
         .replace(
-            '<script src="/static/alchemy-locale.js?v=1" defer></script>',
+            '<script src="/static/alchemy-locale.js?v=2" defer></script>',
             f'<script type="module">{locale_catalog}\n{locale_script}</script>',
         )
         .replace(

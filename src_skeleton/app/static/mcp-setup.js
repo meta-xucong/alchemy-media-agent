@@ -1,5 +1,16 @@
 (() => {
   function installationInstructions(origin) {
+    if (document.documentElement.lang === "en") {
+      return [
+        "Help me install and configure Alchemy API MCP on this computer.",
+        `Alchemy service URL: ${origin}`,
+        `Installation package (ZIP): ${origin}/static/downloads/alchemy-api-mcp-v1.zip`,
+        `Installation guide: ${origin}/mcp-download/guide.md?lang=en`,
+        "Read the guide, download and extract the ZIP into a permanent user folder, and configure the local STDIO server alchemy_api using Python 3.10 or later. Keep my existing Codex configuration.",
+        "Show me where to enter the API key in my local Codex MCP settings. Keep the key in those settings.",
+        "Verify the connection with alchemy_list_capabilities. Only run read-only checks during setup.",
+      ].join("\n");
+    }
     return [
       "请帮我在这台电脑上安装并配置 Alchemy API MCP。",
       `Alchemy 服务地址 ${origin}`,

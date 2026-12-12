@@ -12070,6 +12070,7 @@ function renderV2RunPlaceholder() {
   els.v2SelectedCases.classList.add("empty-v2-list");
   els.v2SelectedCases.innerHTML = "";
   renderV2Brain({ invocation_status: "planning", provider: "claude-code" });
+  globalThis.AlchemyLocale?.preserve(els.v2PromptPlan, false);
   els.v2PromptPlan.textContent = "正在组合提示词。";
   els.v2Outputs.classList.add("empty-v2-list");
   els.v2Outputs.innerHTML = "";
@@ -12297,9 +12298,11 @@ function renderV2PromptPlan(plan, run = v2State.currentRun) {
           return `- ${event.stage_label || event.stage || "Claude"} · ${event.status || "-"}${duration ? ` · ${duration}` : ""}`;
         }),
       ].filter((line, index, list) => line || list[index - 1]);
+      globalThis.AlchemyLocale?.preserve(els.v2PromptPlan);
       els.v2PromptPlan.textContent = lines.join("\n");
       return;
     }
+    globalThis.AlchemyLocale?.preserve(els.v2PromptPlan, false);
     els.v2PromptPlan.textContent = "正在等待提示词计划。";
     return;
   }
@@ -12353,6 +12356,7 @@ function renderV2PromptPlan(plan, run = v2State.currentRun) {
     "",
     plan.explanation || "",
   ].filter((line, index, list) => line || list[index - 1]);
+  globalThis.AlchemyLocale?.preserve(els.v2PromptPlan);
   els.v2PromptPlan.textContent = lines.join("\n");
 }
 
@@ -13176,6 +13180,7 @@ function clearV2RunResult() {
   els.v2SelectedCases.innerHTML = "";
   els.v2SelectedCases.classList.add("empty-v2-list");
   renderV2Brain(null, v2State.orchestratorStatus);
+  globalThis.AlchemyLocale?.preserve(els.v2PromptPlan, false);
   els.v2PromptPlan.textContent = "等待 V2.0 Agent 输出。";
   els.v2Outputs.textContent = "生成后的图片会显示在这里。";
   els.v2Outputs.classList.add("empty-v2-list");
@@ -15709,7 +15714,8 @@ function openImageLightbox({ id, title, url, downloadUrl, thumbnailUrl, loadedTh
     recoverV3Preview: Boolean(v3Output),
     originalUrl: v2Preview ? url : "",
   });
-  els.lightboxImage.dataset.shareTitle = title || "Alchemy 生成图片";
+  const defaultShareTitle = "Alchemy 生成图片";
+  els.lightboxImage.dataset.shareTitle = title || (globalThis.AlchemyLocale?.translate(defaultShareTitle) ?? defaultShareTitle);
   els.lightboxImage.dataset.shareImage = v2Preview ? originalDownloadUrl : url || "";
   els.lightboxImage.dataset.shareThumb = thumbnailUrl || shareThumbFromImageUrl(url);
   els.lightboxImage.dataset.shareDesc = shareDescriptionFromPrompt(promptText);
@@ -15868,12 +15874,15 @@ function buildShareImageUrl({ imageUrl, thumbUrl, title, desc }) {
   params.set("thumb", absoluteUrl(thumbUrl || imageUrl));
   params.set("title", compactShareText(title, "Alchemy 生成图片", 48));
   params.set("desc", compactShareText(desc, "来自 Alchemy Media Agent 的 AI 影像作品。", 88));
+  if (globalThis.document?.documentElement?.lang === "en") params.set("lang", "en");
   return `${window.location.origin}/share/image?${params.toString()}`;
 }
 
 function shareDescriptionFromPrompt(promptText = "") {
-  const text = compactShareText(promptText, "来自 Alchemy Media Agent 的 AI 影像作品。", 88);
-  return text.replace(/^(原始提示词|Agent 最终提示词|Claude 思考后的最终提示词)\s*/i, "") || "来自 Alchemy Media Agent 的 AI 影像作品。";
+  const defaultDescription = "来自 Alchemy Media Agent 的 AI 影像作品。";
+  const fallback = globalThis.AlchemyLocale?.translate(defaultDescription) ?? defaultDescription;
+  const text = compactShareText(promptText, fallback, 88);
+  return text.replace(/^(原始提示词|Agent 最终提示词|Claude 思考后的最终提示词)\s*/i, "") || fallback;
 }
 
 function absoluteUrl(url = "") {

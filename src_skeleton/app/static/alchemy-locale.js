@@ -13,6 +13,16 @@
     [/^(\d+)\s*个项目$/u, (_, count) => `${count} ${count === "1" ? "project" : "projects"}`],
     [/^(\d+)\s*张图片$/u, (_, count) => `${count} ${count === "1" ? "image" : "images"}`],
     [/^(\d+)\s*条事件$/u, (_, count) => `${count} ${count === "1" ? "event" : "events"}`],
+    [/^共\s*(\d+)\s*张$/u, (_, count) => `${count} ${count === "1" ? "image" : "images"} total`],
+    [/^预计\s*(\d+)\s*张 · 自动抽样约\s*(\d+)\s*个风格$/u,
+      (_, count, styles) => `About ${count} ${count === "1" ? "image" : "images"} · ${styles} automatically sampled ${styles === "1" ? "style" : "styles"}`],
+    [/^第\s*(\d+)\s*页 · 共\s*(\d+)\s*把$/u, (_, page, keys) => `Page ${page} · ${keys} ${keys === "1" ? "key" : "keys"} total`],
+    [/^账户\s*(#\S+)$/u, (_, account) => `Account ${account}`],
+    [/^用户\s*(\d+)$/u, (_, id) => `User ${id}`],
+    [/^创建\s+([\d/:-]+\s+[\d:]+)$/u, (_, date) => `Created ${date}`],
+    [/^最近使用[：:]\s*(.+)$/u, (_, date) => `Last used: ${translate(date)}`],
+    [/^已认证请求\s+(.+)$/u, (_, count) => `Authenticated requests: ${/^\d[\d,]*$/u.test(count) ? count : "—"}`],
+    [/^停用\s+(.+)$/u, (_, name) => `Revoke ${name}`],
     [/^(生成结果|生成记录|模板|2\.0 星标图片)\s+(\d+)$/u, (_, label, count) => `${catalog[label] || label} ${count}`],
     [/^(全部|已启用|已完成|可用)\s+(\d+)$/u, (_, name, count) => `${catalog[name]} ${count}`],
     [/^(\d+)\s*张 · (自动画幅|竖版|横版|方图)(?: · (PNG|JPEG|WEBP) · (低|中|高|自动))?$/u,
@@ -30,10 +40,15 @@
     [/^(星标|历史)记录 ([\d–]+)\s*\/\s*(\d+) · 本窗口显示 (\d+) 张$/u,
       (_, name, range, total, count) => `${name === "星标" ? "Starred images" : "History"} ${range} / ${total} · ${count} shown`],
     [/^已选 · (.+)$/u, (_, names) => `Selected · ${names}`],
+    [/^生成方式[：:]\s*(.+)$/u, (_, method) => `Generation method: ${translate(method)}`],
+    [/^(自动|原样|增强|探索|竖版|方图|横版)[：:]\s*(.+)$/u, (_, kind, detail) => `${catalog[kind]}: ${translate(detail)}`],
+    [/^(审核中|待人工确认|审核失败|需确认|视觉审核通过|未做视觉审核|审核状态未记录)，查看审核原因$/u,
+      (_, status) => `${catalog[status]}: ${catalog["查看审核原因"]}`],
+    [/^上传\s*(\d+)\s*\/\s*(\d+)$/u, (_, done, total) => `Upload ${done}/${total}`],
     [/^已用 (.+)$/u, (_, elapsed) => `Elapsed: ${elapsed}`],
     [/^强度[：:]\s*(.+)$/u, (_, intensity) => `Effort: ${translate(intensity)}`],
     [/^(查看项目图片|打开项目主页)[：:]\s*([\s\S]+)$/u, (_, label, title) => `${catalog[label]}: ${title}`],
-    [/^(初始化失败|2\.0 历史加载失败|历史加载失败|项目加载失败|生成失败|V1 未完成|V2\.0 Agent 失败|登录失败)[：:]\s*([\s\S]+)$/u,
+    [/^(初始化失败|2\.0 历史加载失败|历史加载失败|项目加载失败|V3 项目加载失败|Lab 历史加载失败|更多项目加载失败|生成失败|V1 未完成|V2\.0 Agent 失败|登录失败|图片加载失败|删除失败|修改失败)[：:]\s*([\s\S]+)$/u,
       (_, label, detail) => `${catalog[label]}: ${translate(detail)}`],
     [/^确定删除「(.+)」吗？\s+这个项目(?:和项目里的 V3 图片会被删除|、项目记录和项目里的图片会从 V3 删除)，用来释放服务器空间。此操作不可恢复。$/u,
       (_, name) => `Delete “${name}”?\n\nThis permanently deletes the project and its V3 images.`],
@@ -76,7 +91,7 @@
 
   function updateText(node) {
     const parent = node.parentElement;
-    if (!parent || parent.closest(literalText)) return;
+    if (!parent || (parent.closest(literalText) && !parent.matches("[data-alchemy-ui-copy]"))) return;
     const source = sourceText(node);
     const shown = parent.closest(verbatim) ? source : translate(source);
     if (source === shown) originalText.delete(node);
@@ -90,7 +105,10 @@
     const saved = attributes.get(name);
     const source = saved && current === saved.shown ? saved.source : current;
     const text = source ?? fallback;
-    const translated = element.closest(verbatim) ? text : translate(text);
+    const translated = element.closest(verbatim) ? text
+      : locale === "en" && name === "label" && text === "关闭" && element.matches('option[value="off"]')
+        ? "Off"
+        : translate(text);
     const shown = translated === text ? source : translated;
     if (shown === source) {
       attributes.delete(name);

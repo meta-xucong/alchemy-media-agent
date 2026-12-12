@@ -164,7 +164,8 @@ def test_frontend_language_switch_preserves_draft_and_option_values(native, acco
         if parsed.path.startswith("/api/"):
             route.fulfill(status=401, json={"detail": "Offline UI test"})
             return
-        response = native.client.get(parsed.path)
+        path = parsed.path + ("?" + parsed.query if parsed.query else "")
+        response = native.client.get(path)
         route.fulfill(status=response.status_code, body=response.content,
                       content_type=response.headers.get("content-type"))
 
@@ -178,7 +179,7 @@ def test_frontend_language_switch_preserves_draft_and_option_values(native, acco
           const fixture = document.createElement('div');
           fixture.innerHTML = '<p id="locale-history" data-alchemy-preserve>已完成</p>'
             + '<p id="locale-status">正在读取 V2 设置和案例。</p>'
-            + '<select id="locale-choice"><option>删除</option></select>';
+            + '<select id="locale-choice"><option>删除</option><option value="off">关闭</option></select>';
           document.body.append(fixture);
         }""")
 
@@ -189,18 +190,25 @@ def test_frontend_language_switch_preserves_draft_and_option_values(native, acco
         expect(page.locator("#locale-history")).to_have_text("已完成")
         expect(page.locator("#locale-status")).to_have_text("Loading V2 settings and cases.")
         expect(page.locator("#locale-choice")).to_have_value("删除")
-        expect(page.locator("#locale-choice option")).to_have_attribute("label", "Delete")
+        expect(page.locator("#locale-choice option").first).to_have_attribute("label", "Delete")
+        expect(page.locator("#locale-choice option[value=off]")).to_have_attribute("label", "Off")
         assert page.locator("#locale-status").evaluate("(node) => AlchemyLocale.sourceText(node)") == "正在读取 V2 设置和案例。"
         page.locator("#locale-status").evaluate("(node) => { node.textContent = '已完成'; }")
         expect(page.locator("#locale-status")).to_have_text("Completed")
 
         picker.select_option("zh-CN")
         expect(page.locator("#locale-status")).to_have_text("已完成")
-        assert page.locator("#locale-choice option").get_attribute("label") is None
+        assert page.locator("#locale-choice option").first.get_attribute("label") is None
         picker.select_option("en")
         page.goto("https://ui.test/mcp-download")
         expect(page.locator("[data-alchemy-language]")).to_have_value("en")
         expect(page.locator("h1")).to_have_text("Connect Alchemy to Codex")
+        assert page.locator("a[href*='guide.md']:visible").get_attribute("href").startswith(
+            "/mcp-download/guide.md?lang=en"
+        )
+        assert page.evaluate("alchemyMcpInstallInstructions(location.origin)").startswith("Help me install")
+        guide = page.evaluate("fetch('/mcp-download/guide.md?lang=en').then(response => response.text())")
+        assert guide.startswith("# Alchemy API MCP setup for Codex")
     finally:
         page.close()
 

@@ -558,14 +558,15 @@ def image_share_landing(
     request: Request,
     image: str = Query(default=""),
     thumb: str | None = Query(default=None),
-    title: str = Query(default="Alchemy 生成图片"),
-    desc: str = Query(default="来自 Alchemy Media Agent 的 AI 影像作品。"),
+    title: str = Query(default=""),
+    desc: str = Query(default=""),
+    lang: str = Query(default="zh-CN"),
 ):
     image_url = _safe_public_share_url(request, image, fallback="/static/showcase/city-poster.jpg")
     thumb_url = _safe_public_share_url(request, thumb or image, fallback="/static/showcase/city-poster.jpg")
     page_url = str(request.url)
-    safe_title = _share_text(title, "Alchemy 生成图片", 48)
-    safe_desc = _share_text(desc, "来自 Alchemy Media Agent 的 AI 影像作品。", 88)
+    safe_title = _share_text(title, "Image created in Alchemy" if lang == "en" else "Alchemy 生成图片", 48)
+    safe_desc = _share_text(desc, "AI imagery created with Alchemy Media Agent." if lang == "en" else "来自 Alchemy Media Agent 的 AI 影像作品。", 88)
     save_image_url = _share_save_image_url(request, image_url=thumb_url)
     return HTMLResponse(
         _share_image_html(
@@ -574,6 +575,7 @@ def image_share_landing(
             page_url=page_url,
             image_url=image_url,
             thumb_url=save_image_url,
+            language=lang,
         )
     )
 
@@ -4127,14 +4129,24 @@ def _ensure_share_save_image_cached(request: Request, share_url: str) -> None:
         return
 
 
-def _share_image_html(*, title: str, desc: str, page_url: str, image_url: str, thumb_url: str) -> str:
+def _share_image_html(*, title: str, desc: str, page_url: str, image_url: str, thumb_url: str, language: str = "zh-CN") -> str:
     title_html = escape(title)
     desc_html = escape(desc)
     page_url_html = escape(page_url, quote=True)
     image_url_html = escape(image_url, quote=True)
     thumb_url_html = escape(thumb_url, quote=True)
+    if language == "en":
+        page_language = "en"
+        save_hint = "Press and hold to save · Use the top-right menu to share"
+        open_alchemy = "Open Alchemy"
+        view_original = "View original image"
+    else:
+        page_language = "zh-CN"
+        save_hint = "长按保存 · 右上角分享"
+        open_alchemy = "打开 Alchemy"
+        view_original = "查看原图"
     return f"""<!doctype html>
-<html lang="zh-CN">
+<html lang="{page_language}">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -4243,10 +4255,10 @@ def _share_image_html(*, title: str, desc: str, page_url: str, image_url: str, t
       <section class="copy">
         <h1>{title_html}</h1>
         <p>{desc_html}</p>
-        <p class="save-hint">长按保存 · 右上角分享</p>
+        <p class="save-hint">{save_hint}</p>
         <div class="actions">
-          <a href="/h5">打开 Alchemy</a>
-          <a href="{image_url_html}" target="_blank" rel="noopener">查看原图</a>
+          <a href="/h5">{open_alchemy}</a>
+          <a href="{image_url_html}" target="_blank" rel="noopener">{view_original}</a>
         </div>
       </section>
     </main>
@@ -4598,6 +4610,7 @@ def mcp_download_page():
     response = _asset_versioned_shell_response(STATIC_DIR / "mcp-download.html", extra_assets={
         "__MCP_BUNDLE_VERSION__": STATIC_DIR / "downloads" / "alchemy-api-mcp-v1.zip",
         "__MCP_GUIDE_VERSION__": STATIC_DIR / "downloads" / "ALCHEMY_MCP_INSTALL.md",
+        "__MCP_GUIDE_EN_VERSION__": STATIC_DIR / "downloads" / "ALCHEMY_MCP_INSTALL.en.md",
     })
     response.headers["Cache-Control"] = "no-store"
     response.headers["Referrer-Policy"] = "no-referrer"
@@ -4606,9 +4619,10 @@ def mcp_download_page():
 
 
 @app.get("/mcp-download/guide.md", include_in_schema=False)
-def mcp_install_guide():
+def mcp_install_guide(lang: str = Query(default="zh-CN")):
+    filename = "ALCHEMY_MCP_INSTALL.en.md" if lang == "en" else "ALCHEMY_MCP_INSTALL.md"
     return FileResponse(
-        STATIC_DIR / "downloads" / "ALCHEMY_MCP_INSTALL.md",
+        STATIC_DIR / "downloads" / filename,
         media_type="text/plain",
         headers={"Cache-Control": "no-cache"},
     )
