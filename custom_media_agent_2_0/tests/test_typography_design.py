@@ -6,7 +6,9 @@ import pytest
 
 from app.schemas import AssetBrief, CreativeOrchestratorDecision, CreateCreativeRunRequest, OrchestratorTaskIntent, UploadedAsset
 from app.services import asset_binding, prompting
-from app.services.claude_orchestrator import _build_checkpoint_stage_prompt, _build_inline_json_prompt, _checkpoint_stage_instruction
+from app.services.claude_orchestrator import (
+    _build_checkpoint_stage_prompt, _build_file_tool_prompt, _build_inline_json_prompt, _checkpoint_stage_instruction,
+)
 from app.services.intent_integrity import compile_prompt_artifact
 from app.services.prompt_transform.transformer import transform_prompt_plan
 from app.services.structured_templates import get_structured_case
@@ -50,8 +52,7 @@ def test_source_typography_revision_uses_only_the_original_frame(source_type_req
     assert "preserve each text block's own original region" in effective
     assert "Use each block's own position and alignment in the source as its anchor" in effective
     assert "Keep existing decorative elements in place" in effective
-    assert "Keep a readable scale that already suits the image" in effective
-    assert "Judge the whole block and its contrast against the focal element" in effective
+    assert "Fit each text block to its own area and weigh it against the focal element" in effective
     assert "Change scale when it improves fit, legibility or reading order" in effective
     assert "make it smaller" not in effective
     assert "restore the exposed background" in effective
@@ -71,7 +72,7 @@ def test_source_typography_rule_replaces_template_rules_in_claude_only_for_local
         inline = _build_inline_json_prompt(tmp_path)
         for compiled in (staged, inline):
             assert ("Only the edited source supplies the frame" in compiled) is (template_case_id is None)
-            assert "Fit scale, weight, spacing and contrast together" in compiled
+            assert "State what gives the intended lead priority at viewing size" in compiled
             assert "make it smaller" not in compiled
             assert "two-thirds of the visible hero" not in compiled
             assert "one-sixth of its height" not in compiled
@@ -83,7 +84,7 @@ def test_source_typography_rule_replaces_template_rules_in_claude_only_for_local
             effective = transform_prompt_plan(plan).user_variables["generation_prompt"]
             assert context["asset_frame_strategy"]["frame_source"] == "selected_template"
             assert "TEMPLATE LOCK" in effective and "LOCKED TEMPLATE LAYOUT" in effective
-            assert "Keep a readable scale that already suits the image" not in effective
+            assert "Fit each text block to its own area and weigh it against the focal element" not in effective
 
 
 def compose(brief, case_id=None):
@@ -117,7 +118,7 @@ def test_image_led_design_reaches_generation_with_exact_copy_and_locked_template
     assert "stroke contrast, terminals and weight" in effective
     assert "supporting copy echo the headline's proportions or stroke rhythm" in effective
     assert "Where multiple scripts are requested" in effective
-    assert "copy a quieter weight in its assigned region" in effective
+    assert "Keep supporting copy legible at a quieter weight within its assigned region" in effective
     assert "Preserve exact wording, language, punctuation" in effective
     assert "Keep fine strokes distinct at the final size" in effective
     assert "3–5% of canvas height" not in effective
@@ -136,8 +137,9 @@ def test_plain_brief_gets_app_selected_typography_in_both_planning_paths(tmp_pat
         assert "Judge wrapped text as one block" in guidance
         assert guidance.index("Choose the first and second reads") < guidance.index("Give required copy visible letterform traits")
     for guidance in (inline_payload["rules"], _checkpoint_stage_instruction("final")):
-        assert "Fit scale, weight, spacing and contrast together to the reading order and available space" in guidance
-        assert "The strongest text may be secondary overall" in guidance
+        assert "State what gives the intended lead priority at viewing size" in guidance
+        assert "Judge scale, weight, tracking, leading and contrast together across the block" in guidance
+        assert "If secondary type competes, adjust the cue driving it" in guidance
         assert "Replace conflicting draft styling in final_prompt and transfer notes" in guidance
         assert "two-thirds of the visible hero's width" not in guidance
         assert "one-sixth of its height" not in guidance
@@ -276,14 +278,16 @@ def test_open_image_led_title_uses_design_judgment_without_fixed_ratios():
     assert "two-thirds of the visible hero's width" not in typography_pixel_check("type_led")
 
 
-def test_complex_copy_gets_component_guidance_without_altering_visible_copy():
+def test_complex_copy_uses_literal_glyphs_without_inferred_decompositions():
     brief = '海报原文案「鬱金香慕斯 · 12 元」，沿用原排版。'
     effective = transform_prompt_plan(compose(brief)).user_variables["generation_prompt"]
     assert brief in effective
-    assert "preserve the standard components, their positions and gaps between strokes" in effective
-    assert "component names are drawing instructions only" in effective
-    assert "standard component positions of the exact character" in _checkpoint_stage_instruction("final")
-    assert "Otherwise use its literal print form" in _checkpoint_stage_instruction("final")
+    assert "Render the supplied characters and punctuation exactly" in effective
+    assert "Use conventional print forms or supplied lettering references" in effective
+    assert "Ignore inferred descriptions of character parts" in effective
+    for rules in (_checkpoint_stage_instruction("final"), _build_file_tool_prompt()):
+        assert "Omit inferred glyph decompositions" in rules
+        assert "name the standard component positions" not in rules
     review = typography_pixel_check("image_led")
     assert "Read the visible strokes before comparing with the supplied copy" in review
     assert "Unverifiable required glyphs must fail the check" in review

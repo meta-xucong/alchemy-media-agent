@@ -13,21 +13,19 @@ _IMAGE_LED_REVIEW_LIMITS = (
     "For a grid, use one representative content panel on its own. Default to regular or medium weight."
 )
 _EXACT_GLYPH_RENDERING = (
-    "For dense or easily confused glyphs, use a conventional print form and preserve the standard components, their positions and gaps between strokes. "
-    "Leave enough room to read each component. Use a plainer typeface or more room before losing a stroke. The component names are drawing instructions only. "
-    "Render the supplied characters and punctuation exactly."
+    "Render the supplied characters and punctuation exactly. Use conventional print forms or supplied lettering references. "
+    "Keep strokes distinct and give dense glyphs room to read. Ignore inferred descriptions of character parts."
 )
-_CLAUDE_EXACT_GLYPHS = (
-    "For rare glyphs, name the standard component positions of the exact character in final_prompt when certain. "
-    "Otherwise use its literal print form. Render only the supplied copy."
+_CLAUDE_COPY_FIDELITY = (
+    "Keep literal copy. Use conventional glyphs or supplied lettering references. Omit inferred glyph decompositions."
 )
 _READING_ORDER_GUIDANCE = (
     "Choose the first and second reads from the brief and frame before styling. Type can lead when intended."
 )
 _ADAPTIVE_SCALE_GUIDANCE = "Change scale when it improves fit, legibility or reading order."
 _CLAUDE_TYPE_CONSISTENCY = (
-    "Fit scale, weight, spacing and contrast together to the reading order and available space. The strongest text may be secondary overall. "
-    "Use only the emphasis needed for its role. "
+    "State what gives the intended lead priority at viewing size. Judge scale, weight, tracking, leading and contrast together across the block. "
+    "If secondary type competes, adjust the cue driving it. "
     "Honor supplied sizes and breaks. Keep natural widths unless equal widths are required. "
     "Replace conflicting draft styling in final_prompt and transfer notes."
 )
@@ -36,14 +34,14 @@ CLAUDE_TYPOGRAPHY_GUIDANCE = (
     "Judge wrapped text as one block."
 )
 CLAUDE_TYPOGRAPHY_FINAL_GUIDANCE = (
-    f"Keep separate text anchors. {_CLAUDE_TYPE_CONSISTENCY} {_CLAUDE_EXACT_GLYPHS}"
+    f"Keep separate text anchors. {_CLAUDE_TYPE_CONSISTENCY} {_CLAUDE_COPY_FIDELITY}"
 )
 LOCAL_TYPOGRAPHY_EDIT_SCOPE = (
     "Only the edited source supplies the frame. Preserve the composition, subjects, background, branding and surface lettering "
     "outside the requested edit. Apply the user's exact copy and preserve each text block's own original region and alignment "
     "unless explicitly changed. Use each block's own position and alignment in the source as its anchor. Keep the headline and "
     "supporting copy separate. Keep existing decorative elements in place and keep unedited space clear of new decoration. "
-    "Keep a readable scale that already suits the image. Judge the whole block and its contrast against the focal element. "
+    "Fit each text block to its own area and weigh it against the focal element. "
     f"{_ADAPTIVE_SCALE_GUIDANCE} Clear the old lettering and restore the exposed background where its footprint changes. "
     f"Follow explicit size, weight and placement requirements. Leave untargeted lettering as it appears in the source. {_EXACT_GLYPH_RENDERING}"
 )
@@ -52,7 +50,7 @@ CLAUDE_LOCAL_TYPOGRAPHY_GUIDANCE = (
     "Use the existing output fields. Leave selected_case_ids empty. Ground the letterform traits in the source's style. "
     "Identify each block by its literal copy and its own source region and alignment in final_prompt. If a location is not known, "
     "refer to where that specific copy appears in the source rather than placing it relative to other text. "
-    f"{_CLAUDE_EXACT_GLYPHS} Limit negative_prompt to concrete lettering defects and the user's explicit exclusions."
+    f"{_CLAUDE_COPY_FIDELITY} Limit negative_prompt to concrete lettering defects and the user's explicit exclusions."
 )
 _HEADLINE_FOOTPRINT_GUIDANCE = (
     "Judge the whole headline against the focal subject or grid by width, total height including line gaps, "
@@ -62,7 +60,7 @@ _HEADLINE_FOOTPRINT_GUIDANCE = (
     "Avoid compensating with wider tracking, heavier strokes or stronger contrast."
 )
 _GENERATION_HEADLINE_GUIDANCE = (
-    "Honor the chosen reading order. Judge the whole headline by width, total height including line gaps, stroke weight, visible ink and contrast. "
+    "Honor the chosen reading order and type treatment. Judge the whole headline by width, total height including line gaps, stroke weight, visible ink and contrast. "
     "Count any backing dedicated to the title in its visual weight. Keep explicit line breaks and keep the natural line widths. "
     "Do not stretch shorter lines to equal widths unless requested by the user or the locked layout. "
     "Make the combined visual weight of wrapped lines fit their reading role."
@@ -74,7 +72,7 @@ _GENERATION_IMAGE_LED_GUIDANCE = (
     "If the title and subject compete, adjust the property causing the imbalance in scale, weight, spacing or contrast. "
     f"{_ADAPTIVE_SCALE_GUIDANCE} "
     "Fit the lines to the space. Leave margin and align the block to a nearby image, panel or color-block edge as the layout allows. "
-    "Give supporting copy a quieter weight in its assigned region. Render a shared heading once on the canvas."
+    "Keep supporting copy legible at a quieter weight within its assigned region. Render a shared heading once on the canvas."
 )
 
 _NO_DESIGNED_TEXT = re.compile(
