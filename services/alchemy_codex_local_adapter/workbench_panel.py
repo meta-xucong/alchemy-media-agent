@@ -119,6 +119,9 @@ def workbench_panel_html() -> str:
     quantity = (assets / "lab-quantity.js").read_text(encoding="utf-8")
     structured_library = (assets / "v2-structured-library.js").read_text(encoding="utf-8")
     structured_style = (assets / "v2-structured-library.css").read_text(encoding="utf-8")
+    locale_style = (assets / "alchemy-locale.css").read_text(encoding="utf-8")
+    locale_catalog = (assets / "alchemy-locale-en.js").read_text(encoding="utf-8")
+    locale_script = (assets / "alchemy-locale.js").read_text(encoding="utf-8")
     state = (assets / "codex-workbench-state.mjs").read_text(encoding="utf-8").replace("export ", "")
     app = (assets / "codex-workbench.mjs").read_text(encoding="utf-8").split("\n", 1)[1]
     bridge = module.joinpath("workbench_panel_host.js").read_text(encoding="utf-8")
@@ -139,6 +142,12 @@ def workbench_panel_html() -> str:
         .replace('<script src="/static/lab-quantity.js?v=__LAB_QUANTITY_JS_VERSION__" defer></script>', "")
         .replace('<link rel="stylesheet" href="/static/v2-structured-library.css?v=__V2_STRUCTURED_CSS_VERSION__">', f"<style>{structured_style}</style>")
         .replace('<script src="/static/v2-structured-library.js?v=__V2_STRUCTURED_JS_VERSION__" defer></script>', "")
+        .replace('<link rel="stylesheet" href="/static/alchemy-locale.css?v=1">', f"<style>{locale_style}</style>")
+        .replace('<script src="/static/alchemy-locale-en.js?v=1" defer></script>', "")
+        .replace(
+            '<script src="/static/alchemy-locale.js?v=1" defer></script>',
+            f'<script type="module">{locale_catalog}\n{locale_script}</script>',
+        )
         .replace(
             '<script type="module" src="/static/codex-workbench.mjs?v=__CODEX_WORKBENCH_JS_VERSION__"></script>',
             f'<script type="module">{quantity}\n{structured_library}\n{bridge}\n{loader}\n{state}\n{app}</script>',

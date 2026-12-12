@@ -1,0 +1,63 @@
+select.alchemy-language {
+  flex: 0 0 auto;
+  min-width: 0;
+  width: auto;
+  max-inline-size: 100%;
+  margin: 0;
+  padding: 0 0.45rem;
+  height: 32px;
+  min-height: 32px;
+  appearance: auto;
+  border: 1px solid currentColor;
+  border-color: color-mix(in srgb, currentColor 24%, transparent);
+  border-radius: 999px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 0.75rem;
+  line-height: 1.2;
+  cursor: pointer;
+}
+
+.alchemy-language:hover {
+  border-color: color-mix(in srgb, currentColor 52%, transparent);
+}
+
+.alchemy-language:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
+}
+
+.alchemy-language option {
+  background-color: Canvas;
+  color: CanvasText;
+}
+
+.mobile-header-actions,
+.access-header nav,
+.workbench-controls {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.mobile-header-actions .alchemy-language {
+  height: 34px;
+  min-height: 34px;
+}
+
+@media (min-width: 1181px) {
+  .lux-header:has(.header-status [data-alchemy-language]) {
+    grid-template-columns: minmax(170px, 0.8fr) minmax(0, 1.6fr) minmax(405px, max-content);
+  }
+}
+
+@media (max-width: 1180px) {
+  .lux-header .header-status .alchemy-language {
+    margin-inline-start: auto;
+  }
+}
+
+html[lang="en"] .h5-quick-guide span {
+  text-align: center;
+  white-space: normal;
+}

@@ -155,6 +155,57 @@ def test_home_only_exposes_account_center_api_mcp_entry(native, account_browser,
 
 
 @pytest.mark.parametrize("mobile", [False, True])
+def test_frontend_language_switch_preserves_draft_and_option_values(native, account_browser, mobile):
+    page = account_browser.new_page(viewport={"width": 375 if mobile else 1440, "height": 900})
+
+    def route_handler(route):
+        parsed = urlsplit(route.request.url)
+        assert parsed.hostname == "ui.test"
+        if parsed.path.startswith("/api/"):
+            route.fulfill(status=401, json={"detail": "Offline UI test"})
+            return
+        response = native.client.get(parsed.path)
+        route.fulfill(status=response.status_code, body=response.content,
+                      content_type=response.headers.get("content-type"))
+
+    page.route("**/*", route_handler)
+    try:
+        page.goto("https://ui.test/h5" if mobile else "https://ui.test/?desktop=1")
+        picker = page.locator("[data-alchemy-language]")
+        expect(picker).to_have_value("zh-CN")
+        page.evaluate("""() => {
+          document.querySelector('#v1SimplePromptInput').value = '示例草稿';
+          const fixture = document.createElement('div');
+          fixture.innerHTML = '<p id="locale-history" data-alchemy-preserve>已完成</p>'
+            + '<p id="locale-status">正在读取 V2 设置和案例。</p>'
+            + '<select id="locale-choice"><option>删除</option></select>';
+          document.body.append(fixture);
+        }""")
+
+        picker.select_option("en")
+        expect(page.locator("html")).to_have_attribute("lang", "en")
+        expect(picker).to_have_attribute("aria-label", "Interface language")
+        expect(page.locator("#v1SimplePromptInput")).to_have_value("示例草稿")
+        expect(page.locator("#locale-history")).to_have_text("已完成")
+        expect(page.locator("#locale-status")).to_have_text("Loading V2 settings and cases.")
+        expect(page.locator("#locale-choice")).to_have_value("删除")
+        expect(page.locator("#locale-choice option")).to_have_attribute("label", "Delete")
+        assert page.locator("#locale-status").evaluate("(node) => AlchemyLocale.sourceText(node)") == "正在读取 V2 设置和案例。"
+        page.locator("#locale-status").evaluate("(node) => { node.textContent = '已完成'; }")
+        expect(page.locator("#locale-status")).to_have_text("Completed")
+
+        picker.select_option("zh-CN")
+        expect(page.locator("#locale-status")).to_have_text("已完成")
+        assert page.locator("#locale-choice option").get_attribute("label") is None
+        picker.select_option("en")
+        page.goto("https://ui.test/mcp-download")
+        expect(page.locator("[data-alchemy-language]")).to_have_value("en")
+        expect(page.locator("h1")).to_have_text("Connect Alchemy to Codex")
+    finally:
+        page.close()
+
+
+@pytest.mark.parametrize("mobile", [False, True])
 def test_account_access_accepts_existing_session_cookie(native, account_browser, mobile):
     page = account_browser.new_page(viewport={"width": 390 if mobile else 1280, "height": 900})
     page.context.add_cookies([{"name": "alchemy_veyra_session", "value": "session-a", "domain": "ui.test", "path": "/"}])

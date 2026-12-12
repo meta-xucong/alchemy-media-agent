@@ -4660,7 +4660,7 @@ function renderV3Projects() {
       <div class="v3-project-thumb-wrap">
         ${thumbnails.length ? `<img class="v3-project-thumb" alt="" loading="lazy" decoding="async" />` : `<span class="v3-project-thumb-placeholder" aria-hidden="true"></span>`}
       </div>
-      <div class="v3-project-goal-slot" title="${escapeHtml(projectGoal)}">
+      <div class="v3-project-goal-slot" title="${escapeHtml(projectGoal)}" data-alchemy-preserve>
         <p>${escapeHtml(projectGoal)}</p>
       </div>
       <div class="v3-history-meta">
@@ -5194,8 +5194,12 @@ function renderV3ProjectDetail() {
     v3State.selectedTemplate = project.primary_template_id;
   }
   const projectTitle = project ? v3ProjectDisplayTitle(project) : "未打开项目";
-  if (els.v3ProjectTitle) els.v3ProjectTitle.textContent = projectTitle;
+  if (els.v3ProjectTitle) {
+    globalThis.AlchemyLocale?.preserve(els.v3ProjectTitle, Boolean(project));
+    els.v3ProjectTitle.textContent = projectTitle;
+  }
   if (els.v3ProjectGoal) {
+    globalThis.AlchemyLocale?.preserve(els.v3ProjectGoal);
     const goal = project ? v3ShortText(v3ProjectDisplayGoal(project, ""), 140) : "";
     els.v3ProjectGoal.textContent = goal;
     els.v3ProjectGoal.hidden = !goal || goal === projectTitle;
@@ -6483,9 +6487,8 @@ async function removeV3OutputFromProject(item, actionButton = null) {
     updateV3Notice("这张图暂时没有可移除的记录。", "warning");
     return;
   }
-  const ok = window.confirm(
-    "从当前项目成果中移除这张图？\n\n它不会删除服务器中的图片文件或项目历史，只会停止把这张图作为当前项目成果和后续生成方向。",
-  );
+  const confirmationText = "从当前项目成果中移除这张图？\n\n它不会删除服务器中的图片文件或项目历史，只会停止把这张图作为当前项目成果和后续生成方向。";
+  const ok = window.confirm(globalThis.AlchemyLocale?.translate(confirmationText) ?? confirmationText);
   if (!ok) return;
   const originalButtonContent = actionButton?.innerHTML || "";
   try {
@@ -6528,7 +6531,8 @@ async function rejectV3OutputItem(item) {
   const projectId = v3State.currentProject?.project_id;
   if (!projectId) return;
   const outputId = v3OutputItemIdentity(item);
-  const plainText = window.prompt("不想继续哪一点？例如：太暗、太乱、主体不清楚、风格不对");
+  const confirmationText = "不想继续哪一点？例如：太暗、太乱、主体不清楚、风格不对";
+  const plainText = window.prompt(globalThis.AlchemyLocale?.translate(confirmationText) ?? confirmationText);
   if (!plainText || !plainText.trim()) return;
   try {
     setV3Busy(true, "正在记录反馈...");
@@ -8194,7 +8198,8 @@ function renderV3ProjectTimeline() {
 async function archiveV3Project(projectId) {
   if (!projectId) return;
   const currentTitle = v3State.currentProject?.project_id === projectId ? v3State.currentProject?.title : "";
-  const ok = window.confirm(`归档${currentTitle ? `「${currentTitle}」` : "这个项目"}？归档后它不会出现在最近项目里。`);
+  const confirmationText = `归档${currentTitle ? `「${currentTitle}」` : "这个项目"}？归档后它不会出现在最近项目里。`;
+  const ok = window.confirm(globalThis.AlchemyLocale?.translate(confirmationText) ?? confirmationText);
   if (!ok) return;
   try {
     setV3Busy(true, "归档项目中...");
@@ -8228,7 +8233,8 @@ async function deleteV3Project(projectId) {
     ? v3State.currentProject
     : v3State.projects.find((item) => item?.project_id === projectId);
   const title = v3ProjectDisplayTitle(project, "这个项目");
-  const ok = window.confirm(`确定删除「${title}」吗？\n\n这个项目、项目记录和项目里的图片会从 V3 删除，用来释放服务器空间。此操作不可恢复。`);
+  const confirmationText = `确定删除「${title}」吗？\n\n这个项目、项目记录和项目里的图片会从 V3 删除，用来释放服务器空间。此操作不可恢复。`;
+  const ok = window.confirm(globalThis.AlchemyLocale?.translate(confirmationText) ?? confirmationText);
   if (!ok) return;
   try {
     setV3Busy(true, "正在删除项目...");
@@ -9673,7 +9679,8 @@ async function activateV3VisualAsset(visualAssetId) {
   const asset = v3State.visualAssets.find((item) => item.visual_asset_id === visualAssetId);
   const versionId = asset?.latest_preparation?.version_id;
   if (!asset || !versionId || v3State.visualAssetBusy) return;
-  if (!window.confirm("确认启用这个人物资产版本吗？之后只有在项目中明确选择它，新的任务才会使用它。")) return;
+  const confirmationText = "确认启用这个人物资产版本吗？之后只有在项目中明确选择它，新的任务才会使用它。";
+  if (!window.confirm(globalThis.AlchemyLocale?.translate(confirmationText) ?? confirmationText)) return;
   v3State.visualAssetBusy = true;
   v3State.visualAssetWorkflowAssetId = visualAssetId;
   v3State.visualAssetWorkflowStage = "activating";
@@ -9700,7 +9707,8 @@ async function activateV3VisualAsset(visualAssetId) {
 
 async function archiveV3VisualAsset(visualAssetId) {
   if (!visualAssetId || v3State.visualAssetBusy) return;
-  if (!window.confirm("归档后它不能再用于新的项目选择，历史任务不会改变。确认归档吗？")) return;
+  const confirmationText = "归档后它不能再用于新的项目选择，历史任务不会改变。确认归档吗？";
+  if (!window.confirm(globalThis.AlchemyLocale?.translate(confirmationText) ?? confirmationText)) return;
   v3State.visualAssetBusy = true;
   renderV3VisualAssetLibrary();
   try {
@@ -9949,7 +9957,7 @@ function v3VisualAssetPanelProjectId(panel = els.v3ProjectVisualAssetPanel) {
   if (currentId) return currentId;
   const existing = panel?.dataset?.v3ProjectId || "";
   if (existing) return existing;
-  const title = String(els.v3ProjectTitle?.textContent || "").replace("...", "").trim();
+  const title = String(window.AlchemyLocale?.sourceText(els.v3ProjectTitle) ?? els.v3ProjectTitle?.textContent ?? "").replace("...", "").trim();
   const projects = Array.isArray(v3State.projects) ? v3State.projects : [];
   const visibleProject = title
     ? projects.find((project) => v3ProjectDisplayTitle(project).startsWith(title) || title.startsWith(v3ShortText(v3ProjectDisplayTitle(project), 24).replace("...", "")))
@@ -10066,7 +10074,8 @@ async function clearV3ProjectVisualAssetBinding() {
   const projectId = v3State.currentProject?.project_id;
   const bindings = v3State.projectVisualAssetBindings.filter((binding) => binding.status === "active");
   if (!projectId || !bindings.length || v3State.visualAssetBusy) return;
-  if (!window.confirm("确认解除本项目的视觉资产选择吗？只影响后续新任务，历史任务不会改变。")) return;
+  const confirmationText = "确认解除本项目的视觉资产选择吗？只影响后续新任务，历史任务不会改变。";
+  if (!window.confirm(globalThis.AlchemyLocale?.translate(confirmationText) ?? confirmationText)) return;
   v3State.visualAssetBusy = true;
   try {
     for (const binding of bindings) {
@@ -10427,7 +10436,10 @@ async function syncV3ProjectDetailInBackground(projectId, detailEpoch) {
 
 function renderV3ProjectOpeningState(projectId) {
   const project = v3State.projects.find((item) => item?.project_id === projectId) || null;
-  if (els.v3ProjectTitle) els.v3ProjectTitle.textContent = project ? v3ProjectDisplayTitle(project) : "正在进入项目";
+  if (els.v3ProjectTitle) {
+    globalThis.AlchemyLocale?.preserve(els.v3ProjectTitle, Boolean(project));
+    els.v3ProjectTitle.textContent = project ? v3ProjectDisplayTitle(project) : "正在进入项目";
+  }
   if (els.v3ProjectGoal) {
     els.v3ProjectGoal.textContent = project
       ? `正在读取：${v3ShortText(v3ProjectDisplayGoal(project), 86)}`
@@ -10755,7 +10767,8 @@ async function maybePersistV3UploadedReferences(uploadedAssets = []) {
   if (!projectId || !assets.length) return;
   const isEcommerce = v3State.selectedScenario === "ecommerce";
   if (!isEcommerce) return; // Standard references belong only to the explicit current task.
-  const shouldPersist = isEcommerce || window.confirm("要把这次上传的参考图作为本项目后续参考吗？");
+  const confirmationText = "要把这次上传的参考图作为本项目后续参考吗？";
+  const shouldPersist = isEcommerce || window.confirm(globalThis.AlchemyLocale?.translate(confirmationText) ?? confirmationText);
   if (!shouldPersist) return;
   for (const asset of assets) {
     await request(`${v3ApiBase}/projects/${encodeURIComponent(projectId)}/references`, {
@@ -14396,7 +14409,7 @@ function snapshotPreview(preview, label) {
     ? {
         className: preview.className,
         backgroundImage: preview.style.backgroundImage || "",
-        label: label?.textContent || "",
+        label: window.AlchemyLocale?.sourceText(label) ?? label?.textContent ?? "",
       }
     : null;
 }
@@ -14841,7 +14854,7 @@ async function createSession({ announce = true } = {}) {
 }
 
 async function startNewSession() {
-  const originalText = els.newSessionBtn.textContent;
+  const originalText = globalThis.AlchemyLocale?.sourceText(els.newSessionBtn) ?? els.newSessionBtn.textContent;
   els.newSessionBtn.disabled = true;
   els.newSessionBtn.textContent = "创建中";
   showGlobalToast("正在创建新会话。");
@@ -15311,7 +15324,7 @@ async function initV2({ silent = true, force = false } = {}) {
     renderV2ProviderInheritance();
     renderV2Brain(null, orchestratorStatus);
     renderV2AssetPanel();
-    if (els.v2NoticeBar?.textContent === loadingNotice) updateV2Notice("");
+    if ((window.AlchemyLocale?.sourceText(els.v2NoticeBar) ?? els.v2NoticeBar?.textContent) === loadingNotice) updateV2Notice("");
   } catch (error) {
     v2State.loaded = false;
     if (els.v2HealthState) els.v2HealthState.textContent = "离线";
@@ -15519,7 +15532,7 @@ function v2ClaudeFallbackModelQueue() {
 
 async function applyV2ModelSettings() {
   if (!els.v2ModelApplyBtn) return;
-  const originalText = els.v2ModelApplyBtn.textContent;
+  const originalText = globalThis.AlchemyLocale?.sourceText(els.v2ModelApplyBtn) ?? els.v2ModelApplyBtn.textContent;
   els.v2ModelApplyBtn.disabled = true;
   els.v2ModelApplyBtn.textContent = "应用中";
   updateV2Notice("正在应用 V2 模型配置。", "info");
@@ -16742,6 +16755,7 @@ function renderV2SelectedCases(cases) {
     const row = document.createElement("div");
     row.className = "v2-case-row";
     const title = document.createElement("strong");
+    globalThis.AlchemyLocale?.preserve(title, true);
     title.textContent = item.title || item.case_id;
     const reason = document.createElement("span");
     reason.textContent = v2ReasonLabel(item.why_selected) || item.category || item.case_id;
@@ -17099,6 +17113,7 @@ function renderV2History(items) {
     const meta = document.createElement("div");
     meta.className = "v2-history-meta";
     const prompt = document.createElement("strong");
+    globalThis.AlchemyLocale?.preserve(prompt, Boolean(cardPrompt));
     prompt.textContent = cardPrompt || item.output_id;
     const details = document.createElement("span");
     details.textContent = historyDetailText(historyRecordLabel(item), v2HistoryProviderResultText(item), formatDate(item.created_at));
@@ -17224,7 +17239,9 @@ function renderV2FavoriteReferencePicker() {
     const meta = document.createElement("span");
     meta.className = "favorite-picker-meta";
     const title = document.createElement("strong");
-    title.textContent = v2HistoryCardPrompt(item) || item.output_id || `2.0 星标图片 ${index + 1}`;
+    const originalPrompt = v2HistoryCardPrompt(item);
+    globalThis.AlchemyLocale?.preserve(title, Boolean(originalPrompt));
+    title.textContent = originalPrompt || item.output_id || `2.0 星标图片 ${index + 1}`;
     const detail = document.createElement("span");
     detail.textContent = historyDetailText(historyRecordLabel(item), v2HistoryProviderResultText(item), formatDate(item.created_at || item.updated_at));
     const action = document.createElement("em");
@@ -17338,7 +17355,8 @@ async function deleteV2HistoryItem(item, card) {
     updateV2Notice("这条历史记录不可删除。", "warning");
     return;
   }
-  const confirmed = window.confirm("删除后这张图片将从 2.0 历史记录中移除。确认删除？");
+  const confirmationText = "删除后这张图片将从 2.0 历史记录中移除。确认删除？";
+  const confirmed = window.confirm(globalThis.AlchemyLocale?.translate(confirmationText) ?? confirmationText);
   if (!confirmed) return;
   const deleteButton = card?.querySelector(".delete-link");
   if (deleteButton) {
@@ -18560,6 +18578,7 @@ function renderVeyraAccountHistory(items = []) {
     const meta = document.createElement("div");
     meta.className = "account-history-meta";
     const title = document.createElement("strong");
+    globalThis.AlchemyLocale?.preserve(title, Boolean(cardPrompt));
     title.textContent = cardPrompt || item.output_id || `生成记录 ${index + 1}`;
     const detail = document.createElement("span");
     detail.textContent = historyDetailText(
@@ -18660,6 +18679,7 @@ function renderVeyraTemplateHistory(items = []) {
     const meta = document.createElement("div");
     meta.className = "account-template-meta";
     const title = document.createElement("strong");
+    globalThis.AlchemyLocale?.preserve(title, Boolean(item.title));
     title.textContent = item.title || item.case_id || `模板 ${index + 1}`;
     const summary = document.createElement("p");
     summary.textContent = item.summary || "V2.0 生成时使用过的视觉模板。";
@@ -20125,6 +20145,7 @@ function renderFavoritePicker() {
     const meta = document.createElement("div");
     meta.className = "favorite-picker-meta";
     const title = document.createElement("strong");
+    globalThis.AlchemyLocale?.preserve(title, true);
     title.textContent = item.original_prompt || item.prompt || item.id;
     const detail = document.createElement("span");
     detail.textContent = favoriteRevisionDetail(item);
@@ -20413,7 +20434,8 @@ async function deleteHistoryItem(item, card) {
     showNotice("这条历史记录不可删除。", "warning");
     return;
   }
-  const confirmed = window.confirm("删除后这张图片将从历史记录中移除，并删除本地文件。确认删除？");
+  const confirmationText = "删除后这张图片将从历史记录中移除，并删除本地文件。确认删除？";
+  const confirmed = window.confirm(globalThis.AlchemyLocale?.translate(confirmationText) ?? confirmationText);
   if (!confirmed) return;
   const deleteButton = card.querySelector(".delete-link");
   if (deleteButton) {
@@ -20493,6 +20515,7 @@ function selectHistoryItem(item, card) {
 }
 
 function openImageLightbox({ id, title, url, downloadUrl, thumbnailUrl, previewUrl, v2Preview = false, v2Review, format, meta, promptText, actions = [] }) {
+  globalThis.AlchemyLocale?.preserve(els.lightboxTitle, Boolean(title));
   els.lightboxTitle.textContent = title || "图片预览";
   els.lightboxImage.alt = title || "放大预览图";
   els.lightboxImage.dataset.fullUrl = url || "";
@@ -20522,6 +20545,7 @@ function openImageLightbox({ id, title, url, downloadUrl, thumbnailUrl, previewU
   els.lightboxV2ReviewDetails.hidden = !reviewReason;
   els.lightboxV2ReviewReason.textContent = reviewReason;
   const fullPrompt = promptText || "";
+  globalThis.AlchemyLocale?.preserve(els.lightboxPromptText, Boolean(fullPrompt));
   els.lightboxPromptText.textContent = fullPrompt || "这张图片没有记录到提示词。";
   els.lightboxPromptText.scrollTop = 0;
   els.lightboxPromptBtn.disabled = !fullPrompt;
@@ -20815,7 +20839,7 @@ function normalizeOriginalDownloadUrl(url = "") {
 
 async function downloadImageFile(url, filename, link) {
   url = normalizeOriginalDownloadUrl(url);
-  const originalText = link?.textContent;
+  const originalText = globalThis.AlchemyLocale?.sourceText(link) ?? link?.textContent;
   if (link?.dataset.downloading === "true") return;
   if (link) {
     link.dataset.downloading = "true";

@@ -298,7 +298,8 @@
 
   async function unbindNode(item, button) {
     if (state.unbinding || state.loading || state.redeeming) return;
-    if (!window.confirm("解绑这台节点？已获得的积分会保留，解绑后新交付的图片不再计入当前账户。")) return;
+    const message = "解绑这台节点？已获得的积分会保留，解绑后新交付的图片不再计入当前账户。";
+    if (!window.confirm(window.AlchemyLocale?.translate(message) ?? message)) return;
     const token = readToken();
     state.unbinding = true;
     button.disabled = true;

@@ -28,6 +28,7 @@ def main() -> None:
         "codex-workbench.html", "codex-workbench.css", "codex-workbench.mjs", "codex-workbench-state.mjs", "lab-quantity.js",
         "v2-structured-library.js", "v2-structured-library.css",
         "alchemy-logo.js",
+        "alchemy-locale.css", "alchemy-locale-en.js", "alchemy-locale.js",
         "codex-lab-chrome-v1.jpg", "codex-lab-copper-v1.jpg", "codex-lab-lacquer-v1.jpg",
     ):
         files[f"{PACKAGE}/workbench_assets/{filename}"] = (static / filename).read_bytes()

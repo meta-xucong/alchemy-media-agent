@@ -375,7 +375,8 @@ function initializeBridgeAdmin() {
     }
     const count = Number(form.dataset.rewardableImages);
     const boundary = Number.isSafeInteger(count) && count >= 0 ? count.toLocaleString("zh-CN") : "当前可验证的";
-    if (!window.confirm(`节点 ${form.dataset.nodeId} 将从账号 ${oldUserId} 转到账号 ${newUserId}。截至 Bridge 当前已确认 ${boundary} 张可计奖图片，历史累计保留给原账号，新账号从该计数之后开始。继续吗？`)) return;
+    const message = `节点 ${form.dataset.nodeId} 将从账号 ${oldUserId} 转到账号 ${newUserId}。截至 Bridge 当前已确认 ${boundary} 张可计奖图片，历史累计保留给原账号，新账号从该计数之后开始。继续吗？`;
+    if (!window.confirm(window.AlchemyLocale?.translate(message) ?? message)) return;
     correctingRewardBinding = true;
     const button = form.querySelector('button[type="submit"]');
     if (button) { button.disabled = true; button.textContent = "正在修正…"; }

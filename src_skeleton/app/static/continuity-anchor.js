@@ -71,7 +71,7 @@
     }
     const message = output ? "将这张已通过图片设为唯一连续性主图？原主图会被替换，历史记录保留。" : "解除当前主图？解绑后不会自动从历史补回。";
     if (pending.has(project.project_id)) return;
-    if (!window.confirm(message)) return;
+    if (!window.confirm(window.AlchemyLocale?.translate(message) ?? message)) return;
     const operation = {outputId: output ? String(output.output_id) : null, buttons: new Set()};
     pending.set(project.project_id, operation);
     showLoading(button, operation);

@@ -1,0 +1,187 @@
+(() => {
+  "use strict";
+
+  const storageKey = "alchemy.ui.locale";
+  const picker = "[data-alchemy-language]";
+  const verbatim = "[translate=no], [data-alchemy-preserve], [contenteditable]:not([contenteditable=false])";
+  const literalText = "code, pre, script, style, noscript, textarea, option, svg, kbd, samp";
+  const textAttributes = ["aria-label", "alt", "placeholder", "title"];
+  const catalog = window.AlchemyUiEnglish || {};
+  const patterns = [
+    [/^(\d+)\s*张$/u, (_, count) => `${count} ${count === "1" ? "image" : "images"}`],
+    [/^(\d+)\s*个$/u, (_, count) => `${count} ${count === "1" ? "item" : "items"}`],
+    [/^(\d+)\s*个项目$/u, (_, count) => `${count} ${count === "1" ? "project" : "projects"}`],
+    [/^(\d+)\s*张图片$/u, (_, count) => `${count} ${count === "1" ? "image" : "images"}`],
+    [/^(\d+)\s*条事件$/u, (_, count) => `${count} ${count === "1" ? "event" : "events"}`],
+    [/^(生成结果|生成记录|模板|2\.0 星标图片)\s+(\d+)$/u, (_, label, count) => `${catalog[label] || label} ${count}`],
+    [/^(全部|已启用|已完成|可用)\s+(\d+)$/u, (_, name, count) => `${catalog[name]} ${count}`],
+    [/^(\d+)\s*张 · (自动画幅|竖版|横版|方图)(?: · (PNG|JPEG|WEBP) · (低|中|高|自动))?$/u,
+      (_, count, aspect, format, quality) => `${count} ${count === "1" ? "image" : "images"} · ${catalog[aspect]}${format ? ` · ${format} · ${catalog[quality]}` : ""}`],
+    [/^已选择\s*(\d+)\s*张$/u, (_, count) => `${count} selected`],
+    [/^已添加\s*(\d+)\s*张参考图$/u, (_, count) => `${count} ${count === "1" ? "reference" : "references"} added`],
+    [/^剩余\s*(\d+)\s*张$/u, (_, count) => `${count} remaining`],
+    [/^加载更多[（(](\d+)[）)]$/u, (_, count) => `Load more (${count})`],
+    [/^加载更多[（(](\d+)\s*\/\s*(\d+)[）)]$/u, (_, count, total) => `Load more (${count}/${total})`],
+    [/^模板[：:]\s*(.+)$/u, (_, name) => `Template: ${name}`],
+    [/^当前项目[：:]\s*(.+)$/u, (_, name) => `Current project: ${name}`],
+    [/^余额[：:]\s*(.+)$/u, (_, amount) => `Balance: ${amount}`],
+    [/^提示词[：:]\s*(.+)$/u, (_, prompt) => `Prompt: ${prompt}`],
+    [/^已选\s*(\d+)\s*\/\s*(\d+)\s*张$/u, (_, count, max) => `${count} of ${max} selected`],
+    [/^(星标|历史)记录 ([\d–]+)\s*\/\s*(\d+) · 本窗口显示 (\d+) 张$/u,
+      (_, name, range, total, count) => `${name === "星标" ? "Starred images" : "History"} ${range} / ${total} · ${count} shown`],
+    [/^已选 · (.+)$/u, (_, names) => `Selected · ${names}`],
+    [/^已用 (.+)$/u, (_, elapsed) => `Elapsed: ${elapsed}`],
+    [/^强度[：:]\s*(.+)$/u, (_, intensity) => `Effort: ${translate(intensity)}`],
+    [/^(查看项目图片|打开项目主页)[：:]\s*([\s\S]+)$/u, (_, label, title) => `${catalog[label]}: ${title}`],
+    [/^(初始化失败|2\.0 历史加载失败|历史加载失败|项目加载失败|生成失败|V1 未完成|V2\.0 Agent 失败|登录失败)[：:]\s*([\s\S]+)$/u,
+      (_, label, detail) => `${catalog[label]}: ${translate(detail)}`],
+    [/^确定删除「(.+)」吗？\s+这个项目(?:和项目里的 V3 图片会被删除|、项目记录和项目里的图片会从 V3 删除)，用来释放服务器空间。此操作不可恢复。$/u,
+      (_, name) => `Delete “${name}”?\n\nThis permanently deletes the project and its V3 images.`],
+    [/^归档(?:「(.+)」|这个项目)？归档后它不会出现在最近项目里。$/u,
+      (_, name) => `Archive ${name ? `“${name}”` : "this project"}? It will be removed from recent projects.`],
+    [/^节点 (.+) 将从账号 (.+) 转到账号 (.+)。截至 Bridge 当前已确认 (\d+) 张可计奖图片，历史累计保留给原账号，新账号从该计数之后开始。继续吗？$/u,
+      (_, node, from, to, count) => `Transfer node ${node} from ${from} to ${to}? The original account keeps its rewards for the ${count} confirmed images. The new account earns rewards on later images.`],
+  ];
+
+  const originalText = new WeakMap();
+  const originalAttributes = new WeakMap();
+  let locale = "zh-CN";
+  try {
+    if (localStorage.getItem(storageKey) === "en") locale = "en";
+  } catch {
+    // The page still supports switching when storage is unavailable.
+  }
+
+  function translate(value) {
+    if (locale !== "en" || !value || !/[\p{Script=Han}。；]/u.test(value)) return value;
+    const core = value.trim().replace(/\s+/gu, " ");
+    const direct = Object.hasOwn(catalog, core) ? catalog[core] : null;
+    if (direct) return value.replace(value.trim(), () => direct);
+    const trimmed = value.trim();
+    for (const [pattern, render] of patterns) {
+      const match = trimmed.match(pattern);
+      if (match) return value.replace(trimmed, () => render(...match));
+    }
+    if (value.includes(" · ")) return value.split(" · ").map(translate).join(" · ");
+    return value;
+  }
+
+  function sourceText(node) {
+    if (node?.nodeType === Node.TEXT_NODE) {
+      const saved = originalText.get(node);
+      return saved && node.data === saved.shown ? saved.source : node.data;
+    }
+    return node ? Array.from(node.childNodes, sourceText).join("") : "";
+  }
+
+  function updateText(node) {
+    const parent = node.parentElement;
+    if (!parent || parent.closest(literalText)) return;
+    const source = sourceText(node);
+    const shown = parent.closest(verbatim) ? source : translate(source);
+    if (source === shown) originalText.delete(node);
+    else originalText.set(node, { source, shown });
+    if (node.data !== shown) node.data = shown;
+  }
+
+  function updateAttribute(element, name, fallback = "") {
+    const current = element.getAttribute(name);
+    const attributes = originalAttributes.get(element) || new Map();
+    const saved = attributes.get(name);
+    const source = saved && current === saved.shown ? saved.source : current;
+    const text = source ?? fallback;
+    const translated = element.closest(verbatim) ? text : translate(text);
+    const shown = translated === text ? source : translated;
+    if (shown === source) {
+      attributes.delete(name);
+    } else {
+      attributes.set(name, { source, shown });
+      originalAttributes.set(element, attributes);
+    }
+    if (shown === current) return;
+    if (shown === null) element.removeAttribute(name);
+    else element.setAttribute(name, shown);
+  }
+
+  function updateElement(element) {
+    for (const name of textAttributes) {
+      if (element.hasAttribute(name) || originalAttributes.get(element)?.has(name)) {
+        updateAttribute(element, name);
+      }
+    }
+    if (element.matches("option, optgroup") && !element.closest(picker)) {
+      // An option without a value attribute uses its source text as the submitted value.
+      updateAttribute(element, "label", element.matches("option") ? element.textContent : "");
+    }
+    if (element.matches(picker) && element.value !== locale) element.value = locale;
+  }
+
+  function updateTree(root) {
+    if (root.nodeType === Node.TEXT_NODE) {
+      updateText(root);
+      return;
+    }
+    if (root.nodeType !== Node.ELEMENT_NODE) return;
+    updateElement(root);
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT);
+    while (walker.nextNode()) {
+      const node = walker.currentNode;
+      if (node.nodeType === Node.TEXT_NODE) updateText(node);
+      else updateElement(node);
+    }
+  }
+
+  function renderLocale() {
+    observer.disconnect();
+    document.documentElement.lang = locale;
+    updateTree(document.documentElement);
+    observer.observe(document.documentElement, {
+      childList: true,
+      subtree: true,
+      characterData: true,
+      attributes: true,
+      attributeFilter: [...textAttributes, "label", "data-alchemy-preserve", "translate"],
+    });
+  }
+
+  document.addEventListener("change", (event) => {
+    if (!event.target.matches?.(picker)) return;
+    locale = event.target.value === "en" ? "en" : "zh-CN";
+    try {
+      localStorage.setItem(storageKey, locale);
+    } catch {
+      // Apply the choice for this page even when it cannot be saved.
+    }
+    renderLocale();
+  });
+
+  window.addEventListener("storage", (event) => {
+    if (event.key !== storageKey && event.key !== null) return;
+    locale = event.newValue === "en" ? "en" : "zh-CN";
+    renderLocale();
+  });
+
+  function preserve(element, enabled = true) {
+    element?.toggleAttribute("data-alchemy-preserve", enabled);
+  }
+
+  window.AlchemyLocale = Object.freeze({ preserve, sourceText, translate });
+  const observer = new MutationObserver((changes) => {
+    for (const change of changes) {
+      if (change.type === "attributes") {
+        if (change.attributeName === "data-alchemy-preserve" || change.attributeName === "translate") {
+          updateTree(change.target);
+        } else {
+          updateElement(change.target);
+        }
+      } else if (change.type === "characterData") {
+        if (change.target.parentElement?.matches("option")) updateElement(change.target.parentElement);
+        else updateText(change.target);
+      } else {
+        if (change.target.matches?.("option")) updateElement(change.target);
+        for (const node of change.addedNodes) updateTree(node);
+      }
+    }
+  });
+  if (locale === "en") renderLocale();
+})();
