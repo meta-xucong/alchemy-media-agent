@@ -86,7 +86,8 @@ QR_EXCLUSION_PATTERN = re.compile(
 TEMPLATE_REPLACEMENT_RELATIONSHIPS = {"replace_template_subject", "replace_template_food_subject"}
 TEMPLATE_COLOR_LAYOUT_GUIDANCE = (
     "For existing color regions, preserve their positions, relative areas and shared edges around the hero and title. "
-    "A palette does not imply new bands or panels. Keep a single backdrop as one field; use secondary tones on existing objects or details. "
+    "A palette does not imply new bands or panels. Keep a single backdrop as one field. "
+    "This governs the backdrop; keep the assigned colors of lettering and subjects. "
     "Keep viewpoint and panels. Honor explicit layout changes."
 )
 TEMPLATE_BLANK_SPACE_RULE = (

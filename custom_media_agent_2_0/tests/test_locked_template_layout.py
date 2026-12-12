@@ -153,6 +153,7 @@ def test_hand_selected_case_keeps_primary_color_regions_and_excludes_alternate_s
         brain._build_inline_json_prompt(tmp_path),
     ):
         assert "A palette does not imply new bands or panels" in prompt
+        assert "This governs the backdrop; keep the assigned colors of lettering and subjects" in prompt
         assert "vibrant forest-green background" in prompt
         assert "pastel pink background" not in prompt.lower()
 
