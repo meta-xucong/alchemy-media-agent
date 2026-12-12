@@ -41,6 +41,7 @@ from app.services.typography_design import (
     CLAUDE_LOCAL_TYPOGRAPHY_GUIDANCE,
     CLAUDE_TYPOGRAPHY_FINAL_GUIDANCE,
     CLAUDE_TYPOGRAPHY_GUIDANCE,
+    CLAUDE_VISUAL_AUTHORITY,
     build_typography_profile,
     typography_focal_guidance,
     is_local_typography_edit,
@@ -84,7 +85,7 @@ _CLAUDE_CODE_IMMEDIATE_MODEL_FALLBACK_FAILURES = {
     "kimi_upstream_error",
     "upstream_context_canceled",
 }
-_CLAUDE_DECISION_CACHE_SCHEMA = "claude_decision_v20_shared_typography_reading_order"
+_CLAUDE_DECISION_CACHE_SCHEMA = "claude_decision_v21_coherent_visual_directives"
 _DECISION_CACHE_MAX_ENTRIES = 128
 _DECISION_CACHE_MAX_BYTES = 8 * 1024 * 1024
 _DECISION_CACHE_MAX_ENTRY_BYTES = 64 * 1024
@@ -1833,6 +1834,7 @@ def _coerce_checkpoint_payload(payload: dict[str, Any], schema: dict[str, Any], 
 def _checkpoint_system_prompt() -> str:
     return QR_PRESERVATION_INSTRUCTION + "\n" + (
         "You are the central creative brain for a staged image-generation orchestrator. "
+        f"{CLAUDE_VISUAL_AUTHORITY} "
         "Make a complete high-quality decision for the current narrow stage with bounded internal deliberation. "
         "For ordinary food, product, poster, menu, layout, or style-planning tasks, complete the requested schema. "
         "Think silently, then emit the compressed answer immediately. "
@@ -3741,6 +3743,7 @@ def _sanitize_case_excerpt_sentence(value: str) -> str:
 def _system_prompt() -> str:
     return (
         "You are the highest-level creative orchestration brain for a custom image generation agent. "
+        f"{CLAUDE_VISUAL_AUTHORITY} "
         "Return only compact executable JSON matching the schema. No markdown, explanations, analysis, "
         f"chain-of-thought, or extra keys. Keep total JSON under {_CLAUDE_INLINE_JSON_CHAR_BUDGET} characters."
     )

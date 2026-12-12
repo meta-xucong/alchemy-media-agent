@@ -167,6 +167,16 @@ def test_reading_order_is_shared_before_and_after_claude(brief, expected, exclud
         assert excluded not in prompt
 
 
+def test_claude_entrypoints_make_concrete_design_and_protected_copy_authoritative():
+    from app.services import claude_orchestrator as brain
+
+    for guidance in (brain._checkpoint_system_prompt(), brain._system_prompt()):
+        assert "A hierarchy label cannot compensate for styling that competes with the focal subject" in guidance
+        assert "choose a leading emphasis cue and temper the others" in guidance
+        assert "Copy exclusions apply to newly rendered text" in guidance
+        assert "preserve protected existing lettering on the source" in guidance
+
+
 def test_final_claude_art_direction_replaces_the_draft_in_the_provider_prompt():
     case = get_structured_case("case_structured_545")
     draft_hierarchy = "Start with oversized lettering instead of the building."

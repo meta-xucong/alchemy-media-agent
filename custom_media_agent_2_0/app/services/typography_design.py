@@ -20,10 +20,18 @@ _READING_ORDER_GUIDANCE = (
 )
 _ADAPTIVE_SCALE_GUIDANCE = "Change scale when it improves fit, legibility or reading order."
 _FOCAL_GUIDANCE = {
-    "image_led": "The hero image or photo grid is the first read. In its supporting headline, balance a strong scale, weight, width or contrast with restraint elsewhere.",
+    "image_led": "The hero image or photo grid is the first read; the headline leads only among the text.",
     "type_led": "The lettering is the first read. Size and style it for that role.",
     "information_led": "The information groups lead. The heading introduces them and labels guide scanning.",
 }
+CLAUDE_VISUAL_AUTHORITY = (
+    "The required reading order must be implemented by the visual properties in the final directive. "
+    "A hierarchy label cannot compensate for styling that competes with the focal subject. "
+    "For text that follows the imagery, choose a leading emphasis cue and temper the others: if the ink or strokes are emphatic, "
+    "keep tracking and the total block in proportion to the image, including line count. If the text itself is meant to lead, style it accordingly. "
+    "Find conflicts before emitting final_prompt and replace the conflicting styling itself. "
+    "Copy exclusions apply to newly rendered text; preserve protected existing lettering on the source."
+)
 _TYPE_EMPHASIS_GUIDANCE = (
     "Style to the reading role, including the main headline when imagery leads. "
     "Keep each line's natural width unless the brief or frame requires equal widths."
