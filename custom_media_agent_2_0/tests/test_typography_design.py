@@ -141,7 +141,8 @@ def test_plain_brief_gets_app_selected_typography_in_both_planning_paths(tmp_pat
     for guidance in (inline_payload["rules"], _checkpoint_stage_instruction("final")):
         assert "State what gives the intended lead priority at viewing size" in guidance
         assert "Judge scale, weight, tracking, leading and contrast as one block" in guidance
-        assert "Avoid stacking heavy type, wide tracking and strong contrast on secondary copy" in guidance
+        assert "including the main headline when imagery leads" in guidance
+        assert "Keep each line's natural width unless the brief or frame requires equal widths" in guidance
         assert "Replace conflicting draft styling in final_prompt and transfer notes" in guidance
         assert "two-thirds of the visible hero's width" not in guidance
         assert "one-sixth of its height" not in guidance

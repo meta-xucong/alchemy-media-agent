@@ -82,7 +82,7 @@ _CLAUDE_CODE_IMMEDIATE_MODEL_FALLBACK_FAILURES = {
     "kimi_upstream_error",
     "upstream_context_canceled",
 }
-_CLAUDE_DECISION_CACHE_SCHEMA = "claude_decision_v18_locked_content_and_type_roles"
+_CLAUDE_DECISION_CACHE_SCHEMA = "claude_decision_v19_locked_template_evidence_and_type_hierarchy"
 _DECISION_CACHE_MAX_ENTRIES = 128
 _DECISION_CACHE_MAX_BYTES = 8 * 1024 * 1024
 _DECISION_CACHE_MAX_ENTRY_BYTES = 64 * 1024
@@ -1855,6 +1855,7 @@ def _build_checkpoint_stage_prompt(
     uploaded_assets = _read_json_list(workspace / "uploaded_assets.json")
     compact_task_relationship = _compact_task_relationship_model(task_relationship_model)
     template_case_id = (context.get("request") or {}).get("template_case_id")
+    layout_regions = visual_grammar_contract.get("template_layout_regions")
     prompt_transform_profile = context.get("prompt_transform_profile") if isinstance(context.get("prompt_transform_profile"), dict) else {}
     compact_cases = _compact_inline_cases(
         _read_json_list(workspace / "candidate_cases.json"),
@@ -1863,14 +1864,22 @@ def _build_checkpoint_stage_prompt(
     )
     if stage_name.startswith("intent"):
         compact_cases = []
-    elif "ultra_micro" in stage_name or stage_name.startswith("generation_decision"):
+    elif stage_name.startswith("generation_decision"):
+        compact_cases = (
+            [{"raw_visual_skeleton": compact_cases[0]["raw_visual_skeleton"]}]
+            if template_case_id and compact_cases and not layout_regions else []
+        )
+    elif "ultra_micro" in stage_name and not template_case_id:
         compact_cases = []
     elif stage_name.endswith("_micro"):
         compact_cases = compact_cases[:1]
     elif stage_name.startswith("visual_strategy") and not template_case_id:
         compact_cases = compact_cases[:2]
     if stage_name.startswith("visual_strategy"):
-        compact_cases = [_checkpoint_visual_case(item, tight=stage_name.endswith("_micro")) for item in compact_cases]
+        compact_cases = [
+            _checkpoint_visual_case(item, tight=stage_name.endswith("_micro"), manual_frame=bool(template_case_id and not layout_regions))
+            for item in compact_cases
+        ]
     checkpoint_payload = checkpoints or {}
     if stage_name.startswith("generation_decision"):
         checkpoint_payload = _compact_generation_checkpoints(checkpoint_payload)
@@ -1955,10 +1964,10 @@ def _build_checkpoint_stage_prompt(
         payload.pop("uploaded_assets", None)
         payload.pop("asset_binding_policy", None)
         payload["rules"] = (
-            "Use intent and visual_strategy as the completed reasoning record. Emit one provider JSON package. "
+            "Brief and locked frame govern; checkpoints supply compatible details. Emit one JSON decision. "
             f"Total JSON <= {output_limits['total_json_chars']} chars; final_prompt <= {output_limits['final_prompt_chars']} chars. "
             "Preserve template frame, source facts, requested CTA/contact placement, intended source/user QR placement, and provider count. "
-            "Carry forward compatible checkpoint slots, materialization, virtual content, narrative and fidelity gates."
+            "Carry compatible slot, materialization and fidelity details."
         )
     if "ultra_micro" in stage_name and not uploaded_assets and not template_case_id:
         payload.pop("template_lock_contract", None)
@@ -2008,7 +2017,6 @@ def _build_checkpoint_stage_prompt(
         payload["rules"] += " Write one provider prompt. No variants."
     if template_case_id:
         payload["rules"] += " " + TEMPLATE_COLOR_LAYOUT_GUIDANCE
-    layout_regions = visual_grammar_contract.get("template_layout_regions")
     if layout_regions:
         payload.setdefault("visual_grammar_contract", {})["template_layout_regions"] = layout_regions
         payload["rules"] += _template_layout_planning_rules(visual_grammar_contract)
@@ -2152,7 +2160,7 @@ def _matches_checkpoint_schema(payload: dict[str, Any], schema: dict[str, Any]) 
     return True
 
 
-def _checkpoint_visual_case(item: dict[str, Any], *, tight: bool) -> dict[str, Any]:
+def _checkpoint_visual_case(item: dict[str, Any], *, tight: bool, manual_frame: bool = False) -> dict[str, Any]:
     if not isinstance(item, dict):
         return {}
     visual = item.get("visual_signal_brief") if isinstance(item.get("visual_signal_brief"), dict) else {}
@@ -2164,7 +2172,7 @@ def _checkpoint_visual_case(item: dict[str, Any], *, tight: bool) -> dict[str, A
         "style_tags": (item.get("style_tags") or [])[: (1 if tight else 2)],
         "use_case_tags": (item.get("use_case_tags") or [])[:1],
         "visual_brief": _truncate(_text_value(visual.get("brief")), 70 if tight else 90),
-        "raw_visual_skeleton": _truncate(_text_value(item.get("raw_visual_skeleton")), 150 if tight else 240),
+        "raw_visual_skeleton": _truncate(_text_value(item.get("raw_visual_skeleton")), 300 if manual_frame else (150 if tight else 240)),
         "reusable_principles": [
             _truncate(_text_value(value), 70 if tight else 90)
             for value in (visual.get("reusable_principles") or [])[: (2 if tight else 4)]
@@ -2224,8 +2232,7 @@ def _checkpoint_stage_instruction(stage_name: str) -> str:
         )
     if stage_name.startswith("visual_strategy") and "ultra_micro" in stage_name:
         return (
-            "Use intent to plan composition, light, palette, hierarchy, template frame, asset slots, virtual content and typography. "
-            "Keep the selected frame; do not turn a non-catalog layout into a catalog. Omit case comparisons, alternatives and final wording."
+            "Plan composition, lighting, palette and hierarchy inside the chosen frame. No alternatives or final wording."
             f" {CLAUDE_TYPOGRAPHY_GUIDANCE}"
         )
     if stage_name.startswith("visual_strategy"):
@@ -3360,9 +3367,7 @@ def _build_inline_json_prompt(workspace: Path) -> str:
     payload = {
         "task": "Return one compact image prompt decision as JSON only.",
         "rules": (
-            "The anchor owns layout and style, or the source in uploaded_frame_visual_grammar. The brief owns content. "
-            "Select one eligible case or []. Follow asset_binding_policy: send hard refs as images, place surface logos, "
-            "extract source content and fill replacement slots. "
+            "The locked frame owns layout and style. The brief owns content. Select one eligible case or []. Follow asset_binding_policy. "
             f"{CLAUDE_TYPOGRAPHY_GUIDANCE} {CLAUDE_TYPOGRAPHY_FINAL_GUIDANCE} "
             f"negative<={_CLAUDE_INLINE_NEGATIVE_PROMPT_CHAR_BUDGET}; rationale<={_CLAUDE_INLINE_RATIONALE_CHAR_BUDGET}; no ids/URLs/API/brand copying. "
             "Follow prompt_transform.claude_instruction."
@@ -3670,8 +3675,9 @@ def _compact_case_excerpt(value: str, *, limit: int) -> str:
     clean = _text_value(value)
     if not clean:
         return ""
+    frame_markers = ("background", "color block", "colour block", "color field", "colour field")
     markers = [
-        "background",
+        *frame_markers,
         "floor",
         "reflect",
         "typography",
@@ -3686,20 +3692,14 @@ def _compact_case_excerpt(value: str, *, limit: int) -> str:
         "card",
         "annotation",
     ]
-    sentences = re.split(r"(?<=[.!?。！？])\s+", clean)
-    picked: list[str] = []
-    for sentence in sentences:
-        compact = _sanitize_case_excerpt_sentence(sentence)
-        lowered = compact.lower()
-        if compact and any(marker in lowered for marker in markers):
-            picked.append(compact)
-        if len(picked) >= 4:
-            break
-    if picked:
-        clean = " ".join(picked)
-    else:
-        clean = _sanitize_case_excerpt_sentence(clean)
-    return _truncate(clean, limit)
+    clean = _sanitize_case_excerpt_sentence(clean)
+    if clean.startswith("{"):
+        return _truncate(clean, min(limit, 220))
+    clauses = re.split(r"(?<=[.!?。！？])\s+|\s*[,，;；]\s*", clean)
+    frame = [clause.strip() for clause in clauses if any(marker in clause.lower() for marker in frame_markers)]
+    other = [clause.strip() for clause in clauses if any(marker in clause.lower() for marker in markers)]
+    picked = _dedupe([_truncate(clause, 180) for clause in [*frame, *other] if clause])
+    return _truncate("; ".join(picked[:4]) if picked else clean, limit)
 
 
 def _sanitize_case_excerpt_sentence(value: str) -> str:
@@ -3709,7 +3709,7 @@ def _sanitize_case_excerpt_sentence(value: str) -> str:
     clean = re.sub(r"[\"“”][^\"“”]{1,90}[\"“”]", "campaign copy", clean)
     clean = re.sub(r"\b[A-Z][A-Z0-9]{3,}(?:\s+[A-Z0-9]{2,}){0,4}\b", "campaign text", clean)
     clean = re.sub(r"\{argument[^{}]*\}", "requested variant", clean)
-    return _truncate(clean, 220)
+    return clean
 
 
 def _system_prompt() -> str:

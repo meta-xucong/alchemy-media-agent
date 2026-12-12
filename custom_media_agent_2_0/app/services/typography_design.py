@@ -19,14 +19,18 @@ _READING_ORDER_GUIDANCE = (
     "Choose the first and second reads from the brief and frame before styling. Type can lead when intended."
 )
 _ADAPTIVE_SCALE_GUIDANCE = "Change scale when it improves fit, legibility or reading order."
+_TYPE_EMPHASIS_GUIDANCE = (
+    "Style to the reading role, including the main headline when imagery leads. "
+    "Keep each line's natural width unless the brief or frame requires equal widths."
+)
 _CLAUDE_TYPE_CONSISTENCY = (
     "State what gives the intended lead priority at viewing size. Judge scale, weight, tracking, leading and contrast as one block. "
-    "Avoid stacking heavy type, wide tracking and strong contrast on secondary copy. Honor locked sizes and breaks at natural widths. "
+    f"{_TYPE_EMPHASIS_GUIDANCE} Honor locked sizes and breaks. "
     "Replace conflicting draft styling in final_prompt and transfer notes."
 )
 CLAUDE_TYPOGRAPHY_GUIDANCE = (
-    f"{_READING_ORDER_GUIDANCE} Give required copy visible letterform traits. Keep separate text anchors, literal copy, labels and fixed breaks. "
-    "Judge wrapped text as one block."
+    f"{_READING_ORDER_GUIDANCE} Give required copy visible letterform traits. Judge wrapped text as one block. "
+    "Keep separate text anchors."
 )
 CLAUDE_TYPOGRAPHY_FINAL_GUIDANCE = (
     f"Keep separate text anchors. {_CLAUDE_TYPE_CONSISTENCY} {_CLAUDE_COPY_FIDELITY}"

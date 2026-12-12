@@ -129,7 +129,9 @@ def test_hand_selected_case_keeps_primary_color_regions_and_excludes_alternate_s
     template = template.model_copy(update={
         "summary": "An overhead poster with a centered hero bordered by ingredients.",
         "raw_prompt": (
-            "(First design)\n\nOverhead poster with a green field, a central cream package and ingredients around the hero.\n\n"
+            "(First design)\n\nOverhead poster with a green field, a central cream package and ingredients around the hero. "
+            + "Detailed commercial food photography and high-quality styling. " * 5
+            + "The palette uses a vibrant forest-green background, with cream restricted to the package.\n\n"
             "Prompt : (Alternate design)\nPastel pink background, left title card and a cranberry border."
         ),
     })
@@ -141,8 +143,18 @@ def test_hand_selected_case_keeps_primary_color_regions_and_excludes_alternate_s
     assert "pastel pink background" not in plan.prompt.lower()
     request = CreateCreativeRunRequest(user_prompt=brief, template_case_id=template.case_id)
     (tmp_path / "context.json").write_text(json.dumps({"request": request.model_dump()}), encoding="utf-8")
-    for prompt in (brain._build_checkpoint_stage_prompt(tmp_path, stage_name="generation_decision_micro"), brain._build_inline_json_prompt(tmp_path)):
+    (tmp_path / "candidate_cases.json").write_text(json.dumps([{"case_id": template.case_id}]), encoding="utf-8")
+    evidence = brain._case_detail_for_claude(brain.template_prompt_evidence(template))
+    (tmp_path / "candidate_case_details.json").write_text(json.dumps([evidence]), encoding="utf-8")
+    for prompt in (
+        brain._build_checkpoint_stage_prompt(tmp_path, stage_name="visual_strategy_micro"),
+        brain._build_checkpoint_stage_prompt(tmp_path, stage_name="generation_decision_micro"),
+        brain._build_checkpoint_stage_prompt(tmp_path, stage_name="generation_decision_ultra_micro"),
+        brain._build_inline_json_prompt(tmp_path),
+    ):
         assert "A palette does not imply new bands or panels" in prompt
+        assert "vibrant forest-green background" in prompt
+        assert "pastel pink background" not in prompt.lower()
 
 
 @pytest.mark.parametrize(("matches", "issues", "expected"), [

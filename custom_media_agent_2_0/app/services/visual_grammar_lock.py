@@ -86,7 +86,8 @@ QR_EXCLUSION_PATTERN = re.compile(
 TEMPLATE_REPLACEMENT_RELATIONSHIPS = {"replace_template_subject", "replace_template_food_subject"}
 TEMPLATE_COLOR_LAYOUT_GUIDANCE = (
     "For existing color regions, preserve their positions, relative areas and shared edges around the hero and title. Recolor in place if asked. "
-    "Keep viewpoint and content panels. A palette does not imply new bands or panels. Product colors stay on the product. Honor explicit layout changes."
+    "Keep viewpoint and panels. A palette does not imply new bands or panels. Assign colors to their evidenced template surfaces. "
+    "Product colors stay on the product. Honor explicit layout changes."
 )
 TEMPLATE_BLANK_SPACE_RULE = (
     "Leave only expressly designated negative space blank. A wordless content region still needs its assigned visual."
