@@ -30,7 +30,7 @@ def template() -> PromptCase:
             "layout": {"sections": [
                 {"title": "Main image", "position": "top-left", "labels": ["Old Brand"]},
                 {"title": "Details page", "position": "top-right", "labels": ["Old Slogan"]},
-                {"title": "冲泡方式", "position": "mid-left lower"},
+                {"title": "冲泡方式", "position": "mid-left lower", "labels": ["1 Add powder", "2 Pour hot water", "3 Stir"]},
                 {"title": "Storyboard", "position": "bottom full width"},
             ]},
         }),
@@ -61,6 +61,10 @@ def test_manual_layout_survives_claude_compression_and_provider_prompt(template,
     request = CreateCreativeRunRequest(user_prompt=plan.user_variables["user_prompt"], template_case_id=template.case_id)
     (tmp_path / "context.json").write_text(json.dumps({"request": request.model_dump()}), encoding="utf-8")
     (tmp_path / "visual_grammar_contract.json").write_text(json.dumps(grammar), encoding="utf-8")
+    (tmp_path / "candidate_cases.json").write_text(json.dumps([{"case_id": template.case_id}]), encoding="utf-8")
+    (tmp_path / "candidate_case_details.json").write_text(
+        json.dumps([brain._case_detail_for_claude(template, selected_template=True)]), encoding="utf-8",
+    )
     for stage in ("visual_strategy_micro", "visual_strategy_ultra_micro", "generation_decision_micro"):
         checkpoints = {"visual_strategy": {"module_completion_plan": "Merge the lower panels into the hero."}}
         payload = json.loads(brain._build_checkpoint_stage_prompt(
@@ -71,7 +75,8 @@ def test_manual_layout_survives_claude_compression_and_provider_prompt(template,
         assert "Fill content panels with role-appropriate visuals" in payload["rules"]
         assert "Preserve intentional blank reserves" in payload["rules"]
         assert "Assign distinct content to each listed position and role in final_prompt" in payload["rules"]
-        assert "show a visible action, state change or ordered steps" in payload["rules"]
+        assert "show each specified step in order as a distinct visual moment" in payload["rules"]
+        assert "If no sequence is specified, show a visible action or state change" in payload["rules"]
         assert "Label each named item in an information tile with its supplied name" in payload["rules"]
         assert "visual-only storyboard shots stay caption-free" in payload["rules"]
         if stage.startswith("generation_decision"):
@@ -81,15 +86,18 @@ def test_manual_layout_survives_claude_compression_and_provider_prompt(template,
     assert inline["visual_grammar_contract"]["template_layout_regions"] == regions
     assert "Fill content panels with role-appropriate visuals" in inline["rules"]
     assert "Assign distinct content to each listed position and role in final_prompt" in inline["rules"]
-    assert "show a visible action, state change or ordered steps" in inline["rules"]
+    assert "show each specified step in order as a distinct visual moment" in inline["rules"]
     assert "Label each named item in an information tile with its supplied name" in inline["rules"]
+    assert "1 Add powder → 2 Pour hot water → 3 Stir" in inline["candidate_cases"][0]["raw_visual_skeleton"]
 
     compiled_layout = plan.prompt.split("LOCKED TEMPLATE LAYOUT:", 1)[1].split("\n\n", 1)[0]
     assert all(region["position"] in compiled_layout for region in regions)
     assert "Fill content panels with role-appropriate visuals" in compiled_layout
     assert "even when no copy is allowed" in compiled_layout
     assert "Do not merge regions or count one area twice" in compiled_layout
-    assert "show a visible action, state change or ordered steps" in compiled_layout
+    assert "show each specified step in order as a distinct visual moment" in compiled_layout
+    assert "1 Add powder → 2 Pour hot water → 3 Stir" in compiled_layout
+    assert "Use as visual actions; render only requested copy" in compiled_layout
     assert "Label each named item in an information tile with its supplied name" in compiled_layout
     assert "visual-only storyboard shots stay caption-free" in compiled_layout
     assert "including instructions to merge, omit or repurpose regions" in compiled_layout

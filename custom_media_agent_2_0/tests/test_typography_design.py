@@ -4,7 +4,7 @@ from functools import partial
 
 import pytest
 
-from app.schemas import AssetBrief, CreateCreativeRunRequest, OrchestratorTaskIntent, UploadedAsset
+from app.schemas import AssetBrief, CreativeOrchestratorDecision, CreateCreativeRunRequest, OrchestratorTaskIntent, UploadedAsset
 from app.services import asset_binding, prompting
 from app.services.claude_orchestrator import _build_checkpoint_stage_prompt, _build_inline_json_prompt, _checkpoint_stage_instruction
 from app.services.intent_integrity import compile_prompt_artifact
@@ -48,8 +48,10 @@ def test_source_typography_revision_uses_only_the_original_frame(source_type_req
     effective = transformed.user_variables["generation_prompt"]
     assert request.user_prompt in effective
     assert "preserve each text block's own original region" in effective
+    assert "Use each block's own position and alignment in the source as its anchor" in effective
+    assert "Keep existing decorative elements in place" in effective
     assert "Keep a readable scale that already suits the image" in effective
-    assert "Choose the first and second reads" in effective
+    assert "Judge the whole block and its contrast against the focal element" in effective
     assert "Change scale when it improves fit, legibility or reading order" in effective
     assert "make it smaller" not in effective
     assert "restore the exposed background" in effective
@@ -69,7 +71,7 @@ def test_source_typography_rule_replaces_template_rules_in_claude_only_for_local
         inline = _build_inline_json_prompt(tmp_path)
         for compiled in (staged, inline):
             assert ("Only the edited source supplies the frame" in compiled) is (template_case_id is None)
-            assert "Check the combined effect before writing final_prompt" in compiled
+            assert "Fit scale, weight, spacing and contrast together" in compiled
             assert "make it smaller" not in compiled
             assert "two-thirds of the visible hero" not in compiled
             assert "one-sixth of its height" not in compiled
@@ -105,13 +107,13 @@ def test_image_led_design_reaches_generation_with_exact_copy_and_locked_template
     assert "LOCKED TEMPLATE LAYOUT" in effective
     assert "rows 10-12" in effective
     assert "TYPOGRAPHY DESIGN" in effective
-    assert "align it to a nearby image, panel or color-block edge" in effective
+    assert "align the block to a nearby image, panel or color-block edge" in effective
     assert "Set a readable scale for the title's role" in effective
     assert "one representative content panel on its own" in effective
     assert "If the title and subject compete, adjust the property causing the imbalance" in effective
     assert "total height including line gaps" in effective
     assert "keep the natural line widths" in effective
-    assert "Choose the fewest readable lines" in effective
+    assert "Fit the lines to the space" in effective
     assert "stroke contrast, terminals and weight" in effective
     assert "supporting copy echo the headline's proportions or stroke rhythm" in effective
     assert "Where multiple scripts are requested" in effective
@@ -130,17 +132,51 @@ def test_plain_brief_gets_app_selected_typography_in_both_planning_paths(tmp_pat
 
     assert inline_payload["user_request"] == brief
     for guidance in (inline_payload["rules"], _checkpoint_stage_instruction("visual_strategy_ultra_micro")):
-        assert "Choose type for required copy even on plain briefs" in guidance
-        assert "two visible traits" in guidance
-        assert "Judge all requested lines as one block" in guidance
-        assert guidance.index("Choose the first and second reads") < guidance.index("Choose type for required copy")
+        assert "Give required copy visible letterform traits" in guidance
+        assert "Judge wrapped text as one block" in guidance
+        assert guidance.index("Choose the first and second reads") < guidance.index("Give required copy visible letterform traits")
     for guidance in (inline_payload["rules"], _checkpoint_stage_instruction("final")):
-        assert "choose a readable scale" in guidance
-        assert "Check the combined effect before writing final_prompt" in guidance
-        assert "one consistent treatment" in guidance
-        assert "so the planned first read leads" in guidance
+        assert "Fit scale, weight, spacing and contrast together to the reading order and available space" in guidance
+        assert "The strongest text may be secondary overall" in guidance
+        assert "Replace conflicting draft styling in final_prompt and transfer notes" in guidance
         assert "two-thirds of the visible hero's width" not in guidance
         assert "one-sixth of its height" not in guidance
+
+
+def test_final_claude_art_direction_replaces_the_draft_in_the_provider_prompt():
+    case = get_structured_case("case_structured_545")
+    draft_hierarchy = "Start with oversized lettering instead of the building."
+    draft_type = "Stretch both lines to equal widths with widely spaced heavy lettering."
+    final = "Show the building first. Set the two title lines at their natural widths in a warm-gray serif."
+    decision = CreativeOrchestratorDecision(
+        decision_id="decision_type",
+        provider="claude-code",
+        mode="template_customize",
+        selected_case_ids=[case.case_id],
+        case_retrieval_plan={"query_text": "two-line architecture poster"},
+        created_at=datetime.now(timezone.utc),
+        final_prompt=final,
+        task_intent=OrchestratorTaskIntent(
+            primary_relationship="replace_template_subject",
+            visual_hierarchy_directive=draft_hierarchy,
+            typography_directive=draft_type,
+            template_frame_directive="Preserve the primary panel and its supporting panels.",
+        ),
+    )
+    plan = prompting.compose_prompt_plan(
+        mode="template_customize", user_prompt="Keep the template and show a building with a two-line title.",
+        cases=[case], output={"count": 1}, orchestrator_decision=decision,
+        asset_context={
+            "template_lock_contract": {"locked_case_id": case.case_id},
+            "template_visual_grammar_plan": decision.task_intent.model_dump(),
+        },
+    )
+    assert final in plan.prompt
+    assert draft_hierarchy not in plan.prompt
+    assert draft_type not in plan.prompt
+    assert "Preserve the primary panel and its supporting panels." in plan.prompt
+    assert "LOCKED TEMPLATE LAYOUT" in plan.prompt
+    assert plan.user_variables["template_visual_grammar_plan"]["typography_directive"] == draft_type
 
 
 @pytest.mark.parametrize("with_retrieved_case", [False, True])
@@ -177,7 +213,7 @@ def test_image_led_headline_fit_compares_both_dimensions_and_ink_weight():
         assert "one representative content panel on its own" in prompt
     assert "width, total height including line gaps" in generation
     assert "width and total-height limits independently" not in generation
-    assert "Keep the main image visually dominant" in generation
+    assert "When imagery is the first read, keep the main image visually dominant" in generation
     assert "Mark typography_design_matches false for a material breach of either bound" in review
     assert "font change alone" in review
     assert "both block size and ink weight" in review
@@ -246,7 +282,8 @@ def test_complex_copy_gets_component_guidance_without_altering_visible_copy():
     assert brief in effective
     assert "preserve the standard components, their positions and gaps between strokes" in effective
     assert "component names are drawing instructions only" in effective
-    assert "identify it from the exact copy and describe its standard components" in _checkpoint_stage_instruction("final")
+    assert "standard component positions of the exact character" in _checkpoint_stage_instruction("final")
+    assert "Otherwise use its literal print form" in _checkpoint_stage_instruction("final")
     review = typography_pixel_check("image_led")
     assert "Read the visible strokes before comparing with the supplied copy" in review
     assert "Unverifiable required glyphs must fail the check" in review
@@ -264,7 +301,7 @@ def test_art_direction_follows_the_copy_roles(brief, profile, guidance):
     assert brief in plan.prompt
     assert guidance in plan.prompt
     if profile == "type_led":
-        assert "Keep the main image visually dominant" not in plan.prompt
+        assert "keep the main image visually dominant" not in plan.prompt
         assert "full headline block visually secondary" not in plan.prompt
 
 

@@ -1607,7 +1607,7 @@ def test_checkpoint_task_intent_visual_grammar_plan_survives_compression(monkeyp
         return {
             "mode": "template_customize",
             "selected_case_ids": [template_id],
-            "final_prompt": "Premium Chinese healthy meal recipe poster using selected template hierarchy.",
+            "final_prompt": "Premium Chinese healthy meal recipe poster using the selected frame and refined Chinese typography.",
             "negative_prompt": "random QR area, equal-size catalog grid",
             "provider_parameters": {"count": 1, "provider_hint": "mock_image"},
             "prompt_rationale": "Compressed from intent and visual strategy checkpoints.",
@@ -1655,7 +1655,8 @@ def test_checkpoint_task_intent_visual_grammar_plan_survives_compression(monkeyp
     assert "Asset materialization" in prompt
     assert "Module narrative" in prompt
     assert "Module completion" in prompt
-    assert "preserve refined recipe-poster hierarchy" in prompt
+    assert "the selected frame and refined Chinese typography" in prompt
+    assert "preserve refined recipe-poster hierarchy" not in prompt
     assert "not an equal-card meal catalog" in prompt
 
 
@@ -5304,7 +5305,8 @@ def test_claude_task_intent_overrides_chinese_food_template_replacement_bindings
     assert "large hero food area" in plan["prompt"]
     assert "varied relative scale" in plan["prompt"]
     assert "not equal-size product cards" in plan["prompt"]
-    assert "refined small Simplified Chinese typographic hierarchy" in plan["prompt"]
+    assert "Use refined smaller Simplified Chinese copy" in plan["prompt"]
+    assert "refined small Simplified Chinese typographic hierarchy" not in plan["prompt"]
     assert "Module completion" in plan["prompt"]
     assert "Asset materialization" in plan["prompt"]
     assert "Module narrative" in plan["prompt"]

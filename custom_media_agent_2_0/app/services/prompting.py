@@ -17,7 +17,9 @@ from app.services.typography_design import (
     typography_generation_guidance,
 )
 from app.services.visual_signals import build_case_visual_signals, template_prompt_evidence
-from app.services.visual_grammar_lock import TEMPLATE_COLOR_LAYOUT_GUIDANCE, TEMPLATE_LAYOUT_RULE, build_visual_grammar_contract
+from app.services.visual_grammar_lock import (
+    TEMPLATE_COLOR_LAYOUT_GUIDANCE, TEMPLATE_LAYOUT_RULE, build_visual_grammar_contract, template_process_cues,
+)
 
 
 _BASE_NEGATIVE_TERMS = [
@@ -92,7 +94,9 @@ def compose_prompt_plan(
         creative_prompt = _build_prompt(user_prompt, primary, reusable, orchestrator_decision=orchestrator_decision)
     template_section = _template_frame_section(primary) if mode == "template_customize" and primary else ""
     asset_sections = _asset_sections_for_compiler(asset_context)
-    visual_grammar_section = _visual_grammar_section_for_compiler(visual_grammar_contract)
+    visual_grammar_section = _visual_grammar_section_for_compiler(
+        visual_grammar_contract, has_final_art_direction=prompt_source == "claude_final_prompt",
+    )
     qr_excluded = _qr_explicitly_excluded(user_prompt)
     blank_qr_reserve = not (asset_context or {}).get("uploaded_assets") and requests_blank_poster_qr_space(user_prompt)
     task_intent_payload = {} if local_typography_edit else _task_intent_payload(orchestrator_decision, asset_context=asset_context)
@@ -185,6 +189,7 @@ def compose_prompt_plan(
     layout_regions = (visual_grammar_contract or {}).get("template_layout_regions")
     if layout_regions:
         regions = "; ".join(f"{region['position']} ({region['role']})" for region in layout_regions)
+        process_cues = template_process_cues(primary.raw_prompt) if primary else ""
         control_sections.append({
             "intent_id": "intent_locked_template_layout",
             "source": "selected_template",
@@ -192,8 +197,8 @@ def compose_prompt_plan(
             "title": "LOCKED TEMPLATE LAYOUT",
             "text": (
                 f"{TEMPLATE_LAYOUT_RULE} This layout governs any conflicting draft, including instructions to merge, omit or "
-                f"repurpose regions. Regions: {regions}."
-            ),
+                f"repurpose regions. Regions: {regions}. {process_cues}"
+            ).rstrip(),
         })
     reference_delivery = (
         (asset_context or {}).get("reference_delivery")
@@ -366,7 +371,7 @@ def _template_frame_section(template: PromptCase) -> str:
     )
 
 
-def _visual_grammar_section_for_compiler(contract: dict | None) -> str:
+def _visual_grammar_section_for_compiler(contract: dict | None, *, has_final_art_direction: bool = False) -> str:
     if not isinstance(contract, dict):
         return ""
     mode = str(contract.get("mode") or "")
@@ -427,6 +432,8 @@ def _visual_grammar_section_for_compiler(contract: dict | None) -> str:
             ("module_narrative_directive", "Module narrative"),
             ("layout_completion_directive", "Module completion"),
         ):
+            if has_final_art_direction and key in {"visual_hierarchy_directive", "typography_directive"}:
+                continue
             value = str(visual_plan.get(key) or "").strip()
             if value:
                 transfer_parts.append(f"{label}: {value}")

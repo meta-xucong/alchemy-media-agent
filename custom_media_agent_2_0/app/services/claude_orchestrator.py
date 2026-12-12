@@ -49,7 +49,9 @@ from app.services.task_queue import StaleTaskClaim
 from app.services.asset_binding import build_asset_context
 from app.services.uploaded_assets import get_uploaded_asset
 from app.services.visual_signals import build_case_visual_signals, template_prompt_evidence
-from app.services.visual_grammar_lock import TEMPLATE_COLOR_LAYOUT_GUIDANCE, TEMPLATE_LAYOUT_RULE, build_visual_grammar_contract
+from app.services.visual_grammar_lock import (
+    TEMPLATE_COLOR_LAYOUT_GUIDANCE, TEMPLATE_LAYOUT_RULE, build_visual_grammar_contract, template_process_cues,
+)
 
 
 _RECENT_INVOCATIONS: list[OrchestratorInvocationRecord] = []
@@ -82,7 +84,7 @@ _CLAUDE_CODE_IMMEDIATE_MODEL_FALLBACK_FAILURES = {
     "kimi_upstream_error",
     "upstream_context_canceled",
 }
-_CLAUDE_DECISION_CACHE_SCHEMA = "claude_decision_v15_typography_reading_order"
+_CLAUDE_DECISION_CACHE_SCHEMA = "claude_decision_v16_unified_type_direction"
 _DECISION_CACHE_MAX_ENTRIES = 128
 _DECISION_CACHE_MAX_BYTES = 8 * 1024 * 1024
 _DECISION_CACHE_MAX_ENTRY_BYTES = 64 * 1024
@@ -96,7 +98,8 @@ _CLAUDE_INLINE_RATIONALE_CHAR_BUDGET = 140
 _CLAUDE_CHECKPOINT_MAX_OUTPUT_TOKENS = 4096
 _TEMPLATE_LAYOUT_PLANNING_RULE = (
     f"{TEMPLATE_LAYOUT_RULE} Assign distinct content to each listed position and role in final_prompt. "
-    "Rewrite checkpoint directions that merge, omit or repurpose locked regions."
+    "Rewrite checkpoint directions that merge, omit or repurpose locked regions. "
+    "Carry each specified process action and its visible evidence into the visual plan and final_prompt."
 )
 _INTERNAL_GENERATION_KEYS = {
     "prompt",
@@ -1957,7 +1960,7 @@ def _build_checkpoint_stage_prompt(
             "Use intent and visual_strategy as the completed reasoning record. Emit one provider JSON package. "
             f"Total JSON <= {output_limits['total_json_chars']} chars; final_prompt <= {output_limits['final_prompt_chars']} chars. "
             "Preserve template frame, source facts, requested CTA/contact placement, intended source/user QR placement, and provider count. "
-            "Carry forward checkpoint slots, materialization, virtual content, typography, narrative, completion and fidelity gates."
+            "Carry forward checkpoint slots, materialization, virtual content, narrative, completion and fidelity gates."
         )
     if "ultra_micro" in stage_name and not uploaded_assets and not template_case_id:
         payload.pop("template_lock_contract", None)
@@ -3162,7 +3165,10 @@ def _build_workspace(
         },
     )
     _write_json(workspace / "candidate_cases.json", [item.model_dump(mode="json") for item in candidate_cases])
-    _write_json(workspace / "candidate_case_details.json", [_case_detail_for_claude(item) for item in candidate_case_details])
+    _write_json(workspace / "candidate_case_details.json", [
+        _case_detail_for_claude(item, selected_template=item.case_id == request.template_case_id)
+        for item in candidate_case_details
+    ])
     _write_json(workspace / "uploaded_assets.json", asset_context.get("uploaded_assets", []))
     _write_json(workspace / "task_relationship_model.json", asset_context.get("task_relationship_model") or {})
     _write_json(workspace / "template_lock_contract.json", asset_context.get("template_lock_contract") or {})
@@ -3307,7 +3313,8 @@ def _build_file_tool_prompt(*, local_typography_edit: bool = False) -> str:
             "When a selected template is active, task_intent should also include generic visual-grammar transfer fields when relevant: template_frame_directive, visual_hierarchy_directive, asset_distribution_directive, asset_materialization_directive, virtual_content_directive, typography_directive, module_narrative_directive, layout_completion_directive, slot_plan, and template_fidelity_gates.",
             "For multi-upload replacement tasks, do not merely say every upload is visible; decide how their relative scale and slot roles preserve the selected template's hierarchy. If the template has a hero/background visual and uploads do not supply it, use virtual_content_directive to synthesize it.",
             "If the selected template is a recipe/process/infographic poster, module_narrative_directive should preserve that narrative grammar: hero, ingredient/process evidence, benefit or serving notes, and closing offer rhythm as appropriate to the user's content.",
-            "If the selected template has a refined typography or information-graphic system, typography_directive must preserve that system while replacing placeholder language with the user's requested visible copy.",
+            "If the selected template has an explicit typography system, preserve it in final_prompt with the requested copy. "
+            "Keep any typography_directive consistent with the final treatment.",
             f"{CLAUDE_TYPOGRAPHY_GUIDANCE} {CLAUDE_TYPOGRAPHY_FINAL_GUIDANCE}",
             "若 fusion_mode=composite_content_source，上传图是内容证据而不是主画面参考；不得复制它的整页布局、菜单网格、截图结构或背景密度；不得为了通用 CTA 凭空添加二维码或扫码占位。",
             "若视觉语法锚点需要关键主视觉而上传素材没有对应素材，自动生成符合用户主题的虚拟主视觉补齐。",
@@ -3353,9 +3360,9 @@ def _build_inline_json_prompt(workspace: Path) -> str:
     payload = {
         "task": "Return one compact image prompt decision as JSON only.",
         "rules": (
-            "The selected anchor owns the layout and styling; the brief supplies content. In uploaded_frame_visual_grammar the source owns the frame. "
-            "Use one eligible anchor or leave selected_case_ids empty. Follow asset_binding_policy: send hard refs as images, place surface logos on their surface, "
-            "extract content-only refs and fill existing slots with replacement subjects. "
+            "The anchor owns layout and style, or the source in uploaded_frame_visual_grammar. The brief owns content. "
+            "Select one eligible case or []. Follow asset_binding_policy: send hard refs as images, place surface logos, "
+            "extract source content and fill replacement slots. "
             f"{CLAUDE_TYPOGRAPHY_GUIDANCE} {CLAUDE_TYPOGRAPHY_FINAL_GUIDANCE} "
             f"negative<={_CLAUDE_INLINE_NEGATIVE_PROMPT_CHAR_BUDGET}; rationale<={_CLAUDE_INLINE_RATIONALE_CHAR_BUDGET}; no ids/URLs/API/brand copying. "
             "Follow prompt_transform.claude_instruction."
@@ -3713,8 +3720,9 @@ def _system_prompt() -> str:
     )
 
 
-def _case_detail_for_claude(case: PromptCase) -> dict[str, Any]:
+def _case_detail_for_claude(case: PromptCase, *, selected_template: bool = False) -> dict[str, Any]:
     visual_signals = build_case_visual_signals(case)
+    process_cues = template_process_cues(case.raw_prompt) if selected_template else ""
     return {
         "case_id": case.case_id,
         "title": case.title,
@@ -3728,7 +3736,7 @@ def _case_detail_for_claude(case: PromptCase) -> dict[str, Any]:
         "visual_signal_brief": visual_signals.as_dict(),
         "quality_score": case.quality_score,
         "license_policy": case.license_policy.model_dump(mode="json"),
-        "raw_prompt_excerpt": _truncate(case.raw_prompt, 900),
+        "raw_prompt_excerpt": _truncate(f"{process_cues} {case.raw_prompt}".lstrip(), 900),
     }
 
 

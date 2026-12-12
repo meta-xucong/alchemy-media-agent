@@ -86,12 +86,14 @@ QR_EXCLUSION_PATTERN = re.compile(
 TEMPLATE_REPLACEMENT_RELATIONSHIPS = {"replace_template_subject", "replace_template_food_subject"}
 TEMPLATE_COLOR_LAYOUT_GUIDANCE = (
     "For existing color regions, preserve their positions, relative areas and shared edges around the hero and title. Recolor in place if asked. "
-    "A palette does not imply new bands or panels. Fit type in its region and keep information and process panels intact. Honor requested layout changes."
+    "Keep the original viewpoint. A palette does not imply new bands or panels. Fit type in place. Keep information and process panels intact. "
+    "Honor requested layout changes."
 )
 TEMPLATE_LAYOUT_RULE = (
     "Keep every region separate, in its listed position and visibly serving its role. Do not merge regions or count one area twice. "
     "Fill content panels with role-appropriate visuals even when no copy is allowed. Give each role visible, distinct evidence. "
-    "For a process role, show a visible action, state change or ordered steps in that panel. "
+    "For a process role with steps in the brief or locked template, show each specified step in order as a distinct visual moment within that region. "
+    "Keep an existing step subdivision if present. If no sequence is specified, show a visible action or state change in the process region. "
     "An ingredient still life or finished result alone cannot show a process. "
     "Label each named item in an information tile with its supplied name. Reserve a readable line inside its own tile. "
     "A draft's ban on extra text cannot erase required labels. Honor explicitly wordless tiles and exhaustive copy lists; "
@@ -187,26 +189,51 @@ def build_visual_grammar_contract(
 
 def _template_layout_regions(raw_prompt: str) -> list[dict[str, str]]:
     """Extract placement and generic roles without carrying the case's copy."""
+    regions = []
+    for section in _template_layout_sections(raw_prompt):
+        position = section.get("position")
+        if not isinstance(position, str):
+            continue
+        position = " ".join(position.split())
+        if not re.fullmatch(r"[\w \-–—,.%()、，（）]{1,64}", position):
+            continue
+        regions.append({"position": position, "role": _template_layout_role(section)})
+    return regions
+
+
+def template_process_cues(raw_prompt: str) -> str:
+    """Keep numbered template actions available after the raw prompt is compacted."""
+    sequences = []
+    for section in _template_layout_sections(raw_prompt):
+        if _template_layout_role(section) != "preparation or process":
+            continue
+        steps = section.get("labels")
+        if isinstance(steps, list) and len(steps) > 1 and all(
+            isinstance(step, str) and re.match(rf"\s*(?:step\s*)?{index}(?:\s|[.、:：)）])", step, re.I)
+            for index, step in enumerate(steps, start=1)
+        ):
+            sequences.append(" → ".join(_compact_text(step, 64) for step in steps))
+    if not sequences:
+        return ""
+    return (
+        f"Template process composition: {' / '.join(sequences)}. "
+        "Use as visual actions; render only requested copy and adapt template details to the brief."
+    )
+
+
+def _template_layout_sections(raw_prompt: str) -> list[dict[str, Any]]:
     try:
         source = json.loads(raw_prompt)
     except json.JSONDecodeError:
         return []
     layout = source.get("layout") if isinstance(source, dict) else None
     sections = layout.get("sections") if isinstance(layout, dict) else None
-    if not isinstance(sections, list):
-        return []
-    regions = []
-    for section in sections:
-        position = section.get("position") if isinstance(section, dict) else None
-        if not isinstance(position, str):
-            continue
-        position = " ".join(position.split())
-        if not re.fullmatch(r"[\w \-–—,.%()、，（）]{1,64}", position):
-            continue
-        label = " ".join(str(section.get(key) or "") for key in ("role", "type", "title"))
-        role = next((name for name, pattern in _LAYOUT_REGION_ROLES if re.search(pattern, label, re.I)), "supporting panel")
-        regions.append({"position": position, "role": role})
-    return regions
+    return [item for item in sections if isinstance(item, dict)] if isinstance(sections, list) else []
+
+
+def _template_layout_role(section: dict[str, Any]) -> str:
+    label = " ".join(str(section.get(key) or "") for key in ("role", "type", "title"))
+    return next((name for name, pattern in _LAYOUT_REGION_ROLES if re.search(pattern, label, re.I)), "supporting panel")
 
 
 def apply_visual_grammar_lock(prompt: str, *, contract: dict[str, Any] | None, user_prompt: str) -> str:
