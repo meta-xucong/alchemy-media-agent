@@ -41,6 +41,8 @@ from app.services.typography_design import (
     CLAUDE_LOCAL_TYPOGRAPHY_GUIDANCE,
     CLAUDE_TYPOGRAPHY_FINAL_GUIDANCE,
     CLAUDE_TYPOGRAPHY_GUIDANCE,
+    build_typography_profile,
+    typography_focal_guidance,
     is_local_typography_edit,
     local_typography_edit_requested,
 )
@@ -82,7 +84,7 @@ _CLAUDE_CODE_IMMEDIATE_MODEL_FALLBACK_FAILURES = {
     "kimi_upstream_error",
     "upstream_context_canceled",
 }
-_CLAUDE_DECISION_CACHE_SCHEMA = "claude_decision_v19_locked_template_evidence_and_type_hierarchy"
+_CLAUDE_DECISION_CACHE_SCHEMA = "claude_decision_v20_shared_typography_reading_order"
 _DECISION_CACHE_MAX_ENTRIES = 128
 _DECISION_CACHE_MAX_BYTES = 8 * 1024 * 1024
 _DECISION_CACHE_MAX_ENTRY_BYTES = 64 * 1024
@@ -1856,9 +1858,11 @@ def _build_checkpoint_stage_prompt(
     compact_task_relationship = _compact_task_relationship_model(task_relationship_model)
     template_case_id = (context.get("request") or {}).get("template_case_id")
     layout_regions = visual_grammar_contract.get("template_layout_regions")
+    case_summaries = _read_json_list(workspace / "candidate_cases.json")
+    focal_guidance = _claude_focal_guidance(context, case_summaries, layout_regions)
     prompt_transform_profile = context.get("prompt_transform_profile") if isinstance(context.get("prompt_transform_profile"), dict) else {}
     compact_cases = _compact_inline_cases(
-        _read_json_list(workspace / "candidate_cases.json"),
+        case_summaries,
         _read_json_list(workspace / "candidate_case_details.json"),
         template_case_id=template_case_id,
     )
@@ -2022,6 +2026,8 @@ def _build_checkpoint_stage_prompt(
         payload["rules"] += _template_layout_planning_rules(visual_grammar_contract)
     if stage_name.endswith("_micro"):
         payload["rules"] += " This is a retry micro-stage: finish only the missing decision; no broad re-analysis."
+    if focal_guidance:
+        payload["instruction"] = f"{focal_guidance} {payload['instruction']}"
     if _local_typography_request(context.get("request") or {}):
         payload["instruction"] = CLAUDE_LOCAL_TYPOGRAPHY_GUIDANCE
         payload["rules"] = "Complete the current stage as compact JSON within its output limits. Keep only local type decisions."
@@ -2250,6 +2256,17 @@ def _template_layout_planning_rules(contract: dict[str, Any]) -> str:
     return f" Apply template_layout_regions. {_TEMPLATE_LAYOUT_PLANNING_RULE} {cues}".rstrip()
 
 
+def _claude_focal_guidance(context: dict[str, Any], case_summaries: list[Any], layout_regions: list[dict] | None) -> str:
+    request = context.get("request") or {}
+    template_case_id = request.get("template_case_id")
+    selected = next((item for item in case_summaries if isinstance(item, dict) and item.get("case_id") == template_case_id), {}) if template_case_id else {}
+    profile = build_typography_profile(
+        _text_value(request.get("user_prompt")), template_brief=f"{selected.get('title', '')}\n{selected.get('summary', '')}",
+        layout_regions=layout_regions if template_case_id else None,
+    )
+    return typography_focal_guidance(profile)
+
+
 def _compress_checkpoint_decision(
     raw: dict[str, Any],
     *,
@@ -2459,7 +2476,12 @@ def _invoke_claude_file_mode(
     if not _uses_file_tools():
         return _invoke_claude_inline_json(command=command, workspace=workspace, progress_callback=progress_callback)
     source = _claude_code_source_selection(workspace)
-    prompt = _build_file_tool_prompt(local_typography_edit=_local_typography_request(request.model_dump()))
+    grammar = _read_json(workspace / "visual_grammar_contract.json") or {}
+    focal_guidance = _claude_focal_guidance(
+        {"request": request.model_dump()}, _read_json_list(workspace / "candidate_cases.json"),
+        grammar.get("template_layout_regions"),
+    )
+    prompt = _build_file_tool_prompt(local_typography_edit=_local_typography_request(request.model_dump()), focal_guidance=focal_guidance)
     command_line = [
         *command,
         "-p",
@@ -3291,7 +3313,7 @@ def _request_needs_multimodal_claude(*, request: CreateCreativeRunRequest, asset
     return False, "uploaded_assets_soft_reference"
 
 
-def _build_file_tool_prompt(*, local_typography_edit: bool = False) -> str:
+def _build_file_tool_prompt(*, local_typography_edit: bool = False, focal_guidance: str = "") -> str:
     if local_typography_edit:
         return (
             "Read context.json, uploaded_assets.json, asset_binding_policy.json and OUTPUT_CONTRACT.json. "
@@ -3322,7 +3344,7 @@ def _build_file_tool_prompt(*, local_typography_edit: bool = False) -> str:
             "If the selected template is a recipe/process/infographic poster, module_narrative_directive should preserve that narrative grammar: hero, ingredient/process evidence, benefit or serving notes, and closing offer rhythm as appropriate to the user's content.",
             "If the selected template has an explicit typography system, preserve it in final_prompt with the requested copy. "
             "Keep any typography_directive consistent with the final treatment.",
-            f"{CLAUDE_TYPOGRAPHY_GUIDANCE} {CLAUDE_TYPOGRAPHY_FINAL_GUIDANCE}",
+            f"{focal_guidance} {CLAUDE_TYPOGRAPHY_GUIDANCE} {CLAUDE_TYPOGRAPHY_FINAL_GUIDANCE}".strip(),
             "若 fusion_mode=composite_content_source，上传图是内容证据而不是主画面参考；不得复制它的整页布局、菜单网格、截图结构或背景密度；不得为了通用 CTA 凭空添加二维码或扫码占位。",
             "若视觉语法锚点需要关键主视觉而上传素材没有对应素材，自动生成符合用户主题的虚拟主视觉补齐。",
             "若 Logo 的 fusion_mode=logo_product_surface，final_prompt 必须要求 uploaded reference image 中的 Logo 被自然印刷/刺绣/贴附到目标物体表面，并明确禁止被放成海报下方、角标、水印或独立贴片。",
@@ -3360,6 +3382,8 @@ def _build_inline_json_prompt(workspace: Path) -> str:
     visual_grammar_contract = _read_json(workspace / "visual_grammar_contract.json") or {}
     uploaded_assets = _read_json_list(workspace / "uploaded_assets.json")
     template_case_id = (context.get("request") or {}).get("template_case_id")
+    case_summaries = _read_json_list(workspace / "candidate_cases.json")
+    focal_guidance = _claude_focal_guidance(context, case_summaries, visual_grammar_contract.get("template_layout_regions"))
     prompt_transform_profile = context.get("prompt_transform_profile") if isinstance(context.get("prompt_transform_profile"), dict) else {}
     fallback_selected_case_ids = fallback.get("selected_case_ids", [])
     if template_case_id:
@@ -3367,7 +3391,7 @@ def _build_inline_json_prompt(workspace: Path) -> str:
     payload = {
         "task": "Return one compact image prompt decision as JSON only.",
         "rules": (
-            "The locked frame owns layout and style. The brief owns content. Select one eligible case or []. Follow asset_binding_policy. "
+            "Use the locked layout and brief's content. Select one eligible case or []. Honor asset binding. "
             f"{CLAUDE_TYPOGRAPHY_GUIDANCE} {CLAUDE_TYPOGRAPHY_FINAL_GUIDANCE} "
             f"negative<={_CLAUDE_INLINE_NEGATIVE_PROMPT_CHAR_BUDGET}; rationale<={_CLAUDE_INLINE_RATIONALE_CHAR_BUDGET}; no ids/URLs/API/brand copying. "
             "Follow prompt_transform.claude_instruction."
@@ -3393,7 +3417,7 @@ def _build_inline_json_prompt(workspace: Path) -> str:
         "uploaded_assets": _compact_uploaded_assets(uploaded_assets),
         "asset_binding_policy": _compact_asset_binding_policy(asset_binding_policy),
         "candidate_cases": _compact_inline_cases(
-            _read_json_list(workspace / "candidate_cases.json"),
+            case_summaries,
             _read_json_list(workspace / "candidate_case_details.json"),
             template_case_id=template_case_id,
         ),
@@ -3405,6 +3429,8 @@ def _build_inline_json_prompt(workspace: Path) -> str:
         payload["rules"] += " " + TEMPLATE_COLOR_LAYOUT_GUIDANCE
     if visual_grammar_contract.get("template_layout_regions"):
         payload["rules"] += _template_layout_planning_rules(visual_grammar_contract)
+    if focal_guidance:
+        payload["rules"] = f"{focal_guidance} {payload['rules']}"
     if _local_typography_request(context.get("request") or {}):
         payload["rules"] = CLAUDE_LOCAL_TYPOGRAPHY_GUIDANCE
         payload["candidate_cases"] = []

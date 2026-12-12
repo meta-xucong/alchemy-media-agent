@@ -148,6 +148,25 @@ def test_plain_brief_gets_app_selected_typography_in_both_planning_paths(tmp_pat
         assert "one-sixth of its height" not in guidance
 
 
+@pytest.mark.parametrize(("brief", "expected", "excluded"), [
+    ('做一张商品海报，主体是一组产品照片，标题「新品首发」。', 'The hero image or photo grid is the first read', 'The lettering is the first read'),
+    ('做一张文字海报，以大字「开放」为主体。', 'The lettering is the first read', 'The hero image or photo grid is the first read'),
+])
+def test_reading_order_is_shared_before_and_after_claude(brief, expected, excluded, tmp_path):
+    from app.services.claude_orchestrator import _build_checkpoint_stage_prompt
+
+    (tmp_path / "context.json").write_text(json.dumps({"request": {"user_prompt": brief}}), encoding="utf-8")
+    plan = prompting.compose_prompt_plan(mode="smart_enhance", user_prompt=brief, cases=[], output={})
+    for prompt in (
+        _build_checkpoint_stage_prompt(tmp_path, stage_name="visual_strategy_micro"),
+        _build_checkpoint_stage_prompt(tmp_path, stage_name="generation_decision_micro"),
+        _build_inline_json_prompt(tmp_path),
+        plan.prompt,
+    ):
+        assert expected in prompt
+        assert excluded not in prompt
+
+
 def test_final_claude_art_direction_replaces_the_draft_in_the_provider_prompt():
     case = get_structured_case("case_structured_545")
     draft_hierarchy = "Start with oversized lettering instead of the building."

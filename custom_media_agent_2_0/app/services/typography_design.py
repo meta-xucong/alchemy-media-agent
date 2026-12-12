@@ -16,9 +16,14 @@ _CLAUDE_COPY_FIDELITY = (
     "Keep literal copy. Use conventional glyphs or supplied lettering references. Omit inferred glyph decompositions."
 )
 _READING_ORDER_GUIDANCE = (
-    "Choose the first and second reads from the brief and frame before styling. Type can lead when intended."
+    "Choose the first and second reads from the brief and frame before styling."
 )
 _ADAPTIVE_SCALE_GUIDANCE = "Change scale when it improves fit, legibility or reading order."
+_FOCAL_GUIDANCE = {
+    "image_led": "The hero image or photo grid is the first read. In its supporting headline, balance a strong scale, weight, width or contrast with restraint elsewhere.",
+    "type_led": "The lettering is the first read. Size and style it for that role.",
+    "information_led": "The information groups lead. The heading introduces them and labels guide scanning.",
+}
 _TYPE_EMPHASIS_GUIDANCE = (
     "Style to the reading role, including the main headline when imagery leads. "
     "Keep each line's natural width unless the brief or frame requires equal widths."
@@ -134,15 +139,15 @@ _DESIGN_GUIDANCE = {
 
 
 def build_typography_profile(
-    user_prompt: str, *, template: PromptCase | None, layout_regions: list[dict] | None = None,
+    user_prompt: str, *, template: PromptCase | None = None, template_brief: str = "", layout_regions: list[dict] | None = None,
 ) -> str | None:
     if _NO_DESIGNED_TEXT.search(user_prompt):
         return None
-    template_brief = ""
     if template:
-        regions = layout_regions or template.visual_features.get("template_layout_regions") or []
-        roles = [str(region.get("role") or "") for region in regions if isinstance(region, dict)]
-        template_brief = "\n".join((template.title, template.summary, *roles))
+        template_brief = "\n".join((template.title, template.summary))
+        layout_regions = layout_regions or template.visual_features.get("template_layout_regions")
+    roles = [str(region.get("role") or "") for region in layout_regions or [] if isinstance(region, dict)]
+    template_brief = "\n".join((template_brief, *roles))
 
     # Only a hand-selected template can establish a layout or copy requirement.
     for brief in (template_brief, user_prompt):
@@ -155,12 +160,16 @@ def build_typography_profile(
     return None
 
 
+def typography_focal_guidance(profile: str | None) -> str:
+    return _FOCAL_GUIDANCE.get(profile, "") if profile else ""
+
+
 def typography_generation_guidance(profile: str) -> str:
     return (
         "Style only the designed copy called for. Use the supplied names as labels in named information tiles unless the brief excludes that text. "
         "Preserve exact wording, language, punctuation, and any logos "
         "or surface lettering that must carry over. The selected layout and its explicit type treatment govern these defaults. "
-        f"{_GENERATION_HEADLINE_GUIDANCE} {_DESIGN_GUIDANCE[profile]} "
+        f"{typography_focal_guidance(profile)} {_GENERATION_HEADLINE_GUIDANCE} {_DESIGN_GUIDANCE[profile]} "
         "On typography edits, keep each text block in its original region unless the brief moves it. "
         "Follow its position and alignment in the edit source; keep separate blocks separate and disregard conflicting draft placements. "
         "When resizing existing text, clear the full old lettering, restore the exposed background and set the copy once at "
@@ -181,7 +190,7 @@ def typography_pixel_check(profile: object) -> str:
         "Explicitly assess typography_design_matches on the pixels of designed copy, excluding protected logos and "
         "lettering on objects. If no designed copy was requested and none is present, mark it true. "
         "Use the brief and locked frame to determine the intended visual hierarchy, including intentionally large display text. "
-        f"{_GENERATION_HEADLINE_GUIDANCE} {_DESIGN_GUIDANCE[profile]} "
+        f"{typography_focal_guidance(profile)} {_GENERATION_HEADLINE_GUIDANCE} {_DESIGN_GUIDANCE[profile]} "
         "Verify the visual rank from pixels before accepting a draft's claims. State which element dominates and why in notes, "
         "using approximate width, stacked height and combined ink and backing relative to the hero or panel. "
         "Check bounds only when explicitly required by the brief or locked frame. "
