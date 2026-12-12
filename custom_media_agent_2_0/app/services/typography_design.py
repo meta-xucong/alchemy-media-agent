@@ -84,22 +84,32 @@ _GENERATION_IMAGE_LED_GUIDANCE = (
     "Keep supporting copy legible at a quieter weight within its assigned region. Render a shared heading once on the canvas."
 )
 
+_CHINESE_COPY_NEGATION = (
+    r"(?:不要|不加|不放|不需要|无需|無需|禁止|移除|(?:^|[，,。；;\n]|[画畫]面|[全整][图圖])\s*[无無])"
+    r"\s*(?:(?:添加|加入|加|出现|出現|顯示|显示|任何)\s*)*"
+)
 _NO_DESIGNED_TEXT = re.compile(
     r"\b(?:text[- ]free|(?:no|without)\s+(?:(?:any|visible|readable|added)\s+)*(?:text|lettering|captions?|typography)(?!\w)"
     r"(?!\s+(?:on|in|over|across|except|outside|inside|besides|around)\b))"
-    r"|(?:不要|不加|不放|不需要|无需|無需|禁止|移除)(?:添加|出现|顯示|显示|任何|额外|額外|新的|新)*"
-    r"(?:文[字案]|字[样樣])(?![的区區在出])|无字版|無字版|纯画面|純畫面",
+    rf"|{_CHINESE_COPY_NEGATION}(?:文[字案]|字[样樣])(?![的区區在出])|无字版|無字版|纯画面|純畫面",
     re.I,
 )
+_EXTRA_COPY_EXCLUSION = re.compile(
+    r"\b(?:no|without)\s+(?:any\s+)?(?:extra|additional|other|new)\s+(?:text|copy|lettering|captions?)\b"
+    rf"|{_CHINESE_COPY_NEGATION}(?:额外|額外|其他|其它|其[余餘]|新的|新)\s*(?:文[字案]|字[样樣])",
+    re.I,
+)
+_QUOTED_COPY = re.compile(r'「[^」\n]*」|『[^』\n]*』|“[^”\n]*”|‘[^’\n]*’|"[^"\n]*"')
+_COPY_EXCEPTION_PREFIX = re.compile(r"除(?:了)?[^，,。！？；;\n]{1,80}(?:以外|之外|外)\s*[，,]?\s*(?:其[余餘他它])?\s*$")
 _COPY_ROLES = re.compile(
     r"\b(?:headlines?|titles?|subtitles?|captions?|taglines?|slogans?|typography|typesetting|"
     r"(?:copy|text)\s+(?:area|block|panel|slot)|credits?)\b"
-    r"|[标標][题題]|文案|题签|題簽|署名|[标標]语|字[体體号號重距]|排版文[字案]|(?:写上|寫上|印上)\s*[“「\"]",
+    r"|[标標][题題]|文案|题签|題簽|署名|[标標]语|字[体體号號重距]|排版文[字案]|(?:写上|寫上|印上|只[写寫]|仅[写寫]|僅[写寫])\s*[“「『\"]",
     re.I,
 )
 _TYPE_LED = re.compile(
     r"\b(?:typographic\s+(?:poster|design)|(?:type|typography)[- ]led|oversized\s+(?:type|headline|lettering))\b"
-    r"|大字[报報]|文字海[报報]|[以让讓]文字[为為做當成]主|文字[为為]主[体體视觉視覺]|超大[标標][题題]",
+    r"|大字[报報]|文字海[报報]|[以让讓](?:文字|大字)[为為做當成]主|文字[为為]主[体體视觉視覺]|超大[标標][题題]",
     re.I,
 )
 _INFORMATION_LED = re.compile(
@@ -107,6 +117,15 @@ _INFORMATION_LED = re.compile(
     r"|菜[单單]|價格表|价格表|[课課]程表|[议議]程表|信息[图圖]|資訊圖",
     re.I,
 )
+_IMAGE_LED = re.compile(
+    r"\b(?:image|photo|imagery|product)[ -]led\b"
+    r"|\b(?:product|subject|imagery|photos?|hero(?: image)?|photo grid)\s+"
+    r"(?:(?:is|are|remains?|should be)\s+(?:the\s+)?first (?:read|visual focus)|(?:takes?|should take)\s+visual priority)\b"
+    r"|(?:图像|圖像|图片|圖片|照片|产品|產品|商品|主图|主圖|摄影|攝影)(?:[为為]第一[视視][觉覺]|主[导導])"
+    r"|以(?:图像|圖像|图片|圖片|照片|产品|產品|商品|主图|主圖|摄影|攝影)[为為](?:主[视視][觉覺]|主[体體])",
+    re.I,
+)
+_READING_ORDER_PATTERNS = (("type_led", _TYPE_LED), ("information_led", _INFORMATION_LED), ("image_led", _IMAGE_LED))
 _LOCAL_COPY = r"(?:主标题|副标题|标题|文字|文案|字样|字体|字重|字号|字距|排字|排版)"
 _LOCAL_CHANGE = r"(?:修改|调整|改进|优化|重做|重排|重写|重新排|替换|改成|换成|改得|做得|更有质感|缩小|减重|小一点|细一点)"
 _LOCAL_GAP = r"[^。！？；;，,\n]{0,18}"
@@ -149,23 +168,27 @@ _DESIGN_GUIDANCE = {
 def build_typography_profile(
     user_prompt: str, *, template: PromptCase | None = None, template_brief: str = "", layout_regions: list[dict] | None = None,
 ) -> str | None:
-    if _NO_DESIGNED_TEXT.search(user_prompt):
+    instruction_text = _QUOTED_COPY.sub(lambda literal: literal[0][0] + "…" + literal[0][-1], user_prompt)
+    instruction_text = _EXTRA_COPY_EXCLUSION.sub("", instruction_text)
+    if any(
+        not _COPY_EXCEPTION_PREFIX.search(instruction_text[:match.start()])
+        for match in _NO_DESIGNED_TEXT.finditer(instruction_text)
+    ):
         return None
     if template:
-        template_brief = "\n".join((template.title, template.summary))
+        template_brief = "\n".join((template.title, template.summary, template_brief))
         layout_regions = layout_regions or template.visual_features.get("template_layout_regions")
     roles = [str(region.get("role") or "") for region in layout_regions or [] if isinstance(region, dict)]
     template_brief = "\n".join((template_brief, *roles))
 
-    # Only a hand-selected template can establish a layout or copy requirement.
-    for brief in (template_brief, user_prompt):
-        if _TYPE_LED.search(brief):
-            return "type_led"
-        if _INFORMATION_LED.search(brief):
-            return "information_led"
-        if _COPY_ROLES.search(brief) or is_poster_request(brief):
-            return "image_led"
-    return None
+    # An explicit template hierarchy wins. Generic poster and copy cues only provide a default.
+    for brief in (template_brief, instruction_text):
+        for profile, pattern in _READING_ORDER_PATTERNS:
+            if pattern.search(brief):
+                return profile
+    return "image_led" if any(
+        _COPY_ROLES.search(brief) or is_poster_request(brief) for brief in (instruction_text, template_brief)
+    ) else None
 
 
 def typography_focal_guidance(profile: str | None) -> str:

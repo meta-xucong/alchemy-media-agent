@@ -4,7 +4,7 @@ from functools import partial
 
 import pytest
 
-from app.schemas import AssetBrief, CreativeOrchestratorDecision, CreateCreativeRunRequest, OrchestratorTaskIntent, UploadedAsset
+from app.schemas import AssetBrief, CreativeOrchestratorDecision, CreateCreativeRunRequest, OrchestratorTaskIntent, PromptCase, UploadedAsset
 from app.services import asset_binding, prompting
 from app.services.claude_orchestrator import (
     _build_checkpoint_stage_prompt, _build_file_tool_prompt, _build_inline_json_prompt, _checkpoint_stage_instruction,
@@ -150,6 +150,8 @@ def test_plain_brief_gets_app_selected_typography_in_both_planning_paths(tmp_pat
 
 @pytest.mark.parametrize(("brief", "expected", "excluded"), [
     ('做一张商品海报，主体是一组产品照片，标题「新品首发」。', 'The hero image or photo grid is the first read', 'The lettering is the first read'),
+    ('商品海报，标题「新品首发」，不加额外文字。', 'The hero image or photo grid is the first read', 'The lettering is the first read'),
+    ('商品海报，除标题「新品首发」外，不加文字。', 'The hero image or photo grid is the first read', 'The lettering is the first read'),
     ('做一张文字海报，以大字「开放」为主体。', 'The lettering is the first read', 'The hero image or photo grid is the first read'),
 ])
 def test_reading_order_is_shared_before_and_after_claude(brief, expected, excluded, tmp_path):
@@ -162,6 +164,36 @@ def test_reading_order_is_shared_before_and_after_claude(brief, expected, exclud
         _build_checkpoint_stage_prompt(tmp_path, stage_name="generation_decision_micro"),
         _build_inline_json_prompt(tmp_path),
         plan.prompt,
+    ):
+        assert expected in prompt
+        assert excluded not in prompt
+        assert brief in prompt
+
+
+@pytest.mark.parametrize(("layout_evidence", "expected", "excluded"), [
+    ("A commercial poster with a neutral background.", "The lettering is the first read", "The hero image or photo grid is the first read"),
+    ("The product is the first read, and the title supports it.", "The hero image or photo grid is the first read", "The lettering is the first read"),
+])
+def test_only_explicit_selected_layout_overrides_the_requested_reading_order(layout_evidence, expected, excluded, tmp_path):
+    brief = "做一张文字海报，以大字「开放」为主。"
+    case = PromptCase(
+        case_id="case_selected_poster", title="商业海报", summary="Commercial poster", category="ad-creative",
+        provider_id="test", index_version="test", source_url="https://example.test/case", raw_prompt=layout_evidence,
+    )
+    plan = prompting.compose_prompt_plan(
+        mode="template_customize", user_prompt=brief, cases=[case], output={},
+        asset_context={"template_lock_contract": {"locked_case_id": case.case_id}},
+    )
+    request = {"user_prompt": brief, "template_case_id": case.case_id}
+    (tmp_path / "context.json").write_text(json.dumps({"request": request}), encoding="utf-8")
+    (tmp_path / "candidate_cases.json").write_text(json.dumps([case.model_dump()]), encoding="utf-8")
+    (tmp_path / "visual_grammar_contract.json").write_text(json.dumps(plan.user_variables["visual_grammar_contract"]), encoding="utf-8")
+    for prompt in (
+        _build_checkpoint_stage_prompt(tmp_path, stage_name="visual_strategy_micro"),
+        _build_checkpoint_stage_prompt(tmp_path, stage_name="generation_decision_micro"),
+        _build_inline_json_prompt(tmp_path),
+        plan.prompt,
+        typography_pixel_check(plan.user_variables["typography_design_profile"]),
     ):
         assert expected in prompt
         assert excluded not in prompt
@@ -346,6 +378,9 @@ def test_art_direction_follows_the_copy_roles(brief, profile, guidance):
     ('把人物换成上传图片中的人。', "case_structured_529"),
     ('保留建筑和纸边，做无字版。', "case_structured_545"),
     ('Poster with no readable text, just an illustration.', None),
+    ('商品海报，不加文字。', None),
+    ('商品海报，无任何文字。', None),
+    ('画一张雨夜街景，不加额外文案。', None),
     ('换瓶子的颜色，保留参考图的原 Logo。', None),
 ])
 def test_design_does_not_introduce_copy(brief, case_id):

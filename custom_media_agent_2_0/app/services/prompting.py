@@ -215,7 +215,9 @@ def compose_prompt_plan(
             }
         )
     typography_profile = build_typography_profile(
-        user_prompt, template=primary if mode == "template_customize" else None, layout_regions=layout_regions,
+        user_prompt, template=primary if mode == "template_customize" else None,
+        template_brief=(visual_grammar_contract or {}).get("anchor_directive", "") if mode == "template_customize" else "",
+        layout_regions=layout_regions,
     )
     if local_typography_edit or typography_profile:
         control_sections.append({

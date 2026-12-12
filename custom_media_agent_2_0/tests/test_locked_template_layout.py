@@ -125,6 +125,44 @@ def test_auto_retrieval_does_not_lock_layout(template):
     assert "LOCKED TEMPLATE LAYOUT" not in plan.prompt
 
 
+@pytest.mark.parametrize(("labels", "expected"), [
+    (["先加粉", "再加水", "最后搅拌"], "先加粉 → 再加水 → 最后搅拌"),
+    (["首先倒粉、接着注水、最后搅拌"], "首先倒粉 → 接着注水 → 最后搅拌"),
+    (["将粉末倒入杯中，随后注水，最后搅拌"], "将粉末倒入杯中 → 随后注水 → 最后搅拌"),
+    (["第一步倒粉", "第二步注水", "第三步搅拌"], "第一步倒粉 → 第二步注水 → 第三步搅拌"),
+    (["谷物粉", "热水", "勺子"], None),
+    (["先加粉", "最后搅拌", "再加水"], None),
+])
+def test_process_region_recognizes_chinese_action_sequences(template, labels, expected, tmp_path):
+    raw = json.loads(template.raw_prompt)
+    raw["layout"]["sections"][1]["labels"] = ["先浏览价格", "再浏览价格"]
+    raw["layout"]["sections"][2]["labels"] = labels
+    template = template.model_copy(update={"raw_prompt": json.dumps(raw, ensure_ascii=False)})
+    brief = "按模板做谷物粉商品海报，冲调步骤只用画面表现。"
+    plan = compose_prompt_plan(
+        mode="template_customize", user_prompt=brief, cases=[template], output={},
+        asset_context={"template_lock_contract": {"locked_case_id": template.case_id}},
+    )
+    grammar = plan.user_variables["visual_grammar_contract"]
+    cues = grammar.get("template_process_cues", "")
+    if not expected:
+        assert cues == ""
+        return
+
+    assert expected in cues
+    assert "浏览价格" not in cues
+    assert "render only requested copy" in cues
+    request = {"user_prompt": brief, "template_case_id": template.case_id}
+    (tmp_path / "context.json").write_text(json.dumps({"request": request}), encoding="utf-8")
+    (tmp_path / "visual_grammar_contract.json").write_text(json.dumps(grammar), encoding="utf-8")
+    for prompt in (
+        brain._build_checkpoint_stage_prompt(tmp_path, stage_name="generation_decision_micro"),
+        brain._build_inline_json_prompt(tmp_path),
+        plan.prompt,
+    ):
+        assert expected in prompt
+
+
 def test_hand_selected_case_keeps_primary_color_regions_and_excludes_alternate_samples(template, tmp_path):
     template = template.model_copy(update={
         "summary": "An overhead poster with a centered hero bordered by ingredients.",

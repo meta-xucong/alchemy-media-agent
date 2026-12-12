@@ -85,7 +85,7 @@ _CLAUDE_CODE_IMMEDIATE_MODEL_FALLBACK_FAILURES = {
     "kimi_upstream_error",
     "upstream_context_canceled",
 }
-_CLAUDE_DECISION_CACHE_SCHEMA = "claude_decision_v22_coherent_visual_and_color_directives"
+_CLAUDE_DECISION_CACHE_SCHEMA = "claude_decision_v23_copy_scope_reading_order_process"
 _DECISION_CACHE_MAX_ENTRIES = 128
 _DECISION_CACHE_MAX_BYTES = 8 * 1024 * 1024
 _DECISION_CACHE_MAX_ENTRY_BYTES = 64 * 1024
@@ -1861,7 +1861,7 @@ def _build_checkpoint_stage_prompt(
     template_case_id = (context.get("request") or {}).get("template_case_id")
     layout_regions = visual_grammar_contract.get("template_layout_regions")
     case_summaries = _read_json_list(workspace / "candidate_cases.json")
-    focal_guidance = _claude_focal_guidance(context, case_summaries, layout_regions)
+    focal_guidance = _claude_focal_guidance(context, case_summaries, visual_grammar_contract)
     prompt_transform_profile = context.get("prompt_transform_profile") if isinstance(context.get("prompt_transform_profile"), dict) else {}
     compact_cases = _compact_inline_cases(
         case_summaries,
@@ -2258,13 +2258,15 @@ def _template_layout_planning_rules(contract: dict[str, Any]) -> str:
     return f" Apply template_layout_regions. {_TEMPLATE_LAYOUT_PLANNING_RULE} {cues}".rstrip()
 
 
-def _claude_focal_guidance(context: dict[str, Any], case_summaries: list[Any], layout_regions: list[dict] | None) -> str:
+def _claude_focal_guidance(context: dict[str, Any], case_summaries: list[Any], grammar: dict[str, Any]) -> str:
     request = context.get("request") or {}
     template_case_id = request.get("template_case_id")
     selected = next((item for item in case_summaries if isinstance(item, dict) and item.get("case_id") == template_case_id), {}) if template_case_id else {}
+    template_evidence = _text_value(grammar.get("anchor_directive")) if template_case_id else ""
     profile = build_typography_profile(
-        _text_value(request.get("user_prompt")), template_brief=f"{selected.get('title', '')}\n{selected.get('summary', '')}",
-        layout_regions=layout_regions if template_case_id else None,
+        _text_value(request.get("user_prompt")),
+        template_brief=f"{selected.get('title', '')}\n{selected.get('summary', '')}\n{template_evidence}",
+        layout_regions=grammar.get("template_layout_regions") if template_case_id else None,
     )
     return typography_focal_guidance(profile)
 
@@ -2481,7 +2483,7 @@ def _invoke_claude_file_mode(
     grammar = _read_json(workspace / "visual_grammar_contract.json") or {}
     focal_guidance = _claude_focal_guidance(
         {"request": request.model_dump()}, _read_json_list(workspace / "candidate_cases.json"),
-        grammar.get("template_layout_regions"),
+        grammar,
     )
     prompt = _build_file_tool_prompt(local_typography_edit=_local_typography_request(request.model_dump()), focal_guidance=focal_guidance)
     command_line = [
@@ -3385,7 +3387,7 @@ def _build_inline_json_prompt(workspace: Path) -> str:
     uploaded_assets = _read_json_list(workspace / "uploaded_assets.json")
     template_case_id = (context.get("request") or {}).get("template_case_id")
     case_summaries = _read_json_list(workspace / "candidate_cases.json")
-    focal_guidance = _claude_focal_guidance(context, case_summaries, visual_grammar_contract.get("template_layout_regions"))
+    focal_guidance = _claude_focal_guidance(context, case_summaries, visual_grammar_contract)
     prompt_transform_profile = context.get("prompt_transform_profile") if isinstance(context.get("prompt_transform_profile"), dict) else {}
     fallback_selected_case_ids = fallback.get("selected_case_ids", [])
     if template_case_id:

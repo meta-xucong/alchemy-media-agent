@@ -113,7 +113,7 @@ TEMPLATE_LAYOUT_RULE = (
 _LAYOUT_REGION_ROLES = (
     ("primary visual", r"main image|main visual|hero|主图|主视觉"),
     ("storyboard strip", r"storyboard|分镜"),
-    ("preparation or process", r"how to|preparation|process|instructions|冲泡|步骤|流程"),
+    ("preparation or process", r"how to|preparation|process|instructions|[冲沖][泡调調]|步[骤驟]|流程"),
     ("product details", r"details?|ingredients?|specifications?|详情|配料|成分|规格"),
     ("usage scenarios", r"lifestyle|scenarios?|use cases?|场景|好生活"),
     ("packaging display", r"packaging|sachets?|包装|小袋|便携"),
@@ -213,17 +213,46 @@ def _template_layout_regions(raw_prompt: str) -> list[dict[str, str]]:
     return regions
 
 
+_PROCESS_CONTINUATION = ("接下来", "接下來", "接着", "接著", "然后", "然後", "随后", "隨後", "之后", "之後", "其次", "再")
+_PROCESS_END = ("最后", "最後", "最终", "最終")
+_PROCESS_ORDINALS = "一二三四五六七八九十"
+_PROCESS_SEPARATOR = re.compile(
+    r"\s*[，,、；;。\n→]\s*(?=" + "|".join((*_PROCESS_CONTINUATION, *_PROCESS_END, r"第[一二三四五六七八九十\d]+步")) + r")"
+)
+
+
+def _ordered_process_steps(labels: object) -> list[str]:
+    if isinstance(labels, str):
+        labels = [labels]
+    if not isinstance(labels, list) or not all(isinstance(label, str) for label in labels):
+        return []
+    steps = [part.strip() for label in labels for part in _PROCESS_SEPARATOR.split(label) if part.strip()]
+    if len(steps) < 2:
+        return []
+
+    for index, step in enumerate(steps, start=1):
+        if index == 1:
+            transition_prefixes = ("首先", "先", "将", "將", "把")
+        elif index == len(steps):
+            transition_prefixes = (*_PROCESS_CONTINUATION, *_PROCESS_END)
+        else:
+            transition_prefixes = _PROCESS_CONTINUATION
+        chinese_ordinal = (f"第{_PROCESS_ORDINALS[index - 1]}步",) if index <= len(_PROCESS_ORDINALS) else ()
+        if step.startswith((*transition_prefixes, f"第{index}步", *chinese_ordinal)):
+            continue
+        if not re.match(rf"(?:step\s*)?{index}(?:\s|[.、:：)）])", step, re.I):
+            return []
+    return steps
+
+
 def _template_process_cues(raw_prompt: str) -> str:
-    """Keep numbered template actions available after the raw prompt is compacted."""
+    """Keep explicitly ordered template actions through prompt compaction."""
     sequences = []
     for section in _template_layout_sections(raw_prompt):
         if _template_layout_role(section) != "preparation or process":
             continue
-        steps = section.get("labels")
-        if isinstance(steps, list) and len(steps) > 1 and all(
-            isinstance(step, str) and re.match(rf"\s*(?:step\s*)?{index}(?:\s|[.、:：)）])", step, re.I)
-            for index, step in enumerate(steps, start=1)
-        ):
+        steps = _ordered_process_steps(section.get("labels")) or _ordered_process_steps(section.get("description"))
+        if steps:
             sequences.append(" → ".join(_compact_text(step, 64) for step in steps))
     if not sequences:
         return ""
