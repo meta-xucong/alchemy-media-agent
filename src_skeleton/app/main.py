@@ -116,6 +116,7 @@ from app.services.alchemy_lab_uploads_models import CreateLabUploadRequest, LabA
 from app.services.events import format_sse_events
 from app.services.access_bridge import build_access_headers
 from app.services.favorites import delete_favorite, list_favorite_ids, set_favorite
+from app.repositories.memory import ImageSubmissionConflict
 from app.services.image_service import (
     resolve_revision_source,
     run_submitted_image_job,
@@ -147,6 +148,14 @@ from app.runtime_paths import (
 
 app = FastAPI(title="Custom Media Agent API", version="0.1.0")
 logger = logging.getLogger(__name__)
+
+
+@app.exception_handler(ImageSubmissionConflict)
+async def _image_submission_conflict(_request: Request, _exc: ImageSubmissionConflict) -> JSONResponse:
+    return JSONResponse(status_code=409, content={"detail": {
+        "code": "image_submission_conflict",
+        "message": "This task ID is already in use. Use a new ID for a different request.",
+    }})
 
 
 @app.exception_handler(LegacyHistoryImportError)

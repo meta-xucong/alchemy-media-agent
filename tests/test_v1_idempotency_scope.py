@@ -6,6 +6,8 @@ import hashlib
 import hmac
 import json
 import time
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
 
 import pytest
 from fastapi.testclient import TestClient
@@ -15,6 +17,88 @@ from app.repositories import repository
 from app.schemas import GenerationJob, GenerationOutput, JobStatus, ProviderError, Session
 from app.services import image_service
 from app.storage import media_store
+from app.schemas import AssetIntent
+
+
+def test_intent_and_order_participate_even_if_the_materialized_plan_is_identical(tmp_path, monkeypatch):
+    monkeypatch.setattr(media_store, "root", tmp_path)
+    repository.reset()
+    monkeypatch.setattr(image_service, "build_advanced_asset_plan",
+                        lambda intents, **_: {"assets": [{"asset_id": i.asset_id} for i in intents]})
+    base = {"asset_id": "a1", "role": "subject_reference", "notes": "front"}
+    second = AssetIntent(asset_id="a2", role="style_reference")
+
+    def submit(reverse=False, **changes):
+        intents = [AssetIntent(**{**base, **changes}), second]
+        return asyncio.run(image_service.submit_image_job(
+            session_id="s", prompt="A gallery", asset_mode="advanced",
+            asset_intents=intents[::-1] if reverse else intents,
+        ))
+
+    first = submit()
+    assert submit().job.id == first.job.id
+    assert submit().request is None
+    variations = [
+        submit(role="style_reference"), submit(strength=0.9), submit(notes="back"),
+        submit(priority=1), submit(mask_id="new"), submit(preservation="strict"),
+        submit(placement={"anchor": "center"}), submit(consent={"user_confirmed_rights": True}),
+        submit(reverse=True),
+    ]
+    assert len({item.job.id for item in [first, *variations]}) == 10
+    assert all(item.request for item in variations)
+
+
+def test_two_simultaneous_submits_are_reserved_atomically(tmp_path, monkeypatch):
+    monkeypatch.setattr(media_store, "root", tmp_path)
+    repository.reset()
+    rendezvous = Barrier(2)
+    original = repository.save_job
+
+    def racing_save(*args, **kwargs):
+        rendezvous.wait(timeout=10)
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(repository, "save_job", racing_save)
+    with ThreadPoolExecutor(2) as pool:
+        results = list(pool.map(lambda _: asyncio.run(image_service.submit_image_job(
+            session_id="same", prompt="a cup", idempotency_key="same-key")), range(2)))
+    assert len({item.job.id for item in results}) == 1
+    assert sum(item.request is not None for item in results) == 1
+    assert len(repository.list_jobs()) == 1
+
+
+def test_create_and_revision_cannot_alias_another_command_or_use_placeholder(tmp_path, monkeypatch):
+    monkeypatch.setattr(media_store, "root", tmp_path)
+    repository.reset()
+    calls = []
+
+    async def record(job_id, request, *, edit):
+        calls.append((job_id, edit))
+
+    monkeypatch.setattr(main, "run_submitted_image_job", record)
+    _enable_auth(monkeypatch)
+    client = TestClient(main.app, headers={"Authorization": f"Bearer {_token(41)}"})
+    sid = client.post("/v1/sessions", json={"project_id": "idempotency"}).json()["id"]
+    path = "/v1/image/jobs"
+    body = {"session_id": sid, "prompt": "a vase", "idempotency_key": "new-job"}
+    first = client.post(path, json=body).json()
+    assert client.post(path, json=dict(body, count=2)).status_code == 409
+    assert client.post(path, json=body).json()["id"] == first["id"]
+    source = repository.get_job(first["id"])
+    source.outputs = [GenerationOutput(id="out_a", job_id=source.id, url="/test.png", metadata={"veyra_user_id": 41})]
+    source.status = JobStatus.ready
+    repository.save_job(source)
+    revise = f"{path}/{source.id}/revise"
+    edit = {"output_id": "out_a", "feedback": "add leaves", "idempotency_key": "edit"}
+    assert client.post(revise, json=dict(edit, feedback="  ")).status_code == 422
+    conflict = client.post(revise, json=dict(edit, idempotency_key="new-job"))
+    assert conflict.status_code == 409, conflict.text
+    revision = client.post(revise, json=edit)
+    assert revision.status_code == 200, revision.text
+    assert client.post(revise, json=edit).json()["id"] == revision.json()["id"]
+    assert client.post(revise, json=dict(edit, feedback="blue")).status_code == 409
+    assert calls == [(source.id, False), (revision.json()["id"], True)]
+    assert len(repository.list_jobs()) == 2
 
 
 def _token(user_id: int) -> str:

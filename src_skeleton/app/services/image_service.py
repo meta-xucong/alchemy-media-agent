@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import asyncio
 import threading
 from weakref import WeakValueDictionary
@@ -13,6 +14,7 @@ from app.providers.base import ProviderRuntimeError
 from app.config import settings
 from app.providers.registry import registry
 from app.repositories import repository
+from app.repositories.memory import matching_submission
 from app.schemas import (
     AssetIntent,
     CostEstimate,
@@ -94,6 +96,18 @@ async def submit_image_job(
     asset_mode = asset_mode or "basic"
     asset_intents = asset_intents or []
     asset_ids = asset_ids or []
+    digest = _submission_digest(
+        "create", session_id=session_id, owner=veyra_user_id, prompt=prompt,
+        asset_mode=asset_mode, asset_ids=asset_ids, asset_intents=asset_intents,
+        external_asset_plan=external_asset_plan, count=count, size=size, quality=quality,
+        output_format=output_format, background=background, moderation=moderation,
+        output_compression=output_compression, work_intensity=work_intensity,
+        provider_preference=provider_preference,
+    )
+    key = idempotency_key or digest
+    existing = repository.get_job_by_idempotency_key(key, session_id=session_id, owner_id=veyra_user_id)
+    if existing:
+        return PreparedImageJob(matching_submission(existing, digest))
     advanced_asset_plan = None
     asset_error = None
     if asset_mode == "advanced":
@@ -152,22 +166,6 @@ async def submit_image_job(
             "variables": variables,
         }
     )
-    key = idempotency_key or _idempotency_key(
-        session_id,
-        prompt_plan.model_dump_json(),
-        asset_ids,
-        provider_preference,
-        work_intensity,
-        asset_mode,
-    )
-    existing = repository.get_job_by_idempotency_key(
-        key,
-        session_id=session_id,
-        owner_id=veyra_user_id,
-    )
-    if existing:
-        return PreparedImageJob(existing)
-
     trace_id = make_id("trace")
     created_at = now_iso()
     job = GenerationJob(
@@ -179,6 +177,7 @@ async def submit_image_job(
         asset_plan=advanced_asset_plan,
         prompt_plan=prompt_plan,
         idempotency_key=key,
+        submission_digest=digest,
         trace_id=trace_id,
         created_at=created_at,
         updated_at=created_at,
@@ -229,6 +228,8 @@ async def submit_image_job(
         veyra_user_id=veyra_user_id,
     )
     saved = repository.save_job(job)
+    if saved.id != job.id:
+        return PreparedImageJob(saved)
     _emit_image_events(saved)
     return PreparedImageJob(saved, request, edit=False)
 
@@ -259,6 +260,18 @@ async def create_image_job(
     asset_mode = asset_mode or "basic"
     asset_intents = asset_intents or []
     asset_ids = asset_ids or []
+    digest = _submission_digest(
+        "create", session_id=session_id, owner=veyra_user_id, prompt=prompt,
+        asset_mode=asset_mode, asset_ids=asset_ids, asset_intents=asset_intents,
+        external_asset_plan=external_asset_plan, count=count, size=size, quality=quality,
+        output_format=output_format, background=background, moderation=moderation,
+        output_compression=output_compression, work_intensity=work_intensity,
+        provider_preference=provider_preference,
+    )
+    key = idempotency_key or digest
+    existing = repository.get_job_by_idempotency_key(key, session_id=session_id, owner_id=veyra_user_id)
+    if existing:
+        return matching_submission(existing, digest)
     advanced_asset_plan = None
     asset_error = None
     if asset_mode == "advanced":
@@ -290,14 +303,6 @@ async def create_image_job(
         output_compression=output_compression,
         asset_ids=asset_ids,
     )
-    if idempotency_key:
-        existing = repository.get_job_by_idempotency_key(
-            idempotency_key,
-            session_id=session_id,
-            owner_id=veyra_user_id,
-        )
-        if existing:
-            return existing
     trace_id = make_id("trace")
     created_at = now_iso()
     job = GenerationJob(
@@ -308,24 +313,13 @@ async def create_image_job(
         asset_mode=asset_mode,
         asset_plan=advanced_asset_plan,
         prompt_plan=prompt_plan,
-        idempotency_key=idempotency_key,
+        idempotency_key=key,
+        submission_digest=digest,
         trace_id=trace_id,
         created_at=created_at,
         updated_at=created_at,
     )
     if asset_error:
-        key = idempotency_key or _idempotency_key(
-            session_id,
-            prompt_plan.model_dump_json(),
-            asset_ids,
-            provider_preference,
-            work_intensity,
-            asset_mode,
-        )
-        existing = repository.get_job_by_idempotency_key(key, session_id=session_id, owner_id=veyra_user_id)
-        if existing:
-            return existing
-        job.idempotency_key = key
         job.status = JobStatus.failed
         job.error = ProviderError(
             code=asset_error.code,
@@ -337,18 +331,6 @@ async def create_image_job(
 
     safety_error = check_generation_prompt(prompt)
     if safety_error:
-        key = idempotency_key or _idempotency_key(
-            session_id,
-            prompt_plan.model_dump_json(),
-            asset_ids,
-            provider_preference,
-            work_intensity,
-            asset_mode,
-        )
-        existing = repository.get_job_by_idempotency_key(key, session_id=session_id, owner_id=veyra_user_id)
-        if existing:
-            return existing
-        job.idempotency_key = key
         job.status = JobStatus.rejected
         job.error = safety_error
         job.updated_at = now_iso()
@@ -382,19 +364,6 @@ async def create_image_job(
         "prompt_plan": prompt_plan.variables.get("advanced_prompt_plan") if prompt_plan.variables else None,
     }
 
-    key = idempotency_key or _idempotency_key(
-        session_id,
-        prompt_plan.model_dump_json(),
-        asset_ids,
-        provider_preference,
-        work_intensity,
-        asset_mode,
-    )
-    existing = repository.get_job_by_idempotency_key(key, session_id=session_id, owner_id=veyra_user_id)
-    if existing:
-        return existing
-    job.idempotency_key = key
-
     request = ImageGenerationRequest(
         prompt_plan=prompt_plan,
         asset_ids=asset_ids,
@@ -406,43 +375,19 @@ async def create_image_job(
         trace_id=trace_id,
         veyra_user_id=veyra_user_id,
     )
-    return await _run_image_request(job, request, edit=False)
+    saved = repository.save_job(job)
+    if saved.id != job.id:
+        return saved
+    return await _run_image_request(saved, request, edit=False)
 
 
 async def revise_image_job(job_id: str, request: ReviseImageRequest, *, veyra_user_id: int | None = None) -> GenerationJob | None:
-    source_job, source_output = resolve_revision_source(job_id, request.output_id)
-    if not source_job or not source_output or not source_job.prompt_plan or source_output.job_id != source_job.id:
+    prepared = await submit_revise_image_job(job_id, request, veyra_user_id=veyra_user_id)
+    if prepared is None:
         return None
-
-    _persist_restored_revision_source(source_job)
-
-    patch = build_revision_patch(output_id=request.output_id, feedback=request.feedback, preserve=request.preserve)
-    prompt_plan = apply_patch_to_plan(source_job.prompt_plan, patch)
-    trace_id = make_id("trace")
-    created_at = now_iso()
-    revision = GenerationJob(
-        id=make_id("job"),
-        session_id=source_job.session_id,
-        job_type="image",
-        status=JobStatus.created,
-        prompt_plan=prompt_plan,
-        provider=source_job.provider,
-        model=source_job.model,
-        trace_id=trace_id,
-        version_parent_id=request.output_id,
-        raw_response_summary={"prompt_patch": patch.model_dump()},
-        created_at=created_at,
-        updated_at=created_at,
-    )
-    image_request = ImageGenerationRequest(
-        prompt_plan=prompt_plan,
-        asset_ids=prompt_plan.variables.get("asset_ids", []),
-        provider_preference=request.provider_preference or source_job.provider,
-        trace_id=trace_id,
-        source_output_id=request.output_id,
-        veyra_user_id=veyra_user_id,
-    )
-    return await _run_image_request(revision, image_request, edit=True)
+    if prepared.request is None:
+        return prepared.job
+    return await _run_image_request(prepared.job, prepared.request, edit=True)
 
 
 async def submit_revise_image_job(
@@ -456,6 +401,16 @@ async def submit_revise_image_job(
     if not source_job or not source_output or not source_job.prompt_plan or source_output.job_id != source_job.id:
         return None
 
+    digest = _submission_digest(
+        "revise", session_id=source_job.session_id, owner=veyra_user_id, source_job=job_id,
+        **request.model_dump(mode="json", exclude={"idempotency_key"}),
+    )
+    if request.idempotency_key:
+        existing = repository.get_job_by_idempotency_key(
+            request.idempotency_key, session_id=source_job.session_id, owner_id=veyra_user_id,
+        )
+        if existing:
+            return PreparedImageJob(matching_submission(existing, digest))
     _persist_restored_revision_source(source_job)
 
     patch = build_revision_patch(output_id=request.output_id, feedback=request.feedback, preserve=request.preserve)
@@ -472,6 +427,8 @@ async def submit_revise_image_job(
         model=source_job.model,
         trace_id=trace_id,
         version_parent_id=request.output_id,
+        idempotency_key=request.idempotency_key,
+        submission_digest=digest if request.idempotency_key else None,
         raw_response_summary={"prompt_patch": patch.model_dump(), "async_submission": True},
         created_at=created_at,
         updated_at=created_at,
@@ -482,9 +439,12 @@ async def submit_revise_image_job(
         provider_preference=request.provider_preference or source_job.provider,
         trace_id=trace_id,
         source_output_id=request.output_id,
+        idempotency_key=request.idempotency_key,
         veyra_user_id=veyra_user_id,
     )
     saved = repository.save_job(revision)
+    if saved.id != revision.id:
+        return PreparedImageJob(saved)
     _emit_image_events(saved)
     return PreparedImageJob(saved, image_request, edit=True)
 
@@ -1216,15 +1176,12 @@ def _billing_provider_error(error: Exception) -> ProviderError:
     )
 
 
-def _idempotency_key(
-    session_id: str,
-    prompt_plan_json: str,
-    asset_ids: list[str],
-    provider_preference: str | None,
-    work_intensity: str | None,
-    asset_mode: str = "basic",
-) -> str:
-    payload = "|".join([session_id, prompt_plan_json, ",".join(sorted(asset_ids)), provider_preference or "", work_intensity or "", asset_mode])
+def _submission_digest(action: str, **fields) -> str:
+    """Fingerprint user inputs before planning. Preserve array order and every asset intent."""
+    payload = json.dumps(
+        {"action": action, **fields}, sort_keys=True, ensure_ascii=False, separators=(",", ":"),
+        default=lambda model: model.model_dump(mode="json"),
+    )
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 

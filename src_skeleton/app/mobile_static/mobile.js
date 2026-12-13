@@ -1125,6 +1125,7 @@ function bindControls() {
   els.assetInput.addEventListener("change", handleAsset);
   els.generateBtn.addEventListener("click", generateImage);
   els.reviseBtn.addEventListener("click", reviseSelectedOutput);
+  els.revisionInput.addEventListener("input", updateRevisionState);
   if (els.pickFavoriteRevisionBtn) els.pickFavoriteRevisionBtn.addEventListener("click", openFavoritePicker);
   if (els.clearRevisionSelectionBtn) els.clearRevisionSelectionBtn.addEventListener("click", clearRevisionSelection);
   els.refreshHistoryBtn.addEventListener("click", () => refreshHistory({ silent: false }));
@@ -14724,6 +14725,7 @@ async function generateImage(options = {}) {
 
   let assetPayload;
   try {
+    if (els.generateBtn.disabled) return null;
     assetPayload = imageAssetPayload();
   } catch (error) {
     showNotice(friendlyError(error), "warning");
@@ -14769,6 +14771,7 @@ async function generateImage(options = {}) {
     }
     submittedJob = await request("/v1/image/jobs", {
       method: "POST",
+      taskSubmission: "v1",
       body,
     });
     if (showProfessionalProgress) {
@@ -14827,8 +14830,16 @@ async function reviseSelectedOutput() {
     showNotice("请先在结果区选择一张图片。", "warning");
     return;
   }
-  const feedback = els.revisionInput.value.trim() || els.revisionInput.placeholder;
+  const feedback = els.revisionInput.value.trim();
+  if (!feedback) {
+    showNotice("请填写修改意见。", "warning");
+    els.revisionInput.focus();
+    return;
+  }
+  const source = state.currentJob;
+  const outputId = state.selectedOutputId;
   await ensureSession();
+  if (els.generateBtn.disabled || source !== state.currentJob || outputId !== state.selectedOutputId) return;
   toggleBusy(true);
   showNotice("V1.0 基础版正在生成修改版本。", "info");
   const sourceJobId = state.currentJob.id;
@@ -14845,6 +14856,7 @@ async function reviseSelectedOutput() {
   try {
     submittedJob = await request(`/v1/image/jobs/${sourceJobId}/revise`, {
       method: "POST",
+      taskSubmission: "v1",
       body: {
         output_id: state.selectedOutputId,
         feedback,
@@ -16470,13 +16482,13 @@ function setStatus(status, outputs, traceId) {
 
 function toggleBusy(isBusy) {
   els.generateBtn.disabled = isBusy;
-  els.reviseBtn.disabled = isBusy || !state.currentJob || !state.selectedOutputId;
+  updateRevisionState();
   els.generateBtn.textContent = isBusy ? "生成中..." : "生成图片";
   els.reviseBtn.textContent = isBusy ? "处理中..." : "生成修改版本";
 }
 
 function updateRevisionState() {
-  els.reviseBtn.disabled = !state.currentJob || !state.selectedOutputId;
+  els.reviseBtn.disabled = els.generateBtn.disabled || !state.currentJob || !state.selectedOutputId || !els.revisionInput.value.trim();
 }
 
 async function withRequestDeadline(load, timeoutMs = 8000, signal = null) {

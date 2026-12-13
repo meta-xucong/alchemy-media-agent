@@ -37,6 +37,36 @@ for (const [dir, script] of [["static", "app.js"], ["mobile_static", "mobile.js"
     assert.equal(sent[0].body, sent[1].body);
     assert.notEqual(sent[1].body, sent[2].body);
   });
+  test(dir + " binds V1 reference intent and revisions to one body key per click", async () => {
+    const sent = [];
+    const app = setup(async (_, init) => {
+      sent.push(JSON.parse(init.body));
+      if (sent.length === 1) return { ok: false, status: 503, text: async () => "lost" };
+      return { ok: true, json: () => ({ id: "job" }) };
+    });
+    const body = { asset_intents: [{ asset_id: "ref", role: "style_reference" }] };
+    app.crypto = { getRandomValues: bytes => webcrypto.getRandomValues(bytes) };
+    await app.request("/v1/image/jobs", { method: "POST", body, taskSubmission: "v1" });
+    await app.request("/v1/image/jobs/job/revise", { method: "POST", body: { feedback: "blue" }, taskSubmission: "v1" });
+    assert.equal(sent.length, 3);
+    assert.deepEqual(sent[0], sent[1]);
+    assert.match(sent[0].idempotency_key, /^[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/);
+    assert.notEqual(sent[0].idempotency_key, sent[2].idempotency_key);
+    assert.equal(body.idempotency_key, undefined);
+    assert.equal(source.match(/taskSubmission: "v1"/g)?.length, 2);
+  });
+  test(dir + " never sends a placeholder as revision feedback", async () => {
+    const start = source.indexOf("async function reviseSelectedOutput()");
+    const context = {
+      state: { currentJob: { id: "job" }, selectedOutputId: "out" },
+      els: { revisionInput: { value: "  ", placeholder: "example", focus() {} } },
+      showNotice: message => { context.warning = message; },
+      ensureSession: () => assert.fail("blank revision started"),
+    };
+    vm.runInNewContext(source.slice(start, source.indexOf("\n}", start) + 2), context);
+    await context.reviseSelectedOutput();
+    assert.match(context.warning, /修改/);
+  });
   test(dir + " never repeats a conflict or replays across accounts", async () => {
     for (const status of [409, 503]) {
       let calls = 0;

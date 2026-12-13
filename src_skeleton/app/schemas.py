@@ -303,6 +303,7 @@ class GenerationJob(BaseModel):
     error: ProviderError | None = None
     cost_estimate: CostEstimate | None = None
     idempotency_key: str | None = None
+    submission_digest: str | None = None
     trace_id: str
     version_parent_id: str | None = None
     raw_response_summary: dict[str, Any] = Field(default_factory=dict)
@@ -420,6 +421,14 @@ class ReviseImageRequest(BaseModel):
     feedback: str
     preserve: list[str] = Field(default_factory=list)
     provider_preference: str | None = None
+    idempotency_key: str | None = None
+
+    @field_validator("feedback")
+    @classmethod
+    def require_feedback(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("请填写修改意见。")
+        return value.strip()
 
 
 class ProviderCapabilitiesResponse(BaseModel):

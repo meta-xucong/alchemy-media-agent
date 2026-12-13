@@ -11,6 +11,16 @@ from app.repositories.sqlite_json import SQLiteJsonMap, connect
 from app.schemas import Asset, GenerationJob, GenerationOutput, JobStatus, ProviderError, Session
 
 
+class ImageSubmissionConflict(ValueError):
+    """A task key already identifies a different or unverifiable command."""
+
+
+def matching_submission(stored: GenerationJob, digest: str) -> GenerationJob:
+    if stored.submission_digest != digest:
+        raise ImageSubmissionConflict("image_submission_conflict")
+    return stored
+
+
 class MemoryRepository:
     """Compatibility-named V1 repository backed by SQLite, not process memory."""
 
@@ -150,6 +160,12 @@ class MemoryRepository:
                 # concurrent save before this transaction's first write.
                 connection.execute("BEGIN IMMEDIATE")
                 latest_json = self.jobs.get_record_json_on(connection, job.id)
+                # Lookup and insert share the same SQLite write transaction.
+                # Only the caller that inserts its own job may dispatch work.
+                if latest_json is None and job.idempotency_key and job.session_id and job.submission_digest:
+                    previous = self.jobs.get_session_job_on(connection, job.idempotency_key, job.session_id)
+                    if previous:
+                        return matching_submission(previous, job.submission_digest)
                 if latest_json is not None:
                     latest = GenerationJob.model_validate_json(latest_json)
                     primary = latest.raw_response_summary.get("primary_image_transport")

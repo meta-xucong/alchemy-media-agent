@@ -431,6 +431,8 @@ async def cancel_primary_job(job_id):
 
 def public_image_job(job):
     """Project safe route evidence without changing the durable recovery record."""
+    if job is not None and getattr(job, "submission_digest", None):
+        job = job.model_copy(update={"submission_digest": None})
     if job is None or not job.raw_response_summary.get(KEY):
         return job
     state = job.raw_response_summary[KEY]

@@ -148,13 +148,17 @@ class SQLiteJsonMap(MutableMapping[str, T], Generic[T]):
                     (self._namespace, key),
                 ).fetchone()
             else:
-                row = connection.execute(
-                    "SELECT payload FROM v1_records WHERE namespace=? AND idempotency_key=? AND session_id=? "
-                    "ORDER BY sort_at DESC LIMIT 1",
-                    (self._namespace, key, session_id),
-                ).fetchone()
+                return self.get_session_job_on(connection, key, session_id)
         finally:
             connection.close()
+        return self._validator(row["payload"]) if row else None
+
+    def get_session_job_on(self, connection: sqlite3.Connection, key: str, session_id: str) -> T | None:
+        row = connection.execute(
+            "SELECT payload FROM v1_records WHERE namespace=? AND idempotency_key=? AND session_id=? "
+            "ORDER BY sort_at DESC LIMIT 1",
+            (self._namespace, key, session_id),
+        ).fetchone()
         return self._validator(row["payload"]) if row else None
 
     def iter_jobs(self, *, job_type: str | None = None, session_id: str | None = None) -> Iterator[T]:
