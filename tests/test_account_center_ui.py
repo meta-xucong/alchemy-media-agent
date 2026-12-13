@@ -196,8 +196,66 @@ def test_frontend_language_switch_preserves_draft_and_option_values(native, acco
         page.locator("#locale-status").evaluate("(node) => { node.textContent = '已完成'; }")
         expect(page.locator("#locale-status")).to_have_text("Completed")
 
+        # Exercise the real renderers after startup, including template data supplied by the API.
+        page.evaluate("""() => {
+          updateLabNotice('已载入 620 个稀有风格预设。');
+          labState.styles = [{id: 'M001', display_name: '液态铬金属', category: '材质与表面质感',
+            short_description: '镜面流体、柔软金属褶皱、强高光'}];
+          renderLabStyles();
+          AlchemyLocale.showPlan(document.querySelector('#v2PromptPlan'), ['已完成', '提示词转换']);
+        }""")
+        expect(page.locator("#labNoticeBar")).to_have_text("Loaded 620 rare style presets.")
+        expect(page.locator(".lab-style-card strong").first).to_have_text("Liquid chrome")
+        expect(page.locator("#v2PromptPlan span").first).to_have_text("已完成")
+        assert page.locator("#v2PromptPlan").text_content().splitlines()[-1].isascii()
+        # An installed browser translator may localize free-form model notes.
+        # Late replies must not overwrite a new card, a prompt, or a language change.
+        page.evaluate("""() => {
+          window.noteQueue = [];
+          Object.defineProperty(window, 'Translator', {configurable: true, value: {
+            availability: async () => 'available',
+            create: async () => ({translate: text => new Promise(resolve => noteQueue.push({text, resolve}))})
+          }});
+          const note = document.querySelector('#lightboxV2ReviewReason');
+          note.textContent = '瓶盖有一道划痕。';
+          document.querySelector('#locale-history').textContent = '只画小猫';
+        }""")
+        page.wait_for_function("noteQueue.length === 1")
+        page.evaluate("""() => {
+          document.querySelector('#lightboxV2ReviewReason').textContent = '标签模糊。';
+          noteQueue.shift().resolve('The cap is scratched.');
+        }""")
+        page.wait_for_function("noteQueue.length === 1")
+        page.evaluate("noteQueue.shift().resolve('The label is blurry.')")
+        expect(page.locator("#lightboxV2ReviewReason")).to_have_text("The label is blurry.")
+        expect(page.locator("#locale-history")).to_have_text("只画小猫")
+        page.locator("#lightboxV2ReviewReason").evaluate("(node) => { node.textContent = '缺一块标签。'; }")
+        page.wait_for_function("noteQueue.length === 1")
+        if not mobile:
+            page.evaluate("""() => {
+              v3State.templateCatalogStatus = 'ready';
+              v3State.templates = [
+                ['general', '通用模板'], ['ecommerce', '电商模板'], ['photographer', '摄影师模板'],
+                ['brand_ip', '品牌 IP 模板'], ['private_domain', '私域模板'], ['new_media', '新媒体模板']
+              ].map(([id, display_name], index) => ({template_id: id + '_template', display_name,
+                project_can_create_jobs: index < 2, description: index === 0
+                  ? '适合海报、封面、活动图和品牌视觉，先把项目风格跑通。'
+                  : '这个方向还在规划中，当前可以先用通用模板继续做图。'}));
+              renderV3HomeTemplateChooser();
+            }""")
+            cards = page.locator("#v3TemplateChooser")
+            expect(cards.locator(".v3-template-choice")).to_have_count(6)
+            expect(cards).to_contain_text("E-commerce template")
+            assert not any("\u3400" <= char <= "\u9fff" for char in cards.text_content())
+
         picker.select_option("zh-CN")
+        page.evaluate("noteQueue.shift().resolve('Part of the label is missing.')")
+        expect(page.locator("#lightboxV2ReviewReason")).to_have_text("缺一块标签。")
         expect(page.locator("#locale-status")).to_have_text("已完成")
+        expect(page.locator("#labNoticeBar")).to_have_text("已载入 620 个稀有风格预设。")
+        expect(page.locator(".lab-style-card strong").first).to_have_text("液态铬金属")
+        if not mobile:
+            expect(cards).to_contain_text("电商模板")
         assert page.locator("#locale-choice option").first.get_attribute("label") is None
         picker.select_option("en")
         page.goto("https://ui.test/mcp-download")

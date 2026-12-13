@@ -62,7 +62,11 @@ def test_codex_workbench_and_installer_point_at_current_assets():
     for shell, consumer in ((workbench, "/static/codex-workbench.mjs"), (
         client.get("/?desktop=1"), "/static/app.js",
     ), (client.get("/h5"), "/mobile-static/mobile.js")):
-        assert shell.text.index(quantity_url) < shell.text.index(consumer)
+        # Preload hints can mention app.js before its dependencies execute.
+        scripts = re.findall(r'<script\b[^>]*\bsrc="([^"]+)"', shell.text)
+        paths = [url.partition("?")[0] for url in scripts]
+        assert scripts.index(quantity_url) < paths.index(consumer)
+        assert paths.index("/static/alchemy-locale-en.js") < paths.index("/static/alchemy-locale.js")
     for filename in ("codex-workbench.mjs", "codex-workbench-state.mjs", "lab-quantity.js"):
         response = client.get(f"/static/{filename}")
         assert response.status_code == 200

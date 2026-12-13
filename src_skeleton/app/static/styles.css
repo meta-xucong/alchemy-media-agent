@@ -1630,7 +1630,7 @@ input[type="range"] {
 }
 
 .gallery.empty-gallery::before {
-  content: "生成结果将在这里展示";
+  content: var(--alchemy-copy-results, "生成结果将在这里展示");
   color: var(--muted);
   font-size: 13px;
 }
@@ -1725,7 +1725,7 @@ input[type="range"] {
 }
 
 .history-gallery.empty-history::before {
-  content: "历史图片会在生成后出现在这里";
+  content: var(--alchemy-copy-history, "历史图片会在生成后出现在这里");
   color: var(--muted);
   font-size: 13px;
 }
@@ -3404,7 +3404,7 @@ button.v2-live-preview:focus-visible {
 }
 
 .empty-v2-list:empty::before {
-  content: "等待数据";
+  content: var(--alchemy-copy-pending, "等待数据");
   color: var(--muted);
   font-size: 13px;
 }
@@ -10492,7 +10492,7 @@ button.v3-history-project-preview {
 }
 
 .v3-scenario-card.locked::after {
-  content: "未激活";
+  content: var(--alchemy-copy-inactive, "未激活");
   width: fit-content;
   padding: 4px 8px;
   border: 1px solid rgba(180, 144, 78, 0.26);

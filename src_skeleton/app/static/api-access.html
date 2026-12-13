@@ -10,9 +10,9 @@
     <script src="/static/alchemy-appearance.js?v=__ALCHEMY_APPEARANCE_JS_VERSION__"></script>
   <script src="/static/mcp-setup.js?v=__MCP_SETUP_JS_VERSION__" defer></script>
   <script src="/static/api-access.js?v=__API_ACCESS_JS_VERSION__" defer></script>
-  <link rel="stylesheet" href="/static/alchemy-locale.css?v=2">
-  <script src="/static/alchemy-locale-en.js?v=2" defer></script>
-  <script src="/static/alchemy-locale.js?v=2" defer></script>
+  <link rel="stylesheet" href="/static/alchemy-locale.css?v=3">
+  <script src="/static/alchemy-locale-en.js?v=3" defer></script>
+  <script src="/static/alchemy-locale.js?v=3" defer></script>
 </head>
 <body class="access-body">
   <header class="access-header">
@@ -65,7 +65,7 @@
 Authorization: Bearer YOUR_API_KEY
 Content-Type: application/json
 
-{"query_text":"抹茶麦片广告海报","limit":24}</code></pre>
+{"query_text":"<span data-alchemy-ui-copy>抹茶麦片广告海报</span>","limit":24}</code></pre>
           <p>读取下一页时，复用同一查询和过滤条件，把上次返回的 <code>next_cursor</code> 放进 <code>cursor</code>。<code>has_more</code> 为 <code>false</code> 时已读完。</p>
         </li>
         <li>新建任务时调用 <code>prepareV2Task(caseId, prompt)</code>，先把返回的任务对象保存到业务记录里，再用 <code>submitV2Task(baseUrl, apiKey, task)</code> 提交。<code>baseUrl</code> 填本页的服务地址。下面的 Node.js 示例会自动生成合法的请求头，并返回用于查询的 <code>run_id</code>。

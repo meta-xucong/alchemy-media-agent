@@ -1796,7 +1796,7 @@ for (const shell of shells) {
       URL: { createObjectURL: () => "blob:fixture", revokeObjectURL() {} },
       authenticatedImageLoadControllers: new WeakMap(),
       document: { body: { classList: { remove() {} } } },
-      els: { imageLightbox: {}, lightboxImage: image },
+      els: { imageLightbox: { querySelector: () => null }, lightboxImage: image },
       getVeyraToken: () => "fixture",
       mediaUrlNeedsAuthenticatedFetch: () => true,
       releaseImageObjectUrl() {}, resetLightboxZoom() {}, closeLightboxPrompt() {},

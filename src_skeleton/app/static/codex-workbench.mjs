@@ -585,7 +585,9 @@ async function importSelection(v3Action) {
   const count = snapshot().quantity;
   const label = [draft.product.toUpperCase(), title, el("ratio").selectedOptions[0]?.textContent, count + " 张"]
     .filter(Boolean).join(" · ").replace(/[{}\r\n]/g, " ");
-  const text = "Alchemy 选型（未提交） " + label + "\n" + JSON.stringify(imported);
+  const summary = "Alchemy 选型（未提交）";
+  const ui = value => globalThis.AlchemyLocale?.translate(value) ?? value;
+  const text = ui(summary) + " " + ui(label) + "\n" + JSON.stringify(imported);
   staging = true;
   renderDraft();
   try {

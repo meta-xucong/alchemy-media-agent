@@ -111,12 +111,12 @@
 .v2-gallery-card .v2-gallery-preview > img { background: transparent; }
 .v2-gallery-preview > img:is(:not([src]), .image-load-missing, .image-load-failed) { visibility: hidden; }
 .v2-gallery-preview:has(> img:not([src], [hidden]))::before {
-  content: "加载中…";
+  content: var(--alchemy-copy-loading, "加载中…");
   font-size: .77rem;
   opacity: .72;
 }
 .v2-gallery-preview:has(> img:is(.image-load-missing, .image-load-failed))::before {
-  content: "预览暂不可用";
+  content: var(--alchemy-copy-preview, "预览暂不可用");
   font-size: .77rem;
   opacity: .72;
 }
@@ -192,7 +192,7 @@
 }
 .sv2-preview-trigger { position: relative; cursor: zoom-in; }
 .sv2-preview-trigger::after {
-  content: "放大";
+  content: var(--alchemy-copy-zoom, "放大");
   position: absolute;
   inset-inline-end: .38rem;
   bottom: .35rem;
@@ -212,12 +212,12 @@
 .sv2-more { margin-top: .65rem; }
 .sv2-visual[data-illustration-state="loading"]:not([data-sample-visible])::before,
 .sv2-visual[data-illustration-state="unavailable"]:not([data-sample-visible])::before {
-  content: "加载中…";
+  content: var(--alchemy-copy-loading, "加载中…");
   font-size: .77rem;
   opacity: .72;
 }
 .sv2-visual[data-illustration-state="unavailable"]:not([data-sample-visible])::before {
-  content: "示意图暂不可用";
+  content: var(--alchemy-copy-sample, "示意图暂不可用");
 }
 .sv2-sample-thumb { visibility: hidden; }
 .sv2-visual[data-sample-visible] .sv2-sample-thumb { visibility: visible; }

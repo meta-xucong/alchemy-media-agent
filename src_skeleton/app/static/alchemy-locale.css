@@ -66,3 +66,16 @@ html[lang="en"] [data-alchemy-lang-only="zh-CN"],
 html:not([lang="en"]) [data-alchemy-lang-only="en"] {
   display: none;
 }
+
+html[lang="en"] {
+  --alchemy-copy-pending: "Waiting for data";
+  --alchemy-copy-expand: "Expand";
+  --alchemy-copy-collapse: "Collapse";
+  --alchemy-copy-loading: "Loading…";
+  --alchemy-copy-preview: "Preview unavailable";
+  --alchemy-copy-sample: "Sample unavailable";
+  --alchemy-copy-zoom: "Zoom";
+  --alchemy-copy-results: "Your results will appear here";
+  --alchemy-copy-history: "Your image history will appear here";
+  --alchemy-copy-inactive: "Inactive";
+}

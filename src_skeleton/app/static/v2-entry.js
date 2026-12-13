@@ -27,7 +27,11 @@
     } catch {
       document.body.replaceChildren();
       const message = document.createElement("p");
-      message.textContent = "Veyra 登录失败。请返回 Veyra 门户重新进入，或刷新重试。";
+      let english = false;
+      try { english = localStorage.getItem("alchemy.ui.locale") === "en"; } catch {}
+      message.textContent = english
+        ? "Veyra sign-in failed. Reopen Alchemy from Veyra or refresh to try again."
+        : "Veyra 登录失败。请返回 Veyra 门户重新进入，或刷新重试。";
       document.body.append(message);
       return false;
     }

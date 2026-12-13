@@ -1570,7 +1570,7 @@ function renderLabHistory(items, { append = false, startIndex = 0 } = {}) {
     const metaText = labHistoryMetaText(item);
     const referenceText = labReferenceSummaryText(item.reference_summary ? { summary: item.reference_summary } : null);
     const title = item.title || item.style_name || "Rare Style Explorer";
-    const detailText = historyDetailText(item.idea || "未记录画面方向", metaText);
+    const idea = item.idea || "未记录画面方向";
     const footerText = historyDetailText(item.module_label || "Rare Style Explorer", item.style_family || item.style_category || "");
     const thumbnailUrl = item.thumbnail_url === item.url ? "" : item.thumbnail_url;
     const previewUrl = item.preview_url === item.url ? "" : item.preview_url;
@@ -1580,7 +1580,7 @@ function renderLabHistory(items, { append = false, startIndex = 0 } = {}) {
       </button>
       <div class="v2-history-meta lab-history-meta">
         <strong>${escapeHtml(title)}</strong>
-        <span>${escapeHtml(detailText)}</span>
+        <span><span${item.idea ? " data-alchemy-preserve" : ""}>${escapeHtml(idea)}</span>${metaText ? " · " + escapeHtml(metaText) : ""}</span>
         ${referenceText ? `<span>${escapeHtml(referenceText)}</span>` : ""}
       </div>
       <div class="output-meta v2-history-footer lab-history-footer">
@@ -1944,7 +1944,7 @@ function createLabStylePreview(style, { eager = false, compact = false } = {}) {
   image.src = url;
   tile.addEventListener("click", () => openImageLightbox({
     id: style.id, title, url, format: url.endsWith(".webp") ? "webp" : "jpg",
-    meta: "固定风格样张",
+    catalogPreview: true, meta: "固定风格样张",
   }));
   return tile;
 }
@@ -4959,8 +4959,8 @@ function renderMobileV3ProjectCards({ deferImages = false } = {}) {
         ${thumb ? `<img alt="${escapeHtml(mobileV3ProjectTitle(project))}" loading="lazy" decoding="async" data-mobile-v3-home-thumb="true" />` : `<span class="v3-mobile-empty-thumb">${visualCount ? "封面待加载" : "新项目"}</span>`}
       </button>
       <button class="v3-mobile-project-copy v3-mobile-project-open" type="button" data-mobile-v3-open-project-detail="${escapeHtml(projectId)}" aria-label="打开项目主页：${escapeHtml(mobileV3ProjectTitle(project))}">
-        <strong data-alchemy-preserve>${escapeHtml(mobileV3ProjectTitle(project))}</strong>
-        <span>${escapeHtml(mobileV3ProjectDisplayGoal(project))}</span>
+        <strong>${escapeHtml(mobileV3ProjectTitle(project))}</strong>
+        <span${project.user_goal || project.goal || project.project_goal ? " data-alchemy-preserve" : ""}>${escapeHtml(mobileV3ProjectDisplayGoal(project))}</span>
         <small><span data-v3-home-image-count>${visualCountLabel}</span> · 生成方式：${escapeHtml(generatedImageSourceText(latest, project))} · ${formatDate(latest?.created_at || project.updated_at || project.created_at)}</small>
       </button>
       <button class="button compact secondary" type="button" data-mobile-v3-open-project="${escapeHtml(projectId)}">查看图片</button>
@@ -5472,6 +5472,7 @@ function openMobileV3FullPrompt() {
   if (!dialog || !text) return;
   const promptInput = document.querySelector("#mobileV3PromptInput");
   const prompt = (promptInput?.value || mobileV3FullPrompt() || "").trim();
+  globalThis.AlchemyLocale?.preserve(text, Boolean(prompt));
   text.textContent = prompt || "还没有可查看的完整提示词。";
   dialog.hidden = false;
   document.body.classList.add("modal-open");
@@ -6581,8 +6582,7 @@ function renderMobileV3ProjectGallery(project) {
   const group = mobileV3ProjectGroupsFromProjects().find(
     (candidate) => candidate.projectId === String(project?.project_id || ""),
   );
-  globalThis.AlchemyLocale?.preserve(document.querySelector("#mobileV3GalleryTitle"), Boolean(project));
-  globalThis.AlchemyLocale?.preserve(document.querySelector("#mobileV3GalleryGoal"), Boolean(project));
+  globalThis.AlchemyLocale?.preserve(document.querySelector("#mobileV3GalleryGoal"), Boolean(project?.user_goal || project?.goal || project?.project_goal));
   setText("#mobileV3GalleryTitle", mobileV3ProjectTitle(project));
   setText("#mobileV3GalleryGoal", mobileV3ProjectDisplayGoal(project));
   setText(
@@ -6656,11 +6656,10 @@ function openMobileV3ProjectDetail(project, { openComposer = false } = {}) {
   mobileV3State.currentTimeline = [];
   const title = mobileV3ProjectTitle(project);
   const goal = mobileV3ProjectDisplayGoal(project);
-  globalThis.AlchemyLocale?.preserve(document.querySelector("#mobileV3ProjectTitle"), Boolean(project));
   setText("#mobileV3ProjectTitle", title);
   const goalNode = document.querySelector("#mobileV3ProjectGoal");
   if (goalNode) {
-    globalThis.AlchemyLocale?.preserve(goalNode);
+    globalThis.AlchemyLocale?.preserve(goalNode, Boolean(project?.user_goal || project?.goal || project?.project_goal));
     goalNode.textContent = goal;
     goalNode.hidden = !goal || goal === title;
   }
@@ -11378,7 +11377,7 @@ function renderV2Templates(templates) {
 function openV2CasePreview(template, previewUrl = null) {
   if (!template?.preview_url) return;
   openImageLightbox({
-    id: template.case_id,
+    id: template.case_id, catalogPreview: true,
     title: template.title || "案例预览",
     url: previewUrl || v2CasePreviewUrl(template.preview_url, template.index_version),
     format: "jpg",
@@ -12101,7 +12100,6 @@ function renderV2SelectedCases(cases) {
     const row = document.createElement("div");
     row.className = "v2-case-row";
     const title = document.createElement("strong");
-    globalThis.AlchemyLocale?.preserve(title, true);
     title.textContent = item.title || item.case_id;
     const reason = document.createElement("span");
     reason.textContent = v2ReasonLabel(item.why_selected) || item.category || item.case_id;
@@ -12264,6 +12262,10 @@ function v2PromptTransformPlanLines(transform, plan, run) {
   return lines;
 }
 
+function promptUiLabel(label) {
+  return globalThis.AlchemyLocale?.translate(label) ?? label;
+}
+
 function v2PromptTransformText(transform) {
   if (!transform) return "";
   const lines = [
@@ -12298,7 +12300,7 @@ function renderV2PromptPlan(plan, run = v2State.currentRun) {
           return `- ${event.stage_label || event.stage || "Claude"} · ${event.status || "-"}${duration ? ` · ${duration}` : ""}`;
         }),
       ].filter((line, index, list) => line || list[index - 1]);
-      globalThis.AlchemyLocale?.preserve(els.v2PromptPlan);
+      globalThis.AlchemyLocale?.preserve(els.v2PromptPlan, false);
       els.v2PromptPlan.textContent = lines.join("\n");
       return;
     }
@@ -12356,8 +12358,11 @@ function renderV2PromptPlan(plan, run = v2State.currentRun) {
     "",
     plan.explanation || "",
   ].filter((line, index, list) => line || list[index - 1]);
-  globalThis.AlchemyLocale?.preserve(els.v2PromptPlan);
-  els.v2PromptPlan.textContent = lines.join("\n");
+  if (globalThis.AlchemyLocale?.showPlan) {
+    globalThis.AlchemyLocale.showPlan(els.v2PromptPlan, lines);
+  } else {
+    els.v2PromptPlan.textContent = lines.join("\n");
+  }
 }
 
 function v2AspectDisplay(plan) {
@@ -12568,12 +12573,12 @@ function v2PromptTextFromJob(job) {
   const original = v2CleanPromptText(variables.user_prompt || variables.original_prompt);
   const finalPrompt = v2CleanPromptText(variables.generation_prompt || plan.prompt);
   const finalLabel = plan.user_variables?.claude_final_prompt_used ? "Claude 思考后的最终提示词" : "Agent 最终提示词";
-  const blocks = [`原始提示词\n${original || "未记录原始提示词。"}`];
-  if (finalPrompt) blocks.push(`${finalLabel}\n${finalPrompt}`);
+  const blocks = [`${promptUiLabel("原始提示词")}\n${original || promptUiLabel("未记录原始提示词。")}`];
+  if (finalPrompt) blocks.push(`${promptUiLabel(finalLabel)}\n${finalPrompt}`);
   const transformText = v2PromptTransformText(variables.prompt_transform);
-  if (transformText) blocks.push(transformText);
+  if (transformText) blocks.push(promptUiLabel(transformText));
   if (plan.negative_prompt) blocks.push(`Negative\n${plan.negative_prompt}`);
-  if (plan.explanation) blocks.push(`说明\n${plan.explanation}`);
+  if (plan.explanation) blocks.push(`${promptUiLabel("说明")}\n${plan.explanation}`);
   return blocks.join("\n\n");
 }
 
@@ -12582,12 +12587,12 @@ function v2PromptTextFromHistory(item) {
   const original = v2CleanPromptText(metadata.original_prompt || metadata.user_prompt || metadata.original_user_prompt);
   const finalPrompt = v2CleanPromptText(metadata.final_prompt || item?.prompt);
   const finalLabel = metadata.claude_final_prompt_used ? "Claude 思考后的最终提示词" : "Agent 最终提示词";
-  const blocks = [`原始提示词\n${original || "这条旧历史记录未保存原始提示词。"}`];
-  if (finalPrompt) blocks.push(`${finalLabel}\n${finalPrompt}`);
+  const blocks = [`${promptUiLabel("原始提示词")}\n${original || promptUiLabel("这条旧历史记录未保存原始提示词。")}`];
+  if (finalPrompt) blocks.push(`${promptUiLabel(finalLabel)}\n${finalPrompt}`);
   const transformText = v2PromptTransformText(metadata.prompt_transform);
-  if (transformText) blocks.push(transformText);
+  if (transformText) blocks.push(promptUiLabel(transformText));
   if (metadata.negative_prompt) blocks.push(`Negative\n${metadata.negative_prompt}`);
-  if (metadata.prompt_explanation || metadata.explanation) blocks.push(`说明\n${metadata.prompt_explanation || metadata.explanation}`);
+  if (metadata.prompt_explanation || metadata.explanation) blocks.push(`${promptUiLabel("说明")}\n${metadata.prompt_explanation || metadata.explanation}`);
   return blocks.join("\n\n");
 }
 
@@ -13809,7 +13814,6 @@ function renderVeyraTemplateHistory(items = []) {
     const meta = document.createElement("div");
     meta.className = "account-template-meta";
     const title = document.createElement("strong");
-    globalThis.AlchemyLocale?.preserve(title, Boolean(item.title));
     title.textContent = item.title || item.case_id || `模板 ${index + 1}`;
     const summary = document.createElement("p");
     summary.textContent = item.summary || "V2.0 生成时使用过的视觉模板。";
@@ -15025,6 +15029,7 @@ function renderHistory(items) {
 
     const prompt = document.createElement("p");
     prompt.className = "history-prompt";
+    globalThis.AlchemyLocale?.preserve(prompt, Boolean(item.original_prompt || item.prompt));
     prompt.textContent = item.original_prompt || item.prompt || "本地历史图片";
 
     const details = document.createElement("div");
@@ -15694,8 +15699,10 @@ function selectHistoryItem(item, card) {
   showNotice("历史图片已选中，可以在“继续修改”里生成新版本。", "success");
 }
 
-function openImageLightbox({ id, title, url, downloadUrl, thumbnailUrl, loadedThumbnailUrl, previewUrl, v2Preview = false, v2Review, format, meta, promptText, actions = [] }) {
-  globalThis.AlchemyLocale?.preserve(els.lightboxTitle, Boolean(title));
+function openImageLightbox({ id, title, url, downloadUrl, thumbnailUrl, loadedThumbnailUrl, previewUrl, v2Preview = false, v2Review, format, meta, promptText, catalogPreview = false, actions = [] }) {
+  const promptTitle = Boolean(title && !catalogPreview && promptText?.includes(title));
+  globalThis.AlchemyLocale?.preserve(els.lightboxTitle, promptTitle);
+  globalThis.AlchemyLocale?.preserve(els.lightboxImage, promptTitle);
   els.lightboxTitle.textContent = title || "图片预览";
   els.lightboxImage.alt = title || "放大预览图";
   els.lightboxImage.dataset.fullUrl = url || "";
@@ -15715,7 +15722,7 @@ function openImageLightbox({ id, title, url, downloadUrl, thumbnailUrl, loadedTh
     originalUrl: v2Preview ? url : "",
   });
   const defaultShareTitle = "Alchemy 生成图片";
-  els.lightboxImage.dataset.shareTitle = title || (globalThis.AlchemyLocale?.translate(defaultShareTitle) ?? defaultShareTitle);
+  els.lightboxImage.dataset.shareTitle = promptTitle ? title : (globalThis.AlchemyLocale?.translate(title || defaultShareTitle) ?? (title || defaultShareTitle));
   els.lightboxImage.dataset.shareImage = v2Preview ? originalDownloadUrl : url || "";
   els.lightboxImage.dataset.shareThumb = thumbnailUrl || shareThumbFromImageUrl(url);
   els.lightboxImage.dataset.shareDesc = shareDescriptionFromPrompt(promptText);
@@ -15727,7 +15734,7 @@ function openImageLightbox({ id, title, url, downloadUrl, thumbnailUrl, loadedTh
   els.lightboxV2ReviewDetails.hidden = !reviewReason;
   els.lightboxV2ReviewReason.textContent = reviewReason;
   const fullPrompt = promptText || "";
-  globalThis.AlchemyLocale?.preserve(els.lightboxPromptText, Boolean(fullPrompt));
+  globalThis.AlchemyLocale?.preserve(els.lightboxPromptText, Boolean(fullPrompt) && !catalogPreview);
   els.lightboxPromptText.textContent = fullPrompt || "这张图片没有记录到提示词。";
   els.lightboxPromptText.scrollTop = 0;
   els.lightboxPromptBtn.disabled = !fullPrompt;
@@ -16227,24 +16234,24 @@ function advancedPromptDisplayText({ originalPrompt, finalPrompt, assetIntents, 
       ].filter(Boolean)
     : [];
   return [
-    "原始提示词",
+    promptUiLabel("原始提示词"),
     originalPrompt || "-",
     "",
-    "高级素材用途",
-    roleLines.length ? roleLines.join("\n") : "-",
+    promptUiLabel("高级素材用途"),
+    roleLines.length ? roleLines.map(promptUiLabel).join("\n") : "-",
     "",
-    "素材视觉理解",
-    visionLines.length ? visionLines.join("\n") : "-",
+    promptUiLabel("素材视觉理解"),
+    visionLines.length ? visionLines.map(promptUiLabel).join("\n") : "-",
     "",
-    "图片输入链路",
-    inputLines.length ? inputLines.join("\n") : "-",
+    promptUiLabel("图片输入链路"),
+    inputLines.length ? inputLines.map(promptUiLabel).join("\n") : "-",
     "",
-    "视觉复检",
-    reviewLines.length ? reviewLines.join("\n") : "-",
+    promptUiLabel("视觉复检"),
+    reviewLines.length ? reviewLines.map(promptUiLabel).join("\n") : "-",
     "",
-    "最终提示词",
+    promptUiLabel("最终提示词"),
     finalPrompt || "-",
-    negativePrompt ? `\n负向约束\n${negativePrompt}` : "",
+    negativePrompt ? `\n${promptUiLabel("负向约束")}\n${negativePrompt}` : "",
   ]
     .filter((part) => part !== "")
     .join("\n");

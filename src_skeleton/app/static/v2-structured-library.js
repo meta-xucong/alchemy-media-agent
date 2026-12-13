@@ -398,7 +398,8 @@
       for (const use of content.querySelectorAll("[data-structured-case-id]")) {
         const selected = use.dataset.structuredCaseId === id;
         const card = use.closest(".sv2-card");
-        syncV2GalleryChoice(use, card.querySelector(".v2-gallery-title").textContent, selected);
+        const heading = card.querySelector(".v2-gallery-title");
+        syncV2GalleryChoice(use, globalThis.AlchemyLocale?.sourceText(heading) ?? heading.textContent, selected);
         card.classList.toggle("sv2-selected", selected);
       }
     }
