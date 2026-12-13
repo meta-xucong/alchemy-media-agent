@@ -191,7 +191,13 @@ def primary_request(job, request, index, *, edit=False):
         "quality", "size", "output_format", "output_compression", "background", "transparent_background", "count")}
     wire, _ = codex_cli_adaptation(params, len(refs))
     wire["codex_adapter"] = CODEX_ADAPTER_VERSION
-    return replace(unit, parameters=wire, hard_requirements=hard, references=refs)
+    native = replace(unit, parameters=wire, hard_requirements=hard, references=refs)
+    # Old frozen plans have no canvas_mode and retain their original digest.
+    mode = variables.get("canvas_mode")
+    if mode:
+        from render_bridge_primary.canvas import Canvas, bind_canvas
+        return bind_canvas(native, Canvas.parse(plan.size, exact=mode == "pixels"))
+    return native
 
 
 async def run_primary(job, request, *, edit=False, existing_task_ids=None):
@@ -257,6 +263,11 @@ async def _run_owned(job, request, *, edit, transport, existing, existing_task_i
             job.provider = result.provenance.get("actual_provider") or "render_bridge"
             job.model = result.provenance.get("actual_model") or "unknown"
             if result.image is None:
+                from render_bridge_primary.canvas import CANVAS_ERRORS
+                if result.reason in CANVAS_ERRORS:
+                    job.status = JobStatus.failed
+                    job.error = ProviderError(code=result.reason, message=CANVAS_ERRORS[result.reason], retryable=False)
+                    return True
                 attention_code = result.provenance.get("attention_code")
                 terminal_attention = attention_code in {
                     "codex_turn_timed_out", "codex_turn_timeout_unconfirmed", "execution_reconciliation_overdue",
@@ -291,8 +302,11 @@ async def _run_owned(job, request, *, edit, transport, existing, existing_task_i
                 job.error = ProviderError(code=f"bridge_{result.state}", message=message, retryable=False)
                 return True
             image = result.image
+            resized = bool(result.provenance.get("canvas", {}).get("resized"))
             item = {"b64_json": base64.b64encode(image.content).decode(), "format": image.mime_type.split("/")[-1], "width": image.width, "height": image.height,
-                    "primary_output_id": output_id, "bridge_original": True, "original_size": len(image.content), "primary_provenance": dict(result.provenance)}
+                    "primary_output_id": output_id, "bridge_original": not resized,
+                    "original_size": result.provenance.get("canvas", {}).get("native_bytes", len(image.content)),
+                    "primary_provenance": dict(result.provenance)}
             outputs.extend(image_service._store_outputs(job, [item], request=request))
         else:
             provider = await registry.select_image(request.provider_preference)
@@ -437,7 +451,7 @@ def public_image_job(job):
         return job
     state = job.raw_response_summary[KEY]
     allowed = {
-        "policy_version", "product", "profile", "route", "state", "reason", "origin_key",
+        "policy_version", "product", "profile", "route", "state", "reason", "origin_key", "canvas",
         "execution_key", "task_id", "receipt_id", "attempt_id", "execution_profile_id",
         "execution_profile_revision", "actual_provider", "provider_evidence", "actual_model",
         "model_evidence", "queue_count", "queue_limit", "queue_observed_at", "queue_snapshot_diagnostic",

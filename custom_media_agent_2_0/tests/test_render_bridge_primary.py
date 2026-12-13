@@ -855,9 +855,12 @@ def test_stale_claim_after_bridge_response_cannot_debit_or_store(isolated, monke
     assert isolated.acks == []
 
 
-def test_codex_adapter_defaults_unsupported_provider_controls_and_keeps_bridge_primary(isolated, tmp_path, monkeypatch):
+@pytest.fixture
+def codex_transport(isolated, tmp_path, monkeypatch):
     from render_bridge_primary import PrimarySettings, PrimaryTransport
     class Client:
+        content = None
+        acks = 0
         calls = 0
         async def capabilities(self):
             return {"admission": {"accepting_new_tasks": True}, "routing_availability_v1": {"profiles": [
@@ -871,11 +874,68 @@ def test_codex_adapter_defaults_unsupported_provider_controls_and_keeps_bridge_p
         async def create_task(self, payload):
             self.calls += 1
             self.payload = payload
-            return {"remote_task_id": "task", "origin_key": payload["origin_key"], "request": payload, "state": "queued"}
+            task = {"remote_task_id": "task", "origin_key": payload["origin_key"], "request": payload, "state": "queued"}
+            if self.content:
+                task.update(state="artifacts_ready", attempt_id="attempt", receipt_id="receipt")
+            return task
+
+        async def artifact(self, artifact_id, limit):
+            return self.content, {}
+
+        async def receipt(self, receipt_id):
+            return {"task_id": "task", "attempt_id": "attempt", "receipt_id": receipt_id, "artifact_id": "blob",
+                    "execution_profile_id": "codex-image", "execution_profile_revision": "1", "slot_id": "primary",
+                    "dimensions": {"width": 1254, "height": 1254}, "size": len(self.content), "mime_type": "image/png"}
+
+        async def accept_registered_receipt(self, receipt_id, **kwargs):
+            self.acks += 1
+
         async def close(self): pass
     client = Client()
     core = PrimaryTransport(PrimarySettings(enabled=True, base_url="http://localhost:9999", token="fixture", state_dir=tmp_path / "core"), client=client)
     monkeypatch.setattr(bridge, "transport", lambda *args: core)
+    return client
+
+
+@pytest.mark.parametrize("prompt,params,variables,delivered", [
+    ("A lamp", {"size": "1024x1024"}, {}, 1024),
+    ("A lamp", {"size": "1024x1024"}, {"size_mode": "aspect"}, 1254),
+    ("A lamp", {"aspect_ratio": "1024x1024"}, {}, 1254),
+    ("A lamp, output 512x512", {}, {}, 512),
+    ("A lamp", {"size": "1024x1024"}, {"user_prompt": "output 1:1",
+        "aspect_lock": {"locked": True, "value": "1024x1024", "source": "user_prompt.size"}}, 1254),
+    ("Reference 512x512", {"size": "1024x1024"}, {"user_prompt": "A lamp",
+        "aspect_lock": {"locked": True, "value": "1024x1024", "source": "output.aspect_ratio"}}, 1254),
+    ("A lamp", {"size": "1024x1024"}, {"user_prompt": "A lamp",
+        "aspect_lock": {"locked": True, "value": "1024x1024", "source": "output.size"}}, 1024),
+    ("A lamp", {"aspect_ratio": "3:4"}, {}, None),
+])
+def test_v2_canvas_through_frozen_request_and_delivery(codex_transport, prompt, params, variables, delivered):
+    source = io.BytesIO()
+    Image.new("RGB", (1254, 1254)).save(source, format="PNG")
+    codex_transport.content = source.getvalue()
+    req = request()
+    req.prompt_plan.prompt = prompt
+    req.prompt_plan.provider_parameters.update(params)
+    req.prompt_plan.user_variables.update(variables)
+    result = asyncio.run(generation.create_image_job(req, job_id="canvas"))
+    assert codex_transport.calls == 1
+    if not delivered:
+        assert result.status == "failed" and not result.outputs and not codex_transport.acks
+        assert result.error["error_code"] == "bridge_terminal"
+        assert "aspect ratio" in result.error["message"]
+        return
+    output, = result.outputs
+    data = output_storage.read_output_content(output.output_id)[0]
+    assert (data == source.getvalue()) == (delivered == 1254)
+    with Image.open(io.BytesIO(data)) as im:
+        assert im.size == (delivered, delivered)
+    assert output.metadata["render_bridge_primary"]["canvas"]["native_width"] == 1254
+    assert codex_transport.acks == 1
+
+
+def test_codex_adapter_defaults_unsupported_provider_controls_and_keeps_bridge_primary(codex_transport, monkeypatch):
+    client = codex_transport
     auto = asyncio.run(generation.create_image_job(request(), job_id="auto"))
     assert auto.error["error_code"] == "bridge_wait" and client.calls == 1
     req = request()
@@ -892,7 +952,9 @@ def test_codex_adapter_defaults_unsupported_provider_controls_and_keeps_bridge_p
     high = asyncio.run(generation.create_image_job(req, job_id="high"))
     assert high.error["error_code"] == "bridge_wait" and client.calls == 2
     assert seen == []
-    assert client.payload["parameters"] == {"codex_adapter": "codex_cli_imagegen_v1", "image_options": {"schema_version": "1", "transparent_background": True}}
+    assert client.payload["parameters"] == {"codex_adapter": "codex_cli_imagegen_v1", "width": 1024, "height": 1536,
+                                            "image_options": {"schema_version": "1", "transparent_background": True}}
+    assert "2:3" in client.payload["prompt"]
     assert client.payload["references"] == []
 
 

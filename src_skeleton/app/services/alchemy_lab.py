@@ -877,6 +877,8 @@ async def _run_exploration_session_owned(session_id: str, *, veyra_user_id: int 
                     external_asset_plan=session.reference_plan,
                     count=1,
                     size=_size_from_aspect_ratio(session.request.aspect_ratio),
+                    size_mode="aspect",
+                    canvas_prompt=session.request.idea,
                     quality="high",
                     output_format="png",
                     work_intensity="lab_quality",
@@ -2295,6 +2297,11 @@ def _size_from_aspect_ratio(aspect_ratio: str | None) -> str | None:
         return "1536x1024"
     if aspect_ratio in {"square", "1:1"}:
         return "1024x1024"
+    if aspect_ratio and re.fullmatch(r"[1-9]\d?[:：][1-9]\d?", aspect_ratio.strip()):
+        from app.services.canvas_intent import exact_canvas_size, resolve_prompt_canvas
+        ratio = resolve_prompt_canvas(aspect_ratio)
+        if ratio:
+            return exact_canvas_size(ratio)
     return None
 
 

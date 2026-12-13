@@ -48,6 +48,21 @@ def client_page(request):
             browser.close()
 
 
+def test_orientation_preset_is_not_a_pixel_request(client_page):
+    page, _ = client_page
+    body = page.evaluate("""async () => {
+        state.sessionId = 'fixture';
+        state.imageProviderReady = true;
+        state.selectedSize = '1024x1024';
+        els.promptInput.value = 'Blue lamp';
+        els.generateBtn.disabled = false;
+        ensureSession = flushProviderSettingsSync = syncProviderSettings = async () => {};
+        await generateImage({progressTarget: 'simple-v1'});
+        return JSON.parse(calls.find(c => c.url.endsWith('/v1/image/jobs')).body);
+    }""")
+    assert body["size"] == "1024x1024" and body["size_mode"] == "aspect"
+
+
 def test_reference_permissions_and_revision_controls(client_page):
     page, _ = client_page
     decisions = iter([False, True, False, True, False])

@@ -69,9 +69,11 @@ class Bridge:
         return task
 
     async def receipt(self, receipt_id):
+        with Image.open(io.BytesIO(self.content)) as im:
+            width, height = im.size
         return {'receipt_id': receipt_id, 'task_id': 'task_'+receipt_id.split('_')[-1], 'artifact_id': 'artifact',
                 'attempt_id': 'attempt_'+receipt_id.split('_')[-1], 'execution_profile_id': 'codex-image', 'execution_profile_revision': '1', 'slot_id': 'primary',
-                'size': len(self.content), 'mime_type': 'image/png', 'dimensions': {'width': 7, 'height': 11}}
+                'size': len(self.content), 'mime_type': 'image/png', 'dimensions': {'width': width, 'height': height}}
 
     async def artifact(self, artifact_id, limit):
         return self.content, {}
@@ -311,8 +313,10 @@ def test_v1_proven_nonadmission_uses_exact_api_request_once(runtime, reason):
     kwargs = {}
     if reason == 'queue': bridge.error = BridgeError('queue_capacity', status=429)
     if reason == 'capability': bridge.native = False; kwargs = {'background': 'transparent', 'output_compression': 0, 'quality': 'high'}
-    job = asyncio.run(submit(**kwargs))
+    job = asyncio.run(submit(size="1024x1536", **kwargs))
     assert job.status == JobStatus.ready and api.calls == 1
+    assert api.requests[0].prompt_plan.size == "1024x1536"
+    assert "Output canvas:" not in str(api.requests[0].prompt_plan)
     if reason == 'capability':
         assert api.requests[0].prompt_plan.background == 'transparent'
         assert api.requests[0].prompt_plan.output_compression == 0
@@ -364,6 +368,72 @@ def make_lab_session(*, veyra_user_id=None):
     return session
 
 
+def _fixture_image(bridge, size):
+    buf = io.BytesIO()
+    Image.new("RGB", size, "blue").save(buf, format="PNG")
+    bridge.content = buf.getvalue()
+
+
+@pytest.mark.parametrize("ratio,size,actual", [
+    ("1:1", "1024x1024", (1254, 1254)),
+    ("4:5", "1280x1600", (1122, 1402)),
+    ("3:4", "1152x1536", (1086, 1448)),
+])
+def test_lab_reference_summary_cannot_override_selected_canvas(runtime, ratio, size, actual):
+    bridge, api = runtime
+    _fixture_image(bridge, actual)
+    session = make_lab_session()
+    session.request.idea = "Desk lamp"
+    session.request.aspect_ratio = ratio
+    session.prompts[0].final_prompt = "Desk lamp\n参考图约束：构图参考，512x512，用于稀有风格探索中的可选视觉约束。"
+    lab.lab_store.save(session)
+    result = asyncio.run(lab.run_exploration_session(session.id))
+    job = repository.list_jobs()[0]
+    assert job.prompt_plan.size == size
+    assert result.status == 'completed' and not api.calls
+    assert job.outputs[0].width == actual[0]
+    payload = next(iter(bridge.tasks.values()))['request']
+    assert payload['parameters']['width'] == int(size.split("x")[0]) and ratio in payload['prompt']
+
+
+@pytest.mark.parametrize("prompt,mode,expected", [
+    ("Desk lamp", "aspect", 1254),
+    ("Desk lamp, output 1:1", "pixels", 1254),
+    ("Desk lamp, output 1024x1024", "aspect", 1024),
+    ("Desk lamp", "pixels", 1024),
+])
+def test_canvas_origin_controls_delivery_and_resume(runtime, prompt, mode, expected):
+    bridge, api = runtime
+    _fixture_image(bridge, (1254, 1254))
+    prepared = asyncio.run(images.submit_image_job(
+        session_id="session", prompt=prompt, size="1024x1024", size_mode=mode,
+        work_intensity="balanced", provider_preference="fixture_api"))
+    job = asyncio.run(images.run_submitted_image_job(prepared.job.id, prepared.request))
+    assert job.status == JobStatus.ready
+    output, = job.outputs
+    path = media_store.find_output_file(output.id)[0]
+    with Image.open(path) as im:
+        assert im.size == (output.width, output.height) == (expected, expected)
+    assert (path.read_bytes() == bridge.content) == (expected == 1254)
+    assert output.metadata["primary_provenance"]["canvas"]["native_width"] == 1254
+    assert asyncio.run(primary.resume_primary_job(job.id)).outputs[0].id == output.id
+    assert bridge.creates == len(bridge.acks) == 1 and not api.calls
+    with primary.transport_for("v1")._db() as db:
+        assert tuple(db.execute("SELECT state,image FROM units").fetchone()) == ("acked", None)
+
+
+def test_wrong_canvas_is_terminal_not_a_retry_or_charge(runtime):
+    bridge, api = runtime
+    job = asyncio.run(submit(size='1024x1024'))
+    assert job.status == JobStatus.failed and not job.outputs
+    assert job.error.code == 'bridge_canvas_mismatch' and not job.error.retryable
+    assert not job.raw_response_summary.get('veyra_billing')
+    assert not bridge.acks and not api.calls and bridge.creates == 1
+    assert asyncio.run(primary.resume_primary_job(job.id)).status == JobStatus.failed
+    with primary.transport_for('v1')._db() as db:
+        assert db.execute('SELECT state FROM units').fetchone()[0] == 'failed'
+
+
 def test_lab_real_entry_high_quality_uses_versioned_native_defaults(runtime):
     bridge, api = runtime
     session = make_lab_session()
@@ -396,6 +466,24 @@ def test_lab_real_entry_pending_restart_keeps_variant_job(runtime, monkeypatch):
     final = asyncio.run(lab.run_exploration_session(session.id))
     assert final.status == 'completed' and final.variants[0].asset['job_id'] == job_id
     assert len(repository.list_jobs()) == 1 and bridge.creates == 1 and not api.calls
+
+
+def test_existing_lab_attempt_keeps_pre_canvas_submission_digest(runtime):
+    bridge, api = runtime
+    session = make_lab_session()
+    key = f"lab:{session.id}:variant:attempt:0"
+    args = dict(session_id=lab._lab_media_session(session.id, title="fixture").id,
+                prompt=session.prompts[0].final_prompt, size="1024x1024",
+                quality="high", work_intensity="lab_quality", provider_preference="fixture_api",
+                idempotency_key=key)
+    first = asyncio.run(images.submit_image_job(**args))
+    resumed = asyncio.run(images.submit_image_job(**args, canvas_prompt=session.request.idea, size_mode="aspect"))
+    assert resumed.job.id == first.job.id and resumed.request is None
+    from app.repositories.memory import ImageSubmissionConflict
+    with pytest.raises(ImageSubmissionConflict):
+        asyncio.run(images.submit_image_job(**{**args, "prompt": "different"},
+                                           canvas_prompt=session.request.idea, size_mode="aspect"))
+    assert not bridge.creates and not api.calls
 
 
 def test_lab_owner_resume_reuses_existing_primary_job(runtime, monkeypatch):
@@ -891,13 +979,16 @@ def test_lab_public_projection_preserves_strict_schema_and_private_recovery_flag
 def test_v1_native_defaults_preserve_prompt_and_original_request(runtime):
     from app.providers.openai_image import OpenAIGPTImageProvider
     bridge, api = runtime
+    _fixture_image(bridge, (1536, 1024))
     job = asyncio.run(submit(quality='high', size='1536x1024', output_format='webp',
                              output_compression=17, background='transparent'))
     assert job.status == JobStatus.ready and not api.calls and bridge.creates == 1
     frozen = primary.frozen_request(job)
     payload = next(iter(bridge.tasks.values()))['request']
-    assert payload['prompt'] == OpenAIGPTImageProvider()._render_prompt(frozen.prompt_plan)
+    assert payload['prompt'].startswith(OpenAIGPTImageProvider()._render_prompt(frozen.prompt_plan))
+    assert "3:2 landscape" in payload['prompt']
     assert payload['parameters'] == {'codex_adapter': 'codex_cli_imagegen_v1',
+        'width': 1536, 'height': 1024,
         'image_options': {'schema_version': '1', 'transparent_background': True}}
     assert frozen.prompt_plan.quality == 'high' and frozen.prompt_plan.output_format == 'webp'
     assert frozen.prompt_plan.output_compression == 17 and frozen.prompt_plan.size == '1536x1024'

@@ -20,6 +20,7 @@ if not (bridge_source / "render_bridge" / "api.py").is_file():
 sys.path[:0] = [str(Path(__file__).resolve().parents[1]), str(bridge_source)]
 import httpx
 from render_bridge_primary import PrimarySettings, PrimaryTransport, PrimaryRequest, Reference
+from render_bridge_primary.canvas import Canvas, bind_canvas
 from render_bridge_primary.http import BridgeClient, BridgeError
 from render_bridge.domain import BridgeStore,SourceScope
 from render_bridge.api import create_app
@@ -50,15 +51,19 @@ async def verify_codex_adapter():
             transport = PrimaryTransport(settings, client=client)
             reference_bytes = fixture_png(32, 24)
             def request(key):
-                return PrimaryRequest('v2', 'owner', key, 'Synthetic fixture', {
+                unit = PrimaryRequest('v2', 'owner', key, 'Synthetic fixture', {
                     'codex_adapter': 'codex_cli_imagegen_v1',
                     'image_options': {'schema_version': '1', 'transparent_background': True}},
                     references=(Reference(reference_bytes, 'image/png', 'fixture-reference'),))
+                return bind_canvas(unit, Canvas.parse('4:3'))
             # Input upload and task creation pass through the real HTTP schemas,
             # admission handler and stable input_ref binding.
             first = await transport.resolve(request('first'))
             assert (first.route, first.state) == ('bridge', 'queued'), first
             admitted = store.get_task(scope, first.task_id)
+            params = admitted['request']['parameters']
+            assert (params['width'], params['height']) == (1536, 1152)
+            assert '4:3 landscape' in admitted['request']['prompt']
             assert len(admitted['request']['references']) == 1, admitted
             assert set(admitted['request']['references'][0]) == {'input_ref', 'role'}, admitted
             staged = store.get_input(scope, admitted['request']['references'][0]['input_ref'])
@@ -75,6 +80,8 @@ async def verify_codex_adapter():
             store.commit_upload(scope, upload['upload_id'], claim['claim_id'])
             result = await transport.resolve(request('first'))
             assert result.image.content == content
+            assert (result.image.width, result.image.height) == (32, 24)
+            assert not result.provenance['canvas']['exact']
             assert len(result.image.content) == len(content)
             await transport.acknowledge(request('first'), 'fixture-output')
             assert (await transport.resolve(request('first'))).image.content == content
@@ -94,6 +101,9 @@ async def verify_codex_adapter():
         finally:
             await client.close()
             store.close()
+            # Release SQLite connection cycles before Windows removes the fixtures.
+            import gc
+            gc.collect()
 
 async def main():
  root=Path(tempfile.mkdtemp(prefix='primary-independent-')); scope=SourceScope('fixture','workspace')

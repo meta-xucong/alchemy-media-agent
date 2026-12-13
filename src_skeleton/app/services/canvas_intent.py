@@ -61,6 +61,11 @@ def _output_owned(text: str, start: int, end: int) -> bool:
 
 def resolve_prompt_canvas(prompt: str) -> str | None:
     """Return an unambiguous affirmative canvas ratio or exact pixel size."""
+    return resolve_canvas_intent(prompt)[0]
+
+
+def resolve_canvas_intent(prompt: str) -> tuple[str | None, bool]:
+    """Return the existing canvas decision and whether pixels were actually specified."""
     raw = str(prompt or '')
 
     def quoted_value(match: re.Match) -> str:
@@ -75,32 +80,36 @@ def resolve_prompt_canvas(prompt: str) -> str | None:
 
     text = re.sub(r'"[^"\n]*"|“[^”\n]*”|「[^」\n]*」|`[^`\n]*`|(?<!\w)\'[^\'\n]+\'', quoted_value, raw)
     values: set[str] = set()
+    explicit_pixels: set[str] = set()
     for match in _RATIO.finditer(text):
         if _output_owned(text, match.start(), match.end()):
             ratio = Fraction(match[1]) / Fraction(match[2])
             values.add(f'{ratio.numerator}:{ratio.denominator}')
     for match in _PIXELS.finditer(text):
         if _output_owned(text, match.start(), match.end()):
-            values.add(f'{int(match[1])}x{int(match[2])}')
+            explicit_pixels.add(f'{int(match[1])}x{int(match[2])}')
     for clause in re.split(r"[\n;；。!?！？]", text):
         width = re.search(r'(?:\bwidth(?![A-Za-z])|宽度|宽)\s*[:：=]?\s*([1-9]\d{2,4})', clause, re.I)
         height = re.search(r'(?:\bheight(?![A-Za-z])|高度|高)\s*[:：=]?\s*([1-9]\d{2,4})', clause, re.I)
         if width and height:
             start, end = min(width.start(), height.start()), max(width.end(), height.end())
             if _output_owned(clause, start, end) and not _PHYSICAL.search(clause[start:end]):
-                values.add(f'{int(width[1])}x{int(height[1])}')
+                explicit_pixels.add(f'{int(width[1])}x{int(height[1])}')
         for match in re.finditer(r'(?<![A-Za-z0-9])A4(?![A-Za-z0-9])', clause, re.I):
             if _output_owned(clause, match.start(), match.end()):
                 values.add('3392x2400' if re.search(r'landscape|横', clause, re.I) else '2400x3392')
+    # A paper format has a nominal canvas, but no user-specified pixel count.
+    values.update(explicit_pixels)
     if len(values) == 1:
-        return next(iter(values))
+        value = next(iter(values))
+        return value, value in explicit_pixels
     pixels = [value for value in values if 'x' in value]
     if len(pixels) == 1:
         width, height = map(int, pixels[0].split('x'))
         divisor = math.gcd(width, height)
         if values == {pixels[0], f'{width // divisor}:{height // divisor}'}:
-            return pixels[0]
-    return None
+            return pixels[0], pixels[0] in explicit_pixels
+    return None, False
 
 
 def exact_canvas_size(value: str) -> str:

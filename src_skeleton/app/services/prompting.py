@@ -3,7 +3,7 @@ from __future__ import annotations
 import re
 
 from app.schemas import ImagePromptPlan, PromptPatch
-from app.services.canvas_intent import resolve_prompt_canvas, exact_canvas_size, ambiguous_canvas_text, legacy_canvas_text
+from app.services.canvas_intent import resolve_canvas_intent, exact_canvas_size, ambiguous_canvas_text, legacy_canvas_text
 
 
 A4_PORTRAIT_SIZE = "2400x3392"
@@ -18,6 +18,8 @@ def build_prompt_plan(
     prompt: str,
     count: int = 1,
     size: str | None = None,
+    size_mode: str = "pixels",
+    canvas_prompt: str | None = None,
     quality: str = "auto",
     output_format: str = "png",
     background: str | None = None,
@@ -25,7 +27,18 @@ def build_prompt_plan(
     output_compression: int | None = None,
     asset_ids: list[str] | None = None,
 ) -> ImagePromptPlan:
-    inferred_size = _infer_size(prompt, size)
+    # Lab adds reference descriptions and style instructions for rendering.
+    # Parse only the user's own text for output intent.
+    source = prompt if canvas_prompt is None else canvas_prompt
+    explicit, pixels = resolve_canvas_intent(source)
+    inferred_size = exact_canvas_size(explicit) if explicit else _infer_size(source, size)
+    variables = {"asset_ids": asset_ids or []}
+    if explicit:
+        variables["canvas_mode"] = "pixels" if pixels else "aspect"
+    elif size and size != "auto":
+        variables["canvas_mode"] = size_mode
+    elif inferred_size and _has_layout_direction(source):
+        variables["canvas_mode"] = "aspect"
     return ImagePromptPlan(
         main_subject=prompt.strip(),
         scene=_infer_scene(prompt),
@@ -41,7 +54,7 @@ def build_prompt_plan(
         background=background,
         moderation=moderation,
         output_compression=output_compression,
-        variables={"asset_ids": asset_ids or []},
+        variables=variables,
     )
 
 
@@ -59,18 +72,20 @@ def build_revision_patch(*, output_id: str, feedback: str, preserve: list[str] |
 def apply_patch_to_plan(base_plan: ImagePromptPlan, patch: PromptPatch) -> ImagePromptPlan:
     base_generation_prompt = str((base_plan.variables or {}).get("generation_prompt") or base_plan.main_subject or "").strip()
     revision_prompt = _revision_generation_prompt(base_generation_prompt=base_generation_prompt, patch=patch)
-    canvas = resolve_prompt_canvas(patch.new_prompt_delta)
+    canvas, pixels = resolve_canvas_intent(patch.new_prompt_delta)
     canvas_update = {}
+    variables = dict(base_plan.variables)
     if canvas:
         size = exact_canvas_size(canvas)
         canvas_update = {"size": size, "composition": _infer_composition(patch.new_prompt_delta, size)}
+        variables["canvas_mode"] = "pixels" if pixels else "aspect"
     return base_plan.model_copy(
         update={
             **canvas_update,
             "main_subject": revision_prompt,
             "count": 1,
             "variables": {
-                **base_plan.variables,
+                **variables,
                 "generation_prompt": revision_prompt,
                 "revision_feedback": patch.new_prompt_delta,
                 "revision_base_generation_prompt": base_generation_prompt,
@@ -96,10 +111,16 @@ def _revision_generation_prompt(*, base_generation_prompt: str, patch: PromptPat
     )
 
 
+def _has_layout_direction(prompt: str) -> bool:
+    # A portrait subject or landscape scene alone is not a frame request.
+    return bool(re.search(
+        r"方图|正方形画布|方形海报|竖版|竖图|竖幅|横版|横图|横幅|宽幅"
+        r"|\b(?:portrait|landscape|square)\s+(?:format|orientation|canvas|layout|poster|image)\b",
+        legacy_canvas_text(prompt), re.I,
+    ))
+
+
 def _infer_size(prompt: str, requested_size: str | None) -> str | None:
-    explicit = resolve_prompt_canvas(prompt)
-    if explicit:
-        return exact_canvas_size(explicit)
     if requested_size:
         return requested_size.strip() or None
     if ambiguous_canvas_text(prompt):

@@ -14,6 +14,7 @@ from pathlib import Path
 from app.providers.base import ProviderRuntimeError
 from app.schemas import ImageGenerationResult
 from app.services.asset_planning import reference_image_paths
+from render_bridge_primary.canvas import CANVAS_ERRORS, Canvas, bind_canvas
 
 CONTEXT = "v3_bridge_primary_context"
 PROVENANCE = "render_bridge_primary"
@@ -122,6 +123,8 @@ def _error(code, provenance=None, *, provider="render_bridge", message=None, api
         if not_submitted else
         {"request_state": "accepted_unknown", "retryability": "status_required"}
     )
+    if provider == "render_bridge" and code in CANVAS_ERRORS:
+        outcome = {"request_state": "terminal_failed", "retryability": "never"}
     if provider == "api" and isinstance(api_transport_outcome, dict):
         outcome = {
             "request_state": api_transport_outcome["request_state"],
@@ -324,6 +327,9 @@ def request_for(app_request, transport=None, capabilities=None):
     if any(item.get("provider_input_mode") == "mask_edit_source" for item in assets):
         requirements["mask_edit"] = True
     native = replace(source, parameters=wire, hard_requirements=requirements)
+    context = plan.variables.get(CONTEXT) or {}
+    canvas = Canvas.parse(context.get("canvas"), exact=context.get("exact_pixels"))
+    framed = bind_canvas(native, canvas)
     if transport is not None:
         # Invalid legacy dimensions had no admissible legacy request. Still
         # allow exact recovery of a previously normalized native unit.
@@ -350,10 +356,13 @@ def request_for(app_request, transport=None, capabilities=None):
             supported_native = replace(source, parameters=requested_wire,
                                        hard_requirements=requirements)
             candidates = (legacy, prior_native, supported_native, native)
+        # The transparent variant may have been admitted with a different
+        # capability snapshot. Never change a pre-existing unit's digest.
+        candidates += (framed, bind_canvas(replace(native, parameters=requested_wire), canvas))
         matched = transport.match_existing_request(candidates)
         if matched is not None:
             return matched
-    return native
+    return framed
 
 
 def output_id(provenance):
@@ -367,6 +376,8 @@ def _projection(result):
     projection = {"route": result.route, "state": result.state, "reason": result.reason,
                   "origin_key": result.origin_key, "execution_key": result.execution_key,
                   "task_id": result.task_id, "receipt_id": result.receipt_id}
+    if result.provenance.get("canvas"):
+        projection["canvas"] = result.provenance["canvas"]
     rejection = result.provenance.get("capability_rejection")
     if isinstance(rejection, dict):
         projection["capability_rejection"] = rejection
@@ -496,6 +507,8 @@ async def generate(app_request, legacy_generate, output_store, *, poll_budget_se
             except TimeoutError:
                 pass
         provenance = _projection(result)
+        if result.route == "bridge" and result.reason in CANVAS_ERRORS:
+            raise _error(result.reason, provenance, message=CANVAS_ERRORS[result.reason])
         if result.route == "bridge" and provenance.get("attention_code") in _BRIDGE_STOP_ATTENTION:
             from app.integrations.render_bridge.attention import MESSAGES
 

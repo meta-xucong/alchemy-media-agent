@@ -101,6 +101,41 @@ def test_pixels_are_not_rescaled_or_approximated():
     assert build_prompt_plan(prompt='Output image 1920x1080 pixels').size == '1920x1080'
 
 
+def test_revising_legacy_history_does_not_treat_plan_or_reference_dimensions_as_pixels():
+    from app.services.image_service import _prompt_plan_from_history_record
+    from app.services.prompting import apply_patch_to_plan, build_revision_patch
+    plan = _prompt_plan_from_history_record(
+        {"original_prompt": "Night sky", "size": "1024x1024"}, "Night sky. Reference 480x480", "png")
+    assert plan.size == "1024x1024" and plan.variables["canvas_mode"] == "aspect"
+    def edit(p, text):
+        return apply_patch_to_plan(p, build_revision_patch(output_id="ref", feedback=text))
+    assert edit(plan, "More stars").variables["canvas_mode"] == "aspect"
+    plan.variables.pop("canvas_mode")
+    assert "canvas_mode" not in edit(plan, "More stars").variables
+    exact = edit(plan, "Output 1200x1200")
+    assert edit(exact, "Keep the sky").variables["canvas_mode"] == "pixels"
+    assert edit(exact, "Output 3:4").variables["canvas_mode"] == "aspect"
+    assert "canvas_mode" not in plan.variables
+
+
+@pytest.mark.parametrize("prompt,mode", [
+    ("生成竖版海报", "aspect"),
+    ("A landscape format illustration", "aspect"),
+    ("Output A4", "aspect"),
+    ("Output A4, 2400x3392", "pixels"),
+    ("Output width 1080 height 1920", "pixels"),
+    ("Output 9:16 at 1080x1920", "pixels"),
+    ("Output 9:16, reference image 1080x1920", "aspect"),
+])
+def test_canvas_keeps_pixel_authority_separate_from_nominal_sizes(prompt, mode):
+    assert build_prompt_plan(prompt=prompt).variables["canvas_mode"] == mode
+
+
+def test_ambiguous_scene_words_have_no_new_canvas_authority():
+    for prompt in ("A quiet landscape", "A portrait of Anna", "参考图为横版"):
+        assert "canvas_mode" not in build_prompt_plan(prompt=prompt).variables
+
+
 def test_independent_product_parsers_stay_identical():
     root = Path(__file__).resolve().parents[1]
     assert (root / 'src_skeleton/app/services/canvas_intent.py').read_bytes() == (

@@ -8,7 +8,7 @@ import os
 import sqlite3
 import time
 from contextlib import contextmanager
-from dataclasses import replace
+from dataclasses import asdict, replace
 from datetime import datetime
 from pathlib import Path
 
@@ -104,6 +104,34 @@ def frozen_request(record: dict) -> CreateImageJobRequest:
     return CreateImageJobRequest.model_validate(record["request"])
 
 
+def _delivery_canvas(plan):
+    from render_bridge_primary.canvas import Canvas
+    from app.services.canvas_intent import resolve_canvas_intent
+
+    variables = plan.user_variables
+    lock = variables.get("aspect_lock")
+    lock = lock if isinstance(lock, dict) else {}
+    params = plan.provider_parameters
+    # A manual ratio preset also looks like "1024x1536". Keep the lock's
+    # source rather than guessing pixel intent from the spelling of the value.
+    raw_prompt = variables.get("user_prompt")
+    if raw_prompt is None and "aspect_lock" not in variables:
+        raw_prompt = plan.prompt
+    explicit, exact = resolve_canvas_intent(raw_prompt or "")
+    if explicit:
+        return Canvas.parse(explicit, exact=exact)
+    if lock.get("locked"):
+        return Canvas.parse(lock.get("value"), exact=lock.get("source") == "output.size")
+    if "aspect_lock" not in variables:
+        # Direct /image/jobs calls have no orchestrated lock.
+        pixels = Canvas.parse(params.get("size"), exact=variables.get("size_mode") != "aspect")
+        if pixels:
+            return pixels
+        if params.get("width") and params.get("height"):
+            return Canvas.parse(f"{params['width']}x{params['height']}", exact=True)
+    return Canvas.parse(params.get("aspect_ratio")) or Canvas.parse(params.get("size"))
+
+
 def freeze(request: CreateImageJobRequest, job_id: str, created_at: datetime, qr: bool) -> dict:
     existing = load_frozen() if task_queue.current_claim() else load_frozen(job_id)
     if existing is not None:
@@ -130,6 +158,9 @@ def freeze(request: CreateImageJobRequest, job_id: str, created_at: datetime, qr
               "request": request.model_dump(mode="json"), "job_id": job_id,
               "created_at": created_at.isoformat(), "qr": qr, "references": references,
               "requirements": requirements, "queue_task_id": task_queue.current_claim().task_id if task_queue.current_claim() else None}
+    canvas = _delivery_canvas(request.prompt_plan)
+    if canvas:
+        record["canvas"] = asdict(canvas)
     def persist():
         keys = [f"job:{job_id}"]
         claim = task_queue.current_claim()
@@ -169,11 +200,14 @@ def provider_result(result, *, parameter_adaptation: dict | None = None) -> V2Im
     provenance = {key: getattr(result, key, None) for key in ("route", "state", "reason", "origin_key", "task_id", "receipt_id", "execution_key")}
     transport_provenance = getattr(result, "provenance", {})
     if isinstance(transport_provenance, dict):
-        for key in ("attempt_id", "deadline"):
+        for key in ("attempt_id", "deadline", "canvas"):
             value = transport_provenance.get(key)
             if value is not None:
                 provenance[key] = value
     if parameter_adaptation:
+        if provenance.get("canvas"):
+            for key in ("size", "aspect_ratio", "width", "height"):
+                parameter_adaptation["defaults_applied"].pop(key, None)
         provenance["parameter_adaptation"] = parameter_adaptation
     return V2ImageProviderResult(provider="render_bridge", model="render-bridge-primary",
         outputs=[V2ImageProviderOutput(b64_json=base64.b64encode(image.content).decode(),
@@ -252,7 +286,9 @@ def _unit_request(record: dict, index: int, client=None):
     from render_bridge_primary import PrimaryError
     version = record.get("adapter_version")
     if version == "codex_cli_imagegen_v1":
-        return _normalized_unit_request(record, index, versioned=True)
+        from render_bridge_primary.canvas import Canvas, bind_canvas
+        unit = _normalized_unit_request(record, index, versioned=True)
+        return bind_canvas(unit, Canvas(**record["canvas"])) if "canvas" in record else unit
     if version is not None:
         raise PrimaryError("unsupported_frozen_adapter_version")
     # PR38 and PR39 both wrote unversioned frozen records. Their existing
@@ -411,6 +447,9 @@ async def _generate(record: dict, select_provider, client):
             ensure_not_cancelled(record["job_id"])
             if decision.route == "bridge":
                 if decision.image is None:
+                    from render_bridge_primary.canvas import CANVAS_ERRORS
+                    if decision.reason in CANVAS_ERRORS:
+                        raise BridgeWait(decision.reason, terminal=True)
                     store_busy = decision.reason == "bridge_store_busy"
                     provenance = getattr(decision, "provenance", {})
                     attention_code = provenance.get("attention_code") if isinstance(provenance, dict) else None

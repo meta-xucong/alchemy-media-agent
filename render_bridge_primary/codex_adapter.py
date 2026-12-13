@@ -5,9 +5,9 @@ CODEX_ADAPTER_VERSION = "codex_cli_imagegen_v1"
 
 def codex_cli_adaptation(params: dict, reference_count: int) -> tuple[dict, dict]:
     # Codex's imagegen tool exposes only prompt, up to five local references,
-    # and transparent_background. All other Alchemy provider controls are
-    # deliberately normalized to the native tool/model defaults on this copy;
-    # the frozen request remains untouched for a proven pre-admission API route.
+    # and transparent_background. Other controls are not imagegen arguments.
+    # Product adapters bind the canvas separately to the Bridge envelope and
+    # prompt. The frozen provider request is unchanged for API fallback.
     background = str(params.get("background") or "").strip().lower()
     transparent = params.get("transparent_background") is True or background == "transparent"
     wire = {}

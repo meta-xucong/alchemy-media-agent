@@ -3697,6 +3697,7 @@ async def create_image_job_endpoint(
         asset_intents=body.asset_intents,
         count=body.count,
         size=body.size,
+        size_mode=body.size_mode,
         quality=body.quality,
         output_format=body.output_format,
         background=body.background,

@@ -395,6 +395,9 @@ class CreateImageJobRequest(BaseModel):
     asset_intents: list[AssetIntent] = Field(default_factory=list)
     count: int = Field(default=1, ge=1, le=10)
     size: str | None = None
+    size_mode: Literal["pixels", "aspect"] = Field(
+        default="pixels", description="Use aspect for orientation presets. Explicit pixel sizes use pixels."
+    )
     quality: Literal["low", "medium", "high", "auto"] = "auto"
     output_format: Literal["png", "jpeg", "webp"] = "png"
     background: Literal["transparent", "opaque", "auto"] | None = None

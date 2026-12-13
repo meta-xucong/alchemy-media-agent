@@ -14767,6 +14767,7 @@ async function generateImage(options = {}) {
     };
     if (requestSize) {
       body.size = requestSize;
+      body.size_mode = "aspect";
     }
     submittedJob = await request("/v1/image/jobs", {
       method: "POST",

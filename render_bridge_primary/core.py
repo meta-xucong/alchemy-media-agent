@@ -17,6 +17,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from PIL import Image
+from .canvas import CANVAS_ERRORS, Canvas
 from .http import BridgeClient, BridgeError, SAFE_TRANSPORT_ERROR_CLASSES
 from .limits import MAX_REFERENCE_INPUT_BYTES, MAX_REFERENCE_INPUT_PIXELS
 
@@ -148,6 +149,7 @@ class PrimaryRequest:
     references: tuple[Reference, ...] = ()
     hard_requirements: dict[str, Any] = field(default_factory=dict)
     binding_id: str | None = None
+    canvas: Canvas | None = None
 
     @property
     def key(self):
@@ -162,6 +164,9 @@ class PrimaryRequest:
                        self.parameters, self.hard_requirements, self.binding_id,
                        [[r.reference_key or str(index), r.mime_type, len(r.content)]
                         for index, r in enumerate(self.references)]])
+        if self.canvas is not None:
+            # Keep the digest of every pre-canvas binding unchanged.
+            value = _json([value, self.canvas.width, self.canvas.height, self.canvas.exact])
         return value if self.product == 'v2' else _hash(value.encode())
 
 
@@ -300,11 +305,15 @@ class PrimaryTransport:
             old=db.execute('SELECT data FROM units WHERE key=?',(key,)).fetchone()
             if old:
                 previous=json.loads(old['data'])
+                # A rejected receipt is terminal even if a concurrent poll has
+                # just observed artifacts_ready. Never resurrect or ACK it.
+                if previous.get('reason') in CANVAS_ERRORS:
+                    return
                 # A product has durably published this unit and retired only its
                 # duplicate transport bytes. A stale poll/ACK cannot resurrect it.
                 if previous.get('cache_retired'):
                     return
-                for name in ('task_id','receipt_id','attempt_id','image','registration_ref'):
+                for name in ('task_id','receipt_id','attempt_id','image','registration_ref','canvas'):
                     if previous.get(name) is not None:
                         if data.get(name) is not None and data[name]!=previous[name]:
                             raise PrimaryError('bridge_journal_identity_mismatch')
@@ -318,7 +327,7 @@ class PrimaryTransport:
                 if previous.get('cache_retirement_requested'):
                     data['cache_retirement_requested'] = True
                 order={'preflight':0,'bridge_submission_unknown':1,'queued':2,'running':3,'execution_unknown':4,'awaiting_user':4,'canceled':5,'failed':5,'expired':5,'artifacts_ready':6,'acked':7}
-                if previous['route']=='bridge' and order.get(previous['state'],0)>order.get(state,0):
+                if previous['route']=='bridge' and data.get('reason') not in CANVAS_ERRORS and order.get(previous['state'],0)>order.get(state,0):
                     state=previous['state']
                     data['state']=state
             if data.get('cache_retirement_requested') and (
@@ -347,7 +356,7 @@ class PrimaryTransport:
         if row['image'] is not None and not data.get('cancel_requested'):
             meta=data['image']; image=OriginalImage(bytes(row['image']),meta['mime_type'],meta['width'],meta['height'])
         provenance={k:v for k,v in data.items() if k in {'product','profile','route','state','reason','origin_key','execution_key','task_id','receipt_id','attempt_id','image','queue_active_count','queue_limit','queue_observed_at','capability_rejection'}}
-        for field in (*_BRIDGE_DIAGNOSTIC_FIELDS, 'api_http_status'):
+        for field in (*_BRIDGE_DIAGNOSTIC_FIELDS, 'api_http_status', 'canvas'):
             if field in data:
                 provenance[field] = data[field]
         deadline = (data.get('payload') or {}).get('deadline')
@@ -639,6 +648,8 @@ class PrimaryTransport:
             return PrimaryResult('api','api_ready','bridge_disabled','rb_'+request.key,'api_'+request.key)
         row=row or self._start(request)
         data=json.loads(row['data'])
+        if data.get('reason') in CANVAS_ERRORS:
+            return self._result(row)
         if data['route']=='api' or row['image'] is not None or row['state']=='acked' or (row['state']=='canceled' and not data.get('payload')): return self._result(row)
         if (data['endpoint'],data['workspace'],data['profile']) != (self.settings.base_url,self.settings.workspace,self.settings.profile):
             raise PrimaryError('bridge_scope_changed')
@@ -784,6 +795,29 @@ class PrimaryTransport:
             raise PrimaryError('bridge_artifact_dimensions_mismatch')
         if options.get('output_format') and mime!='image/'+options['output_format']:
             raise PrimaryError('bridge_artifact_format_mismatch')
+        if request.canvas:
+            target = request.canvas
+            data['canvas'] = dict(aspect_ratio=target.ratio, native_width=width, native_height=height, native_bytes=len(content),
+                                  target_width=target.width, target_height=target.height, exact=target.exact)
+            if not target.matches(width, height):
+                data['reason'] = 'bridge_canvas_mismatch'
+                self._save(request, data, state='failed')
+                return
+            if target.exact and (width, height) != (target.width, target.height):
+                try:
+                    content = await asyncio.to_thread(target.deliver, content, width, height)
+                    with Image.open(io.BytesIO(content)) as delivered:
+                        if delivered.size != (target.width, target.height) or Image.MIME.get(delivered.format) != mime:
+                            raise ValueError('invalid delivered canvas')
+                        delivered.verify()
+                except (OSError, ValueError, KeyError, OverflowError):
+                    data['reason'] = 'bridge_canvas_conversion_failed'
+                    self._save(request, data, state='failed')
+                    return
+                width, height = target.width, target.height
+                data['canvas']['resized'] = True
+        # The native receipt was verified above. From here on the delivery
+        # bytes own publication, duplicate detection and retirement proofs.
         data['image']=dict(mime_type=mime,width=width,height=height,size=len(content))
         self._save(request,data,state='artifacts_ready',image=content)
 

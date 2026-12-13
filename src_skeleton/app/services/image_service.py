@@ -79,6 +79,7 @@ async def submit_image_job(
     asset_intents: list[AssetIntent] | None = None,
     count: int = 1,
     size: str | None = None,
+    size_mode: str = "pixels",
     quality: str = "auto",
     output_format: str = "png",
     background: str | None = None,
@@ -89,6 +90,7 @@ async def submit_image_job(
     idempotency_key: str | None = None,
     veyra_user_id: int | None = None,
     external_asset_plan: dict | None = None,
+    canvas_prompt: str | None = None,
 ) -> PreparedImageJob:
     prompt = str(prompt or "").strip()
     if not prompt:
@@ -96,17 +98,26 @@ async def submit_image_job(
     asset_mode = asset_mode or "basic"
     asset_intents = asset_intents or []
     asset_ids = asset_ids or []
-    digest = _submission_digest(
-        "create", session_id=session_id, owner=veyra_user_id, prompt=prompt,
+    submission = dict(
+        session_id=session_id, owner=veyra_user_id, prompt=prompt,
         asset_mode=asset_mode, asset_ids=asset_ids, asset_intents=asset_intents,
         external_asset_plan=external_asset_plan, count=count, size=size, quality=quality,
         output_format=output_format, background=background, moderation=moderation,
         output_compression=output_compression, work_intensity=work_intensity,
         provider_preference=provider_preference,
     )
+    digest = _submission_digest(
+        "create", **submission,
+        **({"size_mode": size_mode} if size and size_mode != "pixels" else {}),
+        **({"canvas_prompt": canvas_prompt} if canvas_prompt is not None else {}),
+    )
     key = idempotency_key or digest
     existing = repository.get_job_by_idempotency_key(key, session_id=session_id, owner_id=veyra_user_id)
     if existing:
+        if canvas_prompt is not None and existing.submission_digest != digest:
+            # A Lab worker can resume an old attempt after an upgrade. Accept
+            # only the exact old fingerprint, with all original inputs intact.
+            digest = _submission_digest("create", **submission)
         return PreparedImageJob(matching_submission(existing, digest))
     advanced_asset_plan = None
     asset_error = None
@@ -131,6 +142,8 @@ async def submit_image_job(
     prompt_planning_passthrough = work_intensity in {"passthrough", "lab_quality"}
     prompt_plan = build_prompt_plan(
         prompt=prompt,
+        canvas_prompt=canvas_prompt,
+        size_mode=size_mode,
         count=count,
         size=size,
         quality=quality,
@@ -243,6 +256,7 @@ async def create_image_job(
     asset_intents: list[AssetIntent] | None = None,
     count: int = 1,
     size: str | None = None,
+    size_mode: str = "pixels",
     quality: str = "auto",
     output_format: str = "png",
     background: str | None = None,
@@ -264,6 +278,7 @@ async def create_image_job(
         "create", session_id=session_id, owner=veyra_user_id, prompt=prompt,
         asset_mode=asset_mode, asset_ids=asset_ids, asset_intents=asset_intents,
         external_asset_plan=external_asset_plan, count=count, size=size, quality=quality,
+        **({"size_mode": size_mode} if size and size_mode != "pixels" else {}),
         output_format=output_format, background=background, moderation=moderation,
         output_compression=output_compression, work_intensity=work_intensity,
         provider_preference=provider_preference,
@@ -294,6 +309,7 @@ async def create_image_job(
     work_intensity = work_intensity or settings.image_work_intensity
     prompt_plan = build_prompt_plan(
         prompt=prompt,
+        size_mode=size_mode,
         count=count,
         size=size,
         quality=quality,
@@ -531,13 +547,17 @@ def _history_record_for_output(output_id: str) -> dict | None:
 
 def _prompt_plan_from_history_record(record: dict, prompt: str, output_format: str) -> ImagePromptPlan:
     plan_payload = record.get("prompt_plan")
+    plan = None
     if isinstance(plan_payload, dict):
         try:
             plan = ImagePromptPlan.model_validate(plan_payload)
         except Exception:
-            plan = build_prompt_plan(prompt=prompt, count=1, size=record.get("size"), output_format=output_format)
-    else:
-        plan = build_prompt_plan(prompt=prompt, count=1, size=record.get("size"), output_format=output_format)
+            pass
+    if plan is None:
+        # A historical size may just be a preset. Only the original user
+        # text can establish pixel intent when the frozen plan is absent.
+        plan = build_prompt_plan(prompt=prompt, count=1, size=record.get("size"), size_mode="aspect",
+                                 canvas_prompt=record.get("original_prompt") or "", output_format=output_format)
     variables = {
         **(plan.variables or {}),
         "original_prompt": record.get("original_prompt") or prompt,
@@ -927,16 +947,14 @@ def _store_outputs(job: GenerationJob, provider_outputs: list[dict], *, request:
     for item in provider_outputs:
         output_id = item.get("primary_output_id") or make_id("out")
         output_format = item.get("format") or (job.prompt_plan.output_format if job.prompt_plan else "png")
-        replay_identity = (
-            item["primary_provenance"]["receipt_id"] if item.get("bridge_original") else None
-        )
+        bridge_receipt = (item.get("primary_provenance") or {}).get("receipt_id")
         url = media_store.save_base64_output(
             job_id=job.id,
             output_id=output_id,
             b64_json=item["b64_json"],
             output_format=output_format,
             owner_id=request.veyra_user_id,
-            replay_identity=replay_identity,
+            replay_identity=bridge_receipt,
         )
         width = item.get("width")
         height = item.get("height")
@@ -963,7 +981,7 @@ def _store_outputs(job: GenerationJob, provider_outputs: list[dict], *, request:
                 },
             )
         )
-        if not item.get("bridge_original"):
+        if not bridge_receipt:
             _apply_advanced_postprocess(job, stored[-1])
         review = review_image_output(job, stored[-1])
         if review:

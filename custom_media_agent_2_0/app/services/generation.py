@@ -192,6 +192,7 @@ async def create_image_job(
             if exc.poll_failed:
                 detail["poll_failed"] = True
             BRIDGE_ATTENTION_MESSAGES = bridge_primary.ATTENTION_MESSAGES
+            from render_bridge_primary.canvas import CANVAS_ERRORS
             if exc.attention_code:
                 if exc.attention_code in BRIDGE_ATTENTION_MESSAGES:
                     detail["attention_code"] = exc.attention_code
@@ -208,6 +209,8 @@ async def create_image_job(
             message = (
                 _api_rejection_message(exc.api_http_status)
                 if exc.state == "api_rejected"
+                else CANVAS_ERRORS[exc.state]
+                if exc.state in CANVAS_ERRORS
                 else "Bridge input storage stayed busy; no remote image task was created and no API fallback was started."
                 if exc.state == "bridge_store_busy"
                 else BRIDGE_ATTENTION_MESSAGES[exc.attention_code]

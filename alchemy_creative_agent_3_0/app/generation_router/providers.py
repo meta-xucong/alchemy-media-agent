@@ -2549,6 +2549,7 @@ class ProductionImageGenerationProvider(GenerationProvider):
 
     def _build_app_request(self, request: GenerationRequest):
         from app import schemas as app_schemas
+        from app.services.canvas_intent import resolve_canvas_intent
 
         metadata = self._generation_request_metadata(request)
         image_request_cls = getattr(app_schemas, "ImageGenerationRequest")
@@ -2561,6 +2562,24 @@ class ProductionImageGenerationProvider(GenerationProvider):
             )
         )
         provider_name = self._select_provider(materialization.reference_assets)
+        # Keep the per-output format contract above job-level presets. Only
+        # parse user text here, never the compiled provider or reference text.
+        format_size = self._general_format_layout_render_spec(request).get("size")
+        user_canvas, explicit_pixels = resolve_canvas_intent(
+            metadata.get("user_input") or metadata.get("normalized_input") or ""
+        )
+        # The Brain also writes its *derived* size into provider_image_options.
+        # Only a genuinely typed option carries independent pixel authority.
+        from_brain = metadata.get("requested_image_size_source") == "remote_brain_user_intent"
+        typed_size = None if from_brain else self._provider_image_options(request).get("size")
+        if typed_size == "auto":
+            typed_size = None
+        preset = metadata.get("requested_image_size")
+        ratio = metadata.get("requested_image_aspect_ratio")
+        requested_canvas = (typed_size or format_size or user_canvas
+                            or (ratio if ratio != "auto" else None)
+                            or (preset if preset != "auto" else None)
+                            or (request.asset_spec.aspect_ratio if request.asset_spec and preset != "auto" else None))
         prompt_plan = prompt_plan_cls(
             main_subject=request.asset_spec.purpose if request.asset_spec else request.prompt_compilation.asset_id,
             scene=self._scene_for_request(request),
@@ -2579,6 +2598,8 @@ class ProductionImageGenerationProvider(GenerationProvider):
             variables={
                 "generation_prompt": materialization.generation_prompt,
                 "v3_bridge_primary_context": {
+                    "canvas": requested_canvas,
+                    "exact_pixels": bool(typed_size or (explicit_pixels and not format_size)),
                     "job_id": str(metadata.get("job_id") or ""),
                     "owner_id": str(metadata.get("veyra_user_id") or metadata.get("owner_user_id") or "server")
                         + ":" + str(metadata.get("project_id") or "project"),

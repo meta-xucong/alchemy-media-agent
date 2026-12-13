@@ -463,6 +463,7 @@ class VersionedTools:
                            "asset_ids": assets, "idempotency_key": key}
                 if size:
                     payload["size"] = size
+                    payload["size_mode"] = "aspect"
                 if web_settings:
                     payload["work_intensity"] = params.get("work_intensity", "balanced")
                 result = self._workbench_run(product, self._request("POST", "/v1/image/jobs", payload))
@@ -645,7 +646,12 @@ class VersionedTools:
             elif name == "alchemy_v2_upload_asset":
                 result = self._upload(path="/api/v2/uploads", args=args)
             elif name == "alchemy_v2_create_image_job":
-                result = self._request("POST", "/api/v2/image/jobs", {"run_id": args.get("run_id"), "prompt_plan": {"plan_id": "mcp_plan", "mode": "smart_enhance", "prompt": args["prompt"], "provider_parameters": {"count": args.get("count", 1), "size": args.get("size") or "1024x1024"}}, "provider_hint": args.get("provider_hint")})
+                plan = {"plan_id": "mcp_plan", "mode": "smart_enhance", "prompt": args["prompt"],
+                        "provider_parameters": {"count": args.get("count", 1), "size": args.get("size") or "1024x1024"}}
+                if not args.get("size"):
+                    plan["user_variables"] = {"size_mode": "aspect"}
+                result = self._request("POST", "/api/v2/image/jobs", {
+                    "run_id": args.get("run_id"), "prompt_plan": plan, "provider_hint": args.get("provider_hint")})
             elif name == "alchemy_v2_get_image_job":
                 result = self._request("GET", f"/api/v2/image/jobs/{args['job_id']}")
             elif name == "alchemy_v2_list_history":

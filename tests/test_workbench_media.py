@@ -250,12 +250,21 @@ class WorkbenchMediaTests(unittest.TestCase):
             self.assertEqual(fetch.call_args_list[0].kwargs["submission_id"], key)
             self.assertEqual(fetch.call_args_list[1].args[2], {
                 "session_id": "ses_once", "prompt": "A blue poster", "count": 3, "size": "1024x1536",
+                "size_mode": "aspect",
                 "quality": "medium", "output_format": "webp", "asset_ids": ["asset_ref"], "idempotency_key": key,
                 "work_intensity": "studio",
             })
             self.assertEqual(fetch.call_args_list[2].args, ("GET", "/v1/image/jobs/job_original"))
             self.assertTrue(final["terminal"])
             self.assertEqual(final["outputs"][0]["output_id"], "out_x")
+
+    def test_v2_mcp_default_size_has_no_pixel_authority(self):
+        for args in ({"prompt": "lamp"}, {"prompt": "lamp", "size": "1024x1024"}):
+            with patch.object(self.tools, "_request", return_value={"job_id": "fixture"}) as fetch:
+                self.tools.call("alchemy_v2_create_image_job", args)
+            plan = fetch.call_args.args[2]["prompt_plan"]
+            self.assertEqual(plan["provider_parameters"]["size"], "1024x1024")
+            self.assertEqual(plan.get("user_variables", {}).get("size_mode") == "aspect", "size" not in args)
 
     def test_v3_planning_receipt_resolves_to_original_job_and_review_outputs(self):
         key = "12345678-1234-4123-a123-1234567890ab"

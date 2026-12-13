@@ -25,7 +25,7 @@ from alchemy_creative_agent_3_0.tests.test_v3_provider_output_production import 
 class Client:
     def __init__(self):
         stream = BytesIO()
-        Image.new('RGB', (73, 41), (12, 30, 50)).save(stream, format='PNG')
+        Image.new('RGB', (73, 73), (12, 30, 50)).save(stream, format='PNG')
         self.content = stream.getvalue()
         self.calls = 0
         self.acks = []
@@ -89,7 +89,7 @@ class Client:
         return {'receipt_id': rid, 'task_id': 'task_1', 'artifact_id': 'artifact_1', 'attempt_id': 'attempt_1',
                 'execution_profile_id': 'codex-image', 'execution_profile_revision': '1', 'slot_id': 'primary',
                 'size': len(self.content),
-                'mime_type': 'image/png', 'dimensions': {'width': 73, 'height': 41}}
+                'mime_type': 'image/png', 'dimensions': {'width': 73, 'height': 73}}
 
     async def artifact(self, aid, limit):
         return self.content, {}
@@ -159,7 +159,7 @@ def test_actual_entrance_preserves_original_and_replays_checkpoint(rig):
     record = rig.store.get_output(a.metadata['output_id'])
     from pathlib import Path
     assert Path(record.file_path).read_bytes() == rig.client.content
-    assert (record.width, record.height) == (73, 41)
+    assert (record.width, record.height) == (73, 73)
     assert 'content_sha256' not in record.metadata
     assert 'aspect_ratio_normalization' not in record.metadata
     assert len(rig.client.acks) == rig.client.calls == 1
@@ -217,7 +217,7 @@ def test_optional_controls_use_native_bridge_defaults(rig, optional_controls):
     assert rig.client.calls == 1 and not rig.api_calls
     params = rig.client.payload['parameters']
     assert params.get('codex_adapter') == 'codex_cli_imagegen_v1'
-    assert not {'width', 'height', 'seed'} & params.keys()
+    assert (params['width'], params['height']) == (1024, 1024) and 'seed' not in params
     if optional_controls.get('background') == 'transparent':
         assert params['image_options'] == {'schema_version': '1', 'transparent_background': True}
     else:
@@ -235,7 +235,7 @@ def test_unsupported_transparency_uses_native_default_and_keeps_bridge(rig):
     assert response.candidates[0].provider == 'render_bridge'
     assert rig.client.calls == 1 and not rig.api_calls
     assert rig.client.capability_attempts == 1
-    assert rig.client.payload['parameters'] == {'codex_adapter': 'codex_cli_imagegen_v1'}
+    assert rig.client.payload['parameters'] == {'codex_adapter': 'codex_cli_imagegen_v1', 'width': 1024, 'height': 1024}
 
 
 @pytest.mark.parametrize('defaultable_controls', [
@@ -690,7 +690,7 @@ def test_real_multi_output_loop_replays_first_checkpoint_and_recovers_second(rig
                 'attempt_id': f'attempt_{index}', 'execution_profile_id': 'codex-image',
                 'execution_profile_revision': '1', 'slot_id': 'primary',
                 'size': len(rig.client.content),
-                'mime_type': 'image/png', 'dimensions': {'width': 73, 'height': 41}}
+                'mime_type': 'image/png', 'dimensions': {'width': 73, 'height': 73}}
     rig.client.create_task = create
     rig.client.by_origin = by_origin
     rig.client.task = task
@@ -1182,6 +1182,7 @@ def test_batch_cancel_serializes_with_inflight_unit_admission(rig):
 
 
 def test_new_native_normalization_does_not_mutate_api_fallback(rig):
+    rig.request.metadata.update(requested_image_size='1536x1024', requested_image_aspect_ratio='3:2')
     app_request = rig.provider._build_app_request(rig.request)[0]
     plan = app_request.prompt_plan
     plan.quality = 'high'
@@ -1198,7 +1199,7 @@ def test_new_native_normalization_does_not_mutate_api_fallback(rig):
     asyncio.run(adapter.generate(app_request, legacy, rig.store))
     assert seen == [app_request] and seen[0] is app_request
     assert app_request.model_dump(mode='json') == before
-    assert rig.client.payload['parameters'] == {'codex_adapter': 'codex_cli_imagegen_v1'}
+    assert rig.client.payload['parameters'] == {'codex_adapter': 'codex_cli_imagegen_v1', 'width': 1536, 'height': 1024}
 
 
 def test_store_busy_reference_staging_fails_v3_without_api_or_polling(rig, tmp_path):
@@ -1345,9 +1346,70 @@ def test_optional_non_numeric_size_uses_native_defaults(rig):
         raise AssertionError('Optional controls must not force fallback')
     result = asyncio.run(adapter.generate(app_request, no_api, rig.store))
     assert result.provider == 'render_bridge'
-    assert rig.client.payload['parameters'] == {'codex_adapter': 'codex_cli_imagegen_v1'}
+    assert rig.client.payload['parameters'] == {'codex_adapter': 'codex_cli_imagegen_v1', 'width': 1024, 'height': 1024}
     transport = core.PrimaryTransport(rig.cfg)
     assert adapter.request_for(app_request, transport).parameters == rig.client.payload['parameters']
+
+
+@pytest.mark.parametrize("source", ["user", "typed"])
+def test_pixel_canvas_survives_v3_retirement(rig, source):
+    from pathlib import Path
+    if source == "user":
+        rig.request.metadata.update(user_input="海边照片，输出 512×512 像素")
+    else:
+        rig.request.metadata["provider_image_options"] = {"size": "512x512"}
+    first = rig.provider.generate(rig.request)
+    output = rig.store.get_output(first.candidates[0].metadata['output_id'])
+    with Image.open(Path(output.file_path)) as im:
+        assert im.size == (output.width, output.height) == (512, 512)
+    assert output.metadata[adapter.PROVENANCE]["canvas"]["native_width"] == 73
+    assert rig.provider.generate(rig.request).candidates[0].metadata["output_id"] == output.output_id
+    assert rig.client.calls == 1 and not rig.api_calls
+
+
+@pytest.mark.parametrize("text,expected", [("output 1:1", 73), ("output 512x512", 512)])
+def test_brain_materialized_dimensions_do_not_turn_a_ratio_into_pixel_delivery(rig, text, expected):
+    rig.request.metadata.update(user_input=text, requested_image_size="512x512",
+                                requested_image_size_source="remote_brain_user_intent",
+                                provider_image_options={"size": "512x512"})
+    output = rig.provider.generate(rig.request).candidates[0]
+    record = rig.store.get_output(output.metadata["output_id"])
+    assert (record.width, record.height) == (expected, expected)
+    assert record.metadata[adapter.PROVENANCE]["canvas"]["exact"] is (expected == 512)
+
+
+def test_bridge_respects_each_frozen_layout_over_generic_job_dimensions(rig):
+    from alchemy_creative_agent_3_0.tests.test_v3_doc307_format_layout_canvas_closure import _format_request
+    for index, ratio in enumerate(("2:3", "1:1", "3:2", "2:3")):
+        request = _format_request(index)
+        request.metadata.update(job_id="fixture", user_input="Create a set of images")
+        app_request = rig.provider._build_app_request(request)[0]
+        unit = adapter.request_for(app_request)
+        assert unit.canvas.ratio == ratio and not unit.canvas.exact
+    assert rig.client.calls == 0 and not rig.api_calls
+
+
+def test_explicit_aspect_beats_approximate_job_preset_on_bridge_only(rig):
+    rig.request.metadata.update(requested_image_size="1024x1536", requested_image_aspect_ratio="3:4")
+    app_request = rig.provider._build_app_request(rig.request)[0]
+    unit = adapter.request_for(app_request)
+    assert unit.canvas.ratio == "3:4" and not unit.canvas.exact
+    assert "3:4 portrait" in unit.prompt
+    assert app_request.prompt_plan.size == "1024x1536"
+    assert "Output canvas:" not in app_request.prompt_plan.variables["generation_prompt"]
+
+
+def test_v3_wrong_orientation_fails_once_without_second_submission(rig):
+    rig.request.metadata.pop("requested_image_aspect_ratio")
+    rig.request.metadata.update(requested_image_size='1152x2048')
+    for _ in range(2):
+        with pytest.raises(ProviderRuntimeError) as caught:
+            rig.provider.generate(rig.request)
+        assert caught.value.detail["failure_code"] == "bridge_canvas_mismatch"
+        assert caught.value.detail["transport_retry_terminal"]
+        assert caught.value.detail["transport_outcome"] == {"request_state": "terminal_failed", "retryability": "never"}
+    assert "9:16 portrait" in rig.client.payload["prompt"]
+    assert rig.client.calls == 1 and not rig.api_calls and not rig.client.acks
 
 
 def test_complete_native_checkpoint_retires_duplicate_and_replays(rig):
