@@ -7,6 +7,8 @@
   const literalText = "code, pre, script, style, noscript, textarea, option, svg, kbd, samp";
   const textAttributes = ["aria-label", "aria-description", "aria-valuetext", "alt", "placeholder", "title", "data-tooltip", "data-label"];
   const catalog = window.AlchemyUiEnglish || {};
+  const caseTitles = window.AlchemyV2CaseTitles || {};
+  const caseSummaries = window.AlchemyV2CaseSummaries || {};
   // Match literal boundaries, never user-supplied regexes. More specific messages
   // take precedence over loose labels such as "Image {0}".
   const messages = new Map();
@@ -88,6 +90,7 @@
   ];
 
   const originalText = new WeakMap();
+  const previewCases = new WeakMap();
   const originalAttributes = new WeakMap();
   let locale = "zh-CN";
   try {
@@ -97,8 +100,9 @@
   }
 
   function translate(value, depth = 0) {
-    if (locale !== "en" || !value || depth > 10 || !/[\p{Script=Han}。；、]/u.test(value)) return value;
+    if (locale !== "en" || !value || depth > 10 || !/[\p{Script=Han}\p{Script=Hangul}\p{Script=Katakana}\p{Script=Hiragana}。；、]/u.test(value)) return value;
     const core = value.trim().replace(/\s+/gu, " ");
+    if (Object.hasOwn(caseTitles, core)) return value.replace(value.trim(), () => caseTitles[core]);
     const direct = Object.hasOwn(catalog, core) ? catalog[core] : null;
     if (direct) return value.replace(value.trim(), () => direct);
     const trimmed = value.trim();
@@ -146,8 +150,13 @@
 
   function displayCopy(node, element, name, text) {
     if (element.closest(verbatim)) return text;
+    // Only a catalog preview owns a case ID. Already-English examples can
+    // contain literal signs, packaging or brand names in another language.
+    const caseId = previewCases.get(node);
+    if (caseId) return locale === "en" && Object.hasOwn(caseSummaries, caseId) ? caseSummaries[caseId] : text;
     const shown = translate(text);
-    if (locale !== "en" || !/\p{Script=Han}/u.test(shown) || !globalThis.Translator?.availability ||
+    if (locale !== "en" || !/\p{Script=Han}/u.test(shown) || Object.hasOwn(caseTitles, text.trim()) ||
+        !globalThis.Translator?.availability ||
         !element.closest(dynamicCopy)) return shown;
     const fields = localResults.get(node) || new Map();
     const previous = fields.get(name);
@@ -274,7 +283,12 @@
     element.replaceChildren(original, "\n" + details.join("\n"));
   }
 
-  window.AlchemyLocale = Object.freeze({ preserve, sourceText, translate, showPlan });
+  // Replacing the lightbox content also drops the previous case association.
+  function markCaseSummary(element, id) {
+    if (element.firstChild) previewCases.set(element.firstChild, id);
+  }
+
+  window.AlchemyLocale = Object.freeze({ preserve, sourceText, translate, showPlan, markCaseSummary });
   const observer = new MutationObserver((changes) => {
     for (const change of changes) {
       if (change.type === "attributes") {

@@ -258,6 +258,38 @@ def test_frontend_language_switch_preserves_draft_and_option_values(native, acco
             expect(cards).to_contain_text("电商模板")
         assert page.locator("#locale-choice option").first.get_attribute("label") is None
         picker.select_option("en")
+        # Two cases share a title but their sign text differs, including punctuation.
+        page.evaluate("""() => {
+          const filter = v2FacetButton(v2DisplayLabel('typography'), 'typography', 578);
+          filter.id = 'locale-filter';
+          document.body.append(filter);
+          window.previewLocaleCase = (id, promptText, catalogPreview) => openImageLightbox({
+            id, promptText, catalogPreview, title: '可口可乐百事雪碧品牌 KV 对比',
+            url: '/static/showcase/city-poster.jpg'
+          });
+        }""")
+        expect(page.locator("#locale-filter")).to_have_text("Typography 578")
+        prompt = page.locator("#lightboxPromptText")
+        for case_id, sign in [
+            ("case_github_evolinkai_ui_0007_f2d13d", "今晚直播，欢迎来参亦菲畅聊！"),
+            ("case_github_evolinkai_ui_0037_524587", "今晚直播,欢迎来参亦菲畅聊!"),
+        ]:
+            original = "9:16 的图片比例，生成一张抖音直播的截图，里面是 刘亦菲 在直播，刘亦菲 手里拿着牌子，牌子里写着 " + sign
+            if "," in sign:
+                original = original.replace("，", ",")
+            page.evaluate("args => previewLocaleCase(...args)", [case_id, original, True])
+            expect(prompt).to_contain_text("Create a 9:16 抖音 livestream screenshot")
+            expect(prompt).to_contain_text(sign)
+            assert prompt.evaluate("el => AlchemyLocale.sourceText(el)") == original
+            expect(page.locator("#lightboxTitle")).to_have_text("Comparing Key Visuals for 可口可乐, 百事 and 雪碧")
+            assert page.evaluate("noteQueue.length") == 0
+            picker.select_option("zh-CN")
+            expect(prompt).to_have_text(original)
+            expect(page.locator("#locale-filter")).to_have_text("文字版式 578")
+            picker.select_option("en")
+            expect(prompt).to_contain_text(sign)
+            page.evaluate("args => previewLocaleCase(...args)", [case_id, original, False])
+            expect(prompt).to_have_text(original)
         page.goto("https://ui.test/mcp-download")
         expect(page.locator("[data-alchemy-language]")).to_have_value("en")
         expect(page.locator("h1")).to_have_text("Connect Alchemy to Codex")

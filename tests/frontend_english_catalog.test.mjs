@@ -68,6 +68,18 @@ test("every structured V2 card, preview and replacement list has English copy", 
   }
 });
 
+test("V2 catalog titles translate across scripts without rewriting brand names", () => {
+  assert.equal(translate("電子レンジ大明神キャラ設定ポスター"), "Microwave Deity Character Design Poster");
+  assert.match(translate("파리 가로등 기댄 감성 전신 포즈"), /Paris Streetlamp/);
+  const title = "可口可乐百事雪碧品牌 KV 对比";
+  const englishTitle = "Comparing Key Visuals for 可口可乐, 百事 and 雪碧";
+  assert.equal(translate(title), englishTitle);
+  for (const prefix of ["模板：", "选用 ", "放大预览 "]) {
+    assert.ok(translate(prefix + title).endsWith(englishTitle), prefix);
+  }
+  assert.equal(translate("提示词：" + title), "Prompt: " + title);
+});
+
 test("catalog translations contain no Han text or lost dynamic slots", () => {
   for (const [source, value] of Object.entries(AlchemyUiEnglish)) {
     assert.doesNotMatch(value, /\p{Script=Han}/u, source);

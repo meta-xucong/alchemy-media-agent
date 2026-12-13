@@ -15915,7 +15915,7 @@ function v2FacetButton(label, value, count) {
   const button = document.createElement("button");
   button.type = "button";
   button.className = `v2-facet ${v2State.activeCaseFacet === value ? "active" : ""}`;
-  button.textContent = `${label} ${count}`;
+  button.append(label, ` ${count}`);
   button.addEventListener("click", () => {
     v2State.activeCaseFacet = value;
     applyV2CaseFacet();
@@ -20561,6 +20561,7 @@ function openImageLightbox({ id, title, url, downloadUrl, thumbnailUrl, previewU
   const fullPrompt = promptText || "";
   globalThis.AlchemyLocale?.preserve(els.lightboxPromptText, Boolean(fullPrompt) && !catalogPreview);
   els.lightboxPromptText.textContent = fullPrompt || "这张图片没有记录到提示词。";
+  if (catalogPreview && fullPrompt) globalThis.AlchemyLocale?.markCaseSummary(els.lightboxPromptText, id);
   els.lightboxPromptText.scrollTop = 0;
   els.lightboxPromptBtn.disabled = !fullPrompt;
   els.copyPromptBtn.disabled = !fullPrompt;
