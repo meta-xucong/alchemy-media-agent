@@ -566,7 +566,7 @@ def test_v3_frontend_assets_use_v3_namespace_and_card_module_styles() -> None:
     assert "async function loadV3Projects" in script.text
     assert "async function loadV3ProjectOutputs" in script.text
     assert "project_id=${encodeURIComponent(scopedProjectId)}" in script.text
-    assert "project-outputs?limit=${boundedLimit}&compact=true${scoped}${surfaceQuery}${projectIdsQuery}${cacheBust}" in script.text
+    assert "project-outputs?limit=${boundedLimit}&compact=true${scoped}${surfaceQuery}${projectIdsQuery}${coverQuery}${cacheBust}" in script.text
     project_detail_sync = script.text.split(
         "async function syncV3ProjectDetailInBackground", 1
     )[1].split("\nfunction renderV3ProjectOpeningState", 1)[0]
@@ -642,7 +642,7 @@ def test_v3_frontend_assets_use_v3_namespace_and_card_module_styles() -> None:
     for option in ("projectId,", "shouldContinue,", "sessionReceipt,", "throwOnError: true", "preserveOnError: true"):
         assert option in recovery_output_call
     assert "syncV3CurrentJobFromProjectOutputs({ preferLatest: false })" in script.text
-    assert "project-outputs?limit=${boundedLimit}&compact=true${scoped}${surfaceQuery}${projectIdsQuery}${cacheBust}" in script.text
+    assert "project-outputs?limit=${boundedLimit}&compact=true${scoped}${surfaceQuery}${projectIdsQuery}${coverQuery}${cacheBust}" in script.text
     assert "imageHistory" in script.text
     assert "function v3OutputVisibleInProject" in script.text
     assert "function v3CanonicalFinalDelivery" in script.text

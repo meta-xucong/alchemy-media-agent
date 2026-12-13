@@ -60,6 +60,7 @@ window.fetch = async (input, init = {}) => {
 def _browser_page(browser: Browser, *, html_path: Path, script_path: Path, expose_panes: bool = True) -> Page:
     page = browser.new_page()
     page.set_content(_inline_shell(html_path))
+    page.add_script_tag(content=(DESKTOP_JS.parent / "task-submission.js").read_text(encoding="utf-8"))
     page.add_script_tag(content=script_path.read_text(encoding="utf-8"))
     page.evaluate(_MOCK_FETCH)
     # The normal product route opens just one surface at a time. The browser
