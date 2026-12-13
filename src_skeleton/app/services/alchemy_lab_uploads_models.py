@@ -27,6 +27,13 @@ class LabAssetConsent(BaseModel):
     def has_basic_rights(self) -> bool:
         return bool(self.user_confirmed_rights)
 
+    def permission_error(self, role: str | None) -> str | None:
+        if not self.has_basic_rights():
+            return "Reference image upload requires rights confirmation."
+        if role == "logo_reference" and not self.logo_or_trademark_allowed:
+            return "Logo references require permission to use the logo or trademark."
+        return None
+
 
 class CreateLabUploadRequest(BaseModel):
     filename: str
@@ -43,7 +50,7 @@ class CreateLabUploadRequest(BaseModel):
     ] | None = None
     constraint_strength: Literal["required", "strong", "soft"] = "strong"
     intended_use: str | None = None
-    consent: LabAssetConsent | dict[str, Any] = Field(default_factory=LabAssetConsent)
+    consent: LabAssetConsent = Field(default_factory=LabAssetConsent)
 
     @field_validator("filename")
     @classmethod
@@ -85,6 +92,9 @@ class LabUploadedAsset(BaseModel):
     error: dict[str, Any] | None = None
     created_at: str
     updated_at: str
+
+    def permissions(self) -> LabAssetConsent:
+        return LabAssetConsent.model_validate(self.consent)
 
 
 class LabReferenceAssetInput(BaseModel):

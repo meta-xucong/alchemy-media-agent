@@ -209,7 +209,7 @@ def _consent_dict(value) -> dict:
 
 
 def _has_basic_rights(consent: dict) -> bool:
-    return bool(consent.get("user_confirmed_rights") or consent.get("rights_confirmed"))
+    return consent.get("user_confirmed_rights") is True or consent.get("rights_confirmed") is True
 
 
 def _asset_request_error(request: CreateAssetUploadRequest, consent: dict) -> dict | None:

@@ -307,9 +307,11 @@ def _validate_intent(intent: AssetIntent, asset: Asset | None) -> None:
     if intent.role == "local_edit" and not intent.mask_id:
         raise AssetPlanError("mask_required", "局部修改需要先选择编辑区域。", detail={"asset_id": intent.asset_id})
     consent = _merged_consent(asset, intent)
-    if intent.role == "portrait_identity" and not consent.get("portrait_identity_allowed"):
+    if consent.get("user_confirmed_rights") is not True and consent.get("rights_confirmed") is not True:
+        raise AssetPlanError("asset_consent_required", "请确认素材使用授权。", detail={"asset_id": intent.asset_id})
+    if intent.role == "portrait_identity" and consent.get("portrait_identity_allowed") is not True:
         raise AssetPlanError("asset_consent_required", "人物脸/身份参考需要确认肖像授权。", detail={"asset_id": intent.asset_id, "role": intent.role})
-    if intent.role == "logo_overlay" and not consent.get("logo_or_trademark_allowed"):
+    if intent.role == "logo_overlay" and consent.get("logo_or_trademark_allowed") is not True:
         raise AssetPlanError("asset_consent_required", "Logo/标识素材需要确认品牌或商标使用权。", detail={"asset_id": intent.asset_id, "role": intent.role})
     if intent.role in STRICT_FILE_ROLES and media_store.find_asset_file(intent.asset_id) is None:
         raise AssetPlanError("asset_content_required", "该高级素材用途需要真实图片文件。", detail={"asset_id": intent.asset_id, "role": intent.role})
@@ -317,8 +319,12 @@ def _validate_intent(intent: AssetIntent, asset: Asset | None) -> None:
 
 def _merged_consent(asset: Asset, intent: AssetIntent) -> dict[str, Any]:
     asset_consent = asset.consent.model_dump() if hasattr(asset.consent, "model_dump") else dict(asset.consent or {})
-    intent_consent = intent.consent.model_dump()
-    return {**asset_consent, **{key: value for key, value in intent_consent.items() if value not in {None, False, ""}}}
+    # An omitted scope inherits the upload grant. Explicit false withdraws it.
+    declared = intent.consent.model_dump(exclude_unset=True, exclude_none=True)
+    if "user_confirmed_rights" in declared or "rights_confirmed" in declared:
+        asset_consent.pop("user_confirmed_rights", None)
+        asset_consent.pop("rights_confirmed", None)
+    return {**asset_consent, **declared}
 
 
 def _placement_intent(intent: AssetIntent, user_prompt: str = "") -> dict[str, Any]:

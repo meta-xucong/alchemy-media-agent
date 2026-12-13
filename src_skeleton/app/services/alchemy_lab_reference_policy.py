@@ -72,12 +72,21 @@ def build_lab_reference_plan(
             )
         if asset.veyra_user_id not in {None, veyra_user_id}:
             raise LabReferencePolicyError("lab_reference_forbidden", "参考图片不属于当前账户。", detail={"asset_id": asset_id})
+        permissions = asset.permissions()
+        if error := permissions.permission_error(item.role or asset.role):
+            raise LabReferencePolicyError("asset_consent_required", error)
         path = lab_uploaded_asset_path(asset_id)
         if not path:
             raise LabReferencePolicyError("lab_reference_content_missing", "参考图片文件缺失。", detail={"asset_id": asset_id})
         directive = reference_directive_for_asset(intent_plan, asset_id) or {}
         asset_brief = asset.brief if isinstance(asset.brief, dict) else {}
-        role = item.role or directive.get("recommended_role") or asset.role or asset_brief.get("role") or "subject_reference"
+        # Recommendations cannot promote an ordinary reference to a brand asset.
+        if directive.get("recommended_role") == "logo_reference" and not permissions.logo_or_trademark_allowed:
+            directive = {}
+        suggested = asset_brief.get("role")
+        if suggested == "logo_reference" and not permissions.logo_or_trademark_allowed:
+            suggested = None
+        role = item.role or directive.get("recommended_role") or asset.role or suggested or "subject_reference"
         strength = item.constraint_strength or directive.get("recommended_strength") or asset.constraint_strength or "strong"
         planned_assets.append(_planned_asset(asset, role=role, strength=strength, notes=item.notes, path=path, director_directive=directive))
     if not planned_assets:

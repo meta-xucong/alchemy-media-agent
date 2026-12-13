@@ -199,8 +199,8 @@ def _fail_asset(asset: LabUploadedAsset, code: str, message: str, *, brief: dict
 def _upload_request_error(request: CreateLabUploadRequest, consent: LabAssetConsent) -> dict | None:
     if request.feature_id and request.feature_id != LAB_REFERENCE_FEATURE_ID:
         return {"code": "unsupported_lab_feature", "message": "This Lab upload feature is not available yet."}
-    if not consent.has_basic_rights():
-        return {"code": "asset_consent_required", "message": "Reference image upload requires rights confirmation."}
+    if error := consent.permission_error(request.role):
+        return {"code": "asset_consent_required", "message": error}
     if (request.mime_type or "").lower() not in ACCEPTED_LAB_IMAGE_MIME_TYPES:
         return {"code": "unsupported_type", "message": "Alchemy Lab reference images accept PNG, JPEG, or WebP only."}
     if int(request.size_bytes or 0) > MAX_LAB_REFERENCE_ASSET_BYTES:

@@ -1180,7 +1180,8 @@ def _submission_digest(action: str, **fields) -> str:
     """Fingerprint user inputs before planning. Preserve array order and every asset intent."""
     payload = json.dumps(
         {"action": action, **fields}, sort_keys=True, ensure_ascii=False, separators=(",", ":"),
-        default=lambda model: model.model_dump(mode="json"),
+        # Explicitly declining a right differs from inheriting an upload grant.
+        default=lambda model: model.model_dump(mode="json", exclude_unset=True),
     )
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 

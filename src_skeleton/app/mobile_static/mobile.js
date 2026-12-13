@@ -1802,6 +1802,10 @@ async function handleLabReferenceFiles(event) {
   const files = Array.from(event.target?.files || []);
   if (event.target) event.target.value = "";
   if (!files.length) return;
+  const role = labState.referenceRole || "subject_reference";
+  const consent = AlchemyAssetConsent.confirmUse(files.length, [role]);
+  if (!consent) return;
+  const batch = { role, consent, strength: labState.referenceStrength || "strong", notes: (labState.referenceNotes || "").trim() };
   labState.referenceUploading = true;
   setLabBusy(labState.loading || true);
   setLabReferenceOpen(true);
@@ -1809,7 +1813,7 @@ async function handleLabReferenceFiles(event) {
   let successCount = 0;
   try {
     for (const file of files) {
-      const uploaded = await uploadLabReferenceFile(file);
+      const uploaded = await uploadLabReferenceFile(file, batch);
       labState.referenceAssets = [...labState.referenceAssets, uploaded];
       successCount += 1;
       renderLabReferenceState(`本次已上传 ${successCount}/${files.length} 张，当前共 ${labState.referenceAssets.length} 张。`);
@@ -1828,11 +1832,8 @@ async function handleLabReferenceFiles(event) {
   }
 }
 
-async function uploadLabReferenceFile(file) {
+async function uploadLabReferenceFile(file, { role, consent, strength, notes }) {
   validateLabReferenceFile(file);
-  const role = labState.referenceRole || "subject_reference";
-  const strength = labState.referenceStrength || "strong";
-  const notes = (labState.referenceNotes || "").trim();
   const created = await request("/api/lab/uploads", {
     method: "POST",
     body: {
@@ -1842,13 +1843,10 @@ async function uploadLabReferenceFile(file) {
       role,
       constraint_strength: strength,
       intended_use: notes,
-      consent: {
-        user_confirmed_rights: true,
-        generated_or_owned: true,
-      },
+      consent,
     },
   });
-  if (!created?.asset_id) throw new Error("上传初始化失败。");
+  if (!created?.asset_id || !created?.upload_url) throw new Error("上传初始化失败。");
   await request(`/api/lab/uploads/${encodeURIComponent(created.asset_id)}/content`, {
     method: "PUT",
     body: {
@@ -2519,7 +2517,8 @@ function resetLabExplorer() {
 
 function setLabBusy(isBusy) {
   if (els.labGenerateBtn) {
-    els.labGenerateBtn.disabled = isBusy;
+    if (isBusy) els.labGenerateBtn.disabled = true;
+    else updateLabCountLabel();
     els.labGenerateBtn.textContent = isBusy ? "生成中..." : "生成对比";
   }
   if (els.labResetBtn) els.labResetBtn.disabled = isBusy;
@@ -9352,9 +9351,9 @@ function renderAdvancedAssetRoles() {
   }
 }
 
-function primaryAssetRole() {
+function primaryAssetRole(roles = state.selectedAssetRoles) {
   const priority = ["logo_overlay", "portrait_identity", "subject_reference", "style_reference", "background_reference", "composition_reference"];
-  return priority.find((role) => state.selectedAssetRoles.includes(role)) || state.selectedAssetRoles[0] || "style_reference";
+  return priority.find((role) => roles.includes(role)) || roles[0] || "style_reference";
 }
 
 function bindSimpleModeControls() {
@@ -9874,25 +9873,27 @@ function restoreV1Context(snapshot) {
 }
 
 async function runV1SimpleMode() {
-  const files = simpleModeState.v1.files || [];
+  const files = Array.from(simpleModeState.v1.files || []);
   const prompt = simplePromptOrFallback("v1", els.v1SimplePromptInput?.value || "", files);
   if (!prompt) {
     updateSimpleNotice("v1", "请先输入一句需求，或上传参考图。", "warning");
     els.v1SimplePromptInput?.focus();
     return;
   }
+  const roles = inferSimpleAssetRoles(prompt).map(mapV2RoleToV1Role);
+  const consent = files.length ? AlchemyAssetConsent.confirmUse(files.length, roles) : null;
+  if (files.length && !consent) return;
   setSimpleRunning("v1", true);
   startSimpleProgress("v1", "preparing", "正在理解一句话需求并套用 V1 默认参数。");
   updateSimpleNotice("v1", "正在准备 V1 极简生成。", "info");
   const snapshot = snapshotV1Context();
   try {
-    const roles = inferSimpleAssetRoles(prompt).map(mapV2RoleToV1Role);
     setSimpleV1Defaults(roles, prompt);
     els.promptInput.value = prompt;
     const uploaded = [];
     for (const file of files) {
       setSimpleProgress("v1", "assets", `正在上传参考图 ${uploaded.length + 1}/${files.length}。`);
-      uploaded.push(await uploadV1AssetFile(file));
+      uploaded.push(await uploadV1AssetFile(file, consent, primaryAssetRole(roles)));
       updateSimpleNotice("v1", `已上传 ${uploaded.length}/${files.length} 张参考图。`, "info");
     }
     state.assets = uploaded;
@@ -14364,13 +14365,19 @@ async function handleAsset() {
     scheduleMobileSummaryUpdate();
     return;
   }
+  const roles = selectedAssetRolesFromDom();
+  const consent = AlchemyAssetConsent.confirmUse(imageFiles.length, roles);
+  if (!consent) {
+    els.assetInput.value = "";
+    return;
+  }
   state.assetMode = "advanced";
   els.assetState.textContent = "上传";
   renderAssetPreview(imageFiles[0], imageFiles.length);
   try {
     const uploaded = [];
     for (const file of imageFiles) {
-      uploaded.push(await uploadV1AssetFile(file));
+      uploaded.push(await uploadV1AssetFile(file, consent, primaryAssetRole(roles)));
       els.assetState.textContent = `上传 ${uploaded.length}/${imageFiles.length}`;
     }
     state.assets = [...state.assets, ...uploaded];
@@ -14388,8 +14395,8 @@ async function handleAsset() {
   }
 }
 
-async function uploadV1AssetFile(file) {
-  const consent = assetConsentPayload();
+async function uploadV1AssetFile(file, consent, role) {
+  if (!consent?.user_confirmed_rights) throw new Error("未确认素材授权，已保留当前素材。");
   const mimeType = file.type || imageMimeTypeFromName(file.name);
   const upload = await request("/v1/assets/upload-url", {
     method: "POST",
@@ -14397,7 +14404,7 @@ async function uploadV1AssetFile(file) {
       filename: file.name,
       mime_type: mimeType,
       size_bytes: file.size,
-      declared_role: primaryAssetRole(),
+      declared_role: role,
       intended_use: "image_generation",
       consent,
     },
@@ -14413,6 +14420,7 @@ async function uploadV1AssetFile(file) {
   addEvent("asset.status", `${asset.id} · ${asset.material_brief?.asset_type || "image"}`);
   return {
     asset_id: asset.id,
+    confirmedUse: consent,
     filename: asset.filename || file.name,
     status: asset.status,
     material_brief: asset.material_brief || null,
@@ -14434,16 +14442,6 @@ function imageMimeTypeFromName(filename = "") {
   if (lower.endsWith(".avif")) return "image/avif";
   if (lower.endsWith(".bmp")) return "image/bmp";
   return "application/octet-stream";
-}
-
-function assetConsentPayload() {
-  return {
-    rights_confirmed: true,
-    user_confirmed_rights: true,
-    logo_or_trademark_allowed: true,
-    portrait_identity_allowed: true,
-    commercial_use_allowed: true,
-  };
 }
 
 async function uploadBinaryFile(pathOrUrl, file, mimeType) {
@@ -14547,11 +14545,12 @@ function imageAssetPayload() {
   }
   return {
     asset_mode: "advanced",
-    asset_intents: state.assetIds.flatMap((assetId) => roles.map((role) => advancedAssetIntentPayload(assetId, role))),
+    asset_intents: AlchemyAssetConsent.forAssets(state.assets, state.assetIds, roles)
+      .map(({ assetId, role, consent }) => advancedAssetIntentPayload(assetId, role, consent)),
   };
 }
 
-function advancedAssetIntentPayload(assetId, role) {
+function advancedAssetIntentPayload(assetId, role, consent) {
   const placementAnchor = els.assetPlacementInput?.value || "bottom_right";
   return {
     asset_id: assetId,
@@ -14570,7 +14569,7 @@ function advancedAssetIntentPayload(assetId, role) {
             safe_area: true,
           }
         : null,
-    consent: assetConsentPayload(),
+    consent,
   };
 }
 

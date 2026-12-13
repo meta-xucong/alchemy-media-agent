@@ -446,6 +446,7 @@ def _shell_versioned_assets() -> dict[str, Path]:
         "__ALCHEMY_LOGO_JS_VERSION__": STATIC_DIR / "alchemy-logo.js",
         "__STATIC_STYLES_VERSION__": STATIC_DIR / "styles.css",
         "__CONTINUITY_ANCHOR_VERSION__": STATIC_DIR / "continuity-anchor.js",
+        "__ASSET_CONSENT_JS_VERSION__": STATIC_DIR / "asset-consent.js",
         "__TASK_SUBMISSION_JS_VERSION__": STATIC_DIR / "task-submission.js",
         "__LAB_QUANTITY_JS_VERSION__": STATIC_DIR / "lab-quantity.js",
         "__V2_STRUCTURED_JS_VERSION__": STATIC_DIR / "v2-structured-library.js",

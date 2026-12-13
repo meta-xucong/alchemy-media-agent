@@ -211,12 +211,19 @@ def _planner_payload(request: Any, assets: list[dict[str, Any]]) -> dict[str, An
 
 
 def _asset_payloads(request: Any, *, veyra_user_id: int | None) -> list[dict[str, Any]]:
+    if getattr(request, "reference_mode", None) == "off":
+        return []
     output = []
     for item in getattr(request, "reference_assets", []) or []:
         asset_id = str(getattr(item, "asset_id", "") or "").strip()
         asset = get_lab_upload(asset_id)
-        if not asset:
+        if not asset or asset.status != "ready":
             continue
+        if asset.veyra_user_id not in {None, veyra_user_id}:
+            raise ValueError("参考图片不属于当前账户。")
+        permissions = asset.permissions()
+        if error := permissions.permission_error(getattr(item, "role", None) or asset.role):
+            raise ValueError(error)
         path = lab_uploaded_asset_path(asset_id)
         brief = asset.brief if isinstance(asset.brief, dict) else {}
         output.append(
@@ -229,7 +236,7 @@ def _asset_payloads(request: Any, *, veyra_user_id: int | None) -> list[dict[str
                 "user_notes": getattr(item, "notes", None) or asset.intended_use or "",
                 "brief": public_lab_asset_summary(asset),
                 "local_brief": brief,
-                "owner_matches": asset.veyra_user_id in {None, veyra_user_id},
+                "logo_allowed": permissions.logo_or_trademark_allowed,
                 "path": path,
             }
         )
@@ -279,12 +286,13 @@ def _normalize_reference_directives(value: Any, assets: list[dict[str, Any]]) ->
     for asset in assets:
         asset_id = str(asset.get("asset_id"))
         item = by_id.get(asset_id) or {}
+        role = _reference_role(item.get("recommended_role") or asset.get("declared_role") or asset.get("local_suggested_role"))
+        if role == "logo_reference" and not asset.get("logo_allowed"):
+            continue
         output.append(
             {
                 "asset_id": asset_id,
-                "recommended_role": _reference_role(
-                    item.get("recommended_role") or asset.get("declared_role") or asset.get("local_suggested_role")
-                ),
+                "recommended_role": role,
                 "recommended_strength": _reference_strength(
                     item.get("recommended_strength") or asset.get("declared_strength") or asset.get("local_suggested_strength")
                 ),

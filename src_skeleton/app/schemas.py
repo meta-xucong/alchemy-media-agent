@@ -132,7 +132,7 @@ class CreateAssetUploadRequest(BaseModel):
         "negative_reference",
     ] | None = None
     intended_use: str | None = None
-    consent: AssetConsent | dict[str, Any]
+    consent: AssetConsent
 
 
 class CreateAssetUploadResponse(BaseModel):
