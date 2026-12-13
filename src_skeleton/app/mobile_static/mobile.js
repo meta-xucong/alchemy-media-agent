@@ -6191,9 +6191,9 @@ async function generateMobileV3Job() {
     if (!shouldContinue()) return;
     setMobileV3Progress("planning", "V3 正在理解需求并整理画面方向");
     const payload = buildMobileV3JobPayload(uploadedAssets);
-    let created = await mobileV3Request(`/projects/${encodeURIComponent(projectId)}/jobs`, { method: "POST", body: payload });
+    let created = await mobileV3Request(`/projects/${encodeURIComponent(projectId)}/jobs`, { method: "POST", body: payload, taskSubmission: "v3" });
     if (!shouldContinue()) return;
-    if (uploadedAssets.length) clearMobileV3PendingUploads({ render: true });
+    if (uploadedAssets.length && (created?.job_id || created?.job?.job_id || created?.id || created?.metadata?.current_operation?.operation_id)) clearMobileV3PendingUploads({ render: true });
     mobileV3State.currentJob = created;
     mobileV3State.currentProject = mobileV3ProjectWithResponseMetadata(mobileV3State.currentProject, created);
     if (String(created?.status || "").trim().toLowerCase() === "planning" && !String(created?.job_id || created?.job?.job_id || created?.id || "").trim()) {
@@ -6287,6 +6287,13 @@ async function generateMobileV3Job() {
     await showMobileV3FinishedResults(projectId, finalJob, shouldContinue);
   } catch (error) {
     if (!shouldContinue()) return;
+    if (error?.status === 409 && error.message.includes("workbench_project_planning_in_progress")) {
+      if (scenarioId === "ecommerce") mobileV3SettleEcommerceSubmissionError(error);
+      const message = "项目正在规划，本次需求尚未提交。草稿和参考图已保留，请稍后重试。";
+      setMobileV3Progress("failed", message);
+      updateMobileV3Status(message);
+      return;
+    }
     if (scenarioId === "ecommerce") {
       mobileV3SettleEcommerceSubmissionError(error);
       return;
@@ -16531,6 +16538,7 @@ async function retryV3Read(read, owns, { delayFirst = false } = {}) {
 }
 
 async function request(path, options = {}) {
+  if (options.taskSubmission) return globalThis.postAlchemyTask(request, path, options, getVeyraToken);
   const headers = {};
   if (options.body) headers["Content-Type"] = "application/json";
   if (options.headers) Object.assign(headers, options.headers);

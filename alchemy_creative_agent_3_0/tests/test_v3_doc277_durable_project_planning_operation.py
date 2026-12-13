@@ -1,12 +1,15 @@
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
 import pytest
 
 from fastapi.testclient import TestClient
 from playwright.sync_api import sync_playwright
 
 from alchemy_creative_agent_3_0.app.project_mode import InMemoryProjectStore, V3ProjectModeService
+from alchemy_creative_agent_3_0.app.project_mode.store import PersistentProjectStore
 import alchemy_creative_agent_3_0.app.project_mode.service as project_mode_service_module
 from alchemy_creative_agent_3_0.app.product_api.contracts import (
     CreateCreativeJobRequest,
@@ -65,19 +68,16 @@ def test_doc277_pending_planning_is_project_durable_and_idempotent() -> None:
 
     first = service.begin_project_planning_operation(project.project_id, payload)
     replay = service.begin_project_planning_operation(project.project_id, payload)
-    conflict = service.begin_project_planning_operation(
-        project.project_id,
-        {
-            **payload,
-            "user_input": "Create a different commercial portrait.",
-        },
-    )
+    with pytest.raises(ValueError, match="workbench_project_planning_in_progress"):
+        service.begin_project_planning_operation(
+            project.project_id,
+            {**payload, "user_input": "Create a different commercial portrait."},
+        )
 
     assert first["state"] == "planning"
     assert first["pending"] is True
     assert first["terminal"] is False
-    assert replay == first
-    assert conflict == first
+    assert replay == {**first, "workbench_replayed": True}
     response = service.get_project(project.project_id)
     assert response.metadata["current_operation"] == first
     assert response.project.job_ids == []
@@ -356,6 +356,64 @@ def test_doc277_browser_cannot_forge_a_current_planning_operation() -> None:
     assert "current_operation" not in service.get_project(project.project_id).metadata
 
 
+@pytest.mark.parametrize("identical", [True, False])
+def test_workers_admit_only_one_new_plan(tmp_path, identical):
+    workers = [V3ProjectModeService(product_service=V3ProductApiService(),
+                                    project_store=PersistentProjectStore(tmp_path)) for _ in range(2)]
+    project = workers[0].create_project({"user_goal": "Studio product"}).project
+    barrier = Barrier(2)
+
+    def submit(i):
+        barrier.wait(timeout=10)
+        try:
+            return workers[i].begin_project_planning_operation(
+                project.project_id, {"template_id": "general_template", "user_input": "Studio product"},
+                submission_id="a" if identical or i == 0 else "b",
+            )
+        except ValueError as exc:
+            return str(exc)
+
+    with ThreadPoolExecutor(2) as executor:
+        results = list(executor.map(submit, range(2)))
+    accepted = [item for item in results if isinstance(item, dict) and not item.get("workbench_replayed")]
+    assert len(accepted) == 1, results
+    if identical:
+        assert {**accepted[0], "workbench_replayed": True} in results
+    else:
+        assert "workbench_project_planning_in_progress" in results
+
+
+@pytest.mark.parametrize("template", ["general_template", "ecommerce_template"])
+def test_two_tabs_do_not_share_an_operation_or_restart_planning(monkeypatch, template):
+    handlers = V3ProductRouteHandlers(service=V3ProductApiService(), project_store=InMemoryProjectStore())
+    monkeypatch.setattr(app_main, "v3_route_handlers", handlers)
+    started = []
+    monkeypatch.setattr(app_main, "_start_v3_project_planning_background",
+                        lambda *args: started.append(args) or True)
+    client = TestClient(app_main.app)
+    project = handlers.project_service.create_project({"user_goal": "Studio product", "primary_template_id": template}).project
+    path = f"/api/v3/creative-agent/projects/{project.project_id}/jobs"
+    a = {"Idempotency-Key": "12345678-1234-4123-a123-1234567890ab"}
+    b = {"Idempotency-Key": "12345678-1234-4123-a123-1234567890ac"}
+    first = {"template_id": template, "user_input": "Study A", "auto_generate": {"quality_mode": "standard"}}
+    submit = client.post(path, json=first, headers=a)
+    assert submit.status_code == 200, submit.text
+    replay = client.post(path, json=first, headers=a)
+    assert replay.json()["metadata"]["current_operation"] == submit.json()["metadata"]["current_operation"]
+    assert not replay.json()["metadata"]["background_planning_started"]
+    for body, headers, code in (
+        (dict(first, user_input="Study B"), b, "workbench_project_planning_in_progress"),
+        (first, b, "workbench_project_planning_in_progress"),
+        (dict(first, user_input="Study C"), {}, "workbench_project_planning_in_progress"),
+        (dict(first, auto_generate={"quality_mode": "strict"}), a, "workbench_submission_conflict"),
+        (dict(first, user_input="Study D"), a, "workbench_submission_conflict"),
+    ):
+        conflict = client.post(path, json=body, headers=headers)
+        assert conflict.status_code == 409, conflict.text
+        assert conflict.json()["detail"]["code"] == code
+    assert len(started) == 1
+
+
 def test_doc277_http_planning_returns_promptly_and_coalesces_one_background_start(monkeypatch) -> None:
     handlers = V3ProductRouteHandlers(
         service=V3ProductApiService(),
@@ -386,6 +444,9 @@ def test_doc277_http_planning_returns_promptly_and_coalesces_one_background_star
     assert replay.status_code == 200
     assert first.json()["status"] == "planning"
     assert replay.json()["status"] == "planning"
+    assert replay.json()["metadata"]["background_planning_started"] is False
+    assert client.post(f"/api/v3/creative-agent/projects/{project_id}/jobs",
+                       json=dict(payload, user_input="Other")).status_code == 409
     assert first.json()["metadata"]["current_operation"] == replay.json()["metadata"]["current_operation"]
     assert len(queued) == 1
     operation_id = first.json()["metadata"]["current_operation"]["operation_id"]

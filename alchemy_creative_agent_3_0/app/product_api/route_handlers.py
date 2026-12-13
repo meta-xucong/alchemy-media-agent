@@ -179,9 +179,10 @@ class V3ProductRouteHandlers:
 
     def begin_project_planning_operation(
         self, project_id: str, payload: dict[str, Any], *, submission_id: str | None = None,
+        auto_generate: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         return self.project_service.begin_project_planning_operation(
-            project_id, payload, **({"submission_id": submission_id} if submission_id else {}),
+            project_id, payload, submission_id=submission_id, auto_generate=auto_generate,
         )
 
     def complete_project_planning_operation(

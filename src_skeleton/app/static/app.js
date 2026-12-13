@@ -11278,9 +11278,9 @@ async function createV3Job() {
       },
     };
     updateV3Notice(copy.planningNotice, "info");
-    let created = await request(`${v3ApiBase}/projects/${encodeURIComponent(projectId)}/jobs`, { method: "POST", body: payload });
+    let created = await request(`${v3ApiBase}/projects/${encodeURIComponent(projectId)}/jobs`, { method: "POST", body: payload, taskSubmission: "v3" });
     if (!shouldContinue()) return;
-    if (uploadedAssets.length) clearV3PendingUploads({ render: true });
+    if (uploadedAssets.length && (created?.job_id || created?.metadata?.current_operation?.operation_id)) clearV3PendingUploads({ render: true });
     v3State.currentJob = created;
     v3State.selectedResult = null;
     syncV3ProjectOutputsFromPayload(created);
@@ -11368,6 +11368,13 @@ async function createV3Job() {
     updateV3Notice(v3IsTerminalJob(created) ? (terminalFailure || "本次未获得可交付图片。项目和原始参考已保留，请确认需求后再次尝试。") : "已理解需求，可以继续生成图片。", v3IsTerminalJob(created) ? "warning" : "success");
   } catch (error) {
     if (!shouldContinue()) return;
+    if (error?.status === 409 && error.message.includes("workbench_project_planning_in_progress")) {
+      if (v3State.selectedScenario === "ecommerce") v3SettleEcommerceSubmissionError(error);
+      const message = "项目正在规划，本次需求尚未提交。草稿和参考图已保留，请稍后重试。";
+      setV3Progress("failed", message, "warning");
+      updateV3Notice(message, "warning");
+      return;
+    }
     if (v3State.selectedScenario === "ecommerce") {
       v3SettleEcommerceSubmissionError(error);
       updateV3Notice("本次提交未完成。项目和原始参考已保留，请确认需求后再次尝试。", "warning");
@@ -21343,6 +21350,7 @@ async function retryV3Read(read, owns, { delayFirst = false } = {}) {
 }
 
 async function request(path, options = {}) {
+  if (options.taskSubmission) return globalThis.postAlchemyTask(request, path, options, getVeyraToken);
   const headers = {};
   if (options.body) headers["Content-Type"] = "application/json";
   if (options.headers) Object.assign(headers, options.headers);

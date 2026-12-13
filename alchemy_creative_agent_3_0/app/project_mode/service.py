@@ -4070,15 +4070,14 @@ class V3ProjectModeService:
         request: CreateProjectJobRequest | dict[str, Any],
         *,
         submission_id: str | None = None,
+        auto_generate: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         """Persist one pre-Job planning operation before remote Brain work."""
 
-        with self._doc277_planning_lock:
+        with self._doc277_planning_lock, self.project_store.planning_transaction(project_id):
             project = self._require_project(project_id)
             existing = self._doc277_current_planning_operation(project)
-            if not submission_id and existing is not None and existing["state"] == "planning":
-                return existing
-
+            pending = existing is not None and existing["state"] == "planning"
             job_request = self._coerce_create_project_job_request(request)
             template_manifest = self._ensure_active_template(job_request.template_id)
             metadata = {
@@ -4100,19 +4099,26 @@ class V3ProjectModeService:
                     "request": serialized_request,
                 }
             )
-            if submission_id:
-                if project.primary_template_id != GENERAL_TEMPLATE_ID:
-                    raise ValueError("workbench_project_template_unsupported")
-                opened = next((
-                    row for row in self.project_store.list_private_records(project.project_id, _DOC277_PRIVATE_PLANNING_NAMESPACE)
-                    if row.get("operation_id") == operation_id and row.get("record_kind") == "opened"
-                ), None)
+            if submission_id and project.primary_template_id != template_manifest.template_id:
+                raise ValueError("workbench_project_template_unsupported")
+            # The plan only carries a subset of auto_generate. Bind the full
+            # render request privately, including references, quality and count.
+            render_digest = self._doc277_digest(auto_generate or {})
+            records = self.project_store.list_private_records(project.project_id, _DOC277_PRIVATE_PLANNING_NAMESPACE)
+            if submission_id or pending:
+                lookup_id = operation_id if submission_id else existing["operation_id"]
+                opened = next((row for row in records if row.get("record_kind") == "opened"
+                               and row.get("operation_id") == lookup_id), None)
                 if opened:
-                    if opened.get("request_digest") != request_digest:
+                    matches = (opened.get("request_digest") == request_digest
+                               and opened.get("render_digest", self._doc277_digest({})) == render_digest)
+                    if matches:
+                        replay = self.get_project_planning_operation(project.project_id, lookup_id)
+                        return {**replay, "workbench_replayed": True}
+                    if submission_id:
                         raise ValueError("workbench_submission_conflict")
-                    return {**self.get_project_planning_operation(project.project_id, operation_id), "workbench_replayed": True}
-                if existing is not None and existing["state"] == "planning":
-                    raise ValueError("workbench_project_planning_in_progress")
+            if pending:
+                raise ValueError("workbench_project_planning_in_progress")
             now = _utc_now_iso()
             public_operation = {
                 "operation_id": operation_id,
@@ -4121,27 +4127,21 @@ class V3ProjectModeService:
                 "pending": True,
                 "next_actions": [],
             }
-            self.project_store.append_private_record(
-                project.project_id,
-                _DOC277_PRIVATE_PLANNING_NAMESPACE,
-                {
-                    "schema_version": "doc277_project_planning_operation_v1",
-                    "record_kind": "opened",
-                    "identity_digest": self._doc277_digest(
-                        {
-                            "project_id": project.project_id,
-                            "operation_id": operation_id,
-                            "record_kind": "opened",
-                        }
-                    ),
-                    "project_id": project.project_id,
-                    "operation_id": operation_id,
-                    "template_id": template_manifest.template_id,
-                    "request_digest": request_digest,
-                    "request": serialized_request,
-                    "created_at": now,
-                },
-            )
+            opening = {
+                "schema_version": "doc277_project_planning_operation_v1",
+                "record_kind": "opened",
+                "identity_digest": self._doc277_digest(
+                    {"project_id": project.project_id, "operation_id": operation_id, "record_kind": "opened"}
+                ),
+                "project_id": project.project_id,
+                "operation_id": operation_id,
+                "template_id": template_manifest.template_id,
+                "request_digest": request_digest,
+                "render_digest": render_digest,
+                "request": serialized_request,
+                "created_at": now,
+            }
+            self.project_store.append_private_record(project.project_id, _DOC277_PRIVATE_PLANNING_NAMESPACE, opening)
             project.metadata = {
                 **dict(project.metadata or {}),
                 _DOC277_CURRENT_OPERATION_KEY: {
@@ -4178,7 +4178,7 @@ class V3ProjectModeService:
         clean_job_id = str(job_id or "").strip()
         if not clean_job_id:
             raise ValueError("doc277_planning_completion_job_missing")
-        with self._doc277_planning_lock:
+        with self._doc277_planning_lock, self.project_store.planning_transaction(project_id):
             project = self._require_project(project_id)
             current = self._doc277_current_planning_operation(project)
             if current is None or current["state"] != "planning" or current["operation_id"] != clean_operation_id:
@@ -4325,7 +4325,7 @@ class V3ProjectModeService:
         clean_operation_id = str(operation_id or "").strip()
         if not clean_operation_id:
             raise ValueError("doc277_planning_operation_missing")
-        with self._doc277_planning_lock:
+        with self._doc277_planning_lock, self.project_store.planning_transaction(project_id):
             project = self._require_project(project_id)
             current = self._doc277_current_planning_operation(project)
             if current is None or current["state"] != "planning" or current["operation_id"] != clean_operation_id:

@@ -44,6 +44,7 @@
     [/^(\d+)\s*张图片$/u, (_, count) => `${count} ${count === "1" ? "image" : "images"}`],
     [/^(\d+)\s*条事件$/u, (_, count) => `${count} ${count === "1" ? "event" : "events"}`],
     [/^共\s*(\d+)\s*张$/u, (_, count) => `${count} ${count === "1" ? "image" : "images"} total`],
+    [/^项目正在规划，本次需求尚未提交。草稿和参考图已保留，请稍后重试。$/u, () => "This project is still planning. Your new request was not submitted. Your draft and references are intact. Try again later."],
     [/^总张数少于已选风格数，请减少风格或增加张数。$/u, () => "Choose fewer styles or increase the total to cover every style."],
     [/^预计 (\d+) 张 · ([\w-]+ ×\d+(?: \/ [\w-]+ ×\d+)*)$/u,
       (_, count, distribution) => `${count} ${count === "1" ? "image" : "images"} · ${distribution}`],

@@ -437,6 +437,7 @@ def _shell_versioned_assets() -> dict[str, Path]:
         "__ALCHEMY_LOGO_JS_VERSION__": STATIC_DIR / "alchemy-logo.js",
         "__STATIC_STYLES_VERSION__": STATIC_DIR / "styles.css",
         "__CONTINUITY_ANCHOR_VERSION__": STATIC_DIR / "continuity-anchor.js",
+        "__TASK_SUBMISSION_JS_VERSION__": STATIC_DIR / "task-submission.js",
         "__LAB_QUANTITY_JS_VERSION__": STATIC_DIR / "lab-quantity.js",
         "__V2_STRUCTURED_JS_VERSION__": STATIC_DIR / "v2-structured-library.js",
         "__V2_STRUCTURED_CSS_VERSION__": STATIC_DIR / "v2-structured-library.css",
@@ -846,6 +847,8 @@ def _run_v3_handler(handler, *args, **kwargs):
     except TemplateActivationError as exc:
         raise HTTPException(status_code=400, detail=exc.to_detail())
     except ValueError as exc:
+        if str(exc) in {"workbench_project_planning_in_progress", "workbench_submission_conflict"}:
+            raise HTTPException(status_code=409, detail={"code": str(exc)}) from exc
         code = getattr(exc, "code", None)
         if code:
             raise HTTPException(
@@ -2344,7 +2347,7 @@ async def v3_create_project_job_endpoint(
     authorization: str = Header(default=""),
     idempotency_key: Annotated[str | None, Header(
         alias="Idempotency-Key",
-        description=f"{_SUBMISSION_KEY_DESCRIPTION} Applies to General Template requests with auto_generate.",
+        description=f"{_SUBMISSION_KEY_DESCRIPTION} Applies to active project templates with auto_generate.",
         examples=[_SUBMISSION_KEY_EXAMPLE],
         json_schema_extra=_SUBMISSION_KEY_SCHEMA,
     )] = None,
@@ -2377,16 +2380,13 @@ async def v3_create_project_job_endpoint(
             planning_payload,
         )
     submission = _workbench_submission_id(idempotency_key)
+    generate_payload = _v3_payload_with_veyra_owner(dict(auto_generate_payload), user_id)
     operation = _run_v3_handler(
         v3_route_handlers.begin_project_planning_operation,
         project_id,
         planning_payload,
-        **({"submission_id": submission} if submission else {}),
-    )
-    generate_payload = (
-        _v3_payload_with_veyra_owner(dict(auto_generate_payload), user_id)
-        if isinstance(auto_generate_payload, dict)
-        else None
+        submission_id=submission,
+        auto_generate=generate_payload,
     )
     replayed = operation.pop("workbench_replayed", False)
     started = not replayed and not operation.get("terminal") and _start_v3_project_planning_background(

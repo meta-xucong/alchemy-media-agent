@@ -387,8 +387,9 @@ def test_slow_v3_full_detail_keeps_h5_v2_and_health_responsive(native, monkeypat
         finish_order.append("delete")
         return {"deleted": True}
 
-    def gallery(_limit, _owner, _compact, project_id, surface, _project_ids):
+    def gallery(_limit, _owner, _compact, project_id, surface, _project_ids, cover_only=False):
         assert project_id == "project-heavy"
+        assert not cover_only
         if surface != "delivery_preview":
             finish_order.append("gallery")
         return {"items": [{"output_id": "out-retained"}]}
@@ -853,7 +854,7 @@ def test_key_and_session_use_identical_existing_async_generation_entry(native, m
     seen=[]
     monkeypatch.setattr(native.main,"_v3_project_owner_id",lambda project_id:101)
     monkeypatch.setattr(native.main.v3_route_handlers,"begin_project_planning_operation",
-        lambda project_id,payload:{"operation_id":"operation_same","state":"planning"})
+        lambda project_id,payload,**kwargs:{"operation_id":"operation_same","state":"planning"})
     monkeypatch.setattr(native.main,"_start_v3_project_planning_background",
         lambda project_id,operation,payload,auto: seen.append((project_id,operation,payload,auto)) or True)
     body={"user_input":"One silver product photo", "metadata":{"veyra_user_id":202},

@@ -81,6 +81,11 @@ class InMemoryProjectStore:
     def list_timeline(self, project_id: str) -> list[ProjectTimelineItem]:
         return sorted(self._timeline.get(project_id, []), key=lambda item: item.created_at)
 
+    @contextmanager
+    def planning_transaction(self, project_id: str):
+        with self._private_lock:
+            yield
+
     def append_private_record(
         self,
         project_id: str,
@@ -143,6 +148,7 @@ class PersistentProjectStore(InMemoryProjectStore):
         self._project_header_cache: dict[str, tuple[tuple[int, int, int], dict[str, object]]] = {}
         self._project_header_cache_lock = RLock()
         self._timeline_lock = RLock()
+        self._active_private_transactions: set[str] = set()
 
     def save_project(self, project: ProjectRecord) -> ProjectRecord:
         saved = super().save_project(project)
@@ -359,6 +365,11 @@ class PersistentProjectStore(InMemoryProjectStore):
         with self._private_transaction(project_id):
             return self._append_private_version(project_id, namespace, record, expected_version)
 
+    def planning_transaction(self, project_id: str):
+        # Bind admission, the private receipt and its public pointer under
+        # the same per-project file lock, including across server processes.
+        return self._private_transaction(project_id)
+
     @contextmanager
     def _private_transaction(self, project_id: str):
         # All private appends share this lock so unrelated stale caches cannot
@@ -367,6 +378,11 @@ class PersistentProjectStore(InMemoryProjectStore):
             raise ValueError("private_record_project_invalid")
         path = self.storage_root / project_id / ".private-records.lock"
         with self._private_lock:
+            # RLock admits only this thread. Nested reads and appends use
+            # the outer transaction's snapshot and must not relock the file.
+            if project_id in self._active_private_transactions:
+                yield
+                return
             path.parent.mkdir(parents=True, exist_ok=True)
             with path.open("a+b") as handle:
                 if path.stat().st_size == 0:
@@ -388,8 +404,10 @@ class PersistentProjectStore(InMemoryProjectStore):
                 try:
                     self._private_records.pop(project_id, None)
                     self._load_private_records(project_id)
+                    self._active_private_transactions.add(project_id)
                     yield
                 finally:
+                    self._active_private_transactions.discard(project_id)
                     self._private_records.pop(project_id, None)
                     if os.name == "nt":
                         handle.seek(0); msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)

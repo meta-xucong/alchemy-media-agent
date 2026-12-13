@@ -335,6 +335,20 @@ test("desktop submits once and follows long planning and review through to the o
     },
   };
   vm.runInNewContext(`${plannedJobRecoverySource}\n${create}\n${follow}`, context);
+  const normal = context.request;
+  let warning;
+  context.uploadV3Files = async () => [{ asset_id: "still_needed" }];
+  context.clearV3PendingUploads = () => assert.fail("busy project discarded the draft");
+  context.updateV3Notice = (message) => { warning = message; };
+  context.request = async (_, options) => {
+    assert.equal(options.taskSubmission, "v3");
+    throw Object.assign(new Error("workbench_project_planning_in_progress"), { status: 409 });
+  };
+  await context.createV3Job();
+  assert.match(warning, /草稿/);
+  assert.equal(v3State.loading, false);
+  context.request = normal;
+  context.uploadV3Files = async () => [];
   await context.createV3Job();
 
   assert.deepEqual(requests.filter(([, method]) => method !== "GET"), [["/v3/projects/p1/jobs", "POST"]]);

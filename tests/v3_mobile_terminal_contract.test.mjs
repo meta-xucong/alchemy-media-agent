@@ -271,6 +271,21 @@ test("mobile submission stays locked until the bound job finishes review", async
     },
   };
   vm.runInNewContext(source.slice(projectStart, projectEnd) + source.slice(plannedRecoveryStart, followEnd), context);
+  const normal = context.mobileV3Request;
+  let warning;
+  context.uploadMobileV3Files = async () => [{ asset_id: "still_needed" }];
+  context.clearMobileV3PendingUploads = () => assert.fail("busy project discarded the draft");
+  context.updateMobileV3Status = (message) => { warning = message; };
+  context.mobileV3Request = async (_, options) => {
+    assert.equal(options.taskSubmission, "v3");
+    throw Object.assign(new Error("workbench_project_planning_in_progress"), { status: 409 });
+  };
+  await context.generateMobileV3Job();
+  assert.match(warning, /草稿/);
+  assert.equal(mobileV3State.busy, false);
+  context.mobileV3Request = normal;
+  context.uploadMobileV3Files = async () => [];
+  progress.length = 0;
   await context.generateMobileV3Job();
 
   assert.deepEqual(requests.filter(([, method]) => method !== "GET"), [["/projects/p1/jobs", "POST"]]);
