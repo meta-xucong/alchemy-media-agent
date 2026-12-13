@@ -2142,7 +2142,7 @@ function handleLabStyleGridClick(event) {
 
 function updateLabCountLabel(priority) {
   const selectedCount = labState.selectedStyleIds.length;
-  const { total, imagesPerStyle } = globalThis.fitAlchemyLabQuantities(
+  const { total, imagesPerStyle, canCover, allocation } = globalThis.fitAlchemyLabQuantities(
     labState.targetCount, labState.imagesPerStyle, selectedCount, labState.limits, priority,
   );
   labState.targetCount = total;
@@ -2155,17 +2155,19 @@ function updateLabCountLabel(priority) {
   if (els.labImagesPerStyleValue) els.labImagesPerStyleValue.textContent = String(imagesPerStyle);
   if (els.labIntervalValue) els.labIntervalValue.textContent = String(Math.max(0, Number(labState.generationIntervalSeconds || 0)));
   if (els.labImageCountLabel) {
-    els.labImageCountLabel.textContent = selectedCount
-      ? `预计 ${total} 张 · 已选 ${selectedCount} 个风格 · 每种最多 ${imagesPerStyle} 张`
-      : `预计 ${total} 张 · 自动抽样约 ${autoCount} 个风格`;
+    const breakdown = labState.selectedStyleIds.map((id, i) => `${id} ×${allocation[i]}`).join(" / ");
+    els.labImageCountLabel.textContent = !canCover
+      ? "总张数少于已选风格数，请减少风格或增加张数。"
+      : selectedCount ? `预计 ${total} 张 · ${breakdown}`
+        : `预计 ${total} 张 · 自动抽样约 ${autoCount} 个风格`;
   }
   if (els.labGenerateBtn) {
     els.labGenerateBtn.disabled =
       labState.loading ||
       labState.referenceUploading ||
-      !hasIdea;
+      !canCover || !hasIdea;
   }
-  return { total, imagesPerStyle };
+  return { total, imagesPerStyle, canCover };
 }
 
 async function runLabExploration() {
@@ -2183,7 +2185,8 @@ async function runLabExploration() {
     updateLabNotice("参考图还在上传，请稍等。", "warning");
     return;
   }
-  const { total, imagesPerStyle } = updateLabCountLabel();
+  const { total, imagesPerStyle, canCover } = updateLabCountLabel();
+  if (!canCover) return;
   const selectedStyleIds = [...labState.selectedStyleIds];
   labState.loading = true;
   setLabBusy(true);

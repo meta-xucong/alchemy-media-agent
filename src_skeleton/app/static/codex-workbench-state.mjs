@@ -100,6 +100,7 @@ export function selectionParameters(draft) {
       ...(draft.preserve_product_appearance ? { preserve_product_appearance: true } : {}),
       ...(draft.preserve_scene_consistency ? { preserve_scene_consistency: true } : {}) };
   }
+  if (draft.target_count < draft.style_ids.length) throw new Error("总张数少于已选风格数，请减少风格或增加张数。");
   return { product: "lab", selected_style_ids: [...draft.style_ids], images_per_style: draft.per_style, ...aspect,
     target_count: draft.target_count, mode: draft.mode, freshness: draft.freshness,
     generation_interval_seconds: draft.generation_interval_seconds, intent_director: draft.intent_director,

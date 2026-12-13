@@ -13,5 +13,8 @@ globalThis.fitAlchemyLabQuantities = function fitAlchemyLabQuantities(
     perStyle = Math.max(perStyle, needed);
   }
   total = Math.min(total, slots * perStyle);
-  return { total, imagesPerStyle: perStyle };
+  const canCover = total >= selectedCount;
+  const allocation = Array.from({ length: canCover ? selectedCount : 0 },
+    (_, i) => Math.floor(total / selectedCount) + Number(i < total % selectedCount));
+  return { total, imagesPerStyle: perStyle, canCover, allocation };
 };

@@ -744,10 +744,15 @@ async def _build_exploration_session(
 ) -> ExplorationSession:
     request = _normalize_request(request)
     _validate_requested_style_count(request)
+    # Resolve aliases and duplicates before spending a planning call on a manual batch.
+    selected = _resolve_styles(request) if _has_manual_style_selection(request) else None
+    if selected is not None:
+        _validate_batch(request, selected)
     intent_plan = await plan_lab_intent(request=request, veyra_user_id=veyra_user_id)
     reference_plan = _build_reference_plan_for_request(request, veyra_user_id=veyra_user_id, intent_plan=intent_plan)
-    selected = _resolve_styles(request, intent_plan=intent_plan)
-    _validate_batch(request, selected)
+    if selected is None:
+        selected = _resolve_styles(request, intent_plan=intent_plan)
+        _validate_batch(request, selected)
     timestamp = now_iso()
     variant_counts = _variant_counts_by_style(request, selected)
     total_variants = sum(variant_counts.values())
@@ -1482,6 +1487,8 @@ def _validate_batch(request: ExplorationRequest, selected: list[StylePreset]) ->
     if len(selected) > MAX_SELECTED_STYLES:
         raise ValueError(f"Choose no more than {MAX_SELECTED_STYLES} styles.")
     total = _target_total_for_request(request, selected)
+    if total < len(selected):
+        raise ValueError("Choose fewer styles or allow at least one image per selected style.")
     capacity = len(selected) * _images_per_style_for_request(request)
     if total > capacity:
         raise ValueError("Choose more styles or lower the total image count.")
@@ -1625,17 +1632,9 @@ def _target_total_for_request(request: ExplorationRequest, selected: list[StyleP
 def _variant_counts_by_style(request: ExplorationRequest, selected: list[StylePreset]) -> dict[str, int]:
     if not selected:
         return {}
-    max_per_style = max(1, min(int(request.images_per_style or 1), MAX_IMAGES_PER_STYLE))
-    target_total = min(_target_total_for_request(request, selected), len(selected) * max_per_style)
-    counts: dict[str, int] = {style.id: 0 for style in selected}
-    remaining = target_total
-    for style in selected:
-        if remaining <= 0:
-            break
-        count = min(max_per_style, remaining)
-        counts[style.id] = count
-        remaining -= count
-    return counts
+    # _validate_batch guarantees one or more per style and enough capacity.
+    base, extra = divmod(_target_total_for_request(request, selected), len(selected))
+    return {style.id: base + int(i < extra) for i, style in enumerate(selected)}
 
 
 def _auto_select_styles(

@@ -76,12 +76,27 @@ test("LAB defaults to automatic sampling and normalizes incompatible quantities"
   const firstStyle = updateDraft(defaults, { style_ids: ["M001"] }, styles, limits);
   assert.deepEqual([firstStyle.target_count, firstStyle.per_style], [4, 4]);
   const twoStyles = updateDraft(firstStyle, { style_ids: ["M001", "M002"] }, styles, limits);
+  assert.throws(() => selectionParameters(updateDraft(twoStyles, { target_count: 1 }, styles, limits)), /总张数/);
   assert.deepEqual([twoStyles.target_count, twoStyles.per_style], [4, 2]);
   const limited = updateDraft(firstStyle, { target_count: 12 }, styles, limits);
   assert.deepEqual([limited.target_count, limited.per_style], [4, 4]);
   const automatic = updateDraft(defaults, { target_count: 12 }, styles, limits);
   assert.deepEqual([automatic.target_count, automatic.per_style], [12, 2]);
   assert.throws(() => updateDraft(draft, { style_ids: ["missing"] }, styles, limits));
+});
+
+test("LAB preview evenly covers every selected style when the budget permits", () => {
+  let covered = 0;
+  for (let n = 1; n <= 8; n++) {
+    for (let t = n; t <= Math.min(12, 4 * n); t++) {
+      const { total, allocation, canCover } = globalThis.fitAlchemyLabQuantities(t, 1, n, limits, "styles");
+      assert.equal(total, t);
+      assert.equal(canCover, true);
+      assert.deepEqual(allocation, Array.from({ length: n }, (_, i) => Math.floor(t / n) + Number(i < t % n)));
+      covered++;
+    }
+  }
+  assert.equal(covered, 56);
 });
 
 test("case cards use only the known thumbnail route", () => {
@@ -129,6 +144,18 @@ for (const [surface, script] of [
     assert.equal(elements.labGenerateBtn.disabled, false);
     assert.deepEqual([elements.labTargetCountInput.value, elements.labImagesPerStyleInput.value], ["4", "4"]);
     assert.match(elements.labImageCountLabel.textContent, /预计 4 张/);
+    labState.selectedStyleIds = ["M001", "M002", "M003"];
+    updateLabCountLabel("styles");
+    assert.match(elements.labImageCountLabel.textContent, /M001 ×2.*M002 ×1.*M003 ×1/);
+    labState.targetCount = 2;
+    updateLabCountLabel("total");
+    assert.equal(elements.labGenerateBtn.disabled, true);
+    assert.equal(labState.targetCount, 2);
+    await runLabExploration();
+    assert.equal(posted.length, 0);
+    labState.targetCount = 4;
+    labState.selectedStyleIds = ["M001"];
+    updateLabCountLabel("styles");
     await runLabExploration();
     assert.equal(posted.length, 1);
     assert.equal(posted[0].method, "POST");

@@ -223,8 +223,10 @@ function renderDraft() {
       ? `已选 ${draft.style_ids.length} 个风格 · 每种最多 ${draft.per_style} 张`
       : `自动抽样约 ${sampledStyles} 个风格`}`
     : "共 " + draft.count + " 张";
+  const insufficient = lab && draft.style_ids.length > draft.target_count;
+  if (insufficient) el("total").textContent = "总张数少于已选风格数，请减少风格或增加张数。";
   el("import").hidden = v3;
-  el("import").disabled = v3 || staging;
+  el("import").disabled = v3 || staging || insufficient;
   el("v3-import-actions").hidden = !v3;
   el("v3-continue").disabled = !v3 || staging || !projects.has(draft.project_id);
   el("v3-create").disabled = !v3 || staging;
