@@ -34,6 +34,15 @@ def product_for(job):
     return "lab" if str(job.idempotency_key or "").startswith("lab:") else "v1"
 
 
+def remember_submission(job, request):
+    """Keep admitted work private until planning and balance preflight freeze it."""
+    product = product_for(job)
+    if (product == "lab" or request.prompt_plan.count > 1) and (
+        request.provider_preference or settings.default_image_provider
+    ) != "mock_image" and primary_enabled(product):
+        job.raw_response_summary[KEY] = {"submission": request.model_dump(mode="json")}
+
+
 def frozen_request(job):
     value = job.raw_response_summary.get(KEY, {}).get("request")
     return ImageGenerationRequest.model_validate(value) if value else None
@@ -255,7 +264,7 @@ async def _run_owned(job, request, *, edit, transport, existing, existing_task_i
                     or not isinstance(task_id, str) or not task_id.strip()):
                 raise PrimaryError("bridge_task_identity_mismatch")
             existing_task_indices[index] = task_id
-    if existing:
+    if existing and "submission" not in existing:
         request = frozen_request(job)
         edit = bool(existing.get("edit"))
     else:
@@ -479,13 +488,15 @@ async def resume_primary_job(job_id):
 
 async def cancel_primary_job(job_id):
     job = repository.get_job(job_id)
-    if not job or not frozen_request(job) or job.status in {JobStatus.ready, JobStatus.failed, JobStatus.rejected}:
+    if not job or not job.raw_response_summary.get(KEY) or job.status in {JobStatus.ready, JobStatus.failed, JobStatus.rejected}:
         return job
     job.status = JobStatus.canceled
     saved = repository.save_job(job)  # Atomically refuses cancellation after billing entry.
     if saved.status != JobStatus.canceled:
         raise PrimaryFinalizationInProgress("Image billing finalization is already in progress.")
     request = frozen_request(job)
+    if request is None:
+        return saved  # Canceled between admission and the first provider binding.
     async with transport_for(product_for(job)) as transport:
         owner = str(request.veyra_user_id or job.session_id or "anonymous")
         for unit_id in transport.bindings_for(product_for(job), owner, f"{job.id}:"):

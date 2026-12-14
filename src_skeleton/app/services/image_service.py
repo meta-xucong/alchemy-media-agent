@@ -240,6 +240,8 @@ async def submit_image_job(
         trace_id=trace_id,
         veyra_user_id=veyra_user_id,
     )
+    from app.services.primary_image_transport import remember_submission
+    remember_submission(job, request)
     saved = repository.save_job(job)
     if saved.id != job.id:
         return PreparedImageJob(saved)
@@ -600,7 +602,10 @@ async def run_submitted_image_job(job_id: str, request: ImageGenerationRequest, 
     try:
         if not edit:
             job, request = await _prepare_submitted_image_run(job, request)
-        return await _run_image_request(job, request, edit=edit)
+        result = await _run_image_request(job, request, edit=edit)
+        from app.services.image_recovery import watch_image
+        watch_image(result)
+        return result
     except Exception as exc:
         logger.exception("V1 image background job failed: %s", job_id)
         failed = repository.get_job(job_id) or job
@@ -668,8 +673,12 @@ async def _prepare_submitted_image_run(job: GenerationJob, request: ImageGenerat
         "prompt_plan": prompt_plan.variables.get("advanced_prompt_plan") if prompt_plan.variables else None,
     }
     job.updated_at = now_iso()
+    request = request.model_copy(update={"prompt_plan": prompt_plan, "asset_plan": request.asset_plan})
+    pending = job.raw_response_summary.get("primary_image_transport", {})
+    if "submission" in pending:
+        pending["submission"] = request.model_dump(mode="json")
     repository.save_job(job)
-    return job, request.model_copy(update={"prompt_plan": prompt_plan, "asset_plan": request.asset_plan})
+    return job, request
 
 
 _primary_job_locks = WeakValueDictionary()
@@ -748,20 +757,21 @@ async def _run_image_request_owned(
     billing_result = None
     billing_rule = None
     billing_required = False
-    frozen_debit = job.raw_response_summary.get("primary_image_transport", {}).get("debit")
+    primary = job.raw_response_summary.get("primary_image_transport", {})
+    frozen_debit = primary.get("debit")
     try:
         billing_required = bool(frozen_debit) or _should_check_veyra_billing(request)
         if billing_required and not frozen_debit:
             billing_rule = await load_billing_rule(settings.veyra_billing_rule_key_v1)
             billing_required = _should_bill_veyra(request, billing_rule)
-        if billing_required and billing_rule and not job.raw_response_summary.get("primary_image_transport"):
+        if billing_required and billing_rule and not primary.get("request"):
             await ensure_sufficient_balance(
                 user_id=int(request.veyra_user_id or 0),
                 amount=float(Decimal(str(billing_rule.charge_amount)) * request.prompt_plan.count),
             )
     except (VeyraInsufficientBalance, VeyraAuthError) as exc:
         # Existing ownership, especially an uncertain debit, must remain resumable.
-        job.status = JobStatus.generating if job.raw_response_summary.get("primary_image_transport") else JobStatus.failed
+        job.status = JobStatus.generating if primary.get("request") else JobStatus.failed
         job.error = _billing_provider_error(exc)
         job.updated_at = now_iso()
         saved = repository.save_job(job, primary_reconciliation_task_ids=existing_task_ids)

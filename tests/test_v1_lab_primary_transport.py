@@ -1508,3 +1508,79 @@ def test_native_batch_ack_maintenance_retires_without_product_resume(runtime, mo
     assert all(row['state'] == 'acked' and row['image'] is None for row in rows)
     assert bridge.creates == 2 and api.calls == 0
     assert all(media_store.find_output_file(output.id)[0].read_bytes() == bridge.content for output in job.outputs)
+
+
+@pytest.mark.parametrize("product", ["v1", "lab"])
+def test_startup_finishes_batch_without_browser_poll(runtime, monkeypatch, product):
+    from app import main
+    bridge, api = runtime
+    bridge.error = BridgeError("queue_capacity", status=429)
+    resolve = PrimaryTransport.resolve
+
+    async def stop_before_second(transport, unit, **kwargs):
+        if api.calls:
+            raise asyncio.CancelledError
+        return await resolve(transport, unit, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(PrimaryTransport, "resolve", stop_before_second)
+        with pytest.raises(asyncio.CancelledError):
+            if product == "lab":
+                session = make_lab_session()
+                session.variants.append(session.variants[0].model_copy(update={"id": "second", "index_within_style": 2}))
+                lab.lab_store.save(session)
+                asyncio.run(lab.run_exploration_session(session.id))
+            else:
+                asyncio.run(submit(count=2))
+    assert api.calls == 1
+    first = next(j for j in repository.list_jobs() if j.raw_response_summary[primary.KEY].get("outputs"))
+    original = first.raw_response_summary[primary.KEY]["outputs"][0]["id"]
+    original_bytes = media_store.find_output_file(original)[0].read_bytes()
+
+    async def boot():
+        async with main.app.router.lifespan_context(main.app):
+            for _ in range(100):
+                if product == "lab":
+                    if lab.lab_store.get(session.id).status == "completed":
+                        break
+                elif repository.get_job(first.id).status == JobStatus.ready:
+                    break
+                await asyncio.sleep(0.02)
+            else:
+                pytest.fail("startup did not complete the original batch")
+    asyncio.run(boot())
+    asyncio.run(boot())
+    assert api.calls == 2
+    assert repository.get_job(first.id).outputs[0].id == original
+    assert media_store.find_output_file(original)[0].read_bytes() == original_bytes
+    assert sum(len(job.outputs) for job in repository.list_jobs()) == 2
+
+
+@pytest.mark.parametrize("cancel", [True, False])
+def test_restart_between_multi_image_admission_and_first_worker(runtime, cancel):
+    from app.services import image_recovery
+
+    bridge, api = runtime
+    prepared = asyncio.run(images.submit_image_job(session_id="offline", prompt="two views", count=2,
+        provider_preference="fixture_api", work_intensity="passthrough"))
+    job = prepared.job
+    assert "submission" not in primary.public_image_job(job).raw_response_summary[primary.KEY]
+    if cancel:
+        asyncio.run(primary.cancel_primary_job(job.id))
+    assert asyncio.run(image_recovery._resume_image(job.id)) is False
+    final = repository.get_job(job.id)
+    assert final.status == (JobStatus.canceled if cancel else JobStatus.ready)
+    assert bridge.creates == (0 if cancel else 2) and not api.calls
+
+
+def test_lost_api_reply_has_no_automatic_retry(runtime):
+    from app.services import image_recovery
+
+    bridge, api = runtime
+    bridge.error = BridgeError("queue_capacity", status=429)
+    api.fail = True
+    job = asyncio.run(submit(count=2))
+    assert job.error.code == "api_execution_unknown"
+    api.fail = False
+    assert asyncio.run(image_recovery._resume_image(job.id)) is False
+    assert api.calls == 1 and not repository.get_job(job.id).outputs

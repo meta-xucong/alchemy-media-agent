@@ -92,9 +92,15 @@ async def create_image_job(
     job_id: str | None = None,
     created_at: datetime | None = None,
     _qr_preservation_enabled: bool = False,
+    _resume_only: bool = False,
 ) -> ImageJob:
     task_queue.ensure_current_claim()
     frozen = bridge_primary.load_frozen() if task_queue.current_claim() else bridge_primary.load_frozen(job_id) if job_id else None
+    if _resume_only and (
+        not frozen or frozen.get("job_id") != job_id or frozen.get("queue_task_id") is not None
+        or bridge_primary.frozen_request(frozen) != request
+    ):
+        raise ValueError("bridge_checkpoint_binding_mismatch")
     if frozen:
         request = bridge_primary.frozen_request(frozen)
         job_id = frozen["job_id"]

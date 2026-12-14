@@ -816,7 +816,8 @@ def test_direct_bridge_resume_updates_repository_run_projection(isolated, monkey
         "qr": False, "queue_task_id": None}
     completed = job.model_copy(update={"status": "completed", "error": None, "updated_at": generation.utc_now()})
 
-    async def create_image_job(frozen_request, *, job_id):
+    async def create_image_job(frozen_request, *, job_id, _resume_only):
+        assert _resume_only is True
         assert frozen_request.run_id == req.run_id
         assert job_id == job.job_id
         return completed
@@ -1665,3 +1666,50 @@ def test_pr39_unparseable_legacy_parameters_resume_only_exact_existing_digest(is
     old = bridge._normalized_unit_request(frozen, 0, versioned=False)
     core._start(old)
     assert bridge._unit_request(frozen, 0, core).digest == old.digest
+
+
+def test_direct_batch_restarts_without_polling_or_queue_takeover(isolated, monkeypatch):
+    import app.main as main
+    req = request()
+    req.prompt_plan.provider_parameters["count"] = 2
+    job = asyncio.run(generation.create_running_image_job(req))
+    resolve = isolated.resolve
+
+    async def stop_second(unit, **kwargs):
+        if isolated.calls:
+            raise asyncio.CancelledError
+        return await resolve(unit, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(isolated, "resolve", stop_second)
+        with pytest.raises(asyncio.CancelledError):
+            asyncio.run(generation.create_image_job(req, job_id=job.job_id))
+    frozen = bridge.load_frozen(job.job_id)
+    assert bridge._cache_path(frozen, 0).exists()
+    monkeypatch.setattr(main, "bootstrap_v2_repository", lambda **kw: None)
+    async def boot():
+        async with main.app.router.lifespan_context(main.app):
+            for _ in range(100):
+                current = repository.get_image_job(job.job_id)
+                if current.status == "completed":
+                    assert len(current.outputs) == 2
+                    return
+                await asyncio.sleep(.02)
+            pytest.fail("direct job has no worker after restart")
+    asyncio.run(boot())
+    asyncio.run(boot())
+    assert len(isolated.calls) == 2
+
+
+def test_direct_restart_never_steals_a_queue_claim_or_recreates_missing_freeze(isolated, monkeypatch):
+    from app import main
+    req = request(count=2)
+    job = asyncio.run(generation.create_running_image_job(req))
+    with pytest.raises(ValueError, match="bridge_checkpoint_binding_mismatch"):
+        asyncio.run(main._continue_direct_job(job.job_id, req))
+    frozen = bridge.freeze(req, job.job_id, job.created_at, False)
+    for mismatch in ({"queue_task_id": "leased-task"}, {"job_id": "unrelated-job"}):
+        monkeypatch.setattr(bridge, "load_frozen", lambda _: {**frozen, **mismatch})
+        assert asyncio.run(main._recover_direct_job(job.job_id)) is False
+    assert not isolated.calls
+    assert repository.get_image_job(job.job_id).status == "running"

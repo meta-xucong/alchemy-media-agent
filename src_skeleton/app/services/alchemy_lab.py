@@ -756,10 +756,12 @@ async def _build_exploration_session(
     timestamp = now_iso()
     variant_counts = _variant_counts_by_style(request, selected)
     total_variants = sum(variant_counts.values())
+    from app.services.primary_image_transport import primary_enabled
     session = ExplorationSession(
         id=session_id or make_id("lab"),
         veyra_user_id=veyra_user_id,
         status="queued",
+        primary_transport=not _should_run_inline(request) and primary_enabled("lab"),
         created_at=timestamp,
         updated_at=timestamp,
         request=request,
@@ -798,7 +800,10 @@ async def run_exploration_session(session_id: str, *, veyra_user_id: int | None 
     while not lock.acquire(blocking=False):
         await asyncio.sleep(0.05)
     try:
-        return await _run_exploration_session_owned(session_id, veyra_user_id=veyra_user_id)
+        result = await _run_exploration_session_owned(session_id, veyra_user_id=veyra_user_id)
+        from app.services.image_recovery import watch_lab
+        watch_lab(result)
+        return result
     finally:
         lock.release()
 
@@ -893,7 +898,12 @@ async def _run_exploration_session_owned(session_id: str, *, veyra_user_id: int 
                         job.status = JobStatus.canceled
                         repository.save_job(job)
                     return next(item for item in canceled.variants if item.id == variant.id)
-                if job.raw_response_summary.get("primary_image_transport"):
+                pending = job.raw_response_summary.get("primary_image_transport") or {}
+                if pending.get("submission") and job.status == JobStatus.generating:
+                    from app.schemas import ImageGenerationRequest
+                    original = ImageGenerationRequest.model_validate(pending["submission"])
+                    job = await run_submitted_image_job(job.id, original) or job
+                elif pending:
                     from app.services.primary_image_transport import resume_primary_job
                     job = await resume_primary_job(job.id) or job
                 elif prepared.request and job.status not in {JobStatus.ready, JobStatus.failed, JobStatus.provider_not_configured, JobStatus.rejected, JobStatus.canceled}:

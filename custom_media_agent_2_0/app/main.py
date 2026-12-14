@@ -9,6 +9,7 @@ from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from typing import Annotated
 from uuid import UUID
+from weakref import WeakValueDictionary
 
 from fastapi import FastAPI, Header, HTTPException, Query, Request, Response
 from fastapi.encoders import jsonable_encoder
@@ -110,6 +111,7 @@ from app.services.veyra_usage import list_veyra_usage
 from app.services.visual_review_agent import get_visual_review_agent_status, refresh_visual_review_agent
 from app.repositories.memory import utc_now
 from app.repositories.sqlite_calls import SQLiteStorageBusy, sqlite_calls
+from render_bridge_primary.recovery import RecoveryTasks
 from app.providers.images import list_v2_image_provider_capabilities
 from app.services.output_storage import read_output_content
 from app.services.output_storage import resolve_output_file
@@ -141,6 +143,10 @@ async def _run_sqlite_read_api_call(function, *args, **kwargs):
             detail={"error_code": "storage_busy", "message": "Storage is busy; retry the request."},
             headers={"Retry-After": "1"},
         ) from exc
+
+
+_direct_recovery = RecoveryTasks()
+_direct_resume_locks: WeakValueDictionary[str, asyncio.Lock] = WeakValueDictionary()
 
 
 @asynccontextmanager
@@ -175,7 +181,14 @@ async def lifespan(_: FastAPI):
         queue_worker_task = asyncio.create_task(
             QueueWorker(creative_manager).run_forever(queue_worker_stop)
         )
-    yield
+    direct_ids = await asyncio.to_thread(repository.pending_primary_job_ids)
+    _direct_recovery.start(1)
+    for job_id in direct_ids:
+        _direct_recovery.watch("v2", job_id, _recover_direct_job, immediate=True)
+    try:
+        yield
+    finally:
+        await _direct_recovery.close()
     if startup_sync_task and not startup_sync_task.done():
         startup_sync_task.cancel()
     if search_prewarm_task and not search_prewarm_task.done():
@@ -1143,9 +1156,12 @@ def provider_sync_run(provider_id: str, sync_run_id: str, request: Request, auth
 @app.post("/api/v2/image/jobs", status_code=202)
 async def image_job(body: CreateImageJobRequest, request: Request, authorization: str = Header(default="")):
     try:
-        return await run_with_generation_capacity(
+        job = await run_with_generation_capacity(
             lambda: create_image_job(_image_job_with_veyra_user(body, request, authorization))
         )
+        if job.status == "queued":
+            _direct_recovery.watch("v2", job.job_id, _recover_direct_job)
+        return job
     except GenerationCapacityExceeded as exc:
         raise _generation_capacity_http_error() from exc
     except GenerationCapacityStorageBusy as exc:
@@ -1294,6 +1310,38 @@ def _bridge_job_request(job_id: str, request: Request, authorization: str, *, al
     return record
 
 
+async def _continue_direct_job(job_id, request):
+    # The direct resume endpoint and the lifespan worker share one executor.
+    async with _direct_resume_locks.setdefault(job_id, asyncio.Lock()):
+        job = await create_image_job(request, job_id=job_id, _resume_only=True)
+        run = repository.get_creative_run(job.run_id) if job.run_id else None
+        if run is not None:
+            await _save_direct_bridge_run_projection(run, job)
+        return job
+
+
+async def _recover_direct_job(job_id: str) -> bool:
+    from app.services import render_bridge_primary, task_queue
+
+    async def resume():
+        job = repository.get_image_job(job_id)
+        if not job or job.status not in {"queued", "running"} or task_queue.current_claim():
+            return False
+        record = render_bridge_primary.load_frozen(job_id)
+        if not record or record.get("queue_task_id") is not None or record.get("job_id") != job_id:
+            return False
+        request = render_bridge_primary.frozen_request(record)
+        if request.veyra_user_id != job.veyra_user_id or request.run_id != job.run_id:
+            return False
+        result = await _continue_direct_job(job_id, request)
+        return result.status == "queued" and (result.error or {}).get("retryable") is True
+
+    try:
+        return await run_with_generation_capacity(resume)
+    except (GenerationCapacityExceeded, GenerationCapacityStorageBusy, SQLiteStorageBusy):
+        return True
+
+
 @app.post("/api/v2/image/jobs/{job_id}/resume")
 async def resume_bridge_image_job(job_id: str, request: Request, authorization: str = Header(default="")):
     from app.services import render_bridge_primary, task_queue
@@ -1309,14 +1357,9 @@ async def resume_bridge_image_job(job_id: str, request: Request, authorization: 
         except ValueError as exc:
             raise HTTPException(status_code=409, detail={"error_code": str(exc)}) from None
     try:
-        async def resume_direct_bridge_job():
-            job = await create_image_job(render_bridge_primary.frozen_request(record), job_id=job_id)
-            run = repository.get_creative_run(job.run_id) if job.run_id else None
-            if run is not None:
-                await _save_direct_bridge_run_projection(run, job)
-            return job
-
-        return await run_with_generation_capacity(resume_direct_bridge_job)
+        return await run_with_generation_capacity(
+            lambda: _continue_direct_job(job_id, render_bridge_primary.frozen_request(record))
+        )
     except GenerationCapacityExceeded as exc:
         raise _generation_capacity_http_error() from exc
     except GenerationCapacityStorageBusy as exc:

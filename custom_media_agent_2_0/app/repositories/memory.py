@@ -43,6 +43,20 @@ class InMemoryV2Repository:
         self.feedback_events = self._map("feedback_events", FeedbackEvent)
         self.safety_decisions = self._map("safety_decisions", SafetyDecision)
 
+    def pending_primary_job_ids(self) -> list[str]:
+        connection = connect(self.database_path)
+        try:
+            return [row[0] for row in connection.execute("""
+                SELECT record_key FROM v2_records WHERE namespace='image_jobs' AND (
+                    (json_extract(payload,'$.status')='running'
+                     AND json_extract(payload,'$.provider_id')='render_bridge_primary')
+                    OR (json_extract(payload,'$.status')='queued'
+                        AND json_extract(payload,'$.error.error_code') IN ('bridge_wait','bridge_finalization_wait')
+                        AND json_extract(payload,'$.error.retryable')=1)
+                ) ORDER BY rowid""")]
+        finally:
+            connection.close()
+
     @property
     def database_path(self) -> Path:
         return self._database_path_override or Path(settings.data_dir) / "repository.sqlite3"

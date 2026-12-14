@@ -1755,6 +1755,18 @@ def _recover_interrupted_v1_and_lab_work_on_startup() -> None:
 
 
 @app.on_event("startup")
+async def _start_image_recovery() -> None:
+    from app.services.image_recovery import start
+    await start()
+
+
+@app.on_event("shutdown")
+async def _stop_image_recovery() -> None:
+    from app.services.image_recovery import tasks
+    await tasks.close()
+
+
+@app.on_event("startup")
 def _recover_v3_interrupted_background_generations_on_startup() -> None:
     _write_v3_local_runtime_descriptor()
     recovered_planning = _recover_v3_interrupted_project_planning_operations()
