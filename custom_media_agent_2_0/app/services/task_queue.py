@@ -6,7 +6,6 @@ import logging
 import sqlite3
 import threading
 import time
-import uuid
 from contextlib import contextmanager
 from contextvars import ContextVar, Token
 from dataclasses import dataclass
@@ -17,13 +16,14 @@ from typing import Any, Callable, Iterator
 from app.config import settings
 from app.repositories.memory import utc_now
 from app.schemas import CreativeRun
+from app.services import local_owner
 from app.services.generation_capacity import (
     GenerationCapacityExceeded,
     GenerationCapacityStorageBusy,
     generation_capacity as _generation_capacity,
     run_sqlite_async,
     run_with_generation_capacity as _run_with_generation_capacity,
-    terminalize_exhausted_stale_tasks,
+    prepare_queue_recovery,
 )
 from app.services.ids import new_id
 
@@ -231,17 +231,18 @@ def claim_next_task(worker_id: str) -> QueuedTask | None:
     now = utc_now()
     now_text = now.isoformat()
     stale_before = (now - timedelta(seconds=settings.task_queue_claim_timeout_seconds)).isoformat()
-    new_claim_token = uuid.uuid4().hex
+    new_claim_token = local_owner.new_token()
     with _connect() as conn:
         conn.execute("BEGIN IMMEDIATE")
-        terminalize_exhausted_stale_tasks(conn, stale_before=stale_before, now_text=now_text)
+        prepare_queue_recovery(conn, stale_before=stale_before, now_text=now_text)
         row = conn.execute(
             """
             SELECT * FROM v2_tasks
             WHERE
                 (status = 'queued' AND (not_before IS NULL OR not_before <= ?))
                 OR (
-                    status = 'running' AND locked_at IS NOT NULL AND locked_at < ?
+                    status = 'running' AND locked_at IS NOT NULL
+                    AND (locked_at < ? OR owner_exited(claim_token))
                     AND (
                         attempts < max_attempts
                         OR (success_checkpoint_json IS NOT NULL AND success_checkpoint_json <> '')

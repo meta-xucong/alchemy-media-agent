@@ -6,13 +6,13 @@ import logging
 import sqlite3
 import threading
 import time
-import uuid
 from contextlib import asynccontextmanager, contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, AsyncIterator, Awaitable, Callable, Iterator, TypeVar
 
 from app.config import settings
+from app.services import local_owner
 
 
 logger = logging.getLogger(__name__)
@@ -142,14 +142,15 @@ def _ensure_table(connection: sqlite3.Connection) -> None:
     _ensure_column(connection, "resource_leases", "owner_claim_token", "TEXT")
 
 
-def terminalize_exhausted_stale_tasks(
+def prepare_queue_recovery(
     connection: sqlite3.Connection,
     *,
     stale_before: str,
     now_text: str,
 ) -> int:
-    """Fail exhausted crashed tasks unless a committed success can be recovered."""
+    """Share one owner test for exhaustion, queue priority and takeover."""
 
+    connection.create_function("owner_exited", 1, local_owner.exited)
     exists = connection.execute(
         "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'v2_tasks'"
     ).fetchone()
@@ -174,7 +175,8 @@ def terminalize_exhausted_stale_tasks(
         UPDATE v2_tasks
         SET status = 'failed', error_json = ?, locked_by = NULL, locked_at = NULL,
             claim_token = NULL, not_before = NULL, updated_at = ?
-        WHERE status = 'running' AND locked_at IS NOT NULL AND locked_at < ?
+        WHERE status = 'running' AND locked_at IS NOT NULL
+          AND (locked_at < ? OR owner_exited(claim_token))
           AND attempts >= max_attempts
           {checkpoint_clause}
         """,
@@ -196,7 +198,7 @@ def _reserve(
     worker_id: str | None = None,
 ) -> tuple[int, str] | None:
     now = time.time()
-    token = uuid.uuid4().hex
+    token = local_owner.new_token()
     with _database(path) as connection:
         connection.execute("BEGIN IMMEDIATE")
         _ensure_table(connection)
@@ -210,7 +212,7 @@ def _reserve(
             stale_before_text = (
                 now_utc - timedelta(seconds=max(0.01, queue_recovery_timeout_seconds or 900.0))
             ).isoformat()
-            terminalize_exhausted_stale_tasks(connection, stale_before=stale_before_text, now_text=now_text)
+            prepare_queue_recovery(connection, stale_before=stale_before_text, now_text=now_text)
 
         if request_kind == "worker" and task_id and claim_token and worker_id:
             if stale_before_text is None:
@@ -243,11 +245,11 @@ def _reserve(
                 SELECT 1 FROM v2_tasks AS task
                 WHERE task.status = 'running' AND task.locked_at IS NOT NULL
                   AND task.locked_at >= ?
-                  AND NOT EXISTS (
+                  AND (owner_exited(task.claim_token) OR NOT EXISTS (
                       SELECT 1 FROM resource_leases AS lease
                       WHERE lease.namespace = ? AND lease.owner_task_id = task.task_id
                         AND lease.owner_claim_token = task.claim_token AND lease.lease_until > ?
-                  )
+                  ))
                 LIMIT 1
                 """,
                 (stale_before_text, namespace, now),
@@ -258,10 +260,10 @@ def _reserve(
 
         for slot in range(limit):
             row = connection.execute(
-                "SELECT lease_until FROM resource_leases WHERE namespace = ? AND slot = ?",
+                "SELECT lease_until, owner_token FROM resource_leases WHERE namespace = ? AND slot = ?",
                 (namespace, slot),
             ).fetchone()
-            if row is not None and float(row[0]) > now:
+            if row is not None and float(row[0]) > now and not local_owner.exited(row[1]):
                 continue
             connection.execute(
                 """

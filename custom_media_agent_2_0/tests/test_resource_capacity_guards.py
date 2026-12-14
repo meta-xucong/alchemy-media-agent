@@ -30,8 +30,11 @@ def _hold_generation_slot(data_dir: str, acquired, release) -> None:
 
 
 
-def _crash_with_generation_slot(data_dir: str, acquired) -> None:
-    with generation_capacity(Path(data_dir) / "queue.sqlite3", limit=1, lease_ttl_seconds=0.5):
+def _crash_with_generation_slot(data_dir: str, acquired, queued=False) -> None:
+    task_queue_service.settings = replace(settings, task_queue_db_path=Path(data_dir) / "queue.sqlite3",
+                                          generation_capacity_lease_ttl_seconds=960, max_concurrent_image_generations=1)
+    claim = claim_next_task("old-process") if queued else None
+    with task_queue_service.generation_capacity(request_kind="worker" if queued else "direct", claim=claim):
         acquired.set()
         os._exit(0)
 
@@ -178,20 +181,85 @@ def test_v2_heartbeat_keeps_long_running_slot_active(tmp_path: Path) -> None:
 
 
 
-def test_v2_crash_lease_waits_for_timeout_before_reuse(tmp_path: Path) -> None:
+@pytest.mark.parametrize("queued", [False, True])
+def test_v2_exited_local_process_releases_claim_and_slot_before_ttl(tmp_path, monkeypatch, queued):
+    import sys
+    if sys.platform != "linux":
+        pytest.skip("Linux local process identity")
+    path = tmp_path / "queue.sqlite3"
+    monkeypatch.setattr(task_queue_service, "settings", replace(settings, task_queue_db_path=path,
+                        task_queue_claim_timeout_seconds=900, max_concurrent_image_generations=1))
+    if queued:
+        enqueue_creative_task(kind="creative_run", request_payload={"user_prompt": "offline"},
+                              queued_run=_queued_run("run_process_exit"))
     context = multiprocessing.get_context("spawn")
     acquired = context.Event()
-    process = context.Process(target=_crash_with_generation_slot, args=(str(tmp_path), acquired))
+    process = context.Process(target=_crash_with_generation_slot, args=(str(tmp_path), acquired, queued))
     process.start()
     assert acquired.wait(10)
     process.join(10)
     assert process.exitcode == 0
+    if queued:
+        with pytest.raises(GenerationCapacityExceeded), generation_capacity(path):
+            pass
+        claim = claim_next_task("new-process")
+        assert claim and claim.run_id == "run_process_exit" and claim.attempts == 2
+        with task_queue_service.generation_capacity(request_kind="worker", claim=claim):
+            assert claim_next_task("competitor") is None
+    else:
+        with generation_capacity(path):
+            pass
+
+
+def test_v2_legacy_lease_waits_for_timeout_before_reuse(tmp_path: Path) -> None:
+    path = tmp_path / "queue.sqlite3"
+    with generation_capacity(path) as lease:
+        with sqlite3.connect(path) as conn:
+            conn.execute("UPDATE resource_leases SET owner_token=?,lease_until=?", ("old-token", time.time()+0.5))
+        assert lease.token != "old-token"
     with pytest.raises(GenerationCapacityExceeded):
         with generation_capacity(tmp_path / "queue.sqlite3", lease_ttl_seconds=0.5):
             pass
     time.sleep(0.55)
     with generation_capacity(tmp_path / "queue.sqlite3", lease_ttl_seconds=0.5):
         pass
+
+
+@pytest.mark.parametrize("queued", [False, True])
+def test_v2_early_reclaim_requires_verified_exit_and_fences_old_owner(tmp_path, monkeypatch, queued):
+    from app.services import local_owner
+    path = tmp_path / "queue.sqlite3"
+    monkeypatch.setattr(task_queue_service, "settings", replace(settings, task_queue_db_path=path,
+                        task_queue_claim_timeout_seconds=900, max_concurrent_image_generations=1))
+    monkeypatch.setattr(local_owner, "_scope", lambda: "local")
+    monkeypatch.setattr(local_owner, "_pid_missing", lambda pid: False)
+    if queued:
+        enqueue_creative_task(kind="creative_run", request_payload={"user_prompt": "offline"},
+                              queued_run=_queued_run("run_exit"))
+    old = claim_next_task("old") if queued else None
+    with task_queue_service.generation_capacity(request_kind="worker" if queued else "direct", claim=old):
+        if queued:
+            assert claim_next_task("peer") is None
+        with pytest.raises(GenerationCapacityExceeded), generation_capacity(path):
+            pass
+        monkeypatch.setattr(local_owner, "_scope", lambda: "foreign")
+        monkeypatch.setattr(local_owner, "_pid_missing", lambda pid: True)
+        if queued:
+            assert claim_next_task("foreign") is None
+        with pytest.raises(GenerationCapacityExceeded), generation_capacity(path):
+            pass
+        monkeypatch.setattr(local_owner, "_scope", lambda: "local")
+        if queued:
+            with pytest.raises(GenerationCapacityExceeded), generation_capacity(path):
+                pass
+            replacement = claim_next_task("replacement")
+            assert replacement and replacement.task_id == old.task_id and replacement.claim_token != old.claim_token
+            assert not task_queue_service.refresh_task_claim(old)
+            with task_queue_service.generation_capacity(request_kind="worker", claim=replacement):
+                pass
+        else:
+            with generation_capacity(path):
+                pass
 
 
 
