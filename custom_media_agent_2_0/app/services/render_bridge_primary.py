@@ -416,6 +416,8 @@ async def generate(record: dict, select_provider):
 
 async def _generate(record: dict, select_provider, client):
     from app.providers.images import V2ImageProviderRequest
+    from render_bridge_primary.core import confirmed_pre_tool_failure
+
     if record.get('cache_retired'):
         raise BridgeWait('bridge_cache_retired', terminal=True)
     request = frozen_request(record)
@@ -441,6 +443,11 @@ async def _generate(record: dict, select_provider, client):
             from render_bridge_primary import PrimaryError
             try:
                 decision = await client.resolve(unit)
+                if confirmed_pre_tool_failure(decision):
+                    ensure_not_cancelled(record["job_id"])
+                    decision = task_queue.persist_claimed_operation(
+                        lambda: client.release_unstarted_image(unit, decision)
+                    )
             except PrimaryError as exc:
                 raise BridgeWait(exc.code, terminal=True) from exc
             task_queue.ensure_current_claim()

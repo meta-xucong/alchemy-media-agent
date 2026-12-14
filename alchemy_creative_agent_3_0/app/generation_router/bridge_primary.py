@@ -456,6 +456,7 @@ async def retire_checkpoint(app_request, record):
 async def generate(app_request, legacy_generate, output_store, *, poll_budget_seconds=None):
     from render_bridge_primary import PrimarySettings, PrimaryTransport, PrimaryError
     from render_bridge_primary.http import BridgeError
+    from render_bridge_primary.core import confirmed_pre_tool_failure
 
     poll_budget = POLL_BUDGET_SECONDS if poll_budget_seconds is None else max(0.0, float(poll_budget_seconds))
     deadline = time.monotonic() + poll_budget
@@ -524,11 +525,10 @@ async def generate(app_request, legacy_generate, output_store, *, poll_budget_se
                 if not _durable_original(existing, result):
                     raise _error("bridge_checkpoint_original_unavailable", provenance)
             return _cached_result(existing, provenance)
-        if (result.route == "bridge" and result.state == "failed"
-                and provenance.get("attention_code") == "codex_workspace_routing_failed"):
+        if confirmed_pre_tool_failure(result):
             async with _gate_for(settings, app_request) as gate:
                 gate.assert_current()
-                result = transport.release_unstarted_v3_image(request, result)
+                result = transport.release_unstarted_image(request, result)
                 provenance = _projection(result)
         if result.route == "bridge" and result.image is None:
             if result.state in _BRIDGE_WAIT_STATES:

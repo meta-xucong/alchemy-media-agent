@@ -335,6 +335,66 @@ def test_semantics_cannot_change_same_unit(tmp_path):
         asyncio.run(t.resolve(replace(request(),prompt='different')))
 
 
+@pytest.mark.parametrize("product", ["v1", "lab", "v2", "v3"])
+def test_confirmed_pre_tool_failure_requires_one_live_handoff(tmp_path, product):
+    from concurrent.futures import ThreadPoolExecutor
+    client = Client()
+    unit = replace(request(), product=product)
+    cfg = settings(tmp_path)
+    first = PrimaryTransport(cfg, client)
+    pending = asyncio.run(first.resolve(unit))
+    assert pending.route == "bridge" and pending.state == "queued"
+    async def by_origin(origin):
+        return {"remote_task_id": pending.task_id, "origin_key": origin, "request": client.payload,
+                "state": "failed", "delivery_ack": "pending", "attempt_id": "attempt_1", "receipt_id": None,
+                "action_required_detail": {"code": "codex_workspace_routing_failed"}}
+    client.by_origin = by_origin
+    failed = asyncio.run(first.resolve(unit, existing_only=True, expected_task_id=pending.task_id))
+    assert failed.route == "bridge" and failed.state == "failed"
+    assert first.cached_result(unit).route == "bridge"
+    def resume(_):
+        worker = PrimaryTransport(cfg, client)
+        decision = worker.release_unstarted_image(unit, failed)
+        assert decision.route == "api" and decision.execution_key == pending.execution_key
+        return worker.claim_api(unit)
+    with ThreadPoolExecutor(max_workers=4) as workers:
+        assert sum(workers.map(resume, range(4))) == 1
+    assert first.cached_result(unit).state == "api_execution_unknown"
+    first.complete_api(unit)
+    assert first.cached_result(unit).state == "api_completed"
+    assert client.calls == 1
+
+
+@pytest.mark.parametrize("case", ["canceled", "wrong_attempt", "stale_read", "wrong_digest", "legacy"])
+def test_pre_tool_failure_never_transfers_without_current_proof(tmp_path, case):
+    unit = request()
+    client = Client()
+    client.state = "failed"
+    client.action_required_detail = {"code": "codex_workspace_routing_failed"}
+    create = client.create_task
+    async def fail(payload):
+        return {**await create(payload), "delivery_ack": "pending"}
+    client.create_task = fail
+    owner = PrimaryTransport(settings(tmp_path), client)
+    failed = asyncio.run(owner.resolve(unit))
+    assert failed.state == "failed"
+    if case == "canceled":
+        asyncio.run(owner.cancel_binding(unit.product, unit.owner_id, unit.unit_id))
+    if case == "stale_read":
+        failed = replace(failed, poll_failed=True)
+    if case == "wrong_attempt":
+        failed = replace(failed, provenance={**failed.provenance, "attempt_id": "different"})
+    if case == "legacy":
+        with owner._db() as db:
+            db.execute("UPDATE units SET data=json_remove(data, '$.identity_version')")
+    if case == "wrong_digest":
+        with pytest.raises(PrimaryError):
+            owner.release_unstarted_image(replace(unit, prompt="changed"), failed)
+    else:
+        assert owner.release_unstarted_image(unit, failed).route == "bridge"
+    assert owner.cached_result(unit).route == "bridge"
+
+
 def test_api_claim_is_one_way(tmp_path):
     c=Client(); c.outcome=BridgeError('queue_capacity',status=429)
     t=PrimaryTransport(settings(tmp_path),client=c)

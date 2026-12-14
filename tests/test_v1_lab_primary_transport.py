@@ -326,6 +326,52 @@ def test_v1_proven_nonadmission_uses_exact_api_request_once(runtime, reason):
     assert api.calls == 1
 
 
+@pytest.mark.parametrize('product', ['v1', 'lab'])
+def test_proven_pre_tool_failure_resumes_frozen_unit_once(runtime, monkeypatch, product):
+    bridge, api = runtime
+    bridge.state = 'execution_unknown'
+    if product == 'lab':
+        session = make_lab_session()
+        initial = asyncio.run(lab.run_exploration_session(session.id))
+        job_id = initial.variants[0].provider_metadata['job_id']
+    else:
+        job_id = asyncio.run(submit()).id
+    assert not api.calls
+    original = bridge.by_origin
+    bridge.state = 'failed'
+    bridge.attention_code = 'codex_workspace_routing_failed'
+    async def confirmed(origin):
+        return {**await original(origin), 'delivery_ack': 'pending'}
+    monkeypatch.setattr(bridge, 'by_origin', confirmed)
+    if product == 'lab':
+        assert asyncio.run(lab.run_exploration_session(session.id)).status == 'completed'
+    else:
+        assert asyncio.run(primary.resume_primary_job(job_id)).status == JobStatus.ready
+    job = asyncio.run(primary.resume_primary_job(job_id))
+    assert job.status == JobStatus.ready and len(job.outputs) == 1
+    assert api.calls == bridge.creates == 1 and not bridge.acks
+    assert job.outputs[0].metadata['primary_provenance']['reason'] == bridge.attention_code
+    with primary.transport_for(product)._db() as db:
+        assert db.execute('SELECT state FROM units').fetchone()[0] == 'api_completed'
+
+
+def test_terminal_reconciliation_cannot_dispatch_api_on_late_pre_tool_failure(runtime, monkeypatch):
+    bridge, api = runtime
+    bridge.state = 'execution_unknown'
+    bridge.attention_code = 'execution_reconciliation_overdue'
+    failed = asyncio.run(submit())
+    assert failed.status == JobStatus.failed
+    original = bridge.by_origin
+    bridge.state = 'failed'
+    bridge.attention_code = 'codex_workspace_routing_failed'
+    async def confirmed(origin):
+        return {**await original(origin), 'delivery_ack': 'pending'}
+    monkeypatch.setattr(bridge, 'by_origin', confirmed)
+    result = asyncio.run(primary.resume_primary_job(failed.id))
+    assert result.status == JobStatus.failed and not result.outputs
+    assert api.calls == 0 and bridge.creates == 1
+
+
 def test_v1_unavailable_profile_health_keeps_bridge_primary(runtime):
     bridge, api = runtime
     bridge.healthy = False

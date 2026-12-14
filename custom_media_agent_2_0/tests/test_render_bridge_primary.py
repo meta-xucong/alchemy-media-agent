@@ -374,6 +374,41 @@ def test_batch_caches_first_unit_while_second_waits(isolated, monkeypatch):
     assert [unit.unit_id for unit in isolated.calls] == ["batch:0", "batch:1", "batch:1"]
 
 
+def test_v2_pre_tool_failure_uses_original_queue_unit_once(isolated, tmp_path, monkeypatch):
+    from render_bridge_primary import PrimarySettings, PrimaryTransport
+    calls = []
+    class Client:
+        async def capabilities(self):
+            return {"profiles": [{"execution_profile_id": "codex-image", "execution_profile_revision": "1",
+                                  "parameter_contract": {"dimension_semantics": "original_dimensions_recorded",
+                                                         "codex_adapter": CODEX_ADAPTER_CONTRACT}}],
+                    "limits": {"max_input_bytes": 16777216, "max_input_image_pixels": 16777216}}
+        async def create_task(self, payload):
+            calls.append(("bridge", payload["origin_key"]))
+            return {"remote_task_id": "existing", "attempt_id": "frozen", "origin_key": payload["origin_key"],
+                    "request": payload, "state": "failed", "delivery_ack": "pending", "receipt_id": None,
+                    "action_required_detail": {"code": "codex_workspace_routing_failed"}}
+        async def close(self): pass
+    class Provider:
+        async def generate(self, req):
+            calls.append(("api", req.client_request_id))
+            return V2ImageProviderResult(provider="native_api", model="test", outputs=[
+                V2ImageProviderOutput(b64_json=base64.b64encode(image_bytes()).decode())])
+    async def select(_): return Provider()
+    cfg = PrimarySettings(enabled=True, base_url="https://bridge.test", token="fixture", state_dir=tmp_path/"ledger")
+    monkeypatch.setattr(bridge, "transport", lambda *args: PrimaryTransport(cfg, Client()))
+    monkeypatch.setattr(generation, "get_v2_image_provider", select)
+    result = asyncio.run(generation.create_image_job(request(), job_id="v2-pre-tool"))
+    assert result.status == "completed"
+    again = asyncio.run(generation.create_image_job(request(), job_id="v2-pre-tool"))
+    assert again.outputs == result.outputs
+    unit = bridge._unit_request(bridge.load_frozen("v2-pre-tool"), 0)
+    decision = PrimaryTransport(cfg, Client()).cached_result(unit)
+    assert calls == [("bridge", decision.origin_key), ("api", decision.execution_key)]
+    assert decision.task_id == "existing" and decision.state == "api_completed"
+    assert decision.reason == "codex_workspace_routing_failed"
+
+
 def test_explicit_nonadmission_api_runs_once(isolated, monkeypatch):
     isolated.api = True
     calls = []

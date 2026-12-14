@@ -215,6 +215,8 @@ async def run_primary(job, request, *, edit=False, existing_task_ids=None):
 async def _run_owned(job, request, *, edit, transport, existing, existing_task_ids=None):
     from app.services import image_service
     from app.providers.registry import registry
+    from render_bridge_primary.core import confirmed_pre_tool_failure
+
     existing_task_indices = None
     if existing_task_ids is not None:
         from render_bridge_primary import PrimaryError
@@ -257,6 +259,9 @@ async def _run_owned(job, request, *, edit, transport, existing, existing_task_i
         if current and current.status == JobStatus.canceled:
             job.status = JobStatus.canceled
             return True
+        # Overdue terminal jobs are authorized for status reconciliation only.
+        if existing_task_ids is None and confirmed_pre_tool_failure(result):
+            result = transport.release_unstarted_image(unit, result)
         state["units"][str(index)] = dict(result.provenance)
         repository.save_job(job, primary_reconciliation_task_ids=existing_task_ids)
         if result.route == "bridge":

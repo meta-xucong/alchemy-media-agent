@@ -193,6 +193,20 @@ class PrimaryResult:
     poll_failed: bool = False
 
 
+PRE_TOOL_FAILURE = "codex_workspace_routing_failed"
+
+
+def confirmed_pre_tool_failure(result: PrimaryResult) -> bool:
+    """A live owner may check this evidence for a handoff. Never an execution permit."""
+    return (
+        result.route == "bridge" and result.state == "failed"
+        and result.provenance.get("attention_code") == PRE_TOOL_FAILURE
+        and not result.poll_failed and bool(result.task_id)
+        and bool(result.provenance.get("attempt_id"))
+        and result.receipt_id is None and result.image is None
+    )
+
+
 def pending_count(settings_or_path):
     root = Path(settings_or_path.state_dir if isinstance(settings_or_path, PrimarySettings) else settings_or_path)
     total = 0
@@ -443,17 +457,14 @@ class PrimaryTransport:
                            ('api_ready',_json(data),key,expected))
         return self._result(self._read(request))
 
-    def release_unstarted_v3_image(self, request, result):
+    def release_unstarted_image(self, request, result):
         """Transfer a proven pre-tool rejection only from the live generation path.
 
         Keep the original job, unit, task and attempt for audit. The API call
         still requires the normal single-use claim. Status-only readers cannot
         claim or initiate an API request.
         """
-        code = 'codex_workspace_routing_failed'
-        if (request.product != 'v3' or result.route != 'bridge' or result.state != 'failed'
-                or result.poll_failed or result.provenance.get('attention_code') != code
-                or not result.task_id or result.receipt_id or result.image is not None):
+        if request.product not in {'v1', 'lab', 'v2', 'v3'} or not confirmed_pre_tool_failure(result):
             return result
         with self._db() as db:
             db.execute('BEGIN IMMEDIATE')
@@ -463,13 +474,16 @@ class PrimaryTransport:
             data = json.loads(row['data'])
             self._check_scope(data)
             if (data['route'] == 'bridge' and row['state'] == data['state'] == 'failed'
+                    and data.get('product') == request.product and data.get('unit_id') == request.unit_id
+                    and row['key'] == request.key
+                    and (request.product != 'v2' or data.get('identity_version') == 'v2_plain_v1')
                     and data['origin_key'] == result.origin_key and data['execution_key'] == result.execution_key
                     and data.get('task_id') == result.task_id and data.get('attempt_id')
                     and data['attempt_id'] == result.provenance.get('attempt_id')
-                    and data.get('attention_code') == code and data.get('profile') == 'codex-image'
+                    and data.get('attention_code') == PRE_TOOL_FAILURE and data.get('profile') == 'codex-image'
                     and row['image'] is None and not any(data.get(k) for k in (
                         'cancel_requested', 'receipt_id', 'registration_ref', 'image', 'cache_retired'))):
-                data.update(route='api', state='api_ready', reason=code)
+                data.update(route='api', state='api_ready', reason=PRE_TOOL_FAILURE)
                 db.execute("UPDATE units SET state='api_ready',data=? WHERE key=? AND state='failed'",
                            (_json(data), self._key(request)))
         return self._result(self._read(request))
@@ -789,7 +803,7 @@ class PrimaryTransport:
         attention_code = attention.get('code') if isinstance(attention, dict) else None
         if not isinstance(attention_code, str) or not re.fullmatch(r'[a-z][a-z0-9_]{0,63}', attention_code):
             attention_code = None
-        if attention_code == 'codex_workspace_routing_failed' and not (
+        if attention_code == PRE_TOOL_FAILURE and not (
                 task.get('state') == 'failed' and task.get('delivery_ack') == 'pending'
                 and 'receipt_id' in task and task['receipt_id'] is None
                 and all(isinstance(task.get(k), str) and task[k] for k in ('attempt_id', 'remote_task_id'))):
