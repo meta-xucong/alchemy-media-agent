@@ -412,8 +412,41 @@ async def generate(record: dict, select_provider):
         await client.close()
 
 
+def _read_checkpoint(cache, client, unit, *, native=None):
+    from render_bridge_primary import PrimaryError
+    from render_bridge_primary.checkpoint import matches_execution, matches_original
+
+    try:
+        decision = client.cached_result(unit)
+        result = V2ImageProviderResult.model_validate_json(cache.read_text(encoding="utf-8"))
+        output, = result.outputs
+        content = base64.b64decode(output.b64_json, validate=True)
+    except (ValueError, PrimaryError) as exc:
+        raise BridgeWait("bridge_checkpoint_invalid", terminal=True) from exc
+    proof = output.metadata.get("render_bridge_primary")
+    if not matches_execution(decision, proof):
+        raise BridgeWait("bridge_checkpoint_binding_mismatch", terminal=True)
+    bridge = decision.route == "bridge"
+    if (bridge != (result.provider == "render_bridge")
+            or bridge and (output.metadata.get("preserve_original_bytes") is not True
+                           or len(content) != output.metadata.get("original_size_bytes"))):
+        raise BridgeWait("bridge_checkpoint_binding_mismatch", terminal=True)
+    dimensions = dict(width=output.width if bridge else None, height=output.height if bridge else None)
+    if not matches_original(decision, content, mime_type=output.mime_type, **dimensions):
+        raise BridgeWait("bridge_checkpoint_original_unavailable", terminal=True)
+    if native is not None:
+        path = Path(native.metadata.get("storage_path") or "")
+        parent = settings.storage_dir.resolve() / "outputs" / native.job_id
+        if (not matches_execution(decision, native.metadata.get("render_bridge_primary"))
+                or path.resolve().parent != parent or path.stem != native.output_id
+                or not matches_original(decision, path, mime_type=native.metadata.get("mime_type"), **dimensions)):
+            raise BridgeWait("bridge_checkpoint_original_unavailable", terminal=True)
+    return result
+
+
 async def _generate(record: dict, select_provider, client):
     from app.providers.images import V2ImageProviderRequest
+    from render_bridge_primary import PrimaryError
     from render_bridge_primary.api_outcome import api_failure_outcome, close_proven_failure, stored_failure
     from render_bridge_primary.core import confirmed_pre_tool_failure
 
@@ -422,24 +455,20 @@ async def _generate(record: dict, select_provider, client):
     request = frozen_request(record)
     all_outputs = []
     providers = []
-    for index in range(_count(record)):
+    count = _count(record)
+    for index in range(count):
         task_queue.ensure_current_claim()
         ensure_not_cancelled(record["job_id"])
-        from render_bridge_primary import PrimaryError
         try:
             unit = _unit_request(record, index, client)
         except PrimaryError as exc:
             raise BridgeWait(exc.code, terminal=True) from exc
         cache = _cache_path(record, index)
         if cache.exists():
-            result = V2ImageProviderResult.model_validate_json(cache.read_text(encoding="utf-8"))
-            for output in result.outputs:
-                if output.metadata.get("preserve_original_bytes"):
-                    content = base64.b64decode(output.b64_json, validate=True)
-                    if len(content) != output.metadata.get("original_size_bytes"):
-                        raise BridgeWait("bridge_cached_original_size_mismatch", terminal=True)
+            result = _read_checkpoint(cache, client, unit)
         else:
-            from render_bridge_primary import PrimaryError
+            if any(_cache_path(record, later).exists() for later in range(index + 1, count)):
+                raise BridgeWait("bridge_checkpoint_binding_missing", terminal=True)
             try:
                 decision = await client.resolve(unit)
                 if confirmed_pre_tool_failure(decision):
@@ -519,6 +548,10 @@ async def _generate(record: dict, select_provider, client):
                     os.fsync(handle.fileno())
                 os.replace(temporary, cache)
             task_queue.persist_claimed_operation(persist)
+            # The API may return HTTP success with bytes that are not an image.
+            # Validate the saved response before the product can start billing.
+            if decision.route == "api":
+                result = _read_checkpoint(cache, client, unit)
         all_outputs.extend(result.outputs)
         providers.append(result.provider)
     return V2ImageProviderResult(provider=providers[0] if len(set(providers)) == 1 else "render_bridge_primary_mixed",
@@ -531,7 +564,7 @@ async def acknowledge(record: dict):
     try:
         request_cache_cleanup(record['job_id'])
         await _acknowledge(record)
-    except (PrimaryError, BridgeError, OSError, sqlite3.Error):
+    except (BridgeWait, PrimaryError, BridgeError, OSError, sqlite3.Error):
         # Native output/debit is already durable; ACK outage cannot undo success.
         return False
     return True
@@ -543,11 +576,20 @@ async def _acknowledge(record: dict):
         if record.get('cache_retired'):
             _retire_completed_cache(record, client)
             return
-        for index in range(_count(record)):
+        job = repository.get_image_job(record["job_id"])
+        if job is None or job.status != "completed" or len(job.outputs) != _count(record):
+            raise BridgeWait("bridge_checkpoint_incomplete", terminal=True)
+        checked = []
+        for index, native in enumerate(job.outputs):
             task_queue.ensure_current_claim()
-            cached = V2ImageProviderResult.model_validate_json(_cache_path(record, index).read_text(encoding="utf-8"))
+            if native.job_id != job.job_id or native.output_id != f"out_{job.job_id}_{index}":
+                raise BridgeWait("bridge_checkpoint_binding_mismatch", terminal=True)
             unit = _unit_request(record, index, client)
-            if cached.provider == "render_bridge":
+            cached = _read_checkpoint(_cache_path(record, index), client, unit, native=native)
+            checked.append((unit, cached.provider))
+        for index, (unit, provider) in enumerate(checked):
+            task_queue.ensure_current_claim()
+            if provider == "render_bridge":
                 await client.acknowledge(unit, registration_ref=f"v2:{record['job_id']}:{index}")
             else:
                 client.complete_api(unit)

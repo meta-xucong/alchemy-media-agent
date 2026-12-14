@@ -212,16 +212,39 @@ async def run_primary(job, request, *, edit=False, existing_task_ids=None):
                                 existing_task_ids=existing_task_ids)
 
 
+def _output_id(job_id, index):
+    return "out_" + hashlib.sha256(f"{job_id}:primary:{index}".encode()).hexdigest()[:32]
+
+
+def _checked_output(transport, unit, job, index, output):
+    from render_bridge_primary import PrimaryError
+    from render_bridge_primary.checkpoint import matches_execution, matches_original
+
+    result = transport.cached_result(unit)
+    if (output.id != _output_id(job.id, index) or output.job_id != job.id
+            or output.format not in {"png", "jpeg", "webp"}
+            or not matches_execution(result, output.metadata.get("primary_provenance"))):
+        raise PrimaryError("bridge_checkpoint_binding_mismatch")
+    path = media_store.output_path(job_id=job.id, output_id=output.id, output_format=output.format)
+    # API providers can echo the requested canvas instead of decoded dimensions.
+    if (path.parent.resolve() != media_store.generated_root.resolve() / job.id
+            or not matches_original(result, path, mime_type="image/" + output.format,
+                                    width=output.width if result.route == "bridge" else None,
+                                    height=output.height if result.route == "bridge" else None)):
+        raise PrimaryError("bridge_checkpoint_original_unavailable")
+    return result.route
+
+
 async def _run_owned(job, request, *, edit, transport, existing, existing_task_ids=None):
     from app.services import image_service
     from app.providers.base import claimed_image_execution
     from app.providers.registry import registry
+    from render_bridge_primary import PrimaryError
     from render_bridge_primary.api_outcome import api_failure_outcome, close_proven_failure, stored_failure
     from render_bridge_primary.core import confirmed_pre_tool_failure
 
     existing_task_indices = None
     if existing_task_ids is not None:
-        from render_bridge_primary import PrimaryError
         existing_task_indices = {}
         for raw_index, task_id in existing_task_ids.items():
             try:
@@ -242,15 +265,20 @@ async def _run_owned(job, request, *, edit, transport, existing, existing_task_i
         repository.save_job(job)
     state = job.raw_response_summary[KEY]
     outputs = list(job.outputs) or [GenerationOutput.model_validate(value) for value in state.get("outputs", [])]
+    job.outputs = []
+    if len(outputs) > request.prompt_plan.count:
+        raise PrimaryError("bridge_checkpoint_binding_mismatch")
     for index in range(request.prompt_plan.count):
         unit = primary_request(job, request, index, edit=edit)
-        output_id = "out_" + hashlib.sha256(f"{job.id}:primary:{index}".encode()).hexdigest()[:32]
-        if any(output.id == output_id for output in outputs):
+        output_id = _output_id(job.id, index)
+        if index < len(outputs):
+            _checked_output(transport, unit, job, index, outputs[index])
             continue
+        if state["units"].get(str(index)) and not transport.has_binding(unit):
+            raise PrimaryError("bridge_checkpoint_binding_missing")
         expected_task_id = existing_task_indices.get(index) if existing_task_indices is not None else None
         if (existing_task_indices is not None and expected_task_id is None
                 and any(saved_index >= index for saved_index in existing_task_indices)):
-            from render_bridge_primary import PrimaryError
             raise PrimaryError("bridge_task_binding_missing")
         result = await transport.resolve(
             unit,
@@ -350,13 +378,23 @@ async def _run_owned(job, request, *, edit, transport, existing, existing_task_i
                 job.error = ProviderError(code="primary_output_count_mismatch", message="Provider returned an unexpected output count.", retryable=False)
                 return True
             job.provider, job.model = generated.provider, generated.model
-            item = {**generated.outputs[0], "primary_output_id": output_id, "primary_provenance": dict(result.provenance)}
+            # In a partially completed batch, disabling Bridge can create the
+            # API binding only at claim time. Read that binding for this output.
+            provenance = result.provenance or transport.cached_result(unit).provenance
+            state["units"][str(index)] = dict(provenance)
+            item = {**generated.outputs[0], "primary_output_id": output_id, "primary_provenance": dict(provenance)}
             outputs.extend(image_service._store_outputs(job, [item], request=request))
         # Job.outputs is publication authority. Keep partial/before-billing
         # materializations only in the private recovery checkpoint.
         state["outputs"] = [output.model_dump(mode="json") for output in outputs]
         job.outputs = []
         repository.save_job(job, primary_reconciliation_task_ids=existing_task_ids)
+        _checked_output(transport, unit, job, index, outputs[index])
+    # An earlier file can disappear during a later provider call. Verify the
+    # prefix again before exposing the batch to the existing debit boundary.
+    for index, output in enumerate(outputs[:-1]):
+        unit = primary_request(job, request, index, edit=edit)
+        _checked_output(transport, unit, job, index, output)
     job.outputs = outputs
     job.status, job.error = JobStatus.ready, None
     return True
@@ -381,37 +419,23 @@ async def finish_primary(job, request):
     if not state:
         return
     async with transport_for(product_for(job)) as transport:
-        units, results = [], []
         durable = repository.get_job(job.id)
-        may_retire = durable is not None and durable.status == JobStatus.ready
-        native_outputs = {output.id: output for output in durable.outputs} if durable else {}
-        for index in range(request.prompt_plan.count):
-            unit = primary_request(job, request, index, edit=bool(state.get("edit")))
+        if (durable is None or durable.status != JobStatus.ready
+                or len(durable.outputs) != request.prompt_plan.count):
+            return
+        units, routes = [], []
+        for index, output in enumerate(durable.outputs):
+            unit = primary_request(durable, request, index, edit=bool(state.get("edit")))
+            routes.append(_checked_output(transport, unit, durable, index, output))
             units.append(unit)
-            result = await transport.resolve(unit)
-            results.append(result)
-            if result.route == "api":
+        # Confirm the entire batch before completing a claim or releasing any original.
+        for unit, route in zip(units, routes, strict=True):
+            if route == "api":
                 transport.complete_api(unit)
-            output_id = "out_" + hashlib.sha256(f"{job.id}:primary:{index}".encode()).hexdigest()[:32]
-            native = media_store.find_output_file(output_id) if output_id in native_outputs else None
-            if native is None or native[2] != job.id:
-                may_retire = False
-            elif result.route == "bridge":
-                expected = result.provenance.get("image", {})
-                output = native_outputs[output_id]
-                if (not expected or native[0].stat().st_size != expected.get("size")
-                        or output.width != expected.get("width")
-                        or output.height != expected.get("height")
-                        or "image/" + output.format != expected.get("mime_type")):
-                    may_retire = False
-        # Persist explicit owning-product proof before ACK, so the existing
-        # ACK-only maintenance can finish cleanup after a lost response/restart.
-        # All native batch outputs must be durable; partial jobs never authorize it.
-        if may_retire:
-            transport.request_retirement(units)
+        transport.request_retirement(units)
         first_error = None
-        for index, (unit, result) in enumerate(zip(units, results)):
-            if result.route == "bridge":
+        for index, (unit, route) in enumerate(zip(units, routes, strict=True)):
+            if route == "bridge":
                 try:
                     await transport.acknowledge(unit, registration_ref=f"{job.id}:{index}")
                 except BridgeError as exc:

@@ -2,15 +2,16 @@
 import asyncio
 import base64
 import json
+from io import BytesIO
 from datetime import datetime, timezone
 from dataclasses import replace
 
 import pytest
+from PIL import Image
 
 from app.repositories import repository
-from app.schemas import CreateImageJobRequest, ImagePromptPlan, ImageJob, ImageOutput
-from app.services import render_bridge_primary as bridge
-from app.providers.images.base import V2ImageProviderResult, V2ImageProviderOutput
+from app.schemas import CreateImageJobRequest, ImagePromptPlan
+from app.services import generation, render_bridge_primary as bridge
 from render_bridge_primary import PrimarySettings, PrimaryTransport, PrimaryError
 from render_bridge_primary.http import BridgeError
 
@@ -36,22 +37,21 @@ def published(tmp_path, monkeypatch):
     record['queue_task_id'] = 'queue-task'
     for key in ['job:job', 'task:queue-task']:
         bridge._path(key).write_text(json.dumps(record), encoding='utf-8')
-    output = ImageOutput(output_id='output', job_id='job', url='/native/output', created_at=now)
-    job = ImageJob(job_id='job', run_id=None, status='completed', provider_id='render_bridge',
-        model='native', prompt_plan=request.prompt_plan, outputs=[output], created_at=now, updated_at=now)
-    repository.save_image_job(job)
-    content = b'private result bytes'
-    cached = V2ImageProviderResult(provider='render_bridge', model='native', outputs=[
-        V2ImageProviderOutput(b64_json=base64.b64encode(content).decode(), mime_type='image/png', format='png')])
-    bridge._cache_path(record, 0).write_text(cached.model_dump_json(), encoding='utf-8')
+    stream = BytesIO()
+    Image.new("RGB", (2, 3), "blue").save(stream, format="PNG")
+    content = stream.getvalue()
     client = Client()
     transport = PrimaryTransport(PrimarySettings(state_dir=tmp_path / 'ledger/v2'), client=client)
     unit = bridge._unit_request(record, 0, transport)
     row = transport._start(unit)
     data = json.loads(row['data'])
     data.update(state='artifacts_ready', receipt_id='receipt', task_id='task', attempt_id='attempt',
-        image={'mime_type': 'image/png', 'width': 2, 'height': 3})
+        image={'mime_type': 'image/png', 'width': 2, 'height': 3, 'size': len(content)})
     transport._save(unit, data, image=content)
+    cached = bridge.provider_result(transport.cached_result(unit))
+    bridge._cache_path(record, 0).write_text(cached.model_dump_json(), encoding="utf-8")
+    job = generation._job_from_result(request, cached, job_id="job", created_at=now)
+    repository.save_image_job(job)
     monkeypatch.setattr(bridge, 'transport', lambda *a: transport)
     return record, unit, transport, client
 
@@ -64,7 +64,7 @@ def test_ack_releases_duplicates_preserves_native_output_and_tombstone(published
     assert retired['request']['veyra_user_id'] == 17
     assert json.loads(bridge._path('task:queue-task').read_text())['references'] == []
     assert not bridge._cache_path(record, 0).exists()
-    assert repository.get_output('output').url == '/native/output'
+    assert repository.get_output('out_job_0').url == '/api/v2/outputs/out_job_0/download'
     row = transport._read(unit)
     assert row['image'] is None and row['digest'] == unit.digest
     assert json.loads(row['data'])['cache_retired']
@@ -77,6 +77,17 @@ def test_ack_releases_duplicates_preserves_native_output_and_tombstone(published
     assert transport._read(unit)['image'] is None
     with pytest.raises(PrimaryError, match='request_semantics_changed'):
         transport.retire_units([replace(unit, prompt='different')])
+
+
+def test_missing_native_file_blocks_ack_and_keeps_the_original(published):
+    from pathlib import Path
+    record, unit, transport, client = published
+    output = repository.get_output("out_job_0")
+    Path(output.metadata["storage_path"]).unlink()
+    assert not asyncio.run(bridge.acknowledge(record))
+    assert client.calls == 0
+    assert transport.cached_result(unit).image is not None
+    assert bridge._cache_path(record, 0).exists()
 
 
 def test_lost_ack_keeps_recovery_bytes_then_bounded_maintenance_retires(published):
@@ -126,11 +137,11 @@ def test_native_unsettled_job_not_retired_even_with_ack(published):
 def test_delete_native_output_does_not_resurrect_on_completed_replay(published):
     record, unit, transport, client = published
     assert asyncio.run(bridge.acknowledge(record))
-    repository.delete_output('output')
+    repository.delete_output('out_job_0')
     assert bridge.cleanup_published_job_cache('job')
     assert repository.get_image_job('job').outputs == []
     assert asyncio.run(bridge.acknowledge(bridge.load_frozen('job')))
-    assert repository.get_output('output') is None
+    assert repository.get_output('out_job_0') is None
 
 
 def test_restart_after_ledger_retirement_before_frozen_files(published):
@@ -162,15 +173,14 @@ def test_restart_after_only_job_tombstone_written(published, monkeypatch):
 
 
 def test_completed_generation_entry_after_delete_keeps_empty_native_job(published, monkeypatch):
-    from app.services import generation
     record, unit, transport, client = published
     assert asyncio.run(bridge.acknowledge(record))
-    repository.delete_output('output')
+    repository.delete_output('out_job_0')
     async def forbidden(*a, **kw): raise AssertionError('deleted image must not be regenerated')
     monkeypatch.setattr(generation, 'get_v2_image_provider', forbidden)
     result = asyncio.run(generation.create_image_job(bridge.frozen_request(record), job_id='job'))
     assert result.status == 'completed' and result.outputs == []
-    assert repository.get_output('output') is None
+    assert repository.get_output('out_job_0') is None
 
 
 def test_multi_unit_retirement_is_all_or_nothing(published):

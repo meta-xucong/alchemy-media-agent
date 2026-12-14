@@ -16,6 +16,7 @@ from app.schemas import ImageGenerationResult
 from app.services.asset_planning import reference_image_paths
 from render_bridge_primary.api_outcome import api_failure_outcome as _api_failure_outcome, close_proven_failure, stored_failure
 from render_bridge_primary.canvas import CANVAS_ERRORS, Canvas, bind_canvas
+from render_bridge_primary.checkpoint import matches_execution, matches_original
 
 CONTEXT = "v3_bridge_primary_context"
 PROVENANCE = "render_bridge_primary"
@@ -366,33 +367,26 @@ def _cached_result(record, provenance):
                   "width": record.width, "height": record.height, PROVENANCE: provenance}])
 
 
-def _durable_original(record, result, *, allow_pending_ack=False):
+def _bound_original(record, result, job_id):
+    if (not job_id or record.job_id != job_id
+            or not matches_execution(result, (record.metadata or {}).get(PROVENANCE))
+            or record.output_id != output_id(_projection(result))):
+        return False
+    return matches_original(result, Path(record.file_path), mime_type=record.mime_type,
+                            width=record.width, height=record.height)
+
+
+def _durable_original(record, result, job_id, *, allow_pending_ack=False):
     allowed_states = {"acked"} if result.route == "bridge" else {"api_completed"}
     if allow_pending_ack and result.route == "bridge":
         allowed_states.add("artifacts_ready")
-    if result.state not in allowed_states:
-        return False
-    metadata = record.metadata or {}
-    if metadata.get("render_bridge_primary_checkpoint_complete") is not True:
-        return False
-    if metadata.get(PROVENANCE, {}).get("execution_key") != result.execution_key:
-        return False
-    if result.route == "bridge":
-        expected = result.provenance.get("image", {})
-        try:
-            size = Path(record.file_path).stat().st_size
-        except OSError:
-            return False
-        return (size == expected.get("size")
-                and record.mime_type == expected.get("mime_type")
-                and record.width == expected.get("width")
-                and record.height == expected.get("height"))
-    try:
-        size = Path(record.file_path).stat().st_size
-    except OSError:
-        return False
-    return (size > 0 and record.width > 0 and record.height > 0
-            and bool(record.mime_type) and record.id is not None)
+    return (result.state in allowed_states
+            and (record.metadata or {}).get("render_bridge_primary_checkpoint_complete") is True
+            and _bound_original(record, result, job_id))
+
+
+def _existing_without_binding(output_store, unit):
+    return output_store.get_output(output_id({"execution_key": unit.execution_key})) is not None
 
 
 async def retire_checkpoint(app_request, record):
@@ -407,7 +401,8 @@ async def retire_checkpoint(app_request, record):
         result = transport.cached_result(request)
         if result is None:
             return False
-        return _durable_original(record, result, allow_pending_ack=True) and transport.request_retirement([request])
+        job_id = app_request.prompt_plan.variables[CONTEXT]["job_id"]
+        return _durable_original(record, result, job_id, allow_pending_ack=True) and transport.request_retirement([request])
     finally:
         await transport.close()
 
@@ -422,6 +417,12 @@ async def generate(app_request, legacy_generate, output_store, *, poll_budget_se
     settings = PrimarySettings.from_env(product="v3")
     # Preserve disabled legacy behavior, but never hide an existing durable unit.
     if not settings.enabled and not (settings.state_dir / "primary.sqlite3").exists():
+        context = (app_request.prompt_plan.variables or {}).get(CONTEXT) or {}
+        if context.get("owner_id") and context.get("unit_id"):
+            from render_bridge_primary import PrimaryRequest
+            unit = PrimaryRequest("v3", context["owner_id"], context["unit_id"], "", {})
+            if _existing_without_binding(output_store, unit):
+                raise _error("bridge_checkpoint_binding_missing")
         return await legacy_generate(app_request)
     transport = PrimaryTransport(settings)
     try:
@@ -443,7 +444,10 @@ async def generate(app_request, legacy_generate, output_store, *, poll_budget_se
         async with _gate_for(settings, app_request) as gate:
             gate.assert_current()
             owned_batch = transport.bindings_for("v3", request.owner_id, context["job_id"] + ":")
-            use_legacy = not settings.enabled and not transport.has_unit(request) and not owned_batch
+            bound = transport.has_unit(request)
+            if not bound and _existing_without_binding(output_store, request):
+                raise _error("bridge_checkpoint_binding_missing")
+            use_legacy = not settings.enabled and not bound and not owned_batch
             result = None if use_legacy else await transport.resolve(request)
         if use_legacy:
             return await legacy_generate(app_request)
@@ -476,13 +480,11 @@ async def generate(app_request, legacy_generate, output_store, *, poll_budget_se
             raise _error(attention_code, provenance, message=MESSAGES[attention_code])
         existing = output_store.get_output(output_id(provenance))
         if existing is not None:
-            if (existing.metadata or {}).get(PROVENANCE, {}).get("execution_key") != result.execution_key:
-                raise _error("bridge_checkpoint_binding_mismatch")
-            if result.route == "bridge" and result.image is None:
-                # Retirement is legal only after the owning native checkpoint
-                # completed. Missing/deleted/corrupt originals never re-render.
-                if not _durable_original(existing, result):
-                    raise _error("bridge_checkpoint_original_unavailable", provenance)
+            if not _bound_original(existing, result, context["job_id"]):
+                raise _error("bridge_checkpoint_binding_mismatch", provenance)
+            if (result.route == "bridge" and result.image is None
+                    and (existing.metadata or {}).get("render_bridge_primary_checkpoint_complete") is not True):
+                raise _error("bridge_checkpoint_original_unavailable", provenance)
             return _cached_result(existing, provenance)
         if confirmed_pre_tool_failure(result):
             async with _gate_for(settings, app_request) as gate:
@@ -563,6 +565,9 @@ async def checkpoint(app_request, record):
     transport = PrimaryTransport(PrimarySettings.from_env(product="v3"))
     try:
         request = request_for(app_request, transport)
+        result = transport.cached_result(request)
+        if not _bound_original(record, result, app_request.prompt_plan.variables[CONTEXT]["job_id"]):
+            raise _error("bridge_checkpoint_not_current")
         if provenance["route"] == "api":
             transport.complete_api(request)
         else:
@@ -592,7 +597,7 @@ async def assert_bridge_checkpoint_current(app_request, output_store=None):
             raise _error("bridge_checkpoint_not_current", _projection(result))
         if result.image is None:
             native = output_store.get_output(output_id(_projection(result))) if output_store is not None else None
-            if native is None or not _durable_original(native, result):
+            if native is None or not _durable_original(native, result, app_request.prompt_plan.variables[CONTEXT]["job_id"]):
                 raise _error("bridge_checkpoint_not_current", _projection(result))
     except PrimaryError as exc:
         raise _error(exc.code) from None

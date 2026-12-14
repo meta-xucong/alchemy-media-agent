@@ -50,6 +50,7 @@ class Transport:
         self.api = False
         self.owned = set()
         self.bindings = {}
+        self.decisions = {}
         self.before_resolve = None
     async def resolve(self, unit):
         self.calls.append(unit)
@@ -63,18 +64,25 @@ class Transport:
             "attempt_id": "attempt-" + unit.unit_id,
         })
         content = image_bytes()
-        return SimpleNamespace(route="api" if self.api else "bridge", state="queued" if self.pending else "receipt_ready",
+        ready = "api_ready" if self.api else "artifacts_ready"
+        decision = SimpleNamespace(route="api" if self.api else "bridge", state="queued" if self.pending else ready,
             reason="queue_capacity" if self.api else "bridge_primary", origin_key=identity["origin_key"],
             execution_key=unit.key, task_id=identity["task_id"], receipt_id=identity["receipt_id"],
             provenance={"attempt_id": identity["attempt_id"], "deadline": "2099-01-01T00:00:00+00:00"},
             image=None if self.pending or self.api else SimpleNamespace(content=content, mime_type="image/png",
                 width=23, height=19))
+        self.decisions[unit.key] = decision
+        return decision
+    def cached_result(self, unit):
+        return self.decisions.get(unit.key)
     def claim_api(self, unit):
         self.claims.append(unit.key)
         if unit.key in self.owned: return False
         self.owned.add(unit.key)
+        self.decisions[unit.key].state = "api_execution_unknown"
         return True
-    def complete_api(self, unit): pass
+    def complete_api(self, unit):
+        self.decisions[unit.key].state = "api_completed"
     async def acknowledge(self, unit, registration_ref):
         assert repository.get_image_job(unit.unit_id.rsplit(":", 1)[0]).status == "completed"
         self.acks.append(registration_ref)
@@ -1110,6 +1118,81 @@ def test_restart_after_debit_reuses_pixels_and_billing_idempotency(isolated, mon
     assert len(isolated.calls) == 1 and len(balance_calls) == 1
 
 
+@pytest.mark.parametrize("damage", ["swapped", "duplicate", "foreign_receipt", "replaced_bytes", "missing", "canceled"])
+def test_replay_and_ack_require_all_matching_unit_caches(isolated, damage):
+    async def forbidden(*args):
+        pytest.fail("no new image request")
+
+    req = request(2)
+    frozen = bridge.freeze(req, "cache-integrity", generation.utc_now(), False)
+    initial = asyncio.run(bridge.generate(frozen, forbidden))
+    repository.save_image_job(generation._job_from_result(
+        req, initial, job_id="cache-integrity", created_at=generation.utc_now()))
+    cache = bridge._cache_path(frozen, 1)
+    contents = json.loads(cache.read_text(encoding="utf-8"))
+    output = contents["outputs"][0]
+    unit = isolated.calls[1]
+    if damage == "swapped":
+        contents = json.loads(bridge._cache_path(frozen, 0).read_text(encoding="utf-8"))
+    elif damage == "duplicate":
+        contents["outputs"].append(output)
+    elif damage == "foreign_receipt":
+        output["metadata"]["render_bridge_primary"]["receipt_id"] = "other"
+    elif damage == "replaced_bytes":
+        output["b64_json"] = base64.b64encode(bytes(len(image_bytes()))).decode()
+    elif damage == "missing":
+        isolated.decisions.pop(unit.key)
+    elif damage == "canceled":
+        isolated.decisions[unit.key].state = "cancel_requested"
+    cache.write_text(json.dumps(contents), encoding="utf-8")
+    with pytest.raises(bridge.BridgeWait) as caught:
+        asyncio.run(bridge.generate(frozen, forbidden))
+    assert caught.value.terminal and "checkpoint" in caught.value.state
+    assert len(isolated.calls) == 2 and not isolated.claims
+    assert asyncio.run(bridge.acknowledge(frozen)) is False
+    assert cache.exists() and not isolated.acks
+
+
+def test_unreadable_api_payload_never_enters_billing(isolated, monkeypatch):
+    isolated.api = True
+    calls = []
+    class Provider:
+        async def generate(self, request):
+            calls.append(request.client_request_id)
+            return V2ImageProviderResult(provider="native_api", model="fixture", outputs=[
+                V2ImageProviderOutput(b64_json=base64.b64encode(b"gateway error").decode())])
+    async def select(_hint):
+        return Provider()
+    monkeypatch.setattr(generation, "get_v2_image_provider", select)
+    monkeypatch.setattr(task_queue, "begin_bridge_finalization",
+                        lambda *args: pytest.fail("invalid output cannot enter settlement"))
+    for _ in range(2):
+        job = asyncio.run(generation.create_image_job(request(), job_id="unreadable-api"))
+        assert job.status == "failed" and not job.outputs
+    assert len(calls) == 1
+
+
+def test_pending_api_with_a_matching_cache_resumes_without_another_call(isolated):
+    isolated.api = True
+    calls = []
+    class Provider:
+        async def generate(self, request):
+            calls.append(request)
+            return V2ImageProviderResult(provider="native_api", model="test", outputs=[
+                V2ImageProviderOutput(b64_json=base64.b64encode(image_bytes()).decode(), format="png",
+                                      mime_type="image/png", width=23, height=19)])
+    async def select(_hint):
+        return Provider()
+
+    frozen = bridge.freeze(request(), "api-checkpoint", generation.utc_now(), False)
+    original = asyncio.run(bridge.generate(frozen, select))
+    assert asyncio.run(bridge.generate(frozen, select)) == original
+    isolated.decisions[isolated.calls[0].key].state = "failed"
+    with pytest.raises(bridge.BridgeWait):
+        asyncio.run(bridge.generate(frozen, select))
+    assert len(calls) == len(isolated.claims) == 1
+
+
 def test_api_response_loss_is_not_another_provider_attempt(isolated, monkeypatch):
     from app.providers.images.base import V2ImageProviderError
     isolated.api = True
@@ -1513,8 +1596,11 @@ def test_unversioned_frozen_units_preserve_journal_semantics(isolated, tmp_path,
             core._save(unit, data, state="artifacts_ready", image=image_bytes())
             result = bridge.provider_result(core._result(core._read(unit)))
         else:
+            # PR38 and PR39 already wrote these identifiers into API cache entries.
             result = V2ImageProviderResult(provider="native_api", model="fixture", outputs=[
-                V2ImageProviderOutput(b64_json=base64.b64encode(image_bytes()).decode())])
+                V2ImageProviderOutput(b64_json=base64.b64encode(image_bytes()).decode(), metadata={
+                    "render_bridge_primary": {k: data[k] for k in ("route", "reason", "execution_key", "origin_key")}
+                })])
         cache = bridge._cache_path(frozen, 0)
         cache.parent.mkdir(parents=True, exist_ok=True)
         if operation != "downloaded":
@@ -1524,6 +1610,11 @@ def test_unversioned_frozen_units_preserve_journal_semantics(isolated, tmp_path,
         if operation == "downloaded":
             provenance = recovered.outputs[0].metadata["render_bridge_primary"]
             assert ("parameter_adaptation" in provenance) == (version == "pr39")
+        assert asyncio.run(bridge.acknowledge(frozen)) is False
+        repository.save_image_job(generation._job_from_result(
+            request(), recovered, job_id="upgrade", created_at=generation.utc_now()))
+        # Retain the original wire request for the final identity assertion.
+        monkeypatch.setattr(core, "retire_units", lambda units: False)
         assert asyncio.run(bridge.acknowledge(frozen)) is True
         assert core._read(unit)["state"] == ("acked" if operation in {"ack", "downloaded"} else "api_completed")
     assert core._read(unit)["digest"] == digest

@@ -21,6 +21,18 @@ A single claim did not always mean a single image POST. The OpenAI adapter share
 
 Pass only the opaque execution key in the current async task while the claimed provider call runs. A claimed generation or edit has one POST budget, including optional parameter negotiation, and sends that key as the client request ID for reconciliation. Clear it on every exit. Ordinary calls without an execution claim keep their own retry and compatibility policy. Keep frozen input, public schemas, and prompt content unchanged.
 
+## Recovery from saved outputs
+
+A predictable output ID, a cache filename or an execution key on its own does not prove that a particular output belongs to a live claim. V1 and Lab could skip a unit based on the ID alone and acknowledge a batch after a missing original. V2 could load a different unit's cached response. V3 could reuse a record after the corresponding API claim had failed. A missing execution row must not turn a stored checkpoint into new work.
+
+Use the existing frozen identity and journal to verify the execution, origin and route. For a Bridge image require the same task and receipt. For an API result allow a pending claim only with a matching saved product result, covering an interruption just before completion. Reject terminal failure and cancellation. Validate the product's own ordered outputs and readable originals before moving on. Finalization must inspect existing rows only and validate the whole set before any ACK or completion. Keep incomplete or mismatched evidence for reconciliation. No new pixel archive, new generation, replacement job, or extra debit.
+
 ## Acceptance boundaries
 
 Use temporary stores with simulated Bridge and API responses. Cover first admission, late confirmation, invalid evidence, cancellation, concurrency, lost replies, interrupted persistence, multi-image continuation and billing. Keep V2 isolated from the V1 runtime. Read-only production observations and offline tests do not demonstrate a new live generation.
+
+## Offline verification, 2026-12-15
+
+The focused regression passed 891 distinct cases. Windows covered 645 shared, V1, Lab, V3 and cutover checks, 186 isolated V2 checks and 54 desktop and mobile JavaScript checks. Six platform-specific cases skipped on Windows passed under an unprivileged Ubuntu account. A saved V3 API output survived interruption before claim completion with one simulated provider call. A missing earlier output prevented a later debit in the batch test.
+
+Production rollout and live acceptance remain separate. Verify the deployed revision and normal task completion before testing a controlled interruption. No historical unknown outcome is an acceptance input for a new render.

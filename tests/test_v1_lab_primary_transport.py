@@ -1360,6 +1360,95 @@ def test_revision_does_not_duplicate_source_already_in_references(runtime, monke
     assert done.status == JobStatus.ready and len(bridge.inputs) == 1 and bridge.creates == 2 and not api.calls
 
 
+@pytest.mark.parametrize("via_api", [False, True])
+@pytest.mark.parametrize("damage", ["none", "missing", "wrong_unit", "extra_slot", "ledger_missing"])
+def test_batch_resume_validates_saved_prefix_before_next_unit(runtime, monkeypatch, tmp_path, via_api, damage):
+    bridge, api = runtime
+    if via_api:
+        bridge.error = BridgeError("queue_capacity", status=429)
+    resolve = PrimaryTransport.resolve
+    async def interrupt_second(transport, unit, **kwargs):
+        if bridge.creates == 1:
+            raise OSError("interrupted before the next admission")
+        return await resolve(transport, unit, **kwargs)
+    with monkeypatch.context() as patch:
+        patch.setattr(PrimaryTransport, "resolve", interrupt_second)
+        pending = asyncio.run(submit(count=2))
+    assert not pending.outputs and pending.status == JobStatus.generating
+    saved = pending.raw_response_summary[primary.KEY]["outputs"]
+    assert len(saved) == 1
+    original_id = saved[0]["id"]
+    if damage == "missing":
+        media_store.find_output_file(original_id)[0].unlink()
+    if damage == "wrong_unit":
+        saved[0]["metadata"]["primary_provenance"]["execution_key"] = "another-unit"
+        repository.save_job(pending)
+    if damage == "extra_slot":
+        saved.append(dict(saved[0], id="out_foreign"))
+        repository.save_job(pending)
+    if damage == "ledger_missing":
+        monkeypatch.setattr(primary, "transport_for", lambda product: PrimaryTransport(
+            PrimarySettings(enabled=True, base_url="http://bridge.invalid", token="fixture-only",
+                            state_dir=tmp_path / "empty"), client=bridge))
+    resumed = asyncio.run(primary.resume_primary_job(pending.id))
+    if damage == "none":
+        assert resumed.status == JobStatus.ready and len(resumed.outputs) == 2
+        assert resumed.outputs[0].id == original_id
+        assert bridge.creates == 2 and api.calls == (2 if via_api else 0)
+    else:
+        assert resumed.status != JobStatus.ready and not resumed.outputs
+        assert not bridge.acks and bridge.creates == 1 and api.calls == int(via_api)
+        assert media_store.output_publication_blocked(original_id)
+
+
+def test_missing_earlier_image_during_last_unit_stops_before_debit(runtime, monkeypatch):
+    bridge, api = runtime
+    rule = SimpleNamespace(enabled=True, charge_amount=2, key="rule", source="fixture")
+    async def load(*args):
+        return rule
+    async def balance(**kwargs):
+        pass
+    async def forbidden(**kwargs):
+        pytest.fail("a partial image batch cannot be billed")
+    monkeypatch.setattr(images, "_should_check_veyra_billing", lambda request: True)
+    monkeypatch.setattr(images, "_should_bill_veyra", lambda *args: True)
+    monkeypatch.setattr(images, "load_billing_rule", load)
+    monkeypatch.setattr(images, "ensure_sufficient_balance", balance)
+    monkeypatch.setattr(images, "debit_balance", forbidden)
+    resolve = PrimaryTransport.resolve
+    async def remove_first(transport, unit, **kwargs):
+        if bridge.creates == 1:
+            first, = media_store.generated_root.glob("*/*.png")
+            first.unlink()
+        return await resolve(transport, unit, **kwargs)
+    monkeypatch.setattr(PrimaryTransport, "resolve", remove_first)
+    pending = asyncio.run(submit(count=2, veyra_user_id=41))
+    assert bridge.creates == 2 and not api.calls and not bridge.acks
+    assert pending.status != JobStatus.ready and not pending.outputs
+    assert len(pending.raw_response_summary[primary.KEY]["outputs"]) == 2
+
+
+def test_finish_uses_existing_rows_and_requires_every_native_output(runtime, monkeypatch):
+    bridge, api = runtime
+    async def pause(*args):
+        return None
+    with monkeypatch.context() as patch:
+        patch.setattr(primary, "finish_primary", pause)
+        job = asyncio.run(submit(count=2))
+    assert job.status == JobStatus.ready and not bridge.acks
+    media_store.find_output_file(job.outputs[1].id)[0].unlink()
+    calls = []
+    original = PrimaryTransport.resolve
+    async def observe(*args, **kwargs):
+        calls.append(True)
+        return await original(*args, **kwargs)
+    monkeypatch.setattr(PrimaryTransport, "resolve", observe)
+    asyncio.run(primary.resume_primary_job(job.id))
+    assert not calls and not bridge.acks and not api.calls
+    with primary.transport_for("v1")._db() as db:
+        assert db.execute("SELECT count(*) FROM units WHERE image IS NOT NULL").fetchone()[0] == 2
+
+
 def test_completed_native_outputs_retire_only_duplicate_bytes(runtime):
     import json
     bridge, api = runtime

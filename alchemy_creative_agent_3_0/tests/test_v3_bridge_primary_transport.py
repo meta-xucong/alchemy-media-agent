@@ -597,6 +597,38 @@ def test_queue_full_then_same_unit_api_is_single_claim(rig):
     assert 'source_integrity_id' not in output.metadata
 
 
+@pytest.mark.parametrize("damage", ["route", "origin", "empty", "foreign_job", "ledger_missing", "disabled_missing"])
+def test_api_replay_requires_same_native_original_and_existing_claim(rig, monkeypatch, tmp_path, damage):
+    from dataclasses import replace
+    from pathlib import Path
+    rig.client.error = BridgeError("queue_capacity", status=429)
+    first = rig.provider.generate(rig.request)
+    record = rig.store.get_output(first.candidates[0].metadata["output_id"])
+    if damage in {"route", "origin"}:
+        provenance = dict(record.metadata[adapter.PROVENANCE])
+        provenance["route" if damage == "route" else "origin_key"] = "foreign"
+        rig.store.update_metadata(record.output_id, {adapter.PROVENANCE: provenance})
+    elif damage == "empty":
+        Path(record.file_path).write_bytes(b"")
+    elif damage == "foreign_job":
+        lookup = rig.store.get_output
+        def foreign(key):
+            existing = lookup(key)
+            return replace(existing, job_id="foreign") if existing is not None else None
+        monkeypatch.setattr(rig.store, "get_output", foreign)
+    else:
+        if damage == "disabled_missing":
+            # Keep the fake API selectable when both Bridge and its journal are absent.
+            from app.config import settings
+            monkeypatch.setattr(settings, "openai_api_key", "fixture-only")
+        fresh = replace(rig.cfg, state_dir=tmp_path / "empty", enabled=damage != "disabled_missing")
+        monkeypatch.setattr(core.PrimarySettings, "from_env", classmethod(lambda cls, product: fresh))
+    with pytest.raises(ProviderRuntimeError) as caught:
+        rig.provider.generate(rig.request)
+    assert "checkpoint" in caught.value.detail["failure_code"]
+    assert rig.client.calls == 1 and len(rig.api_calls) == 1
+
+
 def test_frozen_unit_rejects_changed_prompt_after_admission(rig):
     rig.client.state = 'running'
     with pytest.raises(ProviderRuntimeError):
@@ -1203,6 +1235,29 @@ def test_api_fallback_cancellation_is_terminal_and_not_replayed(rig, monkeypatch
     assert len(calls) == 1
 
 
+def test_saved_api_result_resumes_across_checkpoint_interruption(rig, monkeypatch):
+    import json
+    from pathlib import Path
+    rig.client.error = BridgeError("queue_capacity", status=429)
+    async def stop_before_completion(app_request, record):
+        raise OSError("interrupted after native save")
+    with monkeypatch.context() as patch:
+        patch.setattr(adapter, "checkpoint", stop_before_completion)
+        with pytest.raises(OSError, match="interrupted after native save"):
+            rig.provider.generate(rig.request)
+    original, = rig.store.list_outputs()
+    content = Path(original.file_path).read_bytes()
+    transport = rig.transport_type(rig.cfg, client=rig.client)
+    unit = adapter.request_for(rig.api_calls[0], transport)
+    assert transport.cached_result(unit).state == "api_execution_unknown"
+    result = rig.provider.generate(rig.request)
+    assert result.candidates[0].metadata["output_id"] == original.output_id
+    assert Path(original.file_path).read_bytes() == content
+    assert len(rig.api_calls) == len(rig.store.list_outputs()) == 1
+    assert transport.cached_result(unit).state == "api_completed"
+    assert json.loads(transport._read(unit)["data"])["cache_retired"] is True
+
+
 def test_receipt_ack_loss_keeps_original_checkpoint_and_can_retry(rig):
     attempts = []
     async def ack(*args, **kwargs):
@@ -1380,7 +1435,15 @@ def test_legacy_journal_exact_digest_recovery_and_checkpoint(rig, monkeypatch, r
     recovered = asyncio.run(adapter.generate(app_request, api, rig.store))
     assert recovered.provider == ('render_bridge' if route == 'bridge' else 'legacy')
     provenance = recovered.outputs[0][adapter.PROVENANCE]
-    record = SimpleNamespace(metadata={adapter.PROVENANCE: provenance}, output_id='fixture-output')
+    record = rig.store.save_base64_output(
+        job_id=app_request.prompt_plan.variables[adapter.CONTEXT]["job_id"],
+        candidate_id="legacy-candidate", asset_id="legacy-asset", provider=recovered.provider,
+        model=recovered.model, encoded_image=recovered.outputs[0]["b64_json"],
+        output_id=adapter.output_id(provenance), preserve_original_bytes=route == "bridge",
+        metadata={adapter.PROVENANCE: provenance})
+    with pytest.raises(ProviderRuntimeError, match="existing image execution"):
+        asyncio.run(adapter.checkpoint(app_request, replace(record, job_id="foreign")))
+    assert not rig.client.acks
     asyncio.run(adapter.checkpoint(app_request, record))
     assert adapter.request_for(app_request, transport).digest == legacy.digest
     assert len(calls) == (route == 'api')

@@ -160,6 +160,10 @@ class PrimaryRequest:
         return _hash(_json([self.product, self.owner_id, self.unit_id]).encode())
 
     @property
+    def execution_key(self):
+        return "api_" + self.key
+
+    @property
     def digest(self):
         value = _json([self.product, self.owner_id, self.unit_id, self.prompt,
                        self.parameters, self.hard_requirements, self.binding_id,
@@ -362,7 +366,7 @@ class PrimaryTransport:
 
     def _start(self, request):
         data = dict(product=request.product, owner_hash=_hash(request.owner_id.encode()), unit_id=request.unit_id, route='bridge', state='preflight', reason='bridge_primary', origin_key='rb_'+request.key,
-                    execution_key='api_'+request.key, endpoint=self.settings.base_url,
+                    execution_key=request.execution_key, endpoint=self.settings.base_url,
                     workspace=self.settings.workspace, profile=self.settings.profile)
         if request.product == 'v2':
             data['identity_version'] = 'v2_plain_v1'
@@ -705,7 +709,7 @@ class PrimaryTransport:
             if row['state'] == 'preflight' or saved.get('state') == 'preflight':
                 raise PrimaryError('bridge_task_binding_missing')
         if row is None and not self.settings.enabled:
-            return PrimaryResult('api','api_ready','bridge_disabled','rb_'+request.key,'api_'+request.key)
+            return PrimaryResult('api','api_ready','bridge_disabled','rb_'+request.key,request.execution_key)
         row=row or self._start(request)
         data=json.loads(row['data'])
         if data.get('reason') in CANVAS_ERRORS:
