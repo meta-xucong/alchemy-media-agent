@@ -117,3 +117,22 @@ def test_only_unreferenced_and_unaliased_old_images_are_eligible(release_series,
     }
     monkeypatch.setattr(guard, 'command', lambda *args: answers[args])
     assert guard.candidate_images(active[0], active[1], previous[1]) == [f'alchemy-media-agent:candidate-{old[1]}']
+
+
+@pytest.mark.parametrize('still_eligible', [True, False])
+def test_cleanup_reclaims_only_retired_candidate_build_chain(release_series, monkeypatch, still_eligible):
+    old, _, previous, active, _ = release_series
+    tag = f'alchemy-media-agent:candidate-{old[1]}'
+    inventory = iter([[tag], [tag] if still_eligible else []])
+    calls = []
+    monkeypatch.setattr(guard.backup_guard, 'snapshot_identity', lambda name: {})
+    monkeypatch.setattr(guard.backup_guard, 'verify_keep_snapshot', lambda *args: None)
+    monkeypatch.setattr(guard, 'candidate_images', lambda *args: next(inventory))
+    monkeypatch.setattr(guard, 'detached_releases', lambda *args: [])
+    monkeypatch.setattr(guard, 'clear_caches', lambda: ([], []))
+    monkeypatch.setattr(guard, 'command', lambda *args: calls.append(args))
+
+    result = guard.cleanup(active[1], previous[1], 'latest-cutover', apply=True)
+    # Classic Docker leaves a full chain of dangling parents with --no-prune.
+    assert calls == ([('docker', 'image', 'rm', tag)] if still_eligible else [])
+    assert result['images_removed'] == ([tag] if still_eligible else [])

@@ -186,7 +186,9 @@ def cleanup(active_sha: str, previous_sha: str, snapshot: str, *, apply: bool) -
         try:
             if tag not in candidate_images(active, active_sha, previous_sha):
                 raise CleanupBlocked('candidate_image_now_protected')
-            command('docker', 'image', 'rm', '--no-prune', tag)
+            # Let Docker reclaim this build's unreferenced parent layers.
+            # --no-prune strands the whole classic-builder chain after untagging.
+            command('docker', 'image', 'rm', tag)
         except BLOCKED as error:
             preserved_images.append({'tag': tag, 'reason': str(error)})
         else:
