@@ -24,6 +24,7 @@ from app.providers.base import (
     ProviderNotConfiguredError,
     ProviderRateLimitError,
     ProviderRuntimeError,
+    current_image_execution,
 )
 from app.services.asset_planning import reference_image_paths
 from app.services.provider_reference import (
@@ -266,13 +267,22 @@ class OpenAIGPTImageProvider:
         else:
             self._transport_max_attempts_fallback = int(value)
 
+    def _image_attempt_limit(self) -> int:
+        if current_image_execution() or self._uses_gateway_managed_failover():
+            return 1
+        return _OPENAI_DIRECT_TRANSPORT_MAX_ATTEMPTS
+
+    def _image_post_kwargs(self, plan, *, image_edit: bool = False):
+        kwargs = self._image_kwargs(plan, image_edit=image_edit)
+        if key := current_image_execution():
+            kwargs["extra_headers"] = {"X-Client-Request-Id": key}
+        return kwargs
+
     def _begin_transport_attempt_tracking(self) -> None:
         self._transport_attempt_context.set(
             {
                 "history": [],
-                "max_attempts": (
-                    1 if self._uses_gateway_managed_failover() else _OPENAI_DIRECT_TRANSPORT_MAX_ATTEMPTS
-                ),
+                "max_attempts": self._image_attempt_limit(),
             }
         )
 
@@ -454,11 +464,7 @@ class OpenAIGPTImageProvider:
         )
 
     async def _generate_one(self, client, prompt: str, plan, *, index: int) -> list[dict]:
-        max_attempts = (
-            1
-            if self._uses_gateway_managed_failover()
-            else _OPENAI_DIRECT_TRANSPORT_MAX_ATTEMPTS
-        )
+        max_attempts = self._image_attempt_limit()
         self._transport_max_attempts = max(self._transport_max_attempts, max_attempts)
         operation_timeout = self._client_timeout_seconds(image_edit=False, plan=plan)
         operation_deadline = time.monotonic() + operation_timeout
@@ -482,7 +488,7 @@ class OpenAIGPTImageProvider:
                 remaining_timeout = operation_deadline - time.monotonic()
                 if remaining_timeout <= 0:
                     raise TimeoutError(f"OpenAI image generation operation exceeded {operation_timeout:.1f}s")
-                kwargs = self._image_kwargs(plan)
+                kwargs = self._image_post_kwargs(plan)
                 request_started = True
                 response = await self._call_with_timeout(
                     client.images.generate(
@@ -633,12 +639,7 @@ class OpenAIGPTImageProvider:
         index: int,
         mask_path=None,
     ) -> list[dict]:
-        gateway_managed_failover = self._uses_gateway_managed_failover()
-        max_attempts = (
-            1
-            if gateway_managed_failover
-            else _OPENAI_DIRECT_TRANSPORT_MAX_ATTEMPTS
-        )
+        max_attempts = self._image_attempt_limit()
         self._transport_max_attempts = max(self._transport_max_attempts, max_attempts)
         fidelity_compatibility_replay_used = False
         last_error: Exception | None = None
@@ -706,7 +707,7 @@ class OpenAIGPTImageProvider:
                 with ExitStack() as stack:
                     image_files = [stack.enter_context(path.open("rb")) for path in reference_paths]
                     image_payload = self._image_edit_payload(image_files)
-                    kwargs = self._image_kwargs(plan, image_edit=True)
+                    kwargs = self._image_post_kwargs(plan, image_edit=True)
                     if transport_fidelity:
                         kwargs["input_fidelity"] = transport_fidelity
                     if mask_path is not None:
@@ -732,7 +733,9 @@ class OpenAIGPTImageProvider:
                 raise
             except Exception as exc:
                 last_error = exc
-                if transport_fidelity and self._is_input_fidelity_unsupported_error(exc):
+                # A claimed request may not negotiate by sending a different body.
+                if (transport_fidelity and not current_image_execution()
+                        and self._is_input_fidelity_unsupported_error(exc)):
                     fidelity_fallback_reason = str(exc)[:240]
                     _image_edit_capability_cache.note(
                         capability_key,
@@ -758,7 +761,7 @@ class OpenAIGPTImageProvider:
                     # without ``input_fidelity`` so compatible transports do
                     # not turn an optional enhancement into a hard failure.
                     # It never opens generic 4xx/5xx/network retries.
-                    if gateway_managed_failover and not fidelity_compatibility_replay_used:
+                    if self._uses_gateway_managed_failover() and not fidelity_compatibility_replay_used:
                         max_attempts += 1
                         self._transport_max_attempts = max(self._transport_max_attempts, max_attempts)
                         fidelity_compatibility_replay_used = True

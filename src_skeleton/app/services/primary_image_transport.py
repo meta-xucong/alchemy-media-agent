@@ -214,6 +214,7 @@ async def run_primary(job, request, *, edit=False, existing_task_ids=None):
 
 async def _run_owned(job, request, *, edit, transport, existing, existing_task_ids=None):
     from app.services import image_service
+    from app.providers.base import claimed_image_execution
     from app.providers.registry import registry
     from render_bridge_primary.api_outcome import api_failure_outcome, close_proven_failure, stored_failure
     from render_bridge_primary.core import confirmed_pre_tool_failure
@@ -332,7 +333,8 @@ async def _run_owned(job, request, *, edit, transport, existing, existing_task_i
                 _stop_api(job, {"request_state": "accepted_unknown"})
                 return True
             try:
-                generated = await provider.edit(single) if edit else await provider.generate(single)
+                with claimed_image_execution(result.execution_key):
+                    generated = await provider.edit(single) if edit else await provider.generate(single)
             except Exception as exc:
                 _, outcome = api_failure_outcome(exc)
                 close_proven_failure(transport, unit, outcome)

@@ -963,7 +963,8 @@ def test_proven_api_failure_is_durable_and_non_replayable(rig, monkeypatch, stat
     rig.client.error = BridgeError("queue_capacity", status=429)
     calls = []
     async def reject(request):
-        calls.append(request)
+        from app.providers.base import current_image_execution
+        calls.append((request, current_image_execution()))
         raise ProviderRuntimeError("private upstream text", detail={
             "transport_outcome": {"request_state": state, "status_code": status},
         })
@@ -976,8 +977,9 @@ def test_proven_api_failure_is_durable_and_non_replayable(rig, monkeypatch, stat
             "not_submitted" if state == "not_started" else "terminal_failed")
         assert "private" not in str(caught.value)
         transport = rig.transport_type(rig.cfg, client=rig.client)
-        unit = adapter.request_for(calls[0], transport)
+        unit = adapter.request_for(calls[0][0], transport)
         result = transport.cached_result(unit)
+        assert calls[0][1] == result.execution_key
         assert result.state == "failed" and result.route == "api"
         assert result.provenance.get("api_http_status") == status
         assert not transport.claim_api(unit)

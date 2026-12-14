@@ -63,6 +63,68 @@ def test_direct_adapter_retries_transient_failures_three_total_and_records_one_b
     assert all("elapsed_ms" in item for item in summary["attempts"])
 
 
+@pytest.mark.parametrize("operation,status", [("generate", 502), ("edit", 502), ("edit", 400)])
+def test_claim_limits_the_adapter_to_one_post(monkeypatch, tmp_path, operation, status):
+    import base64
+    from app.providers.base import claimed_image_execution, current_image_execution
+
+    provider = openai_image.OpenAIGPTImageProvider(model="gpt-image-2")
+    monkeypatch.setattr(provider, "_uses_gateway_managed_failover", lambda: status == 400)
+    monkeypatch.setattr(provider, "_uses_native_high_fidelity", lambda **kw: False)
+    monkeypatch.setattr(provider, "_supports_input_fidelity", lambda **kw: True)
+    monkeypatch.setattr(provider, "_input_fidelity_capability_key", lambda: str(tmp_path))
+    openai_image._openai_image_rate_limiter.reset()
+    reference = tmp_path / "sample.png"
+    reference.write_bytes(base64.b64decode(_png_base64()))
+    requests = []
+    key = "api_" + "1" * 64
+
+    async def send(**kwargs):
+        requests.append(kwargs)
+        error = _StatusError(status)
+        if status == 400:
+            error.args = ("unknown parameter input_fidelity",)
+        raise error
+
+    async def attempt():
+        plan = _plan()
+        plan.variables = {"input_fidelity": "high"}
+        client = SimpleNamespace(images=SimpleNamespace(generate=send, edit=send))
+        with pytest.raises(ProviderRuntimeError) as raised:
+            with claimed_image_execution(key):
+                provider._begin_transport_attempt_tracking()
+                if operation == "generate":
+                    await provider._generate_one(client, "test", plan, index=0)
+                else:
+                    await provider._generate_one_with_references(client, "test", plan, [reference], index=0)
+        assert current_image_execution() is None
+        assert raised.value.detail["transport_outcome"]["status_code"] == status
+        assert provider._transport_retry_summary()["max_attempts"] == 1
+        assert "extra_headers" not in provider._image_post_kwargs(plan)
+
+    asyncio.run(attempt())
+    assert len(requests) == 1
+    assert requests[0]["extra_headers"] == {"X-Client-Request-Id": key}
+    if status == 400:
+        assert requests[0]["input_fidelity"] == "high"
+
+
+def test_claim_is_local_to_each_concurrent_call():
+    from app.providers.base import claimed_image_execution, current_image_execution
+
+    async def call(identity):
+        with claimed_image_execution(identity):
+            await asyncio.sleep(0)
+            assert current_image_execution() == identity
+        assert current_image_execution() is None
+
+    async def run():
+        await asyncio.gather(call("api_a"), call("api_b"))
+        assert current_image_execution() is None
+
+    asyncio.run(run())
+
+
 def test_direct_adapter_explicit_terminal_failure_does_not_wait_or_retry(monkeypatch) -> None:
     provider = openai_image.OpenAIGPTImageProvider(model="gpt-image-2")
     openai_image._openai_image_rate_limiter.reset()

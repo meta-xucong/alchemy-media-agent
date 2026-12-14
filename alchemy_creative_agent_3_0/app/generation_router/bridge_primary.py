@@ -11,7 +11,7 @@ import time
 from dataclasses import replace
 from pathlib import Path
 
-from app.providers.base import ProviderRuntimeError
+from app.providers.base import ProviderRuntimeError, claimed_image_execution
 from app.schemas import ImageGenerationResult
 from app.services.asset_planning import reference_image_paths
 from render_bridge_primary.api_outcome import api_failure_outcome as _api_failure_outcome, close_proven_failure, stored_failure
@@ -507,7 +507,8 @@ async def generate(app_request, legacy_generate, output_store, *, poll_budget_se
                         message="The API may already have accepted this request, so automatic retry is disabled.",
                     )
             try:
-                response = await legacy_generate(app_request)
+                with claimed_image_execution(result.execution_key):
+                    response = await legacy_generate(app_request)
             except asyncio.CancelledError as exc:
                 failure_code, api_outcome = _api_failure_outcome(exc)
                 raise _error(

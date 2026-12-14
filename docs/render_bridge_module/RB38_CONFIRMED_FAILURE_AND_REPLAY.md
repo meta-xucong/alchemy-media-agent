@@ -15,6 +15,12 @@ The Bridge may start a Codex turn that fails before any image operation. The ser
 * Native output storage and each product's existing finalization remain the authorities for delivery and billing. Reuse only a matching durable result. Never create a replacement job, publish a partial batch or debit on an error.
 * Existing journals and frozen requests are read in place. No automatic replay or rewrite of historical failures. The four old V2 unknown outcomes have no attached Bridge task, receipt or native output. Leave them unchanged pending attributable upstream evidence.
 
+## Provider attempt ownership
+
+A single claim did not always mean a single image POST. The OpenAI adapter shared by V1, Lab and V3 can retry an HTTP 502 up to three total attempts on a direct connection. A 5xx does not prove that the image was never started. V2 already passes the claim ID and limits the adapter to one attempt.
+
+Pass only the opaque execution key in the current async task while the claimed provider call runs. A claimed generation or edit has one POST budget, including optional parameter negotiation, and sends that key as the client request ID for reconciliation. Clear it on every exit. Ordinary calls without an execution claim keep their own retry and compatibility policy. Keep frozen input, public schemas, and prompt content unchanged.
+
 ## Acceptance boundaries
 
 Use temporary stores with simulated Bridge and API responses. Cover first admission, late confirmation, invalid evidence, cancellation, concurrency, lost replies, interrupted persistence, multi-image continuation and billing. Keep V2 isolated from the V1 runtime. Read-only production observations and offline tests do not demonstrate a new live generation.

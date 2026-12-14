@@ -389,7 +389,10 @@ def test_positive_api_failure_is_not_left_generating(runtime, monkeypatch, produ
     from app.providers.base import ProviderRuntimeError
     bridge, api = runtime
     bridge.error = BridgeError("queue_capacity", status=429)
+    keys = []
     async def reject(request):
+        from app.providers.base import current_image_execution
+        keys.append(current_image_execution())
         api.calls += 1
         raise ProviderRuntimeError("private upstream text", detail={
             "transport_outcome": {"request_state": state, "status_code": status},
@@ -406,7 +409,9 @@ def test_positive_api_failure_is_not_left_generating(runtime, monkeypatch, produ
     assert asyncio.run(primary.resume_primary_job(job.id)).error.code == code
     assert api.calls == 1 and bridge.creates == 1
     with primary.transport_for(product)._db() as db:
-        assert db.execute("SELECT state FROM units").fetchone()[0] == "failed"
+        row = db.execute("SELECT state,data FROM units").fetchone()
+        assert row["state"] == "failed"
+        assert keys == [json.loads(row["data"])["execution_key"]]
 
 
 def test_api_response_loss_never_reinvokes_provider(runtime):
