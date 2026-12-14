@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import base64
+from copy import copy
+import hashlib
 from io import BytesIO
 import json
 import os
@@ -153,6 +155,7 @@ class OpenAIVisionInspectionProvider:
 
     provider_name = "unified_gateway_vision"
     max_request_attempts = 3
+    _expected_input: str | None = None
 
     def __init__(
         self,
@@ -167,6 +170,22 @@ class OpenAIVisionInspectionProvider:
         self.max_request_attempts = len(self.model_candidates)
         self.model = self.model_chain[0]
         self.timeout_seconds = timeout_seconds
+
+    def for_batch_recovery(self, receipt: dict, model: str) -> OpenAIVisionInspectionProvider | None:
+        """Restrict a verified transient outage to one model from the same configured chain."""
+        attempts = receipt.get("model_attempts") or []
+        if (self._expected_input or not receipt.get("input_sha256") or model not in self.model_chain
+                or tuple(a["model"] for a in attempts) != self.model_chain
+                or not all(a.get("outcome") == "failed" and a.get("failure_class") in
+                           {"http_429", "http_502", "http_503"} for a in attempts)):
+            return None
+        reviewer = copy(self)
+        reviewer._expected_input = receipt["input_sha256"]
+        reviewer.model_candidates = (self.model_candidates[self.model_chain.index(model)],)
+        reviewer.model_chain = (model,)
+        reviewer.model = model
+        reviewer.max_request_attempts = 1
+        return reviewer
 
     def available(self, *, force: bool = False) -> bool:
         if not force and not _env_bool("V3_VISION_INSPECTION_ENABLED", default=True):
@@ -192,6 +211,16 @@ class OpenAIVisionInspectionProvider:
         prompt = _inspection_prompt(metadata)
         data_url = _image_data_url(path, resolution.mime_type)
         reference_data_urls = _inspection_reference_data_urls(metadata)
+
+        def input_digest() -> str:
+            digest = hashlib.sha256()
+            for value in (prompt, data_url, *reference_data_urls):
+                digest.update(value.encode("utf-8"))
+                digest.update(b"\x00")
+            return digest.hexdigest()
+
+        if self._expected_input and input_digest() != self._expected_input:
+            raise VisionInspectionProviderUnavailable("review inputs changed during inspection")
         timeout = self._timeout(metadata)
         attempts: list[dict[str, Any]] = []
         last_error: Exception | None = None
@@ -279,6 +308,7 @@ class OpenAIVisionInspectionProvider:
                             f"vision inspection provider failed: {str(exc)[:240]}"
                         )
                     _attach_vision_route_receipt(wrapped, self.model_chain[0], model, attempts)
+                    wrapped.vision_route_receipt["input_sha256"] = input_digest()
                     raise wrapped from exc
         if last_error is not None:
             raise last_error

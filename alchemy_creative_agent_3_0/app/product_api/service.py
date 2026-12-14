@@ -1487,7 +1487,7 @@ class V3ProductApiService:
         *,
         base_metadata: dict[str, Any],
     ) -> list[Any]:
-        def inspect_output(item):
+        def inspect_output(item, inspector=vision_inspector):
             resolution, evidence_metadata, frozen_contract = item
             # Use the exact persisted output, including on retry/resume. The
             # merged job's Brain metadata can still describe an older attempt.
@@ -1502,7 +1502,7 @@ class V3ProductApiService:
                         "asset_id": resolution.asset_id,
                         "prompt": prompt,
                     }
-            return vision_inspector.inspect(resolution, metadata={
+            return inspector.inspect(resolution, metadata={
                 **base_metadata, **evidence_metadata,
                 "frozen_output_review_contract": frozen_contract,
                 "reviewed_output_direction": direction,
@@ -1513,7 +1513,17 @@ class V3ProductApiService:
         except (TypeError, ValueError):
             limit = 1
         with ThreadPoolExecutor(max_workers=min(limit, max(1, len(inspection_inputs)))) as executor:
-            return list(executor.map(inspect_output, inspection_inputs))
+            reports = list(executor.map(inspect_output, inspection_inputs))
+        if isinstance(vision_inspector, VisionOutputInspector):
+            recovery = vision_inspector.batch_recovery(reports)
+            if recovery is not None:
+                index, reviewer = recovery
+                original = reports[index]
+                checked = inspect_output(inspection_inputs[index], reviewer)
+                checked.evidence["initial_vision_route_receipt"] = original.evidence["vision_route_receipt"]
+                checked.evidence["provider_review_attempts"] = 1 + int(bool(checked.evidence.get("vision_route_receipt")))
+                reports[index] = checked
+        return reports
 
     @staticmethod
     def _configured_provider_reference_capacity() -> int:

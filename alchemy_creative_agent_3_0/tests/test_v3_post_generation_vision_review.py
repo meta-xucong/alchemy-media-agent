@@ -271,6 +271,65 @@ def test_vision_provider_reaches_gpt_only_after_claude_and_kimi_fail(tmp_path, m
     assert payload["_vision_route_receipt"]["fallback_used"] is True
 
 
+@pytest.mark.parametrize("case", [
+    "restored", "still_down", "changed", "different_job", "no_peer", "refusal",
+    "auth", "malformed", "timeout", "low_confidence", "real_failure",
+])
+def test_batch_review_uses_proven_peer_route_only_for_transient_exhaustion(tmp_path, monkeypatch, case):
+    import httpx
+    monkeypatch.setenv("LLM_GATEWAY_API_KEY", "test-key")
+    monkeypatch.setenv("LLM_GATEWAY_BASE_URL", "https://vision.example/v1")
+    first = _ready_resolution(tmp_path)
+    second = first.model_copy(update={"output_id": "other", "candidate_id": "other",
+                                      "job_id": "other" if case == "different_job" else first.job_id})
+    calls = {"a": [], "b": []}
+
+    def inspect(self, *, metadata, model, **kwargs):
+        key = metadata["item"]
+        calls[key].append(model)
+        if model == "kimi-k3" and key == "b" and case != "no_peer":
+            return '{"status":"pass","confidence":0.99}'
+        if key == "a" and len(calls[key]) == 1:
+            if case == "auth":
+                raise httpx.HTTPStatusError("denied", request=httpx.Request("POST", "https://vision.example"),
+                                            response=httpx.Response(401))
+            if case == "refusal":
+                raise VisionInspectionProviderPolicyRefusal("refused")
+            if case == "timeout":
+                raise TimeoutError("no response")
+            if case == "malformed":
+                return "not JSON"
+            if case == "low_confidence":
+                return '{"status":"pass","confidence":0.2}'
+        if len(calls[key]) == 4 and case != "still_down":
+            if case == "real_failure":
+                return '{"status":"fail_final","confidence":0.99,"issue_codes":["visible_watermark"]}'
+            return '{"status":"pass","confidence":0.98}'
+        if key == "a" and case == "changed" and len(calls[key]) == 3:
+            Path(first.file_path).write_bytes(base64.b64decode(_png_base64(120, 110)))
+        raise httpx.HTTPStatusError("unavailable", request=httpx.Request("POST", "https://vision.example"),
+                                    response=httpx.Response({"claude-sonnet-5-5":429, "kimi-k3":502, "gpt-6.1-sol":503}[model]))
+
+    monkeypatch.setattr(OpenAIVisionInspectionProvider, "_inspect_with_anthropic_messages", inspect)
+    monkeypatch.setattr(OpenAIVisionInspectionProvider, "_inspect_with_chat_completions", inspect)
+    provider = OpenAIVisionInspectionProvider()
+    reports = V3ProductApiService._inspect_outputs_in_order(
+        VisionOutputInspector(vision_provider=provider), [(first, {"item":"a"}, None), (second, {"item":"b"}, None)],
+        base_metadata={"vision_inspection_mode":"vision_model"})
+    assert [r.output_id for r in reports] == [first.output_id, second.output_id]
+    assert reports[1].status == ("manual_review" if case == "no_peer" else "pass")
+    assert calls["b"] == list(provider.model_chain[:3 if case == "no_peer" else 2])
+    if case in {"restored", "still_down", "real_failure"}:
+        assert calls["a"] == [*provider.model_chain, "kimi-k3"]
+        evidence = reports[0].evidence
+        assert evidence["provider_review_attempts"] == 2
+        assert len(evidence["initial_vision_route_receipt"]["model_attempts"]) == 3
+        assert len(evidence["vision_route_receipt"]["model_attempts"]) == 1
+        assert reports[0].status == {"restored":"pass", "still_down":"manual_review", "real_failure":"fail_final"}[case]
+    else:
+        assert len(calls["a"]) <= 3 and reports[0].status != "pass"
+
+
 def test_claude_vision_request_uses_native_messages_without_temperature(tmp_path, monkeypatch) -> None:
     import httpx
 

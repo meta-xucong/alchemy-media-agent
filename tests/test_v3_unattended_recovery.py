@@ -228,6 +228,67 @@ def test_restart_finalizing_never_reenters_generation(offline_worker, monkeypatc
         assert w.debits == [(41, Decimal("2.00"), w.job)]
 
 
+@pytest.mark.parametrize("failure", ["response_lost", "still_down", "insufficient_balance"])
+def test_live_settlement_after_partial_review_never_reopens_generation(offline_worker, monkeypatch, failure):
+    from app.services.image_recovery import tasks
+    from alchemy_creative_agent_3_0.app.product_api.account_billing import V3AccountImageBillingError
+
+    w = offline_worker
+    review = w.service._attach_post_generation_review
+    reviewed = []
+    wallet = {}
+
+    def partial_review(*args, **kwargs):
+        result = review(*args, **kwargs)
+        a, b = result.metadata["post_generation_review_package"]["inspections"]
+        a.update(status="manual_review", verification_state="verification_failed", evidence={})
+        b.update(status="pass", mode="vision_model", verification_state="verified",
+                 evidence={"provider_pixel_result_certified": True})
+        reviewed.append(b["output_id"])
+        return result
+
+    def debit(user, amount, job):
+        w.debits.append((user, amount, job))
+        if failure == "response_lost":
+            wallet.setdefault(job, amount)
+            if len(w.debits) > 1:
+                return
+        raise V3AccountImageBillingError(
+            "insufficient_balance" if failure == "insufficient_balance" else "wallet_unavailable")
+
+    monkeypatch.setattr(w.service, "_attach_post_generation_review", partial_review)
+    monkeypatch.setattr(w.service.account_image_billing, "debit", debit)
+
+    async def simulate():
+        tasks.start(1)
+        try:
+            assert main._start_v3_project_generation_background(w.project, w.job, w.auto)
+            await asyncio.to_thread(w.execute)
+            record = w.service.job_store.get(w.job)
+            assert record.status.value == "finalizing" and list(record.account_image_billing.output_ids) == reviewed
+            assert w.debits == [(41, Decimal("1.00"), w.job)]
+            monkeypatch.setattr("alchemy_creative_agent_3_0.app.product_api.service.time",
+                                lambda: record.account_image_billing.retry_after + 1)
+            for _ in range(500):
+                await asyncio.sleep(.01)
+                if w.queue or not tasks.tasks:
+                    break
+            if failure != "insufficient_balance":
+                assert len(w.queue) == 1
+                await asyncio.to_thread(w.execute)
+                await asyncio.sleep(.1)
+            assert not w.queue and not tasks.tasks
+        finally:
+            await tasks.close()
+
+    asyncio.run(simulate())
+    record = w.service.job_store.get(w.job)
+    assert len(w.calls) == 2 and len(reviewed) == 1
+    assert w.debits == [(41, Decimal("1.00"), w.job)] * (1 if failure == "insufficient_balance" else 2)
+    assert record.account_image_billing.charged == (failure == "response_lost")
+    assert wallet == ({w.job: Decimal("1.00")} if failure == "response_lost" else {})
+
+
 def test_unknown_api_acceptance_does_not_create_a_replacement(offline_worker, monkeypatch):
     w = offline_worker
     send = httpx.AsyncClient._send_single_request

@@ -20,6 +20,22 @@ class RecoveryTasks:
         self._loop = asyncio.get_running_loop()
         self._slots = asyncio.Semaphore(max(1, concurrency))
 
+    def notify_from_worker(self, product: str, identifier: str, advance: Callable[[str], Awaitable[bool]]) -> None:
+        """Return a worker-thread notification to the owning lifespan."""
+        loop = self._loop
+        if loop is None:
+            return
+
+        def notify():
+            if self._loop is loop:
+                self.watch(product, identifier, advance, immediate=True)
+
+        try:
+            loop.call_soon_threadsafe(notify)
+        except RuntimeError:
+            if not loop.is_closed():
+                raise
+
     def watch(self, product: str, identifier: str, advance: Callable[[str], Awaitable[bool]], *,
               immediate: bool = False) -> None:
         key = (product, identifier)

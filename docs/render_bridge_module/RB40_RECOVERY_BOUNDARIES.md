@@ -34,6 +34,15 @@ frozen set, amount and key, including a held image. Exercise a transient
 wallet failure without a second boot or GET. Only the original settlement
 may continue. Never redo the review or rendering from a frozen charge.
 
+The offline wallet test reproduced a separate missed wakeup. When the
+worker returned a pending charge, only startup and a status GET could
+advance it. Notify the lifespan scheduler from the original generation
+worker after releasing its slot. The stored generation attempt, owner,
+approved IDs and wallet cooldown remain authoritative. Permit a single
+continuation for wallet unavailability. A settlement worker does not own
+the original generation attempt and cannot schedule itself again. Do not
+schedule payment for insufficient balance or missing deliverables.
+
 Use the original queue configuration from first admission. Run offline
 regressions before a guarded release. Then use fresh isolated two-image
 batches, one browser submission each, interrupt after the first saved

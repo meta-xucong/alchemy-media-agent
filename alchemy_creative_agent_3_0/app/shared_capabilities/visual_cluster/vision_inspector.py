@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from copy import copy
 import os
 from pathlib import Path
 import threading
@@ -32,6 +33,7 @@ from ..apparel_construction import APPAREL_CONSTRUCTION_REVIEW_ISSUES
 from .contracts import GeneratedOutputResolution, ReviewEvidencePlan, VisualInspectionReport
 from .review_evidence import review_plan_digest
 from .vision_provider import (
+    OpenAIVisionInspectionProvider,
     VisionInspectionProvider,
     VisionInspectionProviderError,
     VisionInspectionProviderMalformedJSON,
@@ -483,6 +485,34 @@ class VisionOutputInspector:
             self.vision_provider = create_default_vision_provider()
         return self.vision_provider
 
+    def batch_recovery(self, reports: list[VisualInspectionReport]) -> tuple[int, VisionOutputInspector] | None:
+        """Before sealing a batch, use a sibling's working route, never its verdict."""
+        provider = self.vision_provider
+        if not isinstance(provider, OpenAIVisionInspectionProvider) or len(reports) < 2:
+            return None
+        for index, failed in enumerate(reports):
+            if (not failed.job_id or not failed.output_id or failed.verification_state != "verification_failed"
+                    or failed.status != "manual_review" or failed.evidence.get("provider_error_class") != "provider_error"
+                    or failed.evidence.get("provider_review_attempts") != 1):
+                continue
+            for peer in reports:
+                if (peer.job_id != failed.job_id or peer.project_id != failed.project_id
+                        or not peer.output_id or peer.output_id == failed.output_id
+                        or peer.verification_state != "verified"
+                        or peer.evidence.get("provider_pixel_result_certified") is not True):
+                    continue
+                route = peer.evidence.get("vision_route_receipt") or {}
+                attempts = route.get("model_attempts") or []
+                if not attempts or attempts[-1].get("outcome") != "accepted":
+                    continue
+                candidate = provider.for_batch_recovery(
+                    failed.evidence.get("vision_route_receipt") or {}, attempts[-1]["model"])
+                if candidate is not None:
+                    inspector = copy(self)
+                    inspector.vision_provider = candidate
+                    return index, inspector
+        return None
+
     def _vision_model_report(
         self,
         resolution: GeneratedOutputResolution,
@@ -498,9 +528,8 @@ class VisionOutputInspector:
         provider_attempts = max(1, int(getattr(provider, "max_request_attempts", 1) or 1))
         chain_timeout_seconds = min(300.0 * provider_attempts, timeout_seconds * provider_attempts)
         try:
-            # One provider call per inspection. A malformed response or
-            # timeout is an unavailable review result, not a reason to submit
-            # the same image for a second full multimodal evaluation.
+            # One provider call per inspection. Batch recovery is restricted
+            # to confirmed HTTP outages after peer inspections finish.
             payload = _inspect_with_timeout(
                 provider,
                 resolution,

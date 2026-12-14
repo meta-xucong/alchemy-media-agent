@@ -1238,6 +1238,7 @@ def _run_v3_project_generation_background(
     timeout_owner: str | None = None,
 ):
     key = f"{project_id}:{job_id}"
+    result = None
     try:
         if continuation is None:
             generation_payload, continuation = _v3_background_generation_payload_and_continuation(
@@ -1273,7 +1274,7 @@ def _run_v3_project_generation_background(
             background_attempt_id,
             timeout_seconds,
         )
-        _run_v3_handler(
+        result = _run_v3_handler(
             v3_route_handlers.post_project_job_generate,
             project_id,
             job_id,
@@ -1323,6 +1324,14 @@ def _run_v3_project_generation_background(
                     next_task = _reserve_next_v3_background_owner_job_locked(owner_id)
         if owner_id and next_task is not None:
             _submit_v3_background_generation_task(next_task, owner_id)
+    metadata = result.get("metadata") if isinstance(result, dict) else None
+    if metadata and (metadata.get("image_billing") or {}).get("status") == "pending":
+        from app.services.image_recovery import tasks
+
+        async def continue_payment(identifier: str) -> bool:
+            return await _recover_v3_pending_settlement(identifier, from_attempt=background_attempt_id)
+
+        tasks.notify_from_worker("v3", job_id, continue_payment)
 
 
 def _v3_bounded_background_output_count(payload: dict | None) -> int:
@@ -1696,14 +1705,19 @@ def _start_v3_project_generation_background(
     return True
 
 
-async def _recover_v3_pending_settlement(job_id: str) -> bool:
+async def _recover_v3_pending_settlement(job_id: str, *, from_attempt: str | None = None) -> bool:
     """Use the wallet's existing cooldown and job key, without a browser GET."""
     service = v3_route_handlers.service
     record = await asyncio.to_thread(service.job_store.get, job_id)
     if (not record or not record.background_generation_request or not service._billing_owns_finalization(record)
-            or record.generation_result is None or record.account_image_billing.code == "delivery_unavailable"):
+            or record.generation_result is None or record.account_image_billing.code not in {None, "wallet_unavailable"}):
         return False
     md = record.request.metadata
+    # A settlement-only worker never takes ownership of the generating attempt.
+    # Its failed debit cannot create another background retry loop.
+    if from_attempt and (md.get("background_generation_attempt_id") != from_attempt
+                         or record.account_image_billing.code != "wallet_unavailable"):
+        return False
     owner = record.account_image_billing.user_id
     if (not md.get("project_id") or md.get("veyra_user_id") != owner
             or md.get("render_bridge_primary_cancel_requested")
