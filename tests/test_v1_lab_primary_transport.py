@@ -1513,6 +1513,10 @@ def test_native_batch_ack_maintenance_retires_without_product_resume(runtime, mo
 @pytest.mark.parametrize("product", ["v1", "lab"])
 def test_startup_finishes_batch_without_browser_poll(runtime, monkeypatch, product):
     from app import main
+    monkeypatch.setattr(main, "_v3_browse_compute", None)
+    monkeypatch.setattr(main, "_write_v3_local_runtime_descriptor", lambda: None)
+    monkeypatch.setattr(main, "_recover_v3_interrupted_project_planning_operations", lambda: 0)
+    monkeypatch.setattr(main, "_recover_v3_interrupted_background_generations", lambda: 0)
     bridge, api = runtime
     bridge.error = BridgeError("queue_capacity", status=429)
     resolve = PrimaryTransport.resolve

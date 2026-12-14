@@ -389,6 +389,48 @@ def _existing_without_binding(output_store, unit):
     return output_store.get_output(output_id({"execution_key": unit.execution_key})) is not None
 
 
+def resumable_project_batch(record, output_store):
+    """Only re-enter the original series with an unbroken, proven prefix."""
+    from render_bridge_primary import PrimarySettings, PrimaryTransport
+    from render_bridge_primary.core import confirmed_pre_tool_failure
+
+    settings = PrimarySettings.from_env(product="v3")
+    if not settings.enabled:
+        return False
+    md = record.request.metadata
+    owner = str(md.get("veyra_user_id") or md.get("owner_user_id") or "server") + ":" + md["project_id"]
+    job = record.job_id
+    priorities = {asset.asset_id: asset.priority for asset in record.planning_result.series_plan.assets}
+    expected = [f"{job}:{plan.asset_id}:{priorities[plan.asset_id]}:0:0"
+                for plan in record.planning_result.generation_plans]
+    units = PrimaryTransport.read_batch(settings, "v3", owner, job + ":")
+    if len(set(expected)) != len(expected) or set(units) != set(expected[:len(units)]):
+        return False
+    outputs = {item.output_id: item for item in output_store.list_by_job(job)}
+    if record.generation_result is not None and len(outputs) != len(expected):
+        return False
+    if not units:
+        # An executor-queued batch has never crossed the per-job admission gate.
+        return not outputs and not BatchAdmissionGate(settings, owner, job).path.exists()
+    for index, key in enumerate(expected[:len(units)]):
+        result = units[key]
+        original = outputs.pop(output_id(_projection(result)), None)
+        if original is not None:
+            if (result.state not in {"acked", "artifacts_ready", "api_completed", "api_execution_unknown"}
+                    or not _bound_original(original, result, job)):
+                return False
+        elif index != len(units) - 1 or not (
+            (result.route == "api" and result.state == "api_ready")
+            or (result.route == "bridge" and (
+                result.state == "preflight" or _bridge_waiting(result)
+                or (result.state == "artifacts_ready" and result.image is not None)
+                or confirmed_pre_tool_failure(result)
+            ))
+        ):
+            return False
+    return not outputs
+
+
 async def retire_checkpoint(app_request, record):
     """Best-effort duplicate cleanup, never a new execution or native deletion."""
     from render_bridge_primary import PrimarySettings, PrimaryTransport

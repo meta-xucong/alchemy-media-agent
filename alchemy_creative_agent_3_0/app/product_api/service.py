@@ -888,6 +888,8 @@ class ProductJobRecord:
     warnings: list[str] = field(default_factory=list)
     created_at: str = field(default_factory=_utc_now_iso)
     updated_at: str = field(default_factory=_utc_now_iso)
+    # Private, validated executor admission. Never read a worker claim from request metadata.
+    background_generation_request: dict[str, Any] | None = None
 
     @property
     def job_id(self) -> str:
@@ -1071,6 +1073,10 @@ def deserialize_product_job_record(
                 else None
             ),
             balance_estimate=dict(payload.get("balance_estimate") or {}),
+            background_generation_request=(
+                dict(payload["background_generation_request"])
+                if isinstance(payload.get("background_generation_request"), dict) else None
+            ),
             account_image_billing=(
                 V3AccountImageBillingCheckpoint.model_validate(payload["account_image_billing"])
                 if payload.get("account_image_billing") is not None else None
@@ -1421,6 +1427,7 @@ class PersistentProductJobStore(InMemoryProductJobStore):
             ),
             "balance_estimate": dict(record.balance_estimate),
             "account_image_billing": _model_json(record.account_image_billing),
+            "background_generation_request": record.background_generation_request,
             "warnings": list(record.warnings),
             "created_at": record.created_at,
             "updated_at": record.updated_at,
@@ -3515,6 +3522,57 @@ class V3ProductApiService:
         self._expire_background_generation_if_due(record)
         return self._partial_output_recovery_status(record) or self._status_from_record(record)
 
+    @staticmethod
+    def _is_primary_project_batch(record: ProductJobRecord, project_id: str) -> bool:
+        md = record.request.metadata
+        return bool(
+            project_id and md.get("project_id") == project_id and md.get("project_mode")
+            and md.get("require_real_images") is True and md.get("render_bridge_primary_no_image_sha") is True
+            and not md.get("render_bridge_primary_cancel_requested") and not md.get("render_bridge_native_plan")
+            and md.get("generation_channel") != "mcp" and record.planning_result
+            and len(record.planning_result.generation_plans) > 1
+        )
+
+    def admit_background_batch(self, project_id: str, job_id: str, payload: dict) -> None:
+        """Freeze the accepted Generate options before the in-process executor can lose them."""
+        record = self.job_store.get(job_id)
+        if (record is None or record.status != ProductJobStatusValue.PLANNED or record.generation_result is not None
+                or not self._is_primary_project_batch(record, project_id)):
+            return
+        if record.request.metadata.get("veyra_user_id") != payload["metadata"].get("veyra_user_id"):
+            raise ValueError("background_generation_owner_mismatch")
+        if record.background_generation_request is None:
+            record.background_generation_request = payload
+            self.job_store.save(record)
+        elif record.background_generation_request != payload:
+            raise ValueError("background_generation_request_mismatch")
+
+    def interrupted_batch_payload(self, record: ProductJobRecord, project_id: str) -> dict | None:
+        """Hand off a dead worker to the original queue. Never re-plan or reopen terminal work."""
+        from ..generation_router.bridge_primary import resumable_project_batch
+
+        payload = record.background_generation_request
+        finalizing = record.status == ProductJobStatusValue.FINALIZING
+        if (not payload or record.status not in {ProductJobStatusValue.PLANNED, ProductJobStatusValue.GENERATING,
+                                                 ProductJobStatusValue.FINALIZING}
+                or finalizing != (record.generation_result is not None) or self._billing_owns_finalization(record)
+                or not self._is_primary_project_batch(record, project_id)
+                or record.request.metadata.get("veyra_user_id") != payload["metadata"].get("veyra_user_id")
+                or not resumable_project_batch(record, self.output_store)):
+            return None
+        if record.status != ProductJobStatusValue.PLANNED:
+            md = record.request.metadata
+            if md.get("background_generation_attempt_id") != md["background_generation_watchdog"]["background_attempt_id"]:
+                return None
+            if finalizing:
+                return payload
+            record.status = ProductJobStatusValue.PLANNED
+            md.pop("background_generation_watchdog", None)
+            md.pop("background_generation_attempt_id", None)
+            record.lifecycle = self._build_lifecycle(record)
+            self.job_store.save(record)
+        return payload
+
     def mark_job_generating(
         self,
         job_id: str,
@@ -3537,8 +3595,17 @@ class V3ProductApiService:
         record = self.job_store.get(job_id)
         if record is None:
             return self._not_found_status(job_id)
-        if record.status in {ProductJobStatusValue.PLANNED, ProductJobStatusValue.BLOCKED, ProductJobStatusValue.FAILED}:
-            record.status = ProductJobStatusValue.GENERATING
+        prior = record.request.metadata.get("background_generation_watchdog") or {}
+        review_handoff = (
+            record.status == ProductJobStatusValue.FINALIZING and record.background_generation_request
+            and not self._billing_owns_finalization(record) and background_attempt_id and background_runtime_id
+            and isinstance(prior, dict) and prior.get("runtime_id") and prior["runtime_id"] != background_runtime_id
+        )
+        if review_handoff or record.status in {
+            ProductJobStatusValue.PLANNED, ProductJobStatusValue.BLOCKED, ProductJobStatusValue.FAILED,
+        }:
+            if not review_handoff:
+                record.status = ProductJobStatusValue.GENERATING
             if background_attempt_id:
                 watchdog = {
                     "background_attempt_id": str(background_attempt_id),

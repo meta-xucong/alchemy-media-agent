@@ -1,0 +1,253 @@
+"""Offline worker restart through V3's actual project and delivery paths."""
+import asyncio
+import base64
+from decimal import Decimal
+import hashlib
+from io import BytesIO
+import json
+from pathlib import Path
+from types import SimpleNamespace
+
+import httpx
+import pytest
+from PIL import Image
+
+from app import main
+from alchemy_creative_agent_3_0.app.product_api.outputs import V3GeneratedOutputStore
+from alchemy_creative_agent_3_0.app.product_api.route_handlers import V3ProductRouteHandlers
+from alchemy_creative_agent_3_0.app.product_api.service import PersistentProductJobStore
+from alchemy_creative_agent_3_0.app.project_mode.store import PersistentProjectStore
+from alchemy_creative_agent_3_0.tests.ecommerce_test_support import ecommerce_test_service
+from render_bridge_primary import PrimaryTransport
+from render_bridge_primary.http import BridgeClient, BridgeError
+
+
+class WorkerStopped(BaseException):
+    pass
+
+
+@pytest.fixture
+def offline_worker(tmp_path, monkeypatch):
+    config = tmp_path / "primary.json"
+    config.write_text(json.dumps(dict(schema_version="1", mode="enabled", profiles=["codex-image"],
+                                      base_url="https://offline.invalid", workspace="offline")), encoding="utf-8")
+    monkeypatch.setenv("ALCHEMY_RENDER_BRIDGE_PRIMARY_CONFIG", str(config))
+    monkeypatch.setenv("ALCHEMY_RENDER_BRIDGE_PRIMARY_STATE_ROOT", str(tmp_path / "ledger"))
+    monkeypatch.setenv("ALCHEMY_RENDER_BRIDGE_PRIMARY_TOKEN", "test")
+    monkeypatch.setenv("ALCHEMY_RENDER_BRIDGE_URL", "https://offline.invalid")
+    monkeypatch.setenv("ALCHEMY_RENDER_BRIDGE_WORKSPACE", "offline")
+    monkeypatch.setenv("ALCHEMY_V3_OUTPUT_DIR", str(tmp_path / "outputs"))
+    monkeypatch.setenv("V3_VISION_INSPECTION_ENABLED", "false")
+    monkeypatch.setattr(main.settings, "default_image_provider", "openai_gpt_image")
+    monkeypatch.setattr(main.settings, "openai_api_key", "sk-offline")
+    monkeypatch.setattr(main.settings, "openai_base_url", "https://offline.invalid/v1")
+    monkeypatch.setattr(main.settings, "openai_image_gateway_managed_failover", True)
+    monkeypatch.setattr(main.settings, "veyra_auth_enabled", False)
+    calls = []
+    queue = []
+    debits = []
+
+    async def unavailable(*args):
+        raise BridgeError("bridge_unreachable")
+
+    async def offline(self, request):
+        assert request.url.path.endswith("/images/generations")
+        calls.append(request.headers["x-client-request-id"])
+        buf = BytesIO()
+        Image.new("RGB", (1024, 1024), "blue" if len(calls) == 1 else "orange").save(buf, format="PNG")
+        return httpx.Response(200, request=request, json={"created": 1, "data": [
+            {"b64_json": base64.b64encode(buf.getvalue()).decode()}]})
+
+    def boot():
+        for name in ("jobs", "live_attempts", "watchdogs", "owner_by_job", "owner_active", "pending_by_owner"):
+            monkeypatch.setattr(main, "_v3_background_generation_" + name, {})
+        service = ecommerce_test_service(job_store=PersistentProductJobStore(tmp_path / "jobs"),
+                                         output_store=V3GeneratedOutputStore(tmp_path / "outputs"))
+        service.account_image_billing = SimpleNamespace(
+            prepare=lambda user, count: Decimal("1.00"),
+            debit=lambda user, amount, job: debits.append((user, amount, job)),
+        )
+        handlers = V3ProductRouteHandlers(service=service, project_store=PersistentProjectStore(tmp_path / "projects"))
+        monkeypatch.setattr(main, "v3_route_handlers", handlers)
+        monkeypatch.setattr(main, "_v3_background_generation_runtime_id", main.uuid4().hex)
+        return handlers
+
+    def execute():
+        func, args = queue.pop(0)
+        func(*args)
+
+    monkeypatch.setattr(BridgeClient, "capabilities", unavailable)
+    monkeypatch.setattr(httpx.AsyncClient, "_send_single_request", offline)
+    monkeypatch.setattr(main, "_v3_generation_executor",
+                        SimpleNamespace(submit=lambda f, *args: queue.append((f, args))))
+    handlers = boot()
+    project = dict(user_goal="Two lake illustrations", primary_template_id="general_template")
+    pid = handlers.post_projects(main._v3_payload_with_veyra_owner(project, 41))["project"]["project_id"]
+    meta = dict(veyra_user_id=41, require_real_images=True, requested_image_count=2, requested_image_size="1:1",
+                v3_user_initiated_generation=True, disable_visual_auto_retry=True)
+    auto = dict(quality_mode="standard", metadata=meta)
+    body = dict(user_input="Two separate square prints of a boat, first sunrise, then sunset.",
+                template_id="general_template", use_project_context=True, uploaded_asset_ids=[], metadata=meta)
+    status = handlers.post_project_job(pid, main._v3_project_job_payload_with_auto_generate_intent(body, auto))
+    job = status["job_id"]
+    assert status["status"] == "planned"
+    return SimpleNamespace(boot=boot, execute=execute, calls=calls, queue=queue, job=job, project=pid,
+                           auto=auto, debits=debits, service=handlers.service)
+
+
+@pytest.mark.parametrize("damage", ["none", "missing", "cancel", "no_journal"])
+def test_project_restart_requires_bound_prefix_and_only_sends_missing_unit(offline_worker, monkeypatch, tmp_path, damage):
+    w = offline_worker
+    resolve = PrimaryTransport.resolve
+
+    async def stop_second(self, request, **kwargs):
+        if w.calls and not self.has_binding(request):
+            raise WorkerStopped
+        return await resolve(self, request, **kwargs)
+
+    assert main._start_v3_project_generation_background(w.project, w.job, w.auto)
+    with monkeypatch.context() as patch:
+        patch.setattr(PrimaryTransport, "resolve", stop_second)
+        with pytest.raises(WorkerStopped):
+            w.execute()
+    assert len(w.calls) == 1
+    service = w.boot().service
+    first, = service.output_store.list_by_job(w.job)
+    path = Path(first.file_path)
+    original = hashlib.sha256(path.read_bytes()).digest()
+    if damage == "missing":
+        path.unlink()
+    elif damage == "cancel":
+        record = service.job_store.get(w.job)
+        record.request.metadata["render_bridge_primary_cancel_requested"] = True
+        service.job_store.save(record)
+    elif damage == "no_journal":
+        (tmp_path / "ledger" / "v3" / "primary.sqlite3").rename(tmp_path / "saved.sqlite3")
+
+    main._recover_v3_interrupted_background_generations()
+    if damage != "none":
+        assert not w.queue and len(w.calls) == 1
+        return
+    assert len(w.queue) == 1
+    w.execute()
+    assert service.job_store.get(w.job).status.value == "generated"
+    assert len(service.output_store.list_by_job(w.job)) == 2
+    assert hashlib.sha256(path.read_bytes()).digest() == original
+    assert len(w.calls) == len(set(w.calls)) == 2
+    assert not w.debits  # No vision provider, manual review is not billable.
+    w.boot()
+    main._recover_v3_interrupted_background_generations()
+    assert not w.queue
+
+
+def test_only_accepted_executor_work_survives_queued_restart(offline_worker):
+    w = offline_worker
+    w.boot()
+    main._recover_v3_interrupted_background_generations()
+    assert not w.queue  # An unclaimed planning record alone cannot authorize generation.
+    assert main._start_v3_project_generation_background(w.project, w.job, w.auto)
+    w.queue.clear()
+    service = w.boot().service
+    main._recover_v3_interrupted_background_generations()
+    assert len(w.queue) == 1
+    w.execute()
+    assert service.job_store.get(w.job).status.value == "generated"
+    assert len(w.calls) == len(set(w.calls)) == 2
+
+
+@pytest.mark.parametrize("boundary", ["review", "vision_unavailable", "debit"])
+def test_restart_finalizing_never_reenters_generation(offline_worker, monkeypatch, boundary):
+    from app.services.image_recovery import tasks
+
+    w = offline_worker
+    assert main._start_v3_project_generation_background(w.project, w.job, w.auto)
+
+    def approve_offline(service):
+        review = service._attach_post_generation_review
+
+        def approved(*args, **kwargs):
+            result = review(*args, **kwargs)
+            for item in result.metadata["post_generation_review_package"]["inspections"]:
+                item.update(status="pass", mode="vision_model", verification_state="verified",
+                            evidence={"provider_pixel_result_certified": True})
+            return result
+
+        monkeypatch.setattr(service, "_attach_post_generation_review", approved)
+
+    def stop(*args, **kwargs):
+        if boundary == "debit":
+            w.debits.append(args)
+        raise WorkerStopped
+
+    if boundary == "debit":
+        approve_offline(w.service)
+        monkeypatch.setattr(w.service.account_image_billing, "debit", stop)
+    else:
+        monkeypatch.setattr(w.service, "_attach_post_generation_review", stop)
+    with pytest.raises(WorkerStopped):
+        w.execute()
+    service = w.boot().service
+    if boundary == "review":
+        approve_offline(service)
+    record = service.job_store.get(w.job)
+    assert record.status.value == "finalizing"
+    assert len(w.calls) == 2
+    monkeypatch.setattr(service.scenario_runtime, "generate_job", lambda *a, **k: pytest.fail("replayed generation"))
+
+    async def restart():
+        tasks.start(1)
+        try:
+            main._recover_v3_interrupted_background_generations()
+            if boundary == "debit":
+                assert ("v3", w.job) in tasks.tasks
+                assert not w.queue
+                # Advance past the stored wallet cooldown without a browser poll.
+                monkeypatch.setattr("alchemy_creative_agent_3_0.app.product_api.service.time",
+                                    lambda: record.account_image_billing.retry_after + 1)
+                for _ in range(100):
+                    if w.queue:
+                        break
+                    await asyncio.sleep(.01)
+            assert len(w.queue) == 1
+        finally:
+            await tasks.close()
+
+    asyncio.run(restart())
+    w.execute()
+    assert len(w.calls) == 2
+    saved = service.job_store.get(w.job)
+    if boundary == "vision_unavailable":
+        assert saved.status.value == "blocked"
+        assert not w.debits
+        return
+    assert saved.status.value == "generated"
+    assert saved.account_image_billing.charged
+    if boundary == "debit":
+        assert w.debits == [(41, Decimal("2.00"), w.job)] * 2
+    else:
+        assert w.debits == [(41, Decimal("2.00"), w.job)]
+
+
+def test_unknown_api_acceptance_does_not_create_a_replacement(offline_worker, monkeypatch):
+    w = offline_worker
+    send = httpx.AsyncClient._send_single_request
+
+    async def lose_response(client, request):
+        response = await send(client, request)
+        if len(w.calls) == 2:
+            raise WorkerStopped
+        return response
+
+    assert main._start_v3_project_generation_background(w.project, w.job, w.auto)
+    with monkeypatch.context() as patch:
+        patch.setattr(httpx.AsyncClient, "_send_single_request", lose_response)
+        with pytest.raises(WorkerStopped):
+            w.execute()
+
+    for _ in range(2):
+        service = w.boot().service
+        main._recover_v3_interrupted_background_generations()
+        assert not w.queue
+        assert len(w.calls) == 2
+        assert len(service.output_store.list_by_job(w.job)) == 1
+        assert not w.debits

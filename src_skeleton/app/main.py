@@ -830,6 +830,12 @@ def _recover_v3_planned_auto_generation(project_id: str, status: dict) -> dict:
     if payload is None:
         return status
     try:
+        store = getattr(getattr(v3_route_handlers, "service", None), "job_store", None)
+        saved = store.get(job_id) if store is not None else None
+        if saved is not None:
+            payload = getattr(saved, "background_generation_request", None) or _v3_payload_with_veyra_owner(
+                payload, saved.request.metadata.get("veyra_user_id"),
+            )
         started = _start_v3_project_generation_background(project_id, job_id, payload)
         refreshed = _run_v3_handler(v3_route_handlers.get_job, job_id)
         if isinstance(refreshed, dict):
@@ -1646,7 +1652,9 @@ def _submit_v3_background_generation_task(
         raise initial_failure
 
 
-def _start_v3_project_generation_background(project_id: str, job_id: str, payload: dict) -> bool:
+def _start_v3_project_generation_background(
+    project_id: str, job_id: str, payload: dict, *, resume_review: bool = False,
+) -> bool:
     key = f"{project_id}:{job_id}"
     metadata = dict((payload or {}).get("metadata") or {})
     owner_id = str(metadata.get("veyra_user_id") or "").strip() or "__anonymous__"
@@ -1656,6 +1664,8 @@ def _start_v3_project_generation_background(project_id: str, job_id: str, payloa
         job_id=job_id,
         background_attempt_id=background_attempt_id,
     )
+    if resume_review:
+        continuation = continuation.model_copy(update={"resume_finalizing_review": True})
     timeout_seconds, timeout_owner = _v3_background_generation_timeout_plan(job_id, payload)
     task = (
         project_id,
@@ -1669,6 +1679,12 @@ def _start_v3_project_generation_background(project_id: str, job_id: str, payloa
     with _v3_background_generation_jobs_lock:
         if key in _v3_background_generation_jobs or key in _v3_background_generation_live_attempts:
             return False
+        admit = getattr(getattr(v3_route_handlers, "service", None), "admit_background_batch", None)
+        if admit is not None:
+            options = dict(worker_payload.get("metadata") or {}, require_real_images=True)
+            if "disable_visual_auto_retry" in metadata:
+                options["disable_visual_auto_retry"] = continuation.disable_visual_auto_retry
+            admit(project_id, job_id, {**worker_payload, "metadata": options})
         _v3_background_generation_jobs[key] = background_attempt_id
         _v3_background_generation_live_attempts[key] = background_attempt_id
         _v3_background_generation_owner_by_job[key] = owner_id
@@ -1680,18 +1696,27 @@ def _start_v3_project_generation_background(project_id: str, job_id: str, payloa
     return True
 
 
-def _recover_v3_interrupted_background_generations() -> int:
-    """Fail closed for persisted in-process work that cannot survive a restart.
+async def _recover_v3_pending_settlement(job_id: str) -> bool:
+    """Use the wallet's existing cooldown and job key, without a browser GET."""
+    service = v3_route_handlers.service
+    record = await asyncio.to_thread(service.job_store.get, job_id)
+    if (not record or not record.background_generation_request or not service._billing_owns_finalization(record)
+            or record.generation_result is None or record.account_image_billing.code == "delivery_unavailable"):
+        return False
+    md = record.request.metadata
+    owner = record.account_image_billing.user_id
+    if (not md.get("project_id") or md.get("veyra_user_id") != owner
+            or md.get("render_bridge_primary_cancel_requested")
+            or record.background_generation_request["metadata"].get("veyra_user_id") != owner):
+        return False
+    if await asyncio.to_thread(service.account_image_billing_retry_owner, job_id) != owner:
+        return True
+    _start_v3_project_generation_background(md["project_id"], job_id, {"metadata": {"veyra_user_id": owner}})
+    return False
 
-    V3 Project Mode deliberately owns one asynchronous worker per logical Job.
-    The worker and its timer live in this process, so a process restart cannot
-    safely resume their in-flight Provider call or infer whether the Gateway
-    received it.  A durable ``generating`` record from another runtime must
-    therefore become an explicit terminal interruption, never a silent wait or
-    automatic replay.  This runtime uses a singleton local worker/store pair;
-    distributed worker recovery requires a durable queue and is outside this
-    in-process executor contract.
-    """
+
+def _recover_v3_interrupted_background_generations() -> int:
+    """Resume verified local batches. Close unproven attempts without provider replay."""
 
     job_store = v3_route_handlers.service.job_store
     iter_all_records = getattr(job_store, "iter_all_records", None)
@@ -1704,17 +1729,43 @@ def _recover_v3_interrupted_background_generations() -> int:
     recovered = 0
     try:
         for record in records:
+            if record.status == ProductJobStatusValue.PLANNED and getattr(record, "background_generation_request", None):
+                try:
+                    project_id = str(record.request.metadata.get("project_id") or "")
+                    payload = v3_route_handlers.service.interrupted_batch_payload(record, project_id)
+                    if payload is not None:
+                        recovered += int(_start_v3_project_generation_background(project_id, record.job_id, payload))
+                except Exception:
+                    logger.exception("V3 could not restore queued batch job=%s", record.job_id)
+                continue
             if record.status not in {ProductJobStatusValue.GENERATING, ProductJobStatusValue.FINALIZING}:
                 continue
             metadata = dict(record.request.metadata)
             watchdog = metadata.get("background_generation_watchdog")
-            if not isinstance(watchdog, dict) or not watchdog.get("enabled"):
+            admitted = getattr(record, "background_generation_request", None)
+            if not isinstance(watchdog, dict) or not (watchdog.get("enabled") or admitted):
                 continue
             attempt_id = str(watchdog.get("background_attempt_id") or "")
             project_id = str(metadata.get("project_id") or "")
             prior_runtime_id = str(watchdog.get("runtime_id") or "")
             if not attempt_id or not project_id or prior_runtime_id == _v3_background_generation_runtime_id:
                 continue
+            if admitted and prior_runtime_id:
+                try:
+                    if v3_route_handlers.service._billing_owns_finalization(record):
+                        from app.services.image_recovery import tasks
+
+                        tasks.watch("v3", record.job_id, _recover_v3_pending_settlement, immediate=True)
+                        continue
+                    payload = v3_route_handlers.service.interrupted_batch_payload(record, project_id)
+                    if payload is not None:
+                        recovered += int(_start_v3_project_generation_background(
+                            project_id, record.job_id, payload,
+                            resume_review=record.status == ProductJobStatusValue.FINALIZING,
+                        ))
+                        continue
+                except Exception:
+                    logger.exception("V3 could not verify interrupted batch job=%s", record.job_id)
             try:
                 status = _run_v3_handler(
                     v3_route_handlers.mark_project_job_generation_worker_failed,
@@ -1778,7 +1829,7 @@ def _recover_v3_interrupted_background_generations_on_startup() -> None:
     recovered = _recover_v3_interrupted_background_generations()
     if recovered:
         logger.warning(
-            "V3 restart recovery closed %s interrupted in-process background generation attempt(s) without replay.",
+            "V3 restart recovery handled %s interrupted background generation attempt(s).",
             recovered,
         )
 

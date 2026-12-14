@@ -10,6 +10,7 @@ import re
 import sqlite3
 import time
 import warnings
+from contextlib import closing
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -375,7 +376,32 @@ class PrimaryTransport:
                        (request.key,request.digest,'preflight',_json(data)))
         return self._read(request)
 
-    def _result(self, row):
+    @classmethod
+    def read_batch(cls, settings, product, owner_id, unit_prefix):
+        """Inspect existing units without creating a database, client, task or claim.
+
+        This checks identity only. Normal resolve must still match the full request
+        digest before a checkpoint can be used or another image admitted.
+        """
+        path = Path(settings.state_dir) / 'primary.sqlite3'
+        if not path.is_file():
+            return {}
+        units = {}
+        with closing(sqlite3.connect(path.resolve().as_uri() + '?mode=ro', uri=True)) as db:
+            db.row_factory = sqlite3.Row
+            for row in db.execute("SELECT * FROM units WHERE instr(json_extract(data,'$.unit_id'),?)=1",
+                                  (unit_prefix,)):
+                data = json.loads(row['data'])
+                request = PrimaryRequest(product, owner_id, data['unit_id'], '', {})
+                if (data['product'] != product or data['owner_hash'] != _hash(owner_id.encode())
+                        or row['key'] != request.key or data['origin_key'] != 'rb_' + request.key
+                        or data['execution_key'] != request.execution_key or row['state'] != data['state']):
+                    raise PrimaryError('batch_identity_mismatch')
+                units[request.unit_id] = cls._result(row)
+        return units
+
+    @staticmethod
+    def _result(row):
         data=json.loads(row['data']); image=None
         if row['image'] is not None and not data.get('cancel_requested'):
             meta=data['image']; image=OriginalImage(bytes(row['image']),meta['mime_type'],meta['width'],meta['height'])

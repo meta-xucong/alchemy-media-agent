@@ -1669,7 +1669,13 @@ def test_pr39_unparseable_legacy_parameters_resume_only_exact_existing_digest(is
 
 
 def test_direct_batch_restarts_without_polling_or_queue_takeover(isolated, monkeypatch):
+    from dataclasses import replace
+    from unittest.mock import AsyncMock
     import app.main as main
+    monkeypatch.setattr(main, "settings", replace(main.settings, sync_github_on_startup=False,
+                        enable_remote_github_sync=False, task_queue_inline_worker_enabled=False))
+    monkeypatch.setattr(main.PrimaryHealthMonitor, "run_forever", AsyncMock())
+    monkeypatch.setattr(main, "_prewarm_case_search_index", AsyncMock())
     req = request()
     req.prompt_plan.provider_parameters["count"] = 2
     job = asyncio.run(generation.create_running_image_job(req))
