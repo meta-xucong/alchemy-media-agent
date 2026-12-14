@@ -1170,6 +1170,41 @@ def test_claimed_api_failure_preserves_the_first_outcome(isolated, monkeypatch, 
         assert "余额或额度不足" in result.error["message"]
 
 
+@pytest.mark.parametrize("kind", ["before_send", "timeout", "conflict"])
+def test_api_delivery_evidence_survives_queue_readback(isolated, monkeypatch, kind):
+    from app.providers.images.base import V2ImageProviderNotConfiguredError, V2ImageProviderRuntimeError
+    from app.services.queue_worker import _job_retry_directive
+
+    isolated.api = True
+    calls, closed = [], []
+    isolated.reject_api = lambda unit, status, **kw: closed.append((unit.key, status, kw))
+
+    class Provider:
+        async def generate(self, arg):
+            calls.append(arg.client_request_id)
+            if kind == "before_send":
+                raise V2ImageProviderNotConfiguredError("missing configuration")
+            if kind == "timeout":
+                raise TimeoutError("lost response")
+            raise V2ImageProviderRuntimeError("conflicting evidence", detail={
+                "http_status": 422, "operation": "images.generate",
+                "transport_outcome": {"request_state": "accepted_unknown"},
+            })
+
+    async def select(_hint):
+        return Provider()
+
+    monkeypatch.setattr(generation, "get_v2_image_provider", select)
+    result = run_immediate(generation.create_image_job(request(), job_id="api-evidence"))
+    readback = run_immediate(generation.create_image_job(request(), job_id="api-evidence"))
+    assert result.status == "failed" and not result.outputs
+    assert result.error == readback.error and len(calls) == 1
+    assert _job_retry_directive(result.error) is None
+    expected = "api_not_submitted" if kind == "before_send" else "api_execution_unknown"
+    assert result.error["detail"]["state"] == expected
+    assert closed == ([(calls[0], None, {"not_submitted": True})] if kind == "before_send" else [])
+
+
 def test_claimed_openai_unit_sends_one_post_with_the_original_request_id(monkeypatch):
     from app.providers.images.base import V2ImageProviderRequest, V2ImageProviderRuntimeError
     from app.providers.images import openai_gpt_image_2 as provider

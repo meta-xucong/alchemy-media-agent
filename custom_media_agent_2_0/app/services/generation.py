@@ -108,7 +108,7 @@ async def create_image_job(
             return await finish_image_review(previous)
         if previous and previous.status == "failed":
             detail = (previous.error or {}).get("detail") or {}
-            if isinstance(detail, dict) and detail.get("state") in {"api_rejected", "api_execution_unknown"}:
+            if isinstance(detail, dict) and detail.get("state") in {"api_rejected", "api_not_submitted", "api_execution_unknown"}:
                 return previous
     if frozen:
         preflight = {"status": "passed"}

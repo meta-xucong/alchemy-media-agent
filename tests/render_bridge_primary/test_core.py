@@ -423,6 +423,59 @@ def test_api_rejection_closes_the_same_claim(tmp_path):
     assert client.calls == 1
 
 
+@pytest.mark.parametrize("state,status,expected", [
+    ("terminal_failed", 422, "terminal_failed"),
+    ("not_started", None, "not_submitted"),
+    ("terminal_failed", 503, "accepted_unknown"),
+    ("accepted_unknown", 422, "accepted_unknown"),
+    ("pixels_received", 400, "accepted_unknown"),
+    ("terminal_failed", None, "accepted_unknown"),
+    ("not_started", 504, "accepted_unknown"),
+])
+def test_claim_failure_requires_proof(state, status, expected):
+    from render_bridge_primary.api_outcome import api_failure_outcome
+    failure = RuntimeError("private upstream response")
+    failure.detail = {"transport_outcome": {"request_state": state, "status_code": status}}
+    _, details = api_failure_outcome(failure)
+    assert details["request_state"] == expected
+    assert "private" not in str(details)
+    failure.detail["transport_attempts"] = [
+        {"request_state": "accepted_unknown", "fresh_upstream_request": True},
+        failure.detail["transport_outcome"],
+    ]
+    assert api_failure_outcome(failure)[1]["request_state"] == "accepted_unknown"
+
+
+def test_server_failure_is_not_a_rejection_and_late_completion_cannot_undo_rejection(tmp_path):
+    client = Client()
+    client.outcome = BridgeError("queue_capacity", status=429)
+    transport = PrimaryTransport(settings(tmp_path), client=client)
+    unit = request()
+    asyncio.run(transport.resolve(unit))
+    assert transport.claim_api(unit)
+    with pytest.raises(PrimaryError):
+        transport.reject_api(unit, 503)
+    stale = json.loads(transport._read(unit)["data"])
+    assert stale["state"] == "api_execution_unknown"
+    transport.reject_api(unit, 422)
+    transport._save(unit, stale, state="api_completed")
+    assert transport.cached_result(unit).state == "failed"
+    assert not transport.claim_api(unit)
+
+
+def test_cancel_wins_over_a_late_api_failure(tmp_path):
+    client = Client()
+    client.outcome = BridgeError("queue_capacity", status=429)
+    transport = PrimaryTransport(settings(tmp_path), client=client)
+    unit = request()
+    asyncio.run(transport.resolve(unit))
+    assert transport.claim_api(unit)
+    asyncio.run(transport.cancel(unit))
+    transport.reject_api(unit, 422)
+    assert transport.cached_result(unit).state == "cancel_requested"
+    assert not transport.claim_api(unit)
+
+
 def test_hard_controls_reject_before_create(tmp_path):
     c=Client(); t=PrimaryTransport(settings(tmp_path),client=c)
     results={}

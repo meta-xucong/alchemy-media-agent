@@ -215,6 +215,7 @@ async def run_primary(job, request, *, edit=False, existing_task_ids=None):
 async def _run_owned(job, request, *, edit, transport, existing, existing_task_ids=None):
     from app.services import image_service
     from app.providers.registry import registry
+    from render_bridge_primary.api_outcome import api_failure_outcome, close_proven_failure, stored_failure
     from render_bridge_primary.core import confirmed_pre_tool_failure
 
     existing_task_indices = None
@@ -314,6 +315,13 @@ async def _run_owned(job, request, *, edit, transport, existing, existing_task_i
                     "primary_provenance": dict(result.provenance)}
             outputs.extend(image_service._store_outputs(job, [item], request=request))
         else:
+            previous = stored_failure(result)
+            if previous:
+                _stop_api(job, previous[1])
+                return True
+            if result.state != "api_ready":
+                _stop_api(job, {"request_state": "accepted_unknown"})
+                return True
             provider = await registry.select_image(request.provider_preference)
             single = request.model_copy(update={"prompt_plan": request.prompt_plan.model_copy(update={"count": 1})})
             job.provider = provider.name
@@ -321,14 +329,15 @@ async def _run_owned(job, request, *, edit, transport, existing, existing_task_i
                 image_service.validate_asset_plan_with_provider(single.asset_plan, await provider.capabilities())
             job.cost_estimate = await provider.estimate_cost(single)
             if not transport.claim_api(unit):
-                job.status = JobStatus.generating
-                job.error = ProviderError(code="api_execution_unknown", message="The original provider execution requires reconciliation.", retryable=False)
+                _stop_api(job, {"request_state": "accepted_unknown"})
                 return True
             try:
                 generated = await provider.edit(single) if edit else await provider.generate(single)
-            except Exception:
-                job.status = JobStatus.generating
-                job.error = ProviderError(code="api_execution_unknown", message="The original provider execution requires reconciliation.", retryable=False)
+            except Exception as exc:
+                _, outcome = api_failure_outcome(exc)
+                close_proven_failure(transport, unit, outcome)
+                state["units"][str(index)] = dict(transport.cached_result(unit).provenance)
+                _stop_api(job, outcome)
                 return True
             current = repository.get_job(job.id)
             if current and current.status == JobStatus.canceled:
@@ -349,6 +358,19 @@ async def _run_owned(job, request, *, edit, transport, existing, existing_task_i
     job.outputs = outputs
     job.status, job.error = JobStatus.ready, None
     return True
+
+
+def _stop_api(job, outcome):
+    if outcome["request_state"] == "terminal_failed":
+        job.status = JobStatus.failed
+        code, message = "api_rejected", f"The image API rejected this request (HTTP {outcome['status_code']})."
+    elif outcome["request_state"] == "not_submitted":
+        job.status = JobStatus.failed
+        code, message = "api_not_submitted", "The image API request could not be sent."
+    else:
+        job.status = JobStatus.generating
+        code, message = "api_execution_unknown", "The API may have accepted this request. Automatic retry is disabled."
+    job.error = ProviderError(code=code, message=message, retryable=False)
 
 
 async def finish_primary(job, request):
@@ -456,7 +478,7 @@ def public_image_job(job):
         return job
     state = job.raw_response_summary[KEY]
     allowed = {
-        "policy_version", "product", "profile", "route", "state", "reason", "origin_key", "canvas",
+        "policy_version", "product", "profile", "route", "state", "reason", "origin_key", "canvas", "api_http_status",
         "execution_key", "task_id", "receipt_id", "attempt_id", "execution_profile_id",
         "execution_profile_revision", "actual_provider", "provider_evidence", "actual_model",
         "model_evidence", "queue_count", "queue_limit", "queue_observed_at", "queue_snapshot_diagnostic",

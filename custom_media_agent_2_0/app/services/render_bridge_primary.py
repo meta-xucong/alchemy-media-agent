@@ -20,15 +20,13 @@ from app.services import task_queue
 from app.services.uploaded_assets import uploaded_asset_path
 
 ATTENTION_MESSAGES = {
+    "api_not_submitted": "生图请求未发往 API，请检查生图服务配置。",
     "codex_image_tool_arguments_rejected": "Codex 图片工具拒绝了不支持的参数，生图请求未发送。",
     "api_execution_unknown": "API 执行结果未知（请求可能已到达上游）；系统不会自动重试，以免重复生成或扣费。本次未收到可展示的图片。",
     "codex_turn_timed_out": "Codex 生图超过 600 秒；本机进程已停止，Bridge 确认后已释放执行名额，但上游可能仍完成。重新生成可能产生重复结果；本任务不会自动切换 API。",
     "codex_turn_timeout_unconfirmed": "Codex 生图超过 600 秒，但 Bridge 未能确认本机进程已退出；名额仍被占用并等待对账。本任务不会自动切换 API。",
     "execution_reconciliation_overdue": "执行租约已过期，但没有证据证明上游执行已停止。任务仍保留在 Bridge 中，请核对同一任务。",
 }
-
-API_REJECTION_STATUSES = {400, 401, 402, 403, 404, 405, 413, 415, 422, 429}
-
 
 def transport(job_id: str | None = None):
     from render_bridge_primary import PrimarySettings, PrimaryTransport
@@ -416,6 +414,7 @@ async def generate(record: dict, select_provider):
 
 async def _generate(record: dict, select_provider, client):
     from app.providers.images import V2ImageProviderRequest
+    from render_bridge_primary.api_outcome import api_failure_outcome, close_proven_failure, stored_failure
     from render_bridge_primary.core import confirmed_pre_tool_failure
 
     if record.get('cache_retired'):
@@ -472,10 +471,12 @@ async def _generate(record: dict, select_provider, client):
                     _, adaptation = _codex_cli_adaptation(dict(request.prompt_plan.provider_parameters), len(unit.references))
                 result = provider_result(decision, parameter_adaptation=adaptation)
             else:
-                status = decision.provenance.get("api_http_status")
-                if decision.state == "failed" and status in API_REJECTION_STATUSES:
-                    raise BridgeWait("api_rejected", terminal=True, api_http_status=status,
+                previous = stored_failure(decision)
+                if previous:
+                    raise BridgeWait(previous[0], terminal=True, api_http_status=previous[1].get("status_code"),
                                      api_request_id=decision.execution_key)
+                if decision.state == "api_execution_unknown":
+                    raise BridgeWait("api_execution_unknown", terminal=True, api_request_id=decision.execution_key)
                 required = [image for image in request.input_images if image.provider_input_required]
                 if len(required) != len(record["references"]):
                     raise BridgeWait("frozen_reference_missing", terminal=True)
@@ -494,16 +495,15 @@ async def _generate(record: dict, select_provider, client):
                     result = await provider.generate(V2ImageProviderRequest(run_id=request.run_id,
                         prompt_plan=request.prompt_plan.model_copy(update={"provider_parameters": params}),
                         input_images=request.input_images, client_request_id=decision.execution_key))
-                except V2ImageProviderError as exc:
-                    status = exc.detail.get("http_status")
-                    if status in API_REJECTION_STATUSES:
-                        task_queue.persist_claimed_operation(lambda: client.reject_api(unit, status))
-                        raise BridgeWait("api_rejected", terminal=True, api_http_status=status,
-                                         api_request_id=decision.execution_key) from exc
-                    if exc.retryable or exc.detail.get("operation") in {"images.generate", "images.edit"}:
-                        raise BridgeWait("api_execution_unknown", terminal=True, api_http_status=status,
-                                         api_request_id=decision.execution_key) from exc
-                    raise
+                except (V2ImageProviderError, TimeoutError, ConnectionError) as exc:
+                    _, outcome = api_failure_outcome(exc)
+                    if outcome["request_state"] != "accepted_unknown":
+                        task_queue.persist_claimed_operation(lambda: close_proven_failure(client, unit, outcome))
+                        code = "api_rejected" if outcome["request_state"] == "terminal_failed" else "api_not_submitted"
+                    else:
+                        code = "api_execution_unknown"
+                    raise BridgeWait(code, terminal=True, api_http_status=outcome.get("status_code"),
+                                     api_request_id=decision.execution_key) from exc
                 if len(result.outputs) != 1:
                     raise BridgeWait("api_output_count_mismatch", terminal=True)
                 for output in result.outputs:

@@ -958,6 +958,32 @@ def test_partial_product_result_can_cancel_remaining_bridge_unit(rig):
     assert rig.client.cancels == ['task_1']
 
 
+@pytest.mark.parametrize("state,status", [("terminal_failed", 402), ("not_started", None)])
+def test_proven_api_failure_is_durable_and_non_replayable(rig, monkeypatch, state, status):
+    rig.client.error = BridgeError("queue_capacity", status=429)
+    calls = []
+    async def reject(request):
+        calls.append(request)
+        raise ProviderRuntimeError("private upstream text", detail={
+            "transport_outcome": {"request_state": state, "status_code": status},
+        })
+    monkeypatch.setattr(rig.provider, "_app_provider", lambda name: SimpleNamespace(generate=reject))
+    for _ in range(2):
+        with pytest.raises(ProviderRuntimeError) as caught:
+            rig.provider.generate(rig.request)
+        assert caught.value.provider == "api"
+        assert caught.value.detail["transport_outcome"]["request_state"] == (
+            "not_submitted" if state == "not_started" else "terminal_failed")
+        assert "private" not in str(caught.value)
+        transport = rig.transport_type(rig.cfg, client=rig.client)
+        unit = adapter.request_for(calls[0], transport)
+        result = transport.cached_result(unit)
+        assert result.state == "failed" and result.route == "api"
+        assert result.provenance.get("api_http_status") == status
+        assert not transport.claim_api(unit)
+    assert len(calls) == 1 and not rig.store.list_outputs()
+
+
 def test_api_fallback_ambiguous_response_is_never_repeated(rig, monkeypatch):
     rig.client.error = BridgeError('queue_capacity', status=429)
     calls = []

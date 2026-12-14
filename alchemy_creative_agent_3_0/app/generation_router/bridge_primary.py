@@ -14,6 +14,7 @@ from pathlib import Path
 from app.providers.base import ProviderRuntimeError
 from app.schemas import ImageGenerationResult
 from app.services.asset_planning import reference_image_paths
+from render_bridge_primary.api_outcome import api_failure_outcome as _api_failure_outcome, close_proven_failure, stored_failure
 from render_bridge_primary.canvas import CANVAS_ERRORS, Canvas, bind_canvas
 
 CONTEXT = "v3_bridge_primary_context"
@@ -141,48 +142,6 @@ def _error(code, provenance=None, *, provider="render_bridge", message=None, api
             **({"api_transport_outcome": api_transport_outcome} if api_transport_outcome else {}),
         },
     )
-
-
-def _api_failure_outcome(exc):
-    """Classify API failures from structured transport evidence without changing retries."""
-    detail = getattr(exc, "detail", None)
-    detail = detail if isinstance(detail, dict) else {}
-    source = detail.get("transport_outcome")
-    source = source if isinstance(source, dict) else {}
-    provider_code = str(getattr(exc, "code", "") or "").strip().lower()
-    source_state = source.get("request_state")
-    upstream = detail.get("upstream_error")
-    upstream = upstream if isinstance(upstream, dict) else {}
-    upstream_code = detail.get("upstream_code") or upstream.get("upstream_code") or upstream.get("code")
-    if source_state == "not_started" or provider_code == "provider_not_configured":
-        request_state, retryability = "not_submitted", "never"
-        failure_code = provider_code if provider_code != "provider_error" else ""
-        failure_code = (failure_code or source.get("failure_code") or detail.get("failure_code")
-                        or upstream_code or "api_request_not_sent")
-    elif source_state == "terminal_failed":
-        request_state, retryability = "terminal_failed", "never"
-        failure_code = (
-            source.get("failure_code") or upstream_code
-            or (provider_code if provider_code != "provider_error" else "")
-            or "api_provider_failed"
-        )
-    else:
-        request_state, retryability = "accepted_unknown", "status_required"
-        failure_code = "api_execution_unknown"
-    if not isinstance(failure_code, str) or not re.fullmatch(r"[A-Za-z0-9_.-]{1,120}", failure_code):
-        failure_code = "api_provider_failed" if request_state == "terminal_failed" else "api_request_not_sent"
-    result = {"request_state": request_state, "retryability": retryability}
-    phase = source.get("phase")
-    if isinstance(phase, str) and re.fullmatch(r"[A-Za-z0-9_.-]{1,80}", phase):
-        result["phase"] = phase
-    status_code = source.get("status_code")
-    if status_code is None:
-        status_code = detail.get("status_code")
-    if type(status_code) is int and 100 <= status_code <= 599:
-        result["status_code"] = status_code
-    if isinstance(upstream_code, str) and re.fullmatch(r"[A-Za-z0-9_.-]{1,120}", upstream_code):
-        result["upstream_code"] = upstream_code
-    return failure_code, result
 
 
 def _source_request(app_request, *, native_defaults=False):
@@ -535,12 +494,17 @@ async def generate(app_request, legacy_generate, output_store, *, poll_budget_se
                 raise _error("bridge_wait_budget_exhausted", provenance)
             raise _error(result.state, provenance)
         if result.route == "api":
+            previous = stored_failure(result)
+            if previous:
+                code, outcome = previous
+                raise _error(code, provenance, provider="api", api_transport_outcome=outcome,
+                             message="The original API execution ended without an image. It was not repeated.")
             async with _gate_for(settings, app_request) as gate:
                 gate.assert_current()
                 if not transport.claim_api(request):
                     raise _error(
                         "api_execution_unknown", provenance, provider="api",
-                        message="An API fallback may already be in progress or accepted; check its outcome before retrying. automatic retry is disabled.",
+                        message="The API may already have accepted this request, so automatic retry is disabled.",
                     )
             try:
                 response = await legacy_generate(app_request)
@@ -548,15 +512,21 @@ async def generate(app_request, legacy_generate, output_store, *, poll_budget_se
                 failure_code, api_outcome = _api_failure_outcome(exc)
                 raise _error(
                     failure_code, provenance, provider="api",
-                    message="The API fallback was interrupted; its execution outcome cannot be verified, so automatic retry is disabled.",
+                    message="The API request was interrupted and its result is unknown, so automatic retry is disabled.",
                     api_error_type=exc.__class__.__name__,
                     api_transport_outcome=api_outcome,
                 ) from None
             except Exception as exc:
                 failure_code, api_outcome = _api_failure_outcome(exc)
+                close_proven_failure(transport, request, api_outcome)
+                messages = {
+                    "not_submitted": "The API request was not sent.",
+                    "terminal_failed": "The API rejected this image request.",
+                    "accepted_unknown": "The API result is unknown and automatic retry is disabled.",
+                }
                 raise _error(
                     failure_code, provenance, provider="api",
-                    message="The API fallback failed or was interrupted; its execution outcome cannot be verified, so automatic retry is disabled.",
+                    message=messages[api_outcome["request_state"]],
                     api_error_type=exc.__class__.__name__,
                     api_transport_outcome=api_outcome,
                 ) from None

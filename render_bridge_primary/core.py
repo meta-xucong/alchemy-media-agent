@@ -17,6 +17,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from PIL import Image
+from .api_outcome import API_REJECTION_STATUSES
 from .canvas import CANVAS_ERRORS, Canvas
 from .http import BridgeClient, BridgeError, SAFE_TRANSPORT_ERROR_CLASSES
 from .limits import MAX_REFERENCE_INPUT_BYTES, MAX_REFERENCE_INPUT_PIXELS
@@ -322,6 +323,8 @@ class PrimaryTransport:
                 # A late Bridge poll must never undo the handoff or an API claim.
                 if previous.get('route') == 'api' and data.get('route') == 'bridge':
                     return
+                if previous.get('route') == 'api' and previous.get('state') in {'failed', 'api_completed'}:
+                    return
                 # A rejected receipt is terminal even if a concurrent poll has
                 # just observed artifacts_ready. Never resurrect or ACK it.
                 if previous.get('reason') in CANVAS_ERRORS:
@@ -373,7 +376,7 @@ class PrimaryTransport:
         if row['image'] is not None and not data.get('cancel_requested'):
             meta=data['image']; image=OriginalImage(bytes(row['image']),meta['mime_type'],meta['width'],meta['height'])
         provenance={k:v for k,v in data.items() if k in {'product','profile','route','state','reason','origin_key','execution_key','task_id','receipt_id','attempt_id','image','queue_active_count','queue_limit','queue_observed_at','capability_rejection'}}
-        for field in (*_BRIDGE_DIAGNOSTIC_FIELDS, 'api_http_status', 'canvas'):
+        for field in (*_BRIDGE_DIAGNOSTIC_FIELDS, 'api_http_status', 'api_not_submitted', 'canvas'):
             if field in data:
                 provenance[field] = data[field]
         deadline = (data.get('payload') or {}).get('deadline')
@@ -510,18 +513,27 @@ class PrimaryTransport:
             raise PrimaryError('api_not_claimed')
         self._save(request,data,state='api_completed')
 
-    def reject_api(self, request, http_status):
-        """Close the claimed unit when its API returned a definitive rejection."""
+    def reject_api(self, request, http_status, *, not_submitted=False):
+        """Close a definitive rejection or a confirmed pre-send failure, never a timeout."""
+        if not_submitted is True:
+            if http_status is not None:
+                raise PrimaryError('api_rejection_unconfirmed')
+        elif type(http_status) is not int or http_status not in API_REJECTION_STATUSES:
+            raise PrimaryError('api_rejection_unconfirmed')
         row = self._read(request)
         if row is None:
             raise PrimaryError('route_not_resolved')
         data = json.loads(row['data'])
         if data['route'] != 'api':
             raise PrimaryError('bridge_owns_execution')
-        data.update(state='failed', api_http_status=http_status)
+        field, value = ('$.api_not_submitted', True) if not_submitted else ('$.api_http_status', http_status)
         with self._db() as db:
-            db.execute("UPDATE units SET state='failed',data=? WHERE key=? AND state='api_execution_unknown'",
-                       (_json(data), self._key(request)))
+            # Update the current row in place. A late error cannot undo cancellation or completion.
+            db.execute("""UPDATE units SET state='failed',
+                          data=json_set(data,'$.state','failed',?,json(?))
+                          WHERE key=? AND state='api_execution_unknown' AND image IS NULL
+                          AND COALESCE(json_extract(data,'$.cancel_requested'),0)=0""",
+                       (field, _json(value), self._key(request)))
 
     @staticmethod
     def _support_rejection(request, caps, profile):

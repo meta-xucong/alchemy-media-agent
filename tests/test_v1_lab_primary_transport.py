@@ -380,6 +380,35 @@ def test_v1_unavailable_profile_health_keeps_bridge_primary(runtime):
     assert bridge.creates == 1 and api.calls == 0
 
 
+@pytest.mark.parametrize("product", ["v1", "lab"])
+@pytest.mark.parametrize("state,status,code", [
+    ("terminal_failed", 422, "api_rejected"),
+    ("not_started", None, "api_not_submitted"),
+])
+def test_positive_api_failure_is_not_left_generating(runtime, monkeypatch, product, state, status, code):
+    from app.providers.base import ProviderRuntimeError
+    bridge, api = runtime
+    bridge.error = BridgeError("queue_capacity", status=429)
+    async def reject(request):
+        api.calls += 1
+        raise ProviderRuntimeError("private upstream text", detail={
+            "transport_outcome": {"request_state": state, "status_code": status},
+        })
+    monkeypatch.setattr(api, "generate", reject)
+    if product == "v1":
+        job = asyncio.run(submit())
+    else:
+        session = make_lab_session()
+        asyncio.run(lab.run_exploration_session(session.id))
+        job, = repository.list_jobs()
+    assert job.status == JobStatus.failed and not job.outputs and job.error.code == code
+    assert "private" not in job.error.message
+    assert asyncio.run(primary.resume_primary_job(job.id)).error.code == code
+    assert api.calls == 1 and bridge.creates == 1
+    with primary.transport_for(product)._db() as db:
+        assert db.execute("SELECT state FROM units").fetchone()[0] == "failed"
+
+
 def test_api_response_loss_never_reinvokes_provider(runtime):
     bridge, api = runtime
     bridge.error = BridgeError('queue_capacity', status=429); api.fail = True
