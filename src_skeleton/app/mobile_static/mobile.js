@@ -5818,12 +5818,16 @@ function mobileV3InferVariationMode(prompt, { requestedCount = null, hasReferenc
   const multipleImagesRequested = Number.isFinite(count) && count > 1;
   const referencePresent = Boolean(hasReference);
   const sizePresent = Boolean(String(selectedSize || "").trim());
-  if (/(尺寸|画幅|比例|版式|横版|竖版|方图|封面|海报|留白|裁切|裁剪|layout|format|ratio|size|crop|adapt)/i.test(text)) return "format_layout_adaptation";
+  const hasCanvas = (sizePresent && selectedSize !== "auto") || /\d\s*[:：x×]\s*\d|横版|横向|方图|正方形|\b(?:square|landscape|horizontal)\b/i.test(text);
+  const formatRequest = count === 1
+    ? !hasCanvas && /适配|改版|裁[切剪](?:成|为|到)|\b(?:adapt(?:ation|ing)?|crop\s+(?:to|into))\b/i.test(text)
+    : /尺寸|画幅|比例|版式|横版|竖版|方图|封面|海报|留白|裁切|裁剪|\b(?:layout|format|ratio|size|crop(?:ping|ped)?|adapt(?:ation|ed|ing)?)\b/i.test(text);
+  if (formatRequest) return "format_layout_adaptation";
   if (/(探索|不同方向|不同概念|尝试新风格|不同风格|多种风格|explore|different directions|different concepts|try new styles|different styles|new concepts)/i.test(text)) return "creative_exploration";
   if (/(沿.{0,12}方向.{0,12}(一组|系列|套图)|套图|一组|系列|组图|延展|扩展|\b(series|suite|set|extend|campaign)\b)/i.test(text)) return "delivery_suite";
   if (/(相似|备选|多给|挑选|同一|同款|不同姿势|不同角度|similar|alternative|same person|same product|different pose|different angle)/i.test(text)) return "selection_candidates";
   if (multipleImagesRequested || referencePresent) return "selection_candidates";
-  if (sizePresent) return "format_layout_adaptation";
+  if (sizePresent && count !== 1) return "format_layout_adaptation";
   return "delivery_suite";
 }
 

@@ -48,6 +48,36 @@ def client_page(request):
             browser.close()
 
 
+def test_v3_auto_does_not_turn_single_canvas_into_format_set(client_page):
+    page, width = client_page
+    modes = page.evaluate("""mobile => {
+        const state = mobile ? mobileV3State : v3State;
+        const input = mobile ? document.querySelector("#mobileV3PromptInput") : els.v3PromptInput;
+        const payload = mobile ? buildMobileV3JobPayload : buildV3JobPayload;
+        Object.assign(state, {currentProject: {project_id: "p", primary_template_id: "general_template"},
+            templateCatalogStatus: "ready", templates: [{template_id:"general_template", project_can_create_jobs:true}],
+            selectedTemplate: "general_template", selectedScenario: "general_creative",
+            generationCount: 1, selectedMode: "auto", selectedVariationMode: "auto"});
+        const run = (text, size = "") => {
+            input.value = text;
+            state.selectedSize = size;
+            const {metadata: m} = payload([]);
+            return [m.effective_variation_mode, m.requested_image_size || "", m.requested_image_count];
+        };
+        const results = [run("竖版 9:16 旅行摄影，天空留白", "1152x2048"),
+            run("3:4 海报"), run("An illustration of a tree"), run("City skyline", "2048x1152"),
+            run("Adapt this image to a vertical format and crop")];
+        state.generationCount = 3;
+        results.push(run("适配横版、竖版、方图"));
+        return results;
+    }""", width < 500)
+    assert modes == [
+        ["delivery_suite", "1152x2048", 1], ["delivery_suite", "", 1], ["delivery_suite", "", 1],
+        ["delivery_suite", "2048x1152", 1], ["format_layout_adaptation", "", 1],
+        ["format_layout_adaptation", "", 3],
+    ]
+
+
 def test_orientation_preset_is_not_a_pixel_request(client_page):
     page, _ = client_page
     body = page.evaluate("""async () => {

@@ -11,7 +11,7 @@ from pydantic import ValidationError
 from alchemy_creative_agent_3_0.app.llm_brain import BrainRunRequest, V3LLMBrainAdapter
 from alchemy_creative_agent_3_0.app.llm_brain.contracts import VariationExecutionReceipt
 from alchemy_creative_agent_3_0.app.llm_brain.fallback import build_fallback_result
-from alchemy_creative_agent_3_0.app.llm_brain.prompts import SYSTEM_PROMPT, build_remote_payload
+from alchemy_creative_agent_3_0.app.llm_brain.prompts import SYSTEM_PROMPT, build_remote_payload, system_prompt_for_stage
 from alchemy_creative_agent_3_0.app.llm_brain.providers import BrainPromptContractInvalid
 from alchemy_creative_agent_3_0.app.product_api.contracts import CreateCreativeJobRequest
 from alchemy_creative_agent_3_0.app.product_api.service import V3ProductApiService
@@ -492,7 +492,10 @@ def test_brain_payload_defines_shot_axis_materialization_without_local_recipe_le
     )
 
     payload = json.loads(build_remote_payload(request))
-    guidance = payload["variation_execution_contract_instructions"]
+    # Shared instructions live in the stage system messages. The payload
+    # carries the individual role rows and must not repeat the entire policy.
+    assert "variation axes" in payload["variation_execution_contract_instructions"]
+    guidance = system_prompt_for_stage(request.stage)
     for phrase in (
         "each row's frozen",
         "override only directly conflicting baseline camera",
@@ -510,8 +513,10 @@ def test_brain_payload_defines_shot_axis_materialization_without_local_recipe_le
     assert "local recipe wording" in guidance
     assert "camera/subject view" in SYSTEM_PROMPT
 
-    finalizer_payload = json.loads(build_remote_payload(_finalizer_request(_general_contract(count=2))))
-    finalizer_contract = finalizer_payload["remote_response_contract"]
+    finalizer = _finalizer_request(_general_contract(count=2))
+    finalizer_payload = json.loads(build_remote_payload(finalizer))
+    assert "variation_execution_contract" in finalizer_payload["remote_response_contract"]
+    finalizer_contract = system_prompt_for_stage(finalizer.stage)
     assert "variation_execution_suite_direction_authoritative is true" in finalizer_contract
     assert "each row's frozen" in finalizer_contract
     assert "camera/subject view" in finalizer_contract

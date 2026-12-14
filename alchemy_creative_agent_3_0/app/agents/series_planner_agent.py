@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from math import gcd
+import re
+
 from .base import AgentResult, BaseAgent
 from ..creative_core.rules import (
     RULE_VERSION,
@@ -40,6 +43,7 @@ class SeriesPlannerAgent(BaseAgent):
         elif brief.industry == "ecommerce_product" and wants_series(normalized) and len(platforms) == 1:
             platforms = [platforms[0], platforms[0]]
 
+        canvas_ratio = _single_general_aspect(job) if len(platforms) == 1 else None
         assets: list[AssetSpec] = []
         for index, platform in enumerate(platforms):
             asset_type = asset_type_for_platform(platform, index, brief.industry, single=single)
@@ -49,7 +53,7 @@ class SeriesPlannerAgent(BaseAgent):
                     asset_id=asset_id,
                     asset_type=asset_type,
                     platform=platform,
-                    aspect_ratio=platform_aspect_ratio(platform),
+                    aspect_ratio=canvas_ratio or platform_aspect_ratio(platform),
                     purpose=purpose_for_asset(platform, asset_type, brief.industry),
                     priority=index + 1,
                     metadata={
@@ -71,6 +75,22 @@ class SeriesPlannerAgent(BaseAgent):
             ),
         )
         return AgentResult(output=series, reasoning_summary="Planned deterministic platform asset series.")
+
+
+def _single_general_aspect(job: CreativeJob) -> str | None:
+    """Use the resolved General canvas before the platform's default layout."""
+    meta = job.metadata
+    if meta.get("scenario_id") != "general_creative" or meta.get("template_id") not in (None, "", "general_template"):
+        return None
+    ratio = str(meta.get("requested_image_aspect_ratio") or "").strip().replace("：", ":")
+    if re.fullmatch(r"[1-9]\d*(?:\.\d+)?:[1-9]\d*(?:\.\d+)?", ratio):
+        return ratio
+    size = re.fullmatch(r"([1-9]\d{0,4})\s*[xX×]\s*([1-9]\d{0,4})", str(meta.get("requested_image_size") or "").strip())
+    if not size:
+        return None
+    w, h = map(int, size.groups())
+    divisor = gcd(w, h)
+    return f"{w // divisor}:{h // divisor}"
 
 
 def _requested_image_count(value: object) -> int | None:

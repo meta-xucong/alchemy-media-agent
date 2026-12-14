@@ -2436,6 +2436,15 @@ class V3ProductApiService:
             if key in runtime_result.metadata
         }
         if activation_metadata:
+            # The incoming client may have guessed a format suite for one
+            # canvas. Persist the ledger decision for status and continuation.
+            mode = runtime_result.metadata.get("effective_variation_mode")
+            if (mode and not trusted_capability_plan_reuse
+                    and create_request.metadata.get("variation_mode_source") == "auto"
+                    and create_request.metadata.get("effective_variation_mode") != mode):
+                activation_metadata.update(effective_variation_mode=mode,
+                                           inferred_variation_mode=mode, continuation_mode=mode)
+                create_request.metadata.pop("variation_mode_label", None)
             create_request.metadata = {**dict(create_request.metadata), **activation_metadata}
         ecommerce_authority_snapshot: ProductApiEcommerceAuthoritySnapshot | None = None
         if planning_result is not None:

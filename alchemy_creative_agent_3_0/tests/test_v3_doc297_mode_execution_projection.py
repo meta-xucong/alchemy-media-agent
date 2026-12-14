@@ -59,6 +59,7 @@ def _record(result):
     return SimpleNamespace(
         job_id="job_doc297",
         status=ProductJobStatusValue.GENERATED,
+        account_image_billing=None,
         request=SimpleNamespace(
             user_input="doc297 fixture",
             effective_brand_id=None,

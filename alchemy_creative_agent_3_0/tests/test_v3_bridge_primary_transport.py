@@ -1389,6 +1389,52 @@ def test_bridge_respects_each_frozen_layout_over_generic_job_dimensions(rig):
     assert rig.client.calls == 0 and not rig.api_calls
 
 
+@pytest.mark.parametrize(("text", "ratio", "exact"), [
+    ("创作一张竖版 9:16 全屏旅行摄影，天空留白。", "9:16", False),
+    ("Generate one cover, output 1024x1024 pixels", "1:1", True),
+    ("3:4 海报", "3:4", False),
+])
+def test_single_automatic_format_hint_cannot_override_delivery_canvas(rig, text, ratio, exact):
+    from alchemy_creative_agent_3_0.tests.test_v3_doc307_format_layout_canvas_closure import _format_request
+
+    request = _format_request(0, contract_count=1)
+    request.metadata.update(job_id="fixture", user_input=text, variation_mode_source="auto")
+    app_request = rig.provider._build_app_request(request)[0]
+    unit = adapter.request_for(app_request)
+    assert unit.canvas.ratio == ratio and unit.canvas.exact is exact
+    assert "Output canvas: " + ratio in unit.prompt
+    assert "Output canvas:" not in app_request.prompt_plan.variables["generation_prompt"]
+    assert not rig.client.calls and not rig.api_calls
+
+
+@pytest.mark.parametrize("returned", [(941, 1672), (1024, 1536)])
+def test_single_9_16_receipt_is_checked_against_intent_before_publish(rig, returned):
+    rig.request.metadata.update(user_input="竖版 9:16，天空留白", requested_image_size="1152x2048",
+                                requested_image_aspect_ratio="9:16", requested_image_count=1)
+    content = BytesIO()
+    Image.new("RGB", returned).save(content, format="PNG")
+    rig.client.content = content.getvalue()
+    original_receipt = rig.client.receipt
+
+    async def receipt(rid):
+        return {**await original_receipt(rid), "dimensions": {"width": returned[0], "height": returned[1]}}
+
+    rig.client.receipt = receipt
+    if returned == (1024, 1536):
+        with pytest.raises(ProviderRuntimeError) as caught:
+            rig.provider.generate(rig.request)
+        assert caught.value.detail["failure_code"] == "bridge_canvas_mismatch"
+        assert caught.value.detail["transport_retry_terminal"] and not rig.client.acks
+    else:
+        result = rig.provider.generate(rig.request)
+        record = rig.store.get_output(result.candidates[0].metadata["output_id"])
+        assert (record.width, record.height) == returned
+        from pathlib import Path
+        assert Path(record.file_path).read_bytes() == rig.client.content
+    assert "Output canvas: 9:16" in rig.client.payload["prompt"]
+    assert rig.client.calls == 1 and not rig.api_calls
+
+
 def test_explicit_aspect_beats_approximate_job_preset_on_bridge_only(rig):
     rig.request.metadata.update(requested_image_size="1024x1536", requested_image_aspect_ratio="3:4")
     app_request = rig.provider._build_app_request(rig.request)[0]

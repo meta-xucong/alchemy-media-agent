@@ -405,6 +405,81 @@ def test_single_canvas_selection_does_not_activate_format_suite() -> None:
     assert resolution["effective_variation_mode"] == "delivery_suite"
 
 
+@pytest.mark.parametrize(("prompt", "size"), [
+    ("创作一张竖版 9:16 全屏旅行摄影，灯塔完整，天空留白。", "1152x2048"),
+    ("竖版 3:4 茶壶海报", None),
+    ("输出尺寸 1024×1024 像素。蓝色花瓶，保留留白", None),
+    ("Adapt to a 16:9 layout for a science cover", None),
+    ("An illustration of an ocean", "2048x1152"),
+    ("主体占画面一半，天空留白", None),
+])
+@pytest.mark.parametrize("legacy", [False, True])
+def test_one_canvas_does_not_inherit_auto_format_roles(prompt, size, legacy):
+    meta = {"requested_image_count": 1, "requested_image_size": size}
+    if legacy:
+        meta.update(variation_mode="auto", variation_mode_source="auto",
+                    inferred_variation_mode="format_layout_adaptation",
+                    effective_variation_mode="format_layout_adaptation",
+                    continuation_mode="format_layout_adaptation")
+    resolved = resolve_general_variation_mode(meta, user_input=prompt)
+    assert resolved["effective_variation_mode"] == "delivery_suite"
+    assert resolved["inferred_variation_mode"] != "format_layout_adaptation"
+    assert resolved["variation_mode"] == "auto"
+
+
+def test_automatic_canvas_preserves_intentional_format_requests_and_frozen_roles():
+    mode = "format_layout_adaptation"
+    for meta, count, text in [
+        ({"variation_mode_override": mode}, 1, "一张竖版图"),
+        ({"variation_execution_mode": mode, "variation_execution_contract": {"mode": mode}}, 1, "竖版"),
+        ({}, 3, "同一构图做横版、方图和竖版，多画幅适配"),
+        ({}, 1, "把原图适配为竖版封面"),
+    ]:
+        assert resolve_general_variation_mode(
+            meta, requested_count=count, user_input=text,
+        )["effective_variation_mode"] == mode
+
+
+@pytest.mark.parametrize(("text", "size", "ratio"), [
+    ("创作一张竖版 9:16 全屏旅行摄影，灯塔完整，天空留白。", "1152x2048", "9:16"),
+    ("输出尺寸 1024×1024 像素的产品海报，主体为陶瓷茶壶。", "1024x1024", "1:1"),
+    ("A 16:9 landscape illustration of a forest", "2048x1152", "16:9"),
+])
+def test_one_canvas_plan_does_not_freeze_the_first_format_role(text, size, ratio):
+    provider = EcommerceRemoteBrainTestProvider()
+    service = ecommerce_test_service(brain_provider=provider)
+    created = service.create_job({
+        "user_input": text,
+        "scenario_selection": {"scenario_id": "general_creative"},
+        "metadata": {
+            "requested_image_count": 1, "requested_image_size": size,
+            "variation_mode": "auto", "inferred_variation_mode": "format_layout_adaptation",
+            "effective_variation_mode": "format_layout_adaptation", "variation_mode_source": "auto",
+            "require_real_images": True, "real_image_generation": True,
+        },
+    })
+    assert created.status.value == "planned"
+    record = service.job_store.get(created.job_id)
+    assert not record.planning_result.metadata.get("variation_execution_contract")
+    assert record.request.metadata["effective_variation_mode"] == "delivery_suite"
+    assert record.request.metadata["normalized_v3_job_intent"]["effective_image_size"] == size
+    assert [plan.aspect_ratio for plan in record.planning_result.layout_plans] == [ratio]
+    assert service._status_from_record(record).metadata["effective_variation_mode"] == "delivery_suite"
+
+
+@pytest.mark.parametrize("scenario,template", [
+    ("photography", "photographer_template"), ("ecommerce", "ecommerce_template"),
+    ("general_creative", "specialized_template"),
+])
+def test_general_canvas_does_not_change_specialized_platform_defaults(scenario, template):
+    from types import SimpleNamespace
+    from alchemy_creative_agent_3_0.app.agents.series_planner_agent import _single_general_aspect
+
+    job = SimpleNamespace(metadata={"scenario_id": scenario, "template_id": template,
+                                   "requested_image_aspect_ratio": "9:16", "requested_image_size": "1152x2048"})
+    assert _single_general_aspect(job) is None
+
+
 def test_non_format_general_modes_do_not_emit_format_axes() -> None:
     director = ModeAwareRoleDirector()
 

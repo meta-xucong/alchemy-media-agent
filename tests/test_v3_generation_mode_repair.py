@@ -164,7 +164,8 @@ def test_project_reopens_with_server_resolved_general_generation_preferences() -
         ("同一个人物，多给几张相似备选", 3, "selection_candidates"),
         ("沿这个方向做一组图", 3, "delivery_suite"),
         ("探索不同方向，尝试新风格", 3, "creative_exploration"),
-        ("做一张横版封面，留出标题空间", 1, "format_layout_adaptation"),
+        ("做一张横版封面，留出标题空间", 1, "delivery_suite"),
+        ("适配为竖版封面", 1, "format_layout_adaptation"),
     ],
 )
 def test_server_resolves_general_mode_from_raw_request_without_metadata(

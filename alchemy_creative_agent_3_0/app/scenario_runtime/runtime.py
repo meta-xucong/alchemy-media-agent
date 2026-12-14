@@ -4773,6 +4773,10 @@ class ScenarioRuntime:
         # explicit format request, where the canvas still needs one shared
         # authority across Brain, Provider, and Review.
         if requested_count <= 1 and resolved_mode != "format_layout_adaptation":
+            # Keep corrected client hints on this request even though a single
+            # ordinary image needs no per-output execution contract.
+            if not request.trusted_capability_plan_reuse:
+                request.metadata.update(mode_resolution)
             return request
         if requested_count > GENERAL_VARIATION_MAX_OUTPUTS:
             raise CapabilityActivationError("general_variation_execution_contract_count_unsupported")
@@ -7423,6 +7427,7 @@ class ScenarioRuntime:
                         # mistaken for variation jobs.
                         metadata["variation_execution_role_plan"] = deepcopy(role_plan)
                 for key in (
+                    "effective_variation_mode",
                     "variation_mode_binding",
                     "variation_execution_semantic_evidence_required",
                 ):

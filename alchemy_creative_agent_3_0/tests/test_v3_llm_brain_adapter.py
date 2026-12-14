@@ -534,6 +534,14 @@ def test_creative_exploration_targets_only_rejected_output(monkeypatch, claude_r
     assert all(payload == wire_payloads[0] for payload in wire_payloads)
 
 
+@pytest.fixture
+def generic_brain_gateway(monkeypatch):
+    # These tests assert generic provider model names, independent of any
+    # developer's configured gateway-specific Claude alias.
+    monkeypatch.setenv("LLM_GATEWAY_BASE_URL", "https://brain.example.test/v1")
+
+
+@pytest.mark.usefixtures("generic_brain_gateway")
 @pytest.mark.parametrize(("primary", "stage", "has_history", "require_real_images", "expected"), [
     ("claude-sonnet-5-5", "provider_prompt_finalize", True, True, "claude-sonnet-5-5-alchemy-structured"),
     ("claude-sonnet-5-5", "provider_prompt_finalize", False, True, "claude-sonnet-5-5-alchemy-structured"),
@@ -2251,6 +2259,7 @@ def test_remote_brain_uses_unified_gateway_with_claude_then_gpt(monkeypatch) -> 
     assert base_url == "https://brain.example.test/v1"
 
 
+@pytest.mark.usefixtures("generic_brain_gateway")
 def test_v3_tries_gpt_after_classified_claude_failure_with_same_request(monkeypatch) -> None:
     from alchemy_creative_agent_3_0.app.llm_brain import providers
     from alchemy_creative_agent_3_0.app.llm_brain.providers import BrainTransportTimeoutError
@@ -2291,6 +2300,7 @@ def test_v3_tries_gpt_after_classified_claude_failure_with_same_request(monkeypa
     assert result[providers._TRANSPORT_RECEIPT_KEY]["selected_model"] == "kimi-k3"
 
 
+@pytest.mark.usefixtures("generic_brain_gateway")
 def test_v3_falls_through_kimi_to_gpt_after_eligible_failure(monkeypatch) -> None:
     from alchemy_creative_agent_3_0.app.llm_brain import providers
     from alchemy_creative_agent_3_0.app.llm_brain.providers import BrainTransportTimeoutError
@@ -2321,6 +2331,7 @@ def test_v3_falls_through_kimi_to_gpt_after_eligible_failure(monkeypatch) -> Non
     assert result[providers._TRANSPORT_RECEIPT_KEY]["selected_model"] == "gpt-6.1-sol"
 
 
+@pytest.mark.usefixtures("generic_brain_gateway")
 def test_v3_does_not_fall_over_for_shared_key_401(monkeypatch) -> None:
     from alchemy_creative_agent_3_0.app.llm_brain.providers import BrainProviderError, transport_failure_receipt
 
@@ -2351,6 +2362,7 @@ def test_v3_does_not_fall_over_for_shared_key_401(monkeypatch) -> None:
     assert receipt["fallback_used"] is False
 
 
+@pytest.mark.usefixtures("generic_brain_gateway")
 def test_v3_terminal_failure_retains_bounded_four_model_attempts(monkeypatch) -> None:
     from alchemy_creative_agent_3_0.app.llm_brain import providers
     from alchemy_creative_agent_3_0.app.llm_brain.providers import BrainProviderError
@@ -2389,6 +2401,7 @@ def test_v3_terminal_failure_retains_bounded_four_model_attempts(monkeypatch) ->
     assert "secret" not in str(receipt)
 
 
+@pytest.mark.usefixtures("generic_brain_gateway")
 def test_v3_candidate_budget_exhaustion_allows_backup_with_remaining_shared_budget(monkeypatch) -> None:
     from alchemy_creative_agent_3_0.app.llm_brain import providers
     from alchemy_creative_agent_3_0.app.llm_brain.providers import (

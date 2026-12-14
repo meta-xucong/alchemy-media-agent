@@ -2562,8 +2562,7 @@ class ProductionImageGenerationProvider(GenerationProvider):
             )
         )
         provider_name = self._select_provider(materialization.reference_assets)
-        # Keep the per-output format contract above job-level presets. Only
-        # parse user text here, never the compiled provider or reference text.
+        # Only parse the user's current instruction, never provider or reference text.
         format_size = self._general_format_layout_render_spec(request).get("size")
         user_canvas, explicit_pixels = resolve_canvas_intent(
             metadata.get("user_input") or metadata.get("normalized_input") or ""
@@ -2576,6 +2575,13 @@ class ProductionImageGenerationProvider(GenerationProvider):
             typed_size = None
         preset = metadata.get("requested_image_size")
         ratio = metadata.get("requested_image_aspect_ratio")
+        # A set owns distinct per-output canvases. A single role (including a
+        # stale auto-inferred vertical cover) is only a fallback for an
+        # unspecified canvas. Read cardinality from the validated contract.
+        if format_size and (user_canvas or ratio not in (None, "", "auto") or preset not in (None, "", "auto")):
+            contract = self._visual_cluster(request).get("variation_execution_contract")
+            if contract["requested_image_count"] == 1:
+                format_size = None
         requested_canvas = (typed_size or format_size or user_canvas
                             or (ratio if ratio != "auto" else None)
                             or (preset if preset != "auto" else None)

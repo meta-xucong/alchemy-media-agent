@@ -60,10 +60,25 @@ def infer_general_variation_mode(
     """
 
     text = re.sub(r"\s+", " ", str(user_input or "").strip().lower())
-    if re.search(
-        r"尺寸|画幅|比例|版式|横版|竖版|方图|封面|海报|留白|裁切|裁剪|\b(?:layout|format|ratio|size|crop(?:ping|ped)?|adapt(?:ation|ed|ing)?)\b",
-        text,
-    ):
+    try:
+        count = int(requested_count) if requested_count not in {None, ""} else 0
+    except (TypeError, ValueError):
+        count = 0
+    # The first format-set role has its own physical canvas. A single poster,
+    # composition instruction or chosen canvas must not acquire that role.
+    if count == 1:
+        has_canvas = bool(str(selected_size or "").strip() not in {"", "auto"} or re.search(
+            r"\d\s*[:：x×]\s*\d|横版|横向|方图|正方形|\b(?:square|landscape|horizontal)\b", text
+        ))
+        format_request = not has_canvas and re.search(
+            r"适配|改版|裁[切剪](?:成|为|到)|\b(?:adapt(?:ation|ing)?|crop\s+(?:to|into))\b", text
+        )
+    else:
+        format_request = re.search(
+            r"尺寸|画幅|比例|版式|横版|竖版|方图|封面|海报|留白|裁切|裁剪|\b(?:layout|format|ratio|size|crop(?:ping|ped)?|adapt(?:ation|ed|ing)?)\b",
+            text,
+        )
+    if format_request:
         return "format_layout_adaptation"
     if re.search(
         r"探索|不同方向|不同概念|尝试新风格|不同风格|多种风格|explore|different directions|different concepts|try new styles|different styles|new concepts",
@@ -80,10 +95,6 @@ def infer_general_variation_mode(
         text,
     ):
         return "selection_candidates"
-    try:
-        count = int(requested_count) if requested_count not in {None, ""} else 0
-    except (TypeError, ValueError):
-        count = 0
     if count > 1:
         return "selection_candidates"
     if has_reference:
@@ -177,10 +188,18 @@ def resolve_general_variation_mode(
             requested_mode, _ = explicit
             source = "manual"
 
+    count = requested_count if requested_count is not None else primary.get("requested_image_count")
+    size = selected_size if selected_size is not None else primary.get("requested_image_size")
+    single = str(count).strip() == "1"
     inferred = _first_mode(current, "inferred_variation_mode")
     inferred_mode = inferred[0] if inferred is not None else ""
-    if not inferred_mode:
-        inferred_mode = infer_general_variation_mode(user_input, default_mode="")
+    if not inferred_mode or (single and inferred_mode == "format_layout_adaptation"):
+        # Re-evaluate old client hints before freezing any per-output roles.
+        # Keep count-based fallbacks below existing frozen contracts.
+        inferred_mode = infer_general_variation_mode(
+            user_input, requested_count=1 if single else None,
+            selected_size=size if single else None, default_mode="",
+        )
     if requested_mode != "auto":
         effective_mode = requested_mode
     else:
@@ -200,6 +219,8 @@ def resolve_general_variation_mode(
                 source = "frozen_contract"
             else:
                 current_effective = _first_mode(current, "effective_variation_mode")
+                if single and current_effective and current_effective[0] == "format_layout_adaptation":
+                    current_effective = None
                 if current_effective is not None:
                     # Frontend/direct API callers may send only the already
                     # resolved current value. Preserve it before using the
@@ -209,21 +230,13 @@ def resolve_general_variation_mode(
                 else:
                     inferred_mode = infer_general_variation_mode(
                         user_input,
-                        requested_count=(
-                            requested_count
-                            if requested_count is not None
-                            else primary.get("requested_image_count")
-                        ),
+                        requested_count=count,
                         has_reference=bool(
                             has_reference
                             or primary.get("has_reference")
                             or primary.get("has_product_reference")
                         ),
-                        selected_size=(
-                            selected_size
-                            if selected_size is not None
-                            else primary.get("requested_image_size")
-                        ),
+                        selected_size=size,
                     )
                     if inferred_mode:
                         effective_mode = inferred_mode
