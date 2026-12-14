@@ -175,6 +175,39 @@
 .v2-gallery-select[aria-pressed="true"] .v2-gallery-choice-label {
   background: var(--accent-soft, color-mix(in srgb, currentColor 11%, transparent));
 }
+/* English case names need the card's available width, including in desktop sidebars. */
+html[lang="en"] .v2-gallery-card {
+  container: v2-case / inline-size;
+}
+html[lang="en"] .v2-gallery-card .v2-gallery-title {
+  display: block;
+  -webkit-line-clamp: unset;
+  min-width: 0;
+  padding-block: .4rem;
+  word-break: normal;
+  text-wrap: pretty;
+}
+@container v2-case (max-width: 14.5rem) {
+  .v2-gallery-card .v2-gallery-caption {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: 1fr auto;
+    align-items: start;
+    gap: 0;
+    padding-inline: .5rem;
+  }
+  .v2-gallery-card .v2-gallery-caption .v2-gallery-title {
+    font-size: .825rem;
+    padding-bottom: 0;
+  }
+  .v2-gallery-card .v2-gallery-select {
+    justify-self: stretch;
+    padding: 0;
+  }
+  .v2-gallery-card .v2-gallery-choice-label {
+    width: 100%;
+    text-align: center;
+  }
+}
 .v2-gallery-grid .v2-template-load-more {
   grid-column: 1 / -1;
   display: flex;

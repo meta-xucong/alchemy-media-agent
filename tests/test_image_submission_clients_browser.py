@@ -128,6 +128,61 @@ def test_english_controls_fit_and_language_switch_preserves_prompt(client_page):
                          mobile) == "保留原文，做一张竖版 9:16 海报"
 
 
+def test_english_v2_gallery_captions_fit_the_card_and_keep_choice_reachable(client_page):
+    page, width = client_page
+    mobile = width < 500
+    shell = (APP / ("mobile_static" if mobile else "static") / "index.html").read_text(encoding="utf-8")
+    for folder, name in re.findall(r'href="/(static|mobile-static)/([^"?]+\.css)', shell):
+        page.add_style_tag(content=(APP / folder.replace("-", "_") / name).read_text(encoding="utf-8"))
+    page.add_script_tag(content=(APP / "static/v2-structured-library.js").read_text(encoding="utf-8"))
+    page.evaluate("""() => {
+        const gallery = document.createElement("div");
+        gallery.className = "v2-gallery-grid";
+        document.body.replaceChildren(gallery);
+        for (const [title, selected] of [
+            ["Editorial Osaka Silver Street Photography", false],
+            ["Fluorescent Foam Packaging with Soft Shadows", true],
+            ["ExtraLongUnbrokenProductNameForAGalleryPreview", false],
+            ["Night sky", false],
+        ]) {
+            const choice = document.createElement("button");
+            syncV2GalleryChoice(choice, title, selected);
+            choice.firstElementChild.textContent = selected ? "Selected" : "Use";
+            gallery.append(makeV2GalleryCard(document.createElement("button"), title, choice));
+        }
+    }""")
+    # A desktop sidebar can be as narrow as a phone gallery.
+    for viewport, panel in ([(320, 288), (390, 358)] if mobile else [(1024, 460), (1440, 620)]):
+        page.set_viewport_size({"width": viewport, "height": 860})
+        issues = page.evaluate("""panel => {
+            const grid = document.querySelector(".v2-gallery-grid");
+            grid.style.width = panel + "px";
+            document.documentElement.lang = "zh-CN";
+            const cards = [...grid.children];
+            const initial = cards.map(card => card.offsetWidth);
+            document.documentElement.lang = "en";
+            const issues = [];
+            for (const [i, card] of cards.entries()) {
+                const title = card.querySelector(".v2-gallery-title");
+                const choice = card.querySelector(".v2-gallery-select");
+                const t = title.getBoundingClientRect(), b = choice.getBoundingClientRect();
+                const c = card.getBoundingClientRect();
+                if (title.scrollHeight > t.height + 1 || title.scrollWidth > t.width + 1)
+                    issues.push("clipped " + i);
+                if (card.offsetWidth !== initial[i] || card.scrollWidth > card.clientWidth + 1)
+                    issues.push("width " + i);
+                if (b.height < 44 || b.bottom > c.bottom + 1 || b.right > c.right + 1 ||
+                    (b.top < t.bottom - 1 && b.left < t.right - 1)) issues.push("choice " + i);
+                if (c.width < 190 && t.width < c.width - 22) issues.push("narrow title " + i);
+            }
+            document.documentElement.lang = "zh-CN";
+            if (getComputedStyle(grid.querySelector(".v2-gallery-title")).webkitLineClamp !== "2")
+                issues.push("changed Chinese layout");
+            return issues;
+        }""", panel)
+        assert not issues, (viewport, issues)
+
+
 def test_v3_auto_does_not_turn_single_canvas_into_format_set(client_page):
     page, width = client_page
     modes = page.evaluate("""mobile => {
