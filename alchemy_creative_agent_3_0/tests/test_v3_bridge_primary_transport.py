@@ -119,7 +119,8 @@ def rig(tmp_path, monkeypatch):
     async def legacy(request):
         api_calls.append(request)
         return ImageGenerationResult(provider='legacy', model='synthetic', outputs=[{
-            'b64_json': base64.b64encode(client.content).decode(), 'mime_type': 'image/png', 'format': 'png'}])
+            'b64_json': base64.b64encode(client.content).decode(), 'mime_type': 'image/png', 'format': 'png',
+            **getattr(client, 'reported_dimensions', {})}])
     monkeypatch.setattr(provider, '_app_provider', lambda name: SimpleNamespace(generate=legacy))
     request = _generation_request()
     request.metadata.update(provider_image_options={'quality': 'auto'}, veyra_user_id=7, project_id='project_7', requested_image_aspect_ratio='1:1')
@@ -165,6 +166,35 @@ def test_actual_entrance_preserves_original_and_replays_checkpoint(rig):
     assert len(rig.client.acks) == rig.client.calls == 1
     assert rig.api_calls == []
     assert a.metadata['runtime_mode'] == 'production_image_generation'
+
+
+@pytest.mark.parametrize(("prompt", "delivered"), [
+    ("One poster in 9:16", (941, 1672)),
+    ("One poster at 1080x1920 pixels", (1080, 1920)),
+])
+def test_general_api_fallback_distinguishes_native_and_exact_delivery(rig, prompt, delivered):
+    from pathlib import Path
+
+    rig.client.capability_error = BridgeError('connection_timeout', status=503)
+    # Simulate the integer-rounded native dimensions observed on the 9:16 route.
+    stream = BytesIO()
+    Image.new('RGB', (941, 1672)).save(stream, format='PNG')
+    rig.client.content = stream.getvalue()
+    rig.client.reported_dimensions = {"width": 1152, "height": 2048}
+    rig.request.metadata.update(
+        user_input=prompt, scenario_id='general_creative', template_id='general_template',
+        requested_image_size='1152x2048', requested_image_aspect_ratio='9:16',
+        requested_image_size_source='remote_brain_user_intent',
+    )
+    result = rig.provider.generate(rig.request)
+    assert len(rig.api_calls) == 1 and rig.client.calls == 0
+    assert rig.api_calls[0].prompt_plan.size == '1152x2048'
+    record = rig.store.get_output(result.candidates[0].metadata['output_id'])
+    assert (record.width, record.height) == delivered
+    with Image.open(record.file_path) as saved:
+        assert saved.size == delivered
+    if delivered == (941, 1672):
+        assert Path(record.file_path).read_bytes() == rig.client.content
 
 
 def test_capabilities_fallback_keeps_api_and_exposes_safe_bridge_failure(rig):

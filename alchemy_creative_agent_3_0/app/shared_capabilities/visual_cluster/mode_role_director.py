@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from ...creative_core.rules import stable_id
+from ...general_canvas import canvas_for, ordered_canvases, prompt_canvas
 from ...variation_modes import canonical_general_variation_mode
 from .contracts import (
     ModeDifferentiationReview,
@@ -164,6 +165,8 @@ class ModeAwareRoleDirector:
         has_identity_anchor: bool = False,
         has_generated_reference_anchor: bool = False,
         completed_role_keys: list[str] | None = None,
+        selected_size: str | None = None,
+        frozen_contract: VariationExecutionContract | None = None,
     ) -> RoleSpecificGenerationPlan:
         normalized_mode = normalize_mode(mode)
         normalized_subject = _normalize_subject_type(subject_type)
@@ -192,6 +195,33 @@ class ModeAwareRoleDirector:
             raw_recipes = [recipe for recipe in raw_recipes if str(recipe.get("role_key") or "") not in completed_key_set][:count]
         else:
             raw_recipes = raw_recipes[:count]
+        bound = ()
+        if normalized_mode == "format_layout_adaptation" and scenario_id == "general_creative" and template_id == "general_template":
+            if frozen_contract is not None:
+                # Reconstruction must not re-interpret a historic request.
+                values = [row.format_canvas for row in frozen_contract.outputs]
+                if any(values):
+                    bound = tuple(canvas_for(value, pixels=True) for value in values)
+                    if len(bound) != count or not all(bound):
+                        raise ValueError("invalid frozen format canvas sequence")
+            elif count == 1:
+                target = prompt_canvas(user_input) or canvas_for(selected_size)
+                bound = (target,) if target else ()
+            else:
+                bound = ordered_canvases(user_input, count)
+            if bound:
+                # Match each explicit frame to its neutral role, including
+                # reordered or repeated orientations, before binding the digest.
+                roles = {"vertical": "vertical_cover", "square": "square_feed", "horizontal": "horizontal_banner"}
+                catalog = {item["role_key"]: item for item in _format_layout_recipes(normalized_subject)}
+                choices = {
+                    key: iter([
+                        row for row in _expanded_recipe_dicts([catalog[key]], count + len(completed_keys), preferred_axes=())
+                        if row["role_key"] not in completed_keys
+                    ])
+                    for key in roles.values()
+                }
+                raw_recipes = [next(choices[roles[item.orientation]]) for item in bound]
         # Doc128: the General mode director owns only neutral role structure.
         # Historical casebook overlays remain readable in old records but must
         # not add static camera/light/prompt atoms to a new job.
@@ -256,6 +286,7 @@ class ModeAwareRoleDirector:
                 "has_generated_reference_anchor": has_generated_reference_anchor,
                 "completed_role_keys": completed_keys,
                 "mode_role_director": True,
+                **({"format_canvases": [item.target for item in bound]} if bound else {}),
             },
         )
 
@@ -292,6 +323,7 @@ class ModeAwareRoleDirector:
         ) or len(role_plan.role_recipes) < requested_count:
             return None
 
+        canvases = role_plan.metadata.get("format_canvases") or []
         outputs: list[VariationExecutionOutput] = []
         for recipe in role_plan.role_recipes[:requested_count]:
             axes = _neutral_variation_axes(recipe.variation_axes)
@@ -304,6 +336,7 @@ class ModeAwareRoleDirector:
                 VariationExecutionOutput(
                     output_index=recipe.index,
                     output_purpose=purpose,
+                    format_canvas=canvases[recipe.index - 1] if len(canvases) == requested_count else None,
                     variation_axes=axes,
                     must_keep=must_keep,
                     avoid_drift=avoid_drift,
@@ -546,12 +579,16 @@ class ModeAwareRoleDirector:
                 actual_dimensions = None
             else:
                 actual_dimensions = (raw_width, raw_height)
-            expected_dimensions = _size_dimensions(expected_size)
-            if actual_dimensions is not None and expected_dimensions is not None:
-                if actual_dimensions != expected_dimensions:
+            if actual_dimensions is not None and expected_size:
+                from render_bridge_primary.canvas import Canvas
+
+                # A representative API resolution is not a delivery constraint.
+                exact_size = expected.get("pixels") or raw_audit.get("exact_pixels")
+                canvas = Canvas.parse(exact_size or expected_size)
+                if not canvas or not canvas.matches(*actual_dimensions) or (
+                    exact_size and actual_dimensions != (canvas.width, canvas.height)
+                ):
                     candidate_issue_codes.append("format_layout_pixel_dimensions_mismatch")
-            elif actual_dimensions is not None and expected_size:
-                candidate_issue_codes.append("format_layout_pixel_dimensions_mismatch")
             evidence.append(
                 {
                     "output_index": raw_index,
@@ -1143,19 +1180,6 @@ def _string_list(value: Any) -> list[str]:
     if isinstance(value, str) and value.strip():
         return [value.strip()]
     return []
-
-
-def _size_dimensions(value: Any) -> tuple[int, int] | None:
-    """Parse a canonical Provider canvas string for exact pixel review."""
-
-    text = str(value or "").strip().lower()
-    if "x" not in text:
-        return None
-    width, height = (part.strip() for part in text.split("x", 1))
-    if not width.isdigit() or not height.isdigit():
-        return None
-    parsed = (int(width), int(height))
-    return parsed if parsed[0] > 0 and parsed[1] > 0 else None
 
 
 def _dedupe(values: Any) -> list[str]:

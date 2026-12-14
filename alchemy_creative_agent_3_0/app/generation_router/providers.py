@@ -37,6 +37,7 @@ from ..creative_core.doc281_output_plan_binding import (
     issue_doc281_output_plan_binding,
 )
 from ..condition_engine.providers import ProviderCapabilities
+from ..general_canvas import GeneralCanvas, canvas_for, prompt_canvas
 from ..schemas import AssetSpec, CandidateResult, ConditionPlan, GenerationPlan, LayoutPlan, PromptCompilationResult
 from ..shared_capabilities.visual_cluster.adaptive_reference import infer_target_framing, infer_target_view
 from ..shared_capabilities.visual_cluster.contracts import (
@@ -1205,7 +1206,8 @@ class ProductionImageGenerationProvider(GenerationProvider):
         role_specific_plan = self._role_specific_generation_plan(request)
         mode_policy = self._mode_execution_policy(request)
         general_format_layout_spec = self._general_format_layout_render_spec(request)
-        provider_image_options = self._provider_image_options(request)
+        delivery = app_request.prompt_plan.variables.get("v3_bridge_primary_context") or {}
+        exact_size = delivery.get("canvas") if delivery.get("exact_pixels") else None
         general_format_layout_audit = (
             {
                 "source": "frozen_general_variation_execution_contract",
@@ -1214,11 +1216,8 @@ class ProductionImageGenerationProvider(GenerationProvider):
                 "size": general_format_layout_spec.get("size"),
                 "requested_size": app_request.prompt_plan.size,
                 "frozen_job_size": self._base_size_for_request(request),
-                "size_source": (
-                    "explicit_provider_option"
-                    if provider_image_options.get("size")
-                    else "format_layout_contract"
-                ),
+                "size_source": "explicit_provider_option" if self._typed_size(request) else "format_layout_contract",
+                "exact_pixels": exact_size,
             }
             if general_format_layout_spec
             else {}
@@ -1404,8 +1403,10 @@ class ProductionImageGenerationProvider(GenerationProvider):
                 ) else {}),
                 mime_type=output.get("mime_type"),
                 output_format=output.get("format") or app_request.prompt_plan.output_format,
-                width=output.get("width"),
-                height=output.get("height"),
+                # API metadata can echo the wire size. General delivery and
+                # review must use dimensions decoded from the stored image.
+                width=None if delivery.get("delivery_ratio") else output.get("width"),
+                height=None if delivery.get("delivery_ratio") else output.get("height"),
                 metadata={
                     "source": self.provider_name,
                     "render_bridge_primary": bridge_provenance,
@@ -1462,9 +1463,10 @@ class ProductionImageGenerationProvider(GenerationProvider):
                     "requested_image_size": app_request.prompt_plan.size,
                     "general_format_layout": general_format_layout_audit,
                     "provider_size_adaptation": provider_size_adaptation,
-                    "requested_image_aspect_ratio": request.metadata.get(
+                    "requested_image_aspect_ratio": delivery.get("delivery_ratio") or request.metadata.get(
                         "requested_image_aspect_ratio"
                     ) or request.generation_plan.metadata.get("requested_image_aspect_ratio"),
+                    "delivery_pixel_size": exact_size if delivery.get("delivery_ratio") else None,
                     "requested_image_aspect_ratio_source": request.metadata.get(
                         "requested_image_aspect_ratio_source"
                     ) or request.generation_plan.metadata.get("requested_image_aspect_ratio_source"),
@@ -2562,30 +2564,18 @@ class ProductionImageGenerationProvider(GenerationProvider):
             )
         )
         provider_name = self._select_provider(materialization.reference_assets)
-        # Only parse the user's current instruction, never provider or reference text.
-        format_size = self._general_format_layout_render_spec(request).get("size")
-        user_canvas, explicit_pixels = resolve_canvas_intent(
+        canvas = self._general_canvas(request)
+        requested_canvas, exact = resolve_canvas_intent(
             metadata.get("user_input") or metadata.get("normalized_input") or ""
-        )
-        # The Brain also writes its *derived* size into provider_image_options.
-        # Only a genuinely typed option carries independent pixel authority.
-        from_brain = metadata.get("requested_image_size_source") == "remote_brain_user_intent"
-        typed_size = None if from_brain else self._provider_image_options(request).get("size")
-        if typed_size == "auto":
-            typed_size = None
-        preset = metadata.get("requested_image_size")
-        ratio = metadata.get("requested_image_aspect_ratio")
-        # A set owns distinct per-output canvases. A single role (including a
-        # stale auto-inferred vertical cover) is only a fallback for an
-        # unspecified canvas. Read cardinality from the validated contract.
-        if format_size and (user_canvas or ratio not in (None, "", "auto") or preset not in (None, "", "auto")):
-            contract = self._visual_cluster(request).get("variation_execution_contract")
-            if contract["requested_image_count"] == 1:
-                format_size = None
-        requested_canvas = (typed_size or format_size or user_canvas
-                            or (ratio if ratio != "auto" else None)
-                            or (preset if preset != "auto" else None)
-                            or (request.asset_spec.aspect_ratio if request.asset_spec and preset != "auto" else None))
+        ) if not canvas else (canvas.target, bool(canvas.pixels))
+        if not canvas:
+            typed = self._typed_size(request)
+            preset = metadata.get("requested_image_size")
+            ratio = metadata.get("requested_image_aspect_ratio")
+            requested_canvas = (typed or requested_canvas or (ratio if ratio != "auto" else None)
+                                or (preset if preset != "auto" else None)
+                                or (request.asset_spec.aspect_ratio if request.asset_spec and preset != "auto" else None))
+            exact = bool(typed or exact)
         prompt_plan = prompt_plan_cls(
             main_subject=request.asset_spec.purpose if request.asset_spec else request.prompt_compilation.asset_id,
             scene=self._scene_for_request(request),
@@ -2605,7 +2595,8 @@ class ProductionImageGenerationProvider(GenerationProvider):
                 "generation_prompt": materialization.generation_prompt,
                 "v3_bridge_primary_context": {
                     "canvas": requested_canvas,
-                    "exact_pixels": bool(typed_size or (explicit_pixels and not format_size)),
+                    "exact_pixels": exact,
+                    "delivery_ratio": canvas.ratio if canvas else None,
                     "job_id": str(metadata.get("job_id") or ""),
                     "owner_id": str(metadata.get("veyra_user_id") or metadata.get("owner_user_id") or "server")
                         + ":" + str(metadata.get("project_id") or "project"),
@@ -7682,15 +7673,40 @@ class ProductionImageGenerationProvider(GenerationProvider):
         }
         return mapping.get(ratio, "1024x1024")
 
+    def _typed_size(self, request: GenerationRequest) -> str | None:
+        # Brain-generated transport sizes do not imply pixel-perfect delivery.
+        meta = self._generation_request_metadata(request)
+        if meta.get("requested_image_size_source") == "remote_brain_user_intent":
+            return None
+        size = self._provider_image_options(request).get("size")
+        return size if size and size != "auto" else None
+
+    def _general_canvas(self, request: GenerationRequest) -> GeneralCanvas | None:
+        meta = self._generation_request_metadata(request)
+        if meta.get("scenario_id") != "general_creative" or meta.get("template_id") not in (None, "", "general_template"):
+            return None
+        spec = self._general_format_layout_render_spec(request)
+        typed = self._typed_size(request)
+        if typed:
+            return canvas_for(typed, pixels=True)
+        preset = meta.get("requested_image_size")
+        if spec:
+            contract = self._visual_cluster(request)["variation_execution_contract"]
+            # Old single-output contracts may have only the default vertical
+            # role. Never apply that default over an explicit single frame.
+            if contract["requested_image_count"] == 1 and "pixels" not in spec:
+                explicit = prompt_canvas(meta.get("user_input") or meta.get("normalized_input"), preferred=preset)
+                if explicit:
+                    return explicit
+            if spec.get("size"):
+                return canvas_for(spec.get("pixels") or spec["size"], pixels=bool(spec.get("pixels")))
+        return (prompt_canvas(meta.get("user_input") or meta.get("normalized_input"), preferred=preset)
+                or canvas_for(meta.get("requested_image_aspect_ratio"), preferred=preset)
+                or canvas_for(preset))
+
     def _size_for_request(self, request: GenerationRequest) -> str:
-        image_options = self._provider_image_options(request)
-        format_spec = self._general_format_layout_render_spec(request)
-        # An explicit typed Provider option remains a transport override. In
-        # its absence, the General format contract owns this output's canvas,
-        # even when the original job has one shared/default size.
-        if not image_options.get("size") and format_spec.get("size"):
-            return str(format_spec["size"])
-        return self._base_size_for_request(request)
+        canvas = self._general_canvas(request)
+        return canvas.api_size if canvas else self._base_size_for_request(request)
 
     def _resolve_provider_size(
         self,
@@ -7707,7 +7723,8 @@ class ProductionImageGenerationProvider(GenerationProvider):
         request rather than silently changing the user's canvas.
         """
 
-        planned_size = self._size_for_request(request)
+        canvas = self._general_canvas(request)
+        planned_size = canvas.api_size if canvas else self._base_size_for_request(request)
         # A format contract is a hard output-canvas requirement. A constrained
         # reference-edit transport may only support a square wire canvas, but
         # changing a vertical/horizontal/tight target to square would produce
@@ -7716,15 +7733,12 @@ class ProductionImageGenerationProvider(GenerationProvider):
         # accept it when the configured edit transport supports that canvas).
         format_spec = self._general_format_layout_render_spec(request)
         provider_image_options = self._provider_image_options(request)
-        if format_spec.get("target") and not provider_image_options.get("size"):
-            required_size = str(format_spec.get("size") or "").strip()
-            if required_size and planned_size != required_size:
-                raise ProviderRuntimeError(
-                    "General format-layout canvas was changed before reference-edit transport.",
-                    provider=self.provider_name,
-                    detail={"failure_code": "general_format_layout_canvas_drift"},
-                )
+        if format_spec.get("target"):
             return planned_size, {}
+        if canvas:
+            metadata = self._generation_request_metadata(request)
+            if prompt_canvas(metadata.get("user_input") or metadata.get("normalized_input")):
+                return planned_size, {}
         if not reference_assets or planned_size == "1024x1024":
             return planned_size, {}
 

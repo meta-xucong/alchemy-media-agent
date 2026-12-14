@@ -121,6 +121,7 @@ from ..shared_capabilities.visual_cluster.contracts import (
 )
 from ..shared_capabilities.visual_cluster.mode_role_director import ALLOWED_MODES, ModeAwareRoleDirector
 from ..shared_capabilities.visual_cluster.module import VisualCapabilityClusterModule
+from ..general_canvas import canonical_api_size, canonical_ratio, prompt_canvas, single_output_prompt
 from ..variation_modes import (
     build_general_variation_mode_binding,
     resolve_general_variation_mode,
@@ -163,43 +164,6 @@ from .specialized_planning import (
     SpecializedScenarioPlanningError,
 )
 
-_BRAIN_IMAGE_SIZE_ALIASES = {
-    "1024x1024": "1024x1024",
-    "1024×1024": "1024x1024",
-    "1024 by 1024": "1024x1024",
-    "1024x1536": "1024x1536",
-    "1024×1536": "1024x1536",
-    "1024 by 1536": "1024x1536",
-    "1536x1024": "1536x1024",
-    "1536×1024": "1536x1024",
-    "1536 by 1024": "1536x1024",
-    "2048x1152": "2048x1152",
-    "2048×1152": "2048x1152",
-    "2048 by 1152": "2048x1152",
-    "1:1": "1024x1024",
-    "2:3": "1024x1536",
-    "3:2": "1536x1024",
-    "4:5": "1024x1280",
-    "3:4": "1152x1536",
-    "9:16": "1152x2048",
-    "4:3": "1536x1152",
-    "5:4": "1280x1024",
-    "16:9": "2048x1152",
-}
-_BRAIN_ASPECT_RATIO_ALIASES = {
-    "1:1": "1024x1024",
-    "2:3": "1024x1536",
-    "3:2": "1536x1024",
-    "4:5": "1024x1280",
-    "3:4": "1152x1536",
-    "9:16": "1152x2048",
-    "4:3": "1536x1152",
-    "5:4": "1280x1024",
-    "16:9": "2048x1152",
-    "2.35:1": "3008x1280",
-    "2.39:1": "3824x1600",
-    "2.40:1": "1536x640",
-}
 def _safe_remote_brain_transport_failure(value: Any) -> dict[str, Any]:
     """Whitelist remote Brain transport diagnostics for blocked status metadata."""
 
@@ -4581,59 +4545,8 @@ class ScenarioRuntime:
         except (TypeError, ValueError):
             return 2
 
-    @staticmethod
-    def _canonical_brain_image_size(value: object) -> str | None:
-        normalized = " ".join(str(value or "").strip().lower().split()).replace("×", "x")
-        aliased = _BRAIN_IMAGE_SIZE_ALIASES.get(normalized)
-        if aliased:
-            return aliased
-        compact = normalized.replace(" ", "")
-        if compact.count("x") != 1:
-            return None
-        width_text, height_text = compact.split("x", 1)
-        try:
-            width = int(width_text)
-            height = int(height_text)
-        except (TypeError, ValueError):
-            return None
-        if (
-            width < 16
-            or height < 16
-            or width > 3840
-            or height > 3840
-            or width % 16
-            or height % 16
-            or width * height < 655360
-            or width * height > 8294400
-            or max(width / height, height / width) > 3
-        ):
-            return None
-        return f"{width}x{height}"
-
-    @staticmethod
-    def _canonical_brain_aspect_ratio(value: object) -> tuple[str, str] | None:
-        normalized = " ".join(str(value or "").strip().lower().split()).replace("：", ":")
-        size = _BRAIN_ASPECT_RATIO_ALIASES.get(normalized)
-        if size:
-            return normalized, size
-        # Parse only Brain's structured ratio, never the user's prose. Find
-        # an exact integer canvas within the documented GPT Image 2 bounds.
-        try:
-            numerator, denominator = normalized.split(":")
-            ratio = Fraction(numerator) / Fraction(denominator)
-            if ratio <= 0 or ratio > 3 or ratio < Fraction(1, 3):
-                return None
-            width, height = ratio.numerator * 16, ratio.denominator * 16
-            if max(width, height) > 3840:
-                return None
-            scale = math.isqrt(655360 // (width * height))
-            scale = max(1, scale)
-            while width * height * scale * scale < 655360:
-                scale += 1
-            size = ScenarioRuntime._canonical_brain_image_size(f"{width * scale}x{height * scale}")
-            return (normalized, size) if size else None
-        except (ValueError, ZeroDivisionError):
-            return None
+    _canonical_brain_image_size = staticmethod(canonical_api_size)
+    _canonical_brain_aspect_ratio = staticmethod(canonical_ratio)
 
     def _apply_brain_image_size_precedence(
         self,
@@ -4651,6 +4564,12 @@ class ScenarioRuntime:
         brain_plan = brain_result.image_set_plan
         raw_size = getattr(brain_plan, "size", None)
         raw_ratio = getattr(brain_plan, "aspect_ratio", None)
+        if normalized_intent.template_id == "general_template" and normalized_intent.scenario_id == "general_creative":
+            # The Brain can supply the resolution, but cannot turn an explicit
+            # frame into a different one by echoing an unrelated web preset.
+            canvas = prompt_canvas(normalized_intent.protected_user_intent, preferred=raw_size)
+            if canvas:
+                raw_size, raw_ratio = canvas.api_size, canvas.ratio
         if not raw_size and not raw_ratio:
             return normalized_intent
         brain_size = self._canonical_brain_image_size(raw_size)
@@ -4844,6 +4763,7 @@ class ScenarioRuntime:
                 has_identity_anchor=role_binding["has_identity_anchor"],
                 has_generated_reference_anchor=has_generated_reference_anchor,
                 completed_role_keys=completed_role_keys,
+                selected_size=metadata.get("requested_image_size"),
             )
             role_plan_for_binding = role_plan
             contract = director.build_variation_execution_contract(
@@ -4883,6 +4803,7 @@ class ScenarioRuntime:
                     user_input=request.user_input,
                     mode=contract.mode,
                     requested_image_count=contract.requested_image_count,
+                    frozen_contract=contract,
                     subject_type=role_binding["subject_type"],
                     scenario_id=scenario_id,
                     template_id=template_id,
@@ -5083,7 +5004,10 @@ class ScenarioRuntime:
             request.metadata = metadata
             return frozen
         parameters = dict(request.scenario_selection.parameters) if request.scenario_selection else {}
-        raw_count = metadata.get("requested_image_count", parameters.get("requested_image_count", 2))
+        raw_count = metadata.get("requested_image_count", parameters.get("requested_image_count"))
+        general = resolution.manifest.scenario_id == "general_creative" and self._template_id(request, resolution) == "general_template"
+        if raw_count in (None, ""):
+            raw_count = 1 if general and single_output_prompt(request.user_input) else 2
         try:
             requested_count = max(1, int(raw_count))
         except (TypeError, ValueError):
@@ -5096,6 +5020,10 @@ class ScenarioRuntime:
             or parameters.get("requested_image_size")
             or ""
         ).strip() or None
+        if general:
+            canvas = prompt_canvas(request.user_input, preferred=requested_size)
+            if canvas:
+                requested_size = canvas.api_size
         explicit_text = any(
             value not in (None, "", [], {})
             for value in (

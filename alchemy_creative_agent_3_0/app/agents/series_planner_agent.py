@@ -2,10 +2,8 @@
 
 from __future__ import annotations
 
-from math import gcd
-import re
-
 from .base import AgentResult, BaseAgent
+from ..general_canvas import canvas_for
 from ..creative_core.rules import (
     RULE_VERSION,
     asset_type_for_platform,
@@ -43,7 +41,7 @@ class SeriesPlannerAgent(BaseAgent):
         elif brief.industry == "ecommerce_product" and wants_series(normalized) and len(platforms) == 1:
             platforms = [platforms[0], platforms[0]]
 
-        canvas_ratio = _single_general_aspect(job) if len(platforms) == 1 else None
+        canvas_ratio = _single_general_aspect(job)
         assets: list[AssetSpec] = []
         for index, platform in enumerate(platforms):
             asset_type = asset_type_for_platform(platform, index, brief.industry, single=single)
@@ -82,15 +80,10 @@ def _single_general_aspect(job: CreativeJob) -> str | None:
     meta = job.metadata
     if meta.get("scenario_id") != "general_creative" or meta.get("template_id") not in (None, "", "general_template"):
         return None
-    ratio = str(meta.get("requested_image_aspect_ratio") or "").strip().replace("：", ":")
-    if re.fullmatch(r"[1-9]\d*(?:\.\d+)?:[1-9]\d*(?:\.\d+)?", ratio):
-        return ratio
-    size = re.fullmatch(r"([1-9]\d{0,4})\s*[xX×]\s*([1-9]\d{0,4})", str(meta.get("requested_image_size") or "").strip())
-    if not size:
-        return None
-    w, h = map(int, size.groups())
-    divisor = gcd(w, h)
-    return f"{w // divisor}:{h // divisor}"
+    # One shared canvas may cover several alternative views. Format sets
+    # subsequently override this fallback with their individual bound rows.
+    canvas = canvas_for(meta.get("requested_image_aspect_ratio")) or canvas_for(meta.get("requested_image_size"))
+    return canvas.ratio if canvas else None
 
 
 def _requested_image_count(value: object) -> int | None:

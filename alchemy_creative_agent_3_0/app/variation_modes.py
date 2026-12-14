@@ -13,6 +13,8 @@ from collections.abc import Iterable, Mapping
 import re
 from typing import Any
 
+from .general_canvas import wants_format_set
+
 
 GENERAL_VARIATION_MODES = frozenset(
     {
@@ -74,10 +76,7 @@ def infer_general_variation_mode(
             r"适配|改版|裁[切剪](?:成|为|到)|\b(?:adapt(?:ation|ing)?|crop\s+(?:to|into))\b", text
         )
     else:
-        format_request = re.search(
-            r"尺寸|画幅|比例|版式|横版|竖版|方图|封面|海报|留白|裁切|裁剪|\b(?:layout|format|ratio|size|crop(?:ping|ped)?|adapt(?:ation|ed|ing)?)\b",
-            text,
-        )
+        format_request = wants_format_set(text, count)
     if format_request:
         return "format_layout_adaptation"
     if re.search(
@@ -95,6 +94,8 @@ def infer_general_variation_mode(
         text,
     ):
         return "selection_candidates"
+    if not default_mode:
+        return ""
     if count > 1:
         return "selection_candidates"
     if has_reference:
@@ -190,15 +191,13 @@ def resolve_general_variation_mode(
 
     count = requested_count if requested_count is not None else primary.get("requested_image_count")
     size = selected_size if selected_size is not None else primary.get("requested_image_size")
-    single = str(count).strip() == "1"
     inferred = _first_mode(current, "inferred_variation_mode")
     inferred_mode = inferred[0] if inferred is not None else ""
-    if not inferred_mode or (single and inferred_mode == "format_layout_adaptation"):
+    if not inferred_mode or inferred_mode == "format_layout_adaptation":
         # Re-evaluate old client hints before freezing any per-output roles.
         # Keep count-based fallbacks below existing frozen contracts.
         inferred_mode = infer_general_variation_mode(
-            user_input, requested_count=1 if single else None,
-            selected_size=size if single else None, default_mode="",
+            user_input, requested_count=count, selected_size=size, default_mode="",
         )
     if requested_mode != "auto":
         effective_mode = requested_mode
@@ -219,7 +218,7 @@ def resolve_general_variation_mode(
                 source = "frozen_contract"
             else:
                 current_effective = _first_mode(current, "effective_variation_mode")
-                if single and current_effective and current_effective[0] == "format_layout_adaptation":
+                if current_effective and current_effective[0] == "format_layout_adaptation":
                     current_effective = None
                 if current_effective is not None:
                     # Frontend/direct API callers may send only the already

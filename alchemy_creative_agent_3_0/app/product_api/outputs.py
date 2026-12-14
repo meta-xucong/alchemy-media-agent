@@ -126,7 +126,19 @@ class V3GeneratedOutputStore:
         actual_width, actual_height = _validate_image(content)
         source_dimensions = (actual_width, actual_height)
         normalized_dimensions = None
-        if not preserve_original_bytes:
+        delivery_size = (metadata or {}).get("delivery_pixel_size")
+        if not preserve_original_bytes and delivery_size:
+            # API transports can require multiples of 16. Apply the same
+            # ratio guard and one final resize as the native Bridge route.
+            from render_bridge_primary.canvas import Canvas
+
+            target = Canvas.parse(delivery_size, exact=True)
+            if not target or not target.exact:
+                raise ValueError("invalid V3 pixel delivery target")
+            content = target.deliver(content, actual_width, actual_height)
+            actual_width, actual_height = target.width, target.height
+            width, height = actual_width, actual_height
+        elif not preserve_original_bytes:
             content, normalized_dimensions = _normalize_requested_aspect_ratio(
                 content,
                 image_format=fmt,
@@ -179,6 +191,10 @@ class V3GeneratedOutputStore:
         source_binding = stored_metadata.get("doc73_auto_identity_anchor_binding")
         if _is_doc73_source_binding(source_binding) and not self.claim_doc73_auto_identity_anchor(source_binding):
             stored_metadata.pop("doc73_auto_identity_anchor_binding", None)
+        if delivery_size and not preserve_original_bytes and source_dimensions != (actual_width, actual_height):
+            stored_metadata["pixel_delivery_source_dimensions"] = {
+                "width": source_dimensions[0], "height": source_dimensions[1],
+            }
         if normalized_dimensions is not None:
             stored_metadata["aspect_ratio_normalization"] = "server_crop_to_explicit_user_ratio"
             stored_metadata["aspect_ratio_source_dimensions"] = {

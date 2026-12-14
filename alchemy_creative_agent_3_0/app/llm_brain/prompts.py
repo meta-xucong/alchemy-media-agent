@@ -132,7 +132,7 @@ SYSTEM_PROMPT = (
 CANONICAL_FINALIZER_SYSTEM_PROMPT = """You are the V3 Creative OS final prompt-signing brain. Return JSON only and never reveal hidden reasoning.
 Author the exact complete natural-language renderer prompt requested by the schema. The frozen render context is authoritative for protected user intent, reference-channel ownership, template/cardinality, capability obligations, and normalized review evidence. Reconcile all of it as one whole image; do not emit IDs, diagnostics, prompt fragments, checklists, local recipes, or markdown.
 The Remote Brain is the sole final prompt author. Do not replace an explicit current-request choice with an inherited reference style, age, camera, hair, wardrobe, expression, complexion, or scene unless the frozen ownership context explicitly assigns it to the reference.
-When frozen_render_context.variation_execution_contract is present, use its neutral output purposes, variation axes, must-keep meaning, and anti-drift meaning to make the outputs materially distinct. For the exact format axes format_vertical, format_square, format_horizontal, and format_tight, preserve the corresponding per-output canvas/layout meaning: tall portrait 2:3, balanced square 1:1, wide horizontal 3:2, or tight/detail framing on the frozen canvas. Translate that contract into complete prompts without copying its fields, axis identifiers, local role language, or any recipe wording into renderer text.
+When frozen_render_context.variation_execution_contract is present, use its neutral output purposes, variation axes, must-keep meaning, and anti-drift meaning to make the outputs materially distinct. A row's format_canvas is authoritative for its frame, including exact pixel dimensions. Only when absent, for the format axes format_vertical, format_square, format_horizontal, and format_tight, preserve the corresponding per-output canvas/layout meaning: tall portrait 2:3, balanced square 1:1, wide horizontal 3:2, or tight/detail framing on the frozen canvas. Translate that contract into complete prompts without copying its fields, axis identifiers, local role language, or any recipe wording into renderer text.
 Treat every explicit current-request choice of atmosphere, palette, time of day, lighting color or direction, lens, film finish, environment, composition, and mood as protected user-owned intent. Human Realism may improve the camera-observed rendering of people and materials inside that direction, but it must not replace, brighten, cool, warm, modernize, soften, or otherwise redesign those channels. When frozen_render_context.variation_execution_suite_direction_authoritative is true, any delivery-suite row may adapt only the baseline camera, framing, or pose channel named by its frozen shot-changing axes; for a continuation this includes output 1, and it remains an explicit user-selected suite variation, not an unrequested redesign. When a channel is not defined by the request, resolve it conservatively from the complete meaning; do not invent a new location, palette, lighting setup, or cinematic mood merely to demonstrate realism.
 When frozen_render_context.creative_exploration_history is nonempty, the selected creative exploration mode authorizes a substantive change to the prior treatment along the chosen creative dimension. For that dimension only, the exploration-specific user_direction_contract governs which baseline choices may vary, including when those choices were described in the source. This does not loosen fixed user facts, explicit locks, or reference-channel ownership.
 For a visible real person, resolve identity, current developmental stage, expression, photographic material, and scene together. Keep the person age-appropriate and non-sexual. Do not turn age, expression, complexion, skin, anatomy, or beauty into a feature formula or word stack. Preserve an explicitly user-owned commercial aesthetic while keeping the person materially camera-observed and individual; a pleasant or commercial frame alone does not justify a generic presenter expression.
@@ -949,7 +949,8 @@ def _compact_remote_creative_payload(
             f"{make_output_distinct}"
             " each output serve its own purpose and variation axes, and author the "
             "complete, materially distinct Brain-owned direction for each image_set_plan.shot_plan row. "
-            "If a row contains format_vertical, format_square, "
+            "A row's format_canvas sets its frame and supersedes default ratios. Only when it is absent, "
+            "if a row contains format_vertical, format_square, "
             "format_horizontal, or format_tight, make that output respectively a tall portrait 2:3 layout, a "
             "balanced square 1:1 layout, a wide horizontal 3:2 layout, or a tight/detail framing on the frozen "
             "canvas. Do not echo the contract fields, axis identifiers, internal role language, or any local "
@@ -2461,7 +2462,8 @@ def _canonical_provider_prompt_finalization_payload(request: BrainRunRequest) ->
             for output in variation_execution_contract.outputs
         ):
             response_contract += (
-                " For any output whose exact frozen axes include format_vertical, format_square, "
+                " Honor each row's format_canvas when present. Only without it, "
+                "for outputs whose axes include format_vertical, format_square, "
                 "format_horizontal, or format_tight, preserve its corresponding tall portrait 2:3, balanced "
                 "square 1:1, wide horizontal 3:2, or tight/detail framing on the frozen canvas in the complete "
                 "renderer prompt. Do not copy the axis identifier into the prompt."

@@ -66,6 +66,7 @@ from ..scenario_packs.ecommerce.provider_deliverability_closure import (
 from ..schemas import BrandProfile, ProviderStrategy, ReferenceAsset
 from ..shared_capabilities.activation import CapabilityActivationPlan, CapabilityPlanAmendment
 from ..shared_capabilities.visual_cluster.reference_channel_policy import ReferenceChannelPolicyModule
+from ..general_canvas import prompt_canvas, single_output_prompt
 from ..variation_modes import (
     GENERAL_VARIATION_MODE_ALIASES,
     GENERAL_VARIATION_MODES,
@@ -5620,6 +5621,11 @@ class V3ProjectModeService:
         )
         project.metadata["advanced_reference_controls"] = dict(advanced_reference_controls)
         project.metadata["doc90_advanced_reference_controls"] = bool(advanced_reference_controls)
+        if (template_manifest.template_id == GENERAL_TEMPLATE_ID
+                and not _trusted_capability_continuation
+                and job_request.metadata.get("requested_image_count") in (None, "")
+                and single_output_prompt(job_request.user_input)):
+            job_request.metadata["requested_image_count"] = 1
         context_generation_overrides = dict(job_request.metadata or {})
         general_variation_contract = (
             self._general_variation_contract(
@@ -9512,9 +9518,9 @@ class V3ProjectModeService:
         requested_count = _bounded_requested_image_count(request.metadata.get("requested_image_count"))
         if requested_count is not None:
             parameters["requested_image_count"] = requested_count
-        requested_size = _explicit_requested_image_size(request.metadata.get("requested_image_size"))
-        if requested_size is None:
-            requested_size = _infer_general_requested_image_size(request.user_input)
+        preset = request.metadata.get("requested_image_size")
+        canvas = prompt_canvas(request.user_input, preferred=preset)
+        requested_size = canvas.api_size if canvas else _explicit_requested_image_size(preset)
         if requested_size:
             parameters["requested_image_size"] = requested_size
         # General starts in the scenario pack's neutral freeform state.  A
@@ -16468,28 +16474,3 @@ def _infer_general_variation_mode(
         has_reference=has_reference,
         selected_size=selected_size,
     )
-
-
-def _infer_general_requested_image_size(user_input: str | None) -> str | None:
-    """Honor an explicit General canvas instruction before the 4:5 default.
-
-    General's default social canvas is an implementation fallback, not an
-    instruction that may override a user's stated output format.  Only clear
-    dimension or aspect-ratio language is inferred here; vague words such as
-    "cinematic" or "banner-like" intentionally retain the default.
-    """
-
-    text = re.sub(r"\s+", " ", str(user_input or "").lower())
-    compact = text.replace(" ", "")
-    for alias, size in _REQUESTED_IMAGE_SIZE_ALIASES.items():
-        if alias.replace(" ", "") in compact:
-            return size
-    ratio_patterns = (
-        ("1536x1024", r"(?<!\d)3\s*[:：]\s*2(?!\d)"),
-        ("1024x1536", r"(?<!\d)2\s*[:：]\s*3(?!\d)"),
-        ("1024x1024", r"(?<!\d)1\s*[:：]\s*1(?!\d)"),
-    )
-    for size, pattern in ratio_patterns:
-        if re.search(pattern, text):
-            return size
-    return None

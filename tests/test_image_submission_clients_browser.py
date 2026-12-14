@@ -69,12 +69,19 @@ def test_v3_auto_does_not_turn_single_canvas_into_format_set(client_page):
             run("Adapt this image to a vertical format and crop")];
         state.generationCount = 3;
         results.push(run("适配横版、竖版、方图"));
+        results.push(run("同一灯塔三张不同角度的竖版海报，每张都用 9:16，天空留白", "1152x2048"));
+        results.push(run("Create three posters in these formats: 9:16, 1:1, 16:9"));
+        state.generationCount = 2;
+        results.push(run("两张海报，每张都要 1024×1024 像素"));
+        results.push(run("Two vertical posters, each in 9:16 format"));
         return results;
     }""", width < 500)
     assert modes == [
         ["delivery_suite", "1152x2048", 1], ["delivery_suite", "", 1], ["delivery_suite", "", 1],
         ["delivery_suite", "2048x1152", 1], ["format_layout_adaptation", "", 1],
         ["format_layout_adaptation", "", 3],
+        ["selection_candidates", "1152x2048", 3], ["format_layout_adaptation", "", 3],
+        ["selection_candidates", "", 2], ["selection_candidates", "", 2],
     ]
 
 

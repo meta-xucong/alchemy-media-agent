@@ -52,16 +52,15 @@ def test_doc59_auto_detection_priority_and_ambiguous_multi_image_contract() -> N
     desktop = _function_body(_read(DESKTOP_JS), "inferV3VariationMode")
     mobile = _function_body(_read(MOBILE_JS), "mobileV3InferVariationMode")
 
-    for source in (desktop, mobile):
-        assert "requestedCount" in source
-        assert "hasReference" in source
-        assert "selectedSize" in source
-        assert re.search(r"尺寸.*画幅.*比例.*版式", source)
-        assert re.search(r"探索.*不同方向.*不同概念.*尝试新风格", source)
-        assert re.search(r"沿这个方向做一组图|系列|套图", source)
-        assert re.search(r"(?:requestedCount|count)[^\n]*> 1", source)
-        assert "selection_candidates" in source
-        assert source.index("creative_exploration") < source.index("delivery_suite")
+    for wrapper in (desktop, mobile):
+        assert "alchemyGeneralVariationMode" in wrapper
+        assert all(key in wrapper for key in ("requestedCount", "hasReference", "selectedSize"))
+    source = _function_body(_read(DESKTOP_JS.parent / "task-submission.js"), "alchemyGeneralVariationMode")
+    assert re.search(r"尺寸.*画幅.*比例.*版式", source)
+    assert re.search(r"探索.*不同方向.*不同概念.*尝试新风格", source)
+    assert re.search(r"沿这个方向做一组图|系列|套图", source)
+    assert "count > 1" in source and "selection_candidates" in source
+    assert source.index("creative_exploration") < source.index("delivery_suite")
 
 
 def test_project_preferences_restore_without_general_ecommerce_leakage() -> None:

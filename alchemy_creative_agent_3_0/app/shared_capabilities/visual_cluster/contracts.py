@@ -9,6 +9,7 @@ from typing import Any, Literal
 
 from pydantic import ConfigDict, Field, StrictInt, field_serializer, field_validator, model_validator
 
+from ...general_canvas import canvas_for
 from ...schemas.models import V3BaseModel
 
 
@@ -307,6 +308,8 @@ class VariationExecutionOutput(V3BaseModel):
 
     output_index: StrictInt = Field(ge=1, le=GENERAL_VARIATION_MAX_OUTPUTS)
     output_purpose: VariationPurpose
+    # Exclude the absent field so persisted v1 digests remain verifiable.
+    format_canvas: str | None = Field(default=None, max_length=20, exclude_if=lambda value: value is None)
     variation_axes: tuple[VariationAxis, ...] = Field(default_factory=tuple, max_length=6)
     must_keep: tuple[VariationKeep, ...] = Field(default_factory=tuple, max_length=4)
     avoid_drift: tuple[VariationAvoid, ...] = Field(default_factory=tuple, max_length=4)
@@ -451,7 +454,14 @@ def resolve_general_format_layout_render_spec(
         raise VariationExecutionContractResolutionError(
             "general format-layout execution contract must bind exactly one physical target per output"
         )
-    return dict(target_specs_by_output[output_index - 1][0])
+    spec = dict(target_specs_by_output[output_index - 1][0])
+    value = contract.outputs[output_index - 1].format_canvas
+    if value is not None:
+        canvas = canvas_for(value, pixels=True)
+        if not canvas or canvas.orientation != spec["target"]:
+            raise VariationExecutionContractResolutionError("invalid bound format canvas")
+        spec.update(aspect_ratio=canvas.ratio, size=canvas.api_size, pixels=canvas.pixels)
+    return spec
 
 
 class GeneralVariationModeBinding(V3BaseModel):
