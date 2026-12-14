@@ -79,3 +79,302 @@ html[lang="en"] {
   --alchemy-copy-history: "Your image history will appear here";
   --alchemy-copy-inactive: "Inactive";
 }
+
+/* English controls need intrinsic room for whole words. Keep the account
+   controls above the tabs so the Lab menu opens below the last header row. */
+html[lang="en"] .lux-header:has(.header-status) .header-status {
+  flex-wrap: wrap;
+  overflow: visible;
+}
+
+@media (max-width: 1180px) {
+  html[lang="en"] .lux-header:has(.header-status) {
+    grid-template-columns: auto minmax(0, 1fr);
+    row-gap: 6px;
+  }
+
+  html[lang="en"] .lux-header .header-status {
+    grid-area: 1 / 2;
+    justify-content: flex-end;
+  }
+
+  html[lang="en"] .header-status .alchemy-language {
+    margin-inline-start: 0;
+  }
+
+  html[lang="en"] .lux-header:has(.header-status) .module-tabs {
+    grid-area: 2 / 1 / auto / -1;
+  }
+}
+
+@media (max-width: 680px) {
+  html[lang="en"] .lux-header:has(.header-status) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  html[lang="en"] .lux-header .header-status {
+    grid-area: 2 / 1;
+    justify-content: flex-start;
+  }
+
+  html[lang="en"] .lux-header:has(.header-status) .module-tabs {
+    grid-row: 3;
+  }
+}
+
+html[lang="en"] .mobile-brand {
+  flex: 0 0 auto;
+}
+
+html[lang="en"] .mobile-header-actions {
+  min-width: 0;
+}
+
+/* First row keeps brand, appearance and language together. Each link on
+   the second row gets a third of the available tap area. */
+@media (max-width: 535px) {
+  html[lang="en"] .brand-lockup:has(.mobile-brand) {
+    display: grid;
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    gap: 7px 5px;
+    align-items: center;
+  }
+
+  html[lang="en"] .mobile-brand {
+    grid-column: 1 / 4;
+    gap: 6px;
+  }
+
+  html[lang="en"] .mobile-header-actions {
+    display: contents;
+  }
+
+  html[lang="en"] .mobile-header-actions .surface-switch-link {
+    grid-row: 2;
+    grid-column: span 2;
+    min-height: 34px;
+    padding-inline: 4px;
+  }
+
+  html[lang="en"] .mobile-header-actions .alchemy-theme-toggle {
+    grid-area: 1 / 4;
+    padding-inline: 2px;
+  }
+
+  html[lang="en"] .mobile-header-actions .alchemy-language {
+    grid-area: 1 / 5 / auto / -1;
+    width: 100%;
+  }
+}
+
+html[lang="en"] .hero-copy h2,
+html[lang="en"] #accountCenterTitle,
+html[lang="en"] .account-kpi strong {
+  line-height: 1.28;
+}
+
+@media (min-width: 536px) and (max-width: 1180px) {
+  html[lang="en"] .lux-header:has(.header-status) ~ .homepage .hero-gallery-lane {
+    grid-template-columns: repeat(2, minmax(0, 198px));
+    justify-content: center;
+    padding-left: 0;
+    border-left: 0;
+  }
+}
+
+/* Reserve one mobile preview while the carousel attaches on startup. */
+html[lang="en"] body.h5-simplified .case-showcase .case-carousel:not(.synced-carousel) {
+  aspect-ratio: 1;
+}
+
+html[lang="en"] body.h5-simplified .empty-hero-history .case-slide::after {
+  display: grid;
+  place-items: center;
+  padding: 8px;
+  text-align: center;
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+html[lang="en"] body.h5-simplified .hero-card-head {
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  gap: 3px;
+  min-height: 46px;
+}
+
+html[lang="en"] body.h5-simplified .hero-card-head span {
+  font-size: 13px;
+  line-height: 1.35;
+}
+
+html[lang="en"] body.h5-simplified .hero-card-head .case-source {
+  justify-self: start;
+  min-height: 25px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font-size: 12px;
+}
+
+html[lang="en"] .v3-mobile-template-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+@media (min-width: 440px) {
+  html[lang="en"] .v3-mobile-template-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+html[lang="en"] .v3-mobile-template-card {
+  min-width: 0;
+  min-height: 84px;
+  height: auto;
+  align-content: start;
+  overflow-wrap: anywhere;
+}
+
+html[lang="en"] .v3-mobile-template-card span {
+  text-transform: none;
+  font-size: 13px;
+  line-height: 1.3;
+  letter-spacing: normal;
+}
+
+html[lang="en"] .v3-template-choice {
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
+}
+
+html[lang="en"] .v3-template-choice strong {
+  text-wrap: balance;
+}
+
+/* Let long labels determine the row height, including subpages opened
+   from the workbench. Keep user-provided prompt previews clamped. */
+html[lang="en"] body.h5-simplified .lab-module-card {
+  aspect-ratio: auto;
+}
+
+html[lang="en"] .mobile-entry-card :is(strong[id$="ParamsSummary"], #mobileLabRunSummary, #mobileLabExploreSummary, #mobileAccountSummary) {
+  display: block;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+html[lang="en"] .status-id-details summary,
+html[lang="en"] .v2-context-chip strong,
+html[lang="en"] #mobileV3ProjectTitle,
+html[lang="en"] .v3-project-style-chips span {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.3;
+}
+
+html[lang="en"] .v3-mobile-detail-panel .panel-head > div {
+  min-width: 0;
+}
+
+html[lang="en"] #mobileV3ProjectTitle {
+  text-wrap: balance;
+}
+
+@media (max-width: 360px) {
+  html[lang="en"] #mobileV3ProjectTitle {
+    font-size: 17px;
+  }
+}
+
+@media (max-width: 430px) {
+  html[lang="en"] body.h5-simplified .advanced-role-checks {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+html[lang="en"] .lab-style-card {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+html[lang="en"] .lab-layout > .lab-composer {
+  height: auto;
+  container-type: inline-size;
+}
+
+html[lang="en"] .lab-layout .lab-control-row {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+html[lang="en"] .lab-layout .lab-control-row > :has(.lab-aspect-segmented) {
+  grid-column: 1 / -1;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  min-height: 0;
+}
+
+html[lang="en"] .lab-layout .lab-control-row :is(.field, .control-block) > span {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+html[lang="en"] .lab-layout .lab-aspect-segmented {
+  grid-template-columns: 1fr 1fr 1.2fr;
+}
+
+@container (max-width: 510px) {
+  html[lang="en"] .lab-layout .lab-control-row + .lab-control-row {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  html[lang="en"] .lab-layout .lab-control-row > :has(.lab-aspect-segmented) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@container (max-width: 350px) {
+  html[lang="en"] .lab-layout .lab-control-row,
+  html[lang="en"] .lab-layout .lab-control-row + .lab-control-row,
+  html[lang="en"] .lab-layout .lab-aspect-segmented {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+html[lang="en"] body.h5-simplified .account-center-nav {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  align-items: stretch;
+}
+
+html[lang="en"] body.h5-simplified .account-center-nav-button {
+  min-width: 0;
+  min-height: 44px;
+  height: auto;
+  padding: 6px 4px;
+  white-space: normal;
+  font-size: 13px;
+  line-height: 1.3;
+  text-wrap: balance;
+}
+
+html[lang="en"] #workspace #v2-template-settings {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+html[lang="en"] .v2-transform-row {
+  flex-wrap: wrap;
+}
+
+html[lang="en"] .segmented.v2-transform-segmented {
+  flex: 1 1 220px;
+  width: auto;
+  max-width: 100%;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+html[lang="en"] .v2-transform-segmented .segment {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.25;
+}

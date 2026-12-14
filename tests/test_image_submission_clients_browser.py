@@ -48,6 +48,86 @@ def client_page(request):
             browser.close()
 
 
+def test_english_controls_fit_and_language_switch_preserves_prompt(client_page):
+    page, width = client_page
+    mobile = width < 500
+    shell = (APP / ("mobile_static" if mobile else "static") / "index.html").read_text(encoding="utf-8")
+    for folder, name in re.findall(r'href="/(static|mobile-static)/([^"?]+\.css)', shell):
+        page.add_style_tag(content=(APP / folder.replace("-", "_") / name).read_text(encoding="utf-8"))
+    for name in ("alchemy-locale-en.js", "alchemy-locale.js"):
+        page.add_script_tag(content=(APP / "static" / name).read_text(encoding="utf-8"))
+    page.evaluate("""mobile => {
+        const prompt = mobile ? document.querySelector("#mobileV3PromptInput") : els.v3PromptInput;
+        prompt.value = "保留原文，做一张竖版 9:16 海报";
+        if (mobile) {
+            document.body.classList.add("h5-simplified");
+            document.querySelector("#v3Tab").hidden = false;
+            document.body.dataset.activeModule = "v3";
+            const grid = document.querySelector(".v3-mobile-template-grid");
+            grid.innerHTML = ["General", "E-commerce", "Photography", "Social media",
+                "Customer engagement", "Brand IP"].map(name =>
+                '<button class="lab-module-card v3-mobile-template-card"><span>' +
+                name + ' template</span><strong>Coming soon</strong></button>').join("");
+        }
+    }""", mobile)
+    selector = page.locator("header [data-alchemy-language]")
+    selector.select_option("en")
+    assert page.locator("html").get_attribute("lang") == "en"
+    assert "AI image creation" in page.locator(".brand-wordmark").inner_text()
+    if not mobile:
+        # The offline shell skips authenticated routing. Use the Lab panel
+        # state required by the real dropdown positioning handler.
+        page.evaluate("""() => {
+            for (const panel of document.querySelectorAll("[data-panel]")) {
+                panel.classList.toggle("active", panel.dataset.panel === "lab");
+                panel.hidden = panel.dataset.panel !== "lab";
+            }
+            document.body.dataset.activeModule = "lab";
+            document.querySelector("#rareStyleExplorerPanel").hidden = false;
+        }""")
+    for size in ((320, 375, 390, 440, 535, 536, 768) if mobile else (900, 1024, 1180, 1181, 1280, 1440)):
+        page.set_viewport_size({"width": size, "height": 860})
+        issues = page.evaluate("""mobile => {
+            const errors = [];
+            const header = document.querySelector("header");
+            const targets = [...header.querySelectorAll(".brand-wordmark, .surface-switch-link, .alchemy-language, .tab")]
+                .filter(el => el.offsetWidth && el.offsetHeight);
+            const rects = targets.map(el => el.getBoundingClientRect());
+            for (const [i, a] of rects.entries()) {
+                if (a.left < -1 || a.right > innerWidth + 1) errors.push(targets[i].innerText);
+                for (const b of rects.slice(i+1)) {
+                    if (Math.min(a.right,b.right) - Math.max(a.left,b.left) > 1 &&
+                        Math.min(a.bottom,b.bottom) - Math.max(a.top,b.top) > 1)
+                        errors.push("overlap " + targets[i].innerText);
+                }
+            }
+            const labels = [...header.querySelectorAll(".brand-wordmark p"), ...targets];
+            if (mobile) {
+                const grid = document.querySelector(".v3-mobile-template-grid");
+                if (!grid.offsetWidth || grid.scrollWidth > grid.clientWidth + 1) errors.push("template grid");
+                labels.push(...grid.querySelectorAll("span, strong"));
+            } else {
+                setLabNavOpen(true);
+                const menu = document.querySelector(".lab-nav-dropdown").getBoundingClientRect();
+                const btn = document.querySelector("#headerAccountBtn").getBoundingClientRect();
+                if (!menu.width) errors.push("Lab menu did not open");
+                if (menu.left < btn.right && menu.right > btn.left &&
+                    menu.top < btn.bottom && menu.bottom > btn.top) errors.push("Lab covers Account");
+                setLabNavOpen(false);
+                const aspect = document.querySelector(".lab-aspect-segmented");
+                if (!aspect.offsetWidth) errors.push("Lab controls not visible");
+                labels.push(...document.querySelectorAll(".lab-control-row, .lab-control-row .field > span, .lab-aspect-segmented .segment"));
+            }
+            return errors.concat(labels.filter(el => el.clientWidth && el.scrollWidth > el.clientWidth + 2)
+                                  .map(el => "overflow " + el.innerText));
+        }""", mobile)
+        assert not issues, (size, issues)
+    selector.select_option("zh-CN")
+    assert page.locator("html").get_attribute("lang") == "zh-CN"
+    assert page.evaluate("mobile => (mobile ? document.querySelector('#mobileV3PromptInput') : els.v3PromptInput).value",
+                         mobile) == "保留原文，做一张竖版 9:16 海报"
+
+
 def test_v3_auto_does_not_turn_single_canvas_into_format_set(client_page):
     page, width = client_page
     modes = page.evaluate("""mobile => {
