@@ -544,6 +544,49 @@ def test_high_resolution_bridge_wait_uses_outer_request_budget(rig, monkeypatch)
     assert rig.client.calls == 1 and not rig.api_calls
 
 
+@pytest.mark.parametrize("initial", [None, "execution_unknown"])
+def test_confirmed_workspace_failure_only_falls_back_once(rig, initial, monkeypatch):
+    if initial:
+        rig.client.state = initial
+        with pytest.raises(ProviderRuntimeError):
+            rig.provider.generate(rig.request)
+        assert not rig.api_calls
+    checkpoint = rig.client.task_record
+    rig.client.state = 'failed'
+    rig.client.action_required_code = 'codex_workspace_routing_failed'
+    monkeypatch.setattr(rig.client, "task_record", lambda: {**checkpoint(), "delivery_ack": "pending"})
+    response = rig.provider.generate(rig.request)
+    original = response.candidates[0].metadata["output_id"]
+    again = rig.provider.generate(rig.request)
+    assert again.candidates[0].metadata["output_id"] == original
+    assert rig.client.calls == 1 and len(rig.api_calls) == 1
+    assert len(rig.store.list_outputs()) == 1
+    transport = rig.transport_type(rig.cfg, client=rig.client)
+    request = adapter.request_for(rig.api_calls[0], transport)
+    current = transport.cached_result(request)
+    assert (current.route, current.state, current.reason) == ("api", "api_completed", "codex_workspace_routing_failed")
+    assert current.task_id == 'task_1' and not transport.claim_api(request)
+    # A delayed status response from the retired Bridge attempt cannot reset the API claim.
+    transport._save(request, {**current.provenance, "route": "bridge", "state": "failed"})
+    assert transport.cached_result(request).state == "api_completed"
+
+
+@pytest.mark.parametrize("overrides", [
+    {"state": "execution_unknown"}, {"state": "running"}, {"state": "expired"},
+    {"delivery_ack": "accepted"}, {"attempt_id": None}, {"action_required_detail": None},
+    {"action_required_detail": {"code": "codex_turn_timed_out"}},
+    {"action_required_detail": {"code": "codex_image_generation_failed"}},
+])
+def test_ambiguous_or_unrelated_failure_cannot_release_to_api(rig, monkeypatch, overrides):
+    record = rig.client.task_record
+    rig.client.state = 'failed'
+    rig.client.action_required_code = 'codex_workspace_routing_failed'
+    monkeypatch.setattr(rig.client, "task_record", lambda: {**record(), "delivery_ack": "pending", **overrides})
+    with pytest.raises(ProviderRuntimeError):
+        rig.provider.generate(rig.request)
+    assert rig.client.calls == 1 and not rig.api_calls
+
+
 def test_queue_full_then_same_unit_api_is_single_claim(rig):
     rig.client.error = BridgeError('queue_capacity', status=429)
     rig.provider.generate(rig.request)
@@ -681,7 +724,9 @@ def test_quarantined_bridge_output_not_recovered_as_candidate(rig):
     assert service._status_from_output_store('job_v3_prod') is None
 
 
-@pytest.mark.parametrize(("failed_slot", "failure_state"), [(2, "execution_unknown"), (1, "failed"), (2, "failed")])
+@pytest.mark.parametrize(("failed_slot", "failure_state"), [
+    (2, "execution_unknown"), (1, "failed"), (2, "failed"), (2, "routing_failed"),
+])
 def test_real_multi_output_loop_replays_first_checkpoint_and_recovers_second(rig, monkeypatch, failed_slot, failure_state):
     """Run real Central Brain output iteration twice, with a process-style restart."""
     from copy import deepcopy
@@ -697,17 +742,22 @@ def test_real_multi_output_loop_replays_first_checkpoint_and_recovers_second(rig
     tasks = {}
     receipts = {}
     finished = False
+    routing = failure_state == "routing_failed"
     async def create(payload):
         rig.client.calls += 1
         index = len(tasks) + 1
         task = {'remote_task_id': f'task_{index}', 'origin_key': payload['origin_key'], 'request': payload,
-                'attempt_id': f'attempt_{index}', 'state': failure_state if index == failed_slot else 'artifacts_ready',
+                'attempt_id': f'attempt_{index}',
+                'state': ('execution_unknown' if routing else failure_state) if index == failed_slot else 'artifacts_ready',
                 'receipt_id': None if index == failed_slot else f'receipt_{index}'}
         tasks[payload['origin_key']] = task
         receipts[f'receipt_{index}'] = index
         return task
     async def by_origin(origin):
         task = dict(tasks[origin])
+        if finished and routing and task["remote_task_id"] == "task_2":
+            return {**task, "state": "failed", "delivery_ack": "pending",
+                    "action_required_detail": {"code": "codex_workspace_routing_failed"}}
         if finished:
             task['state'] = 'artifacts_ready'
             task['receipt_id'] = 'receipt_' + task['remote_task_id'].split('_')[-1]
@@ -731,13 +781,19 @@ def test_real_multi_output_loop_replays_first_checkpoint_and_recovers_second(rig
     metadata['llm_brain']['canonical_provider_prompts'] = [
         {**first_prompt, 'output_index': 1, 'prompt': 'An abstract blue mountain landscape.'},
         {**first_prompt, 'output_index': 2, 'prompt': 'An abstract orange desert landscape.'}]
+    if routing:
+        metadata.update(requested_image_count=3)
+        metadata['llm_brain']['canonical_provider_prompts'].append(
+            {**first_prompt, 'output_index': 3, 'prompt': 'An abstract green landscape.'})
     def run():
         provider = ProductionImageGenerationProvider(output_store=rig.store)
         async def no_api(request):
             raise AssertionError('No API transport allowed')
-        monkeypatch.setattr(provider, '_app_provider', lambda name: SimpleNamespace(generate=no_api))
+        monkeypatch.setattr(provider, '_app_provider', rig.provider._app_provider if routing else
+                            lambda name: SimpleNamespace(generate=no_api))
         brain = CentralCreativeBrain(generation_router=GenerationRouter(provider=provider))
-        return brain.run_generation_loop('Create two independent abstract landscape images.',
+        return brain.run_generation_loop(
+            'Create three independent landscapes.' if routing else 'Create two independent abstract landscape images.',
             provider_strategy=ProviderStrategy.DEFAULT_IMAGE_PROVIDER, runtime_metadata=deepcopy(metadata))
     if failure_state == "failed":
         result = run()
@@ -760,6 +816,13 @@ def test_real_multi_output_loop_replays_first_checkpoint_and_recovers_second(rig
     frozen = {key: deepcopy(value['request']) for key, value in tasks.items()}
     finished = True
     result = run()
+    if routing:
+        assert len(result.asset_pack.assets) == 3
+        assert first_checkpoint.file_path == result.asset_pack.assets[0].file_path
+        assert len(rig.api_calls) == 1 and rig.client.calls == 3
+        assert len(rig.store.list_outputs()) == 3
+        assert all(tasks[key]['request'] == value for key, value in frozen.items())
+        return
     assert len(result.asset_pack.assets) == 2
     assert rig.client.calls == 2
     assert {key: value['request'] for key, value in tasks.items()} == frozen

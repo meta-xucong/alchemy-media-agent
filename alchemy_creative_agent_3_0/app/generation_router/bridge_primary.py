@@ -524,6 +524,12 @@ async def generate(app_request, legacy_generate, output_store, *, poll_budget_se
                 if not _durable_original(existing, result):
                     raise _error("bridge_checkpoint_original_unavailable", provenance)
             return _cached_result(existing, provenance)
+        if (result.route == "bridge" and result.state == "failed"
+                and provenance.get("attention_code") == "codex_workspace_routing_failed"):
+            async with _gate_for(settings, app_request) as gate:
+                gate.assert_current()
+                result = transport.release_unstarted_v3_image(request, result)
+                provenance = _projection(result)
         if result.route == "bridge" and result.image is None:
             if result.state in _BRIDGE_WAIT_STATES:
                 raise _error("bridge_wait_budget_exhausted", provenance)

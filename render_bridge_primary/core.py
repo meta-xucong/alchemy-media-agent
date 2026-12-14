@@ -305,6 +305,9 @@ class PrimaryTransport:
             old=db.execute('SELECT data FROM units WHERE key=?',(key,)).fetchone()
             if old:
                 previous=json.loads(old['data'])
+                # A late Bridge poll must never undo the handoff or an API claim.
+                if previous.get('route') == 'api' and data.get('route') == 'bridge':
+                    return
                 # A rejected receipt is terminal even if a concurrent poll has
                 # just observed artifacts_ready. Never resurrect or ACK it.
                 if previous.get('reason') in CANVAS_ERRORS:
@@ -438,6 +441,37 @@ class PrimaryTransport:
             if previous and previous['state']==expected and not json.loads(previous['data']).get('cancel_requested'):
                 db.execute('UPDATE units SET state=?,data=? WHERE key=? AND state=?',
                            ('api_ready',_json(data),key,expected))
+        return self._result(self._read(request))
+
+    def release_unstarted_v3_image(self, request, result):
+        """Transfer a proven pre-tool rejection only from the live generation path.
+
+        Keep the original job, unit, task and attempt for audit. The API call
+        still requires the normal single-use claim. Status-only readers cannot
+        claim or initiate an API request.
+        """
+        code = 'codex_workspace_routing_failed'
+        if (request.product != 'v3' or result.route != 'bridge' or result.state != 'failed'
+                or result.poll_failed or result.provenance.get('attention_code') != code
+                or not result.task_id or result.receipt_id or result.image is not None):
+            return result
+        with self._db() as db:
+            db.execute('BEGIN IMMEDIATE')
+            row = db.execute('SELECT * FROM units WHERE key=?', (self._key(request),)).fetchone()
+            if not row or row['digest'] != request.digest:
+                raise PrimaryError('bridge_task_identity_mismatch')
+            data = json.loads(row['data'])
+            self._check_scope(data)
+            if (data['route'] == 'bridge' and row['state'] == data['state'] == 'failed'
+                    and data['origin_key'] == result.origin_key and data['execution_key'] == result.execution_key
+                    and data.get('task_id') == result.task_id and data.get('attempt_id')
+                    and data['attempt_id'] == result.provenance.get('attempt_id')
+                    and data.get('attention_code') == code and data.get('profile') == 'codex-image'
+                    and row['image'] is None and not any(data.get(k) for k in (
+                        'cancel_requested', 'receipt_id', 'registration_ref', 'image', 'cache_retired'))):
+                data.update(route='api', state='api_ready', reason=code)
+                db.execute("UPDATE units SET state='api_ready',data=? WHERE key=? AND state='failed'",
+                           (_json(data), self._key(request)))
         return self._result(self._read(request))
 
     def claim_api(self, request):
@@ -754,6 +788,11 @@ class PrimaryTransport:
         attention = task.get('action_required_detail')
         attention_code = attention.get('code') if isinstance(attention, dict) else None
         if not isinstance(attention_code, str) or not re.fullmatch(r'[a-z][a-z0-9_]{0,63}', attention_code):
+            attention_code = None
+        if attention_code == 'codex_workspace_routing_failed' and not (
+                task.get('state') == 'failed' and task.get('delivery_ack') == 'pending'
+                and 'receipt_id' in task and task['receipt_id'] is None
+                and all(isinstance(task.get(k), str) and task[k] for k in ('attempt_id', 'remote_task_id'))):
             attention_code = None
         data.update(task_id=task['remote_task_id'],state=task.get('state','bridge_submission_unknown'),attempt_id=task.get('attempt_id'),receipt_id=task.get('receipt_id'))
         if attention_code:
