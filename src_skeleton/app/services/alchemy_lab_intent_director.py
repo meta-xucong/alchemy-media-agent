@@ -81,7 +81,7 @@ def public_intent_metadata(intent_plan: dict[str, Any] | None) -> dict[str, Any]
         "summary": intent_plan.get("user_goal_summary") or intent_plan.get("director_summary"),
         "target_use": intent_plan.get("target_use"),
         "confidence": intent_plan.get("confidence"),
-        "must_keep": [str(item) for item in (prompt_constraints.get("must_keep") or []) if str(item).strip()][:8],
+        "must_keep": [str(item) for item in (prompt_constraints.get("must_keep") or []) if str(item).strip()],
         "may_change": [str(item) for item in (prompt_constraints.get("may_change") or []) if str(item).strip()][:8],
         "avoid": [str(item) for item in (prompt_constraints.get("avoid") or []) if str(item).strip()][:8],
         "style_routing": _public_style_routing(intent_plan.get("style_routing")),
@@ -101,7 +101,7 @@ def intent_prompt_block(intent_plan: dict[str, Any] | None) -> str:
     if summary:
         lines.append(f"智能意图约束：{summary}")
     if must_keep:
-        lines.append("必须保留：" + "，".join(must_keep[:6]))
+        lines.append("必须保留：" + "，".join(must_keep))
     if may_change:
         lines.append("允许变化：" + "，".join(may_change[:6]))
     if avoid:
@@ -270,7 +270,7 @@ def _normalize_plan(plan: dict[str, Any], *, request: Any, assets: list[dict[str
         "reference_directives": reference_directives,
         "style_routing": _normalize_style_routing(plan.get("style_routing"), request=request),
         "prompt_constraints": {
-            "must_keep": _clean_list(prompt_constraints.get("must_keep"), 8),
+            "must_keep": _clean_list(prompt_constraints.get("must_keep")),
             "may_change": _clean_list(prompt_constraints.get("may_change"), 8),
             "avoid": _clean_list(prompt_constraints.get("avoid"), 8),
             "director_summary": _clean(prompt_constraints.get("director_summary"))[:220],
@@ -297,7 +297,7 @@ def _normalize_reference_directives(value: Any, assets: list[dict[str, Any]]) ->
                     item.get("recommended_strength") or asset.get("declared_strength") or asset.get("local_suggested_strength")
                 ),
                 "role_source": "llm" if item else "upload_default",
-                "lock_constraints": _clean_list(item.get("lock_constraints"), 8),
+                "lock_constraints": _clean_list(item.get("lock_constraints")),
                 "allow_transformations": _clean_list(item.get("allow_transformations"), 8),
                 "forbidden_changes": _clean_list(item.get("forbidden_changes"), 8),
                 "provider_input_requirement": _provider_input_requirement(item.get("provider_input_requirement")),
@@ -437,9 +437,11 @@ def _public_style_routing(value: Any) -> dict[str, Any]:
     }
 
 
-def _clean_list(value: Any, limit: int) -> list[str]:
+def _clean_list(value: Any, limit: int | None = None) -> list[str]:
     if not isinstance(value, list):
         return []
+    if limit is None:
+        return [item.strip() for item in value if isinstance(item, str) and item.strip()]
     output = []
     for item in value:
         clean = _clean(item)

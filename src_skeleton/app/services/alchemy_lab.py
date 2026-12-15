@@ -18,7 +18,9 @@ from typing import Any
 from pydantic import BaseModel, Field, field_validator, model_validator
 from app.repositories.sqlite_calls import SQLiteStorageBusy, sqlite_calls
 
+import document_copy as dc
 from app.repositories import repository
+from app.services.asset_planning import document_sources
 from app.repositories.sqlite_json import SQLiteJsonMap, connect
 from app.schemas import GenerationJob, JobStatus
 from app.services.alchemy_lab_quality import (
@@ -26,6 +28,7 @@ from app.services.alchemy_lab_quality import (
     enhance_lab_prompt,
     local_quality_prompt,
     quality_summary,
+    style_directions,
 )
 from app.services.alchemy_lab_intent_director import (
     intent_prompt_block,
@@ -175,7 +178,7 @@ class ExplorationRequest(BaseModel):
     @field_validator("idea")
     @classmethod
     def idea_must_not_be_blank(cls, value: str) -> str:
-        clean = " ".join(str(value or "").split())
+        clean = value.strip() if dc.reflow(value) else " ".join(str(value or "").split())
         if not clean:
             raise ValueError("Please describe what you want to create.")
         return clean
@@ -750,6 +753,10 @@ async def _build_exploration_session(
         _validate_batch(request, selected)
     intent_plan = await plan_lab_intent(request=request, veyra_user_id=veyra_user_id)
     reference_plan = _build_reference_plan_for_request(request, veyra_user_id=veyra_user_id, intent_plan=intent_plan)
+    if reference_plan:
+        sources = document_sources(reference_plan, request.idea)
+        if sources:
+            reference_plan["documents"] = await asyncio.to_thread(dc.collect, sources)
     if selected is None:
         selected = _resolve_styles(request, intent_plan=intent_plan)
         _validate_batch(request, selected)
@@ -1261,8 +1268,16 @@ async def _ensure_session_prompts_enhanced(session: ExplorationSession) -> None:
                 request=session.request, style=style, prompt=prompt,
                 selected_styles=session.style_presets, composer_factory=local_quality_prompt,
             )) for _, prompt, style in batch]
-        for (index, _, _), task in zip(batch, tasks):
-            enhanced[index] = task.result()
+        for (index, original, _), task in zip(batch, tasks):
+            result = task.result()
+            documents = (session.reference_plan or {}).get("documents")
+            if documents:
+                draft = original.final_prompt if dc.contradicts(result.final_prompt) else result.final_prompt
+                idea = session.request.idea
+                result.final_prompt = "\n".join(part for part in (
+                    draft, idea if idea not in draft else "", dc.instruction(documents)
+                ) if part)
+            enhanced[index] = result
     session.prompts = enhanced
     session.updated_at = now_iso()
     await _save_runner_state(session)
@@ -1520,10 +1535,10 @@ def _compose_prompt(
 ) -> ComposedPrompt:
     prompt_lines = [
         f"{request.idea}",
-        "稀有风格方向：" + "，".join(style.prompt_directives),
+        "稀有风格方向：" + "，".join(style_directions(style.prompt_directives)),
         "组合规则：一个强主风格，最多一个材质/光色层，最多一个版式/空间层，缺陷层保持轻量。",
         "图像要求：主体轮廓清晰，视觉识别度强，高细节。",
-        "避免：" + "，".join([*ANTI_DRIFT, *style.negative_directives]),
+        "避免：" + "，".join(style_directions([*ANTI_DRIFT, *style.negative_directives])),
     ]
     intent_block = intent_prompt_block(intent_plan)
     if intent_block:
@@ -1533,7 +1548,7 @@ def _compose_prompt(
     elif request.mode == "character":
         prompt_lines.append("人物要求：面部清晰，姿态有表现力，只保留1-2个关键配饰。")
     elif request.mode == "poster":
-        prompt_lines.append("海报要求：少量伪文字，明确标题区域，不要长段可读文字。")
+        prompt_lines.append("海报要求：按用户指定的文字和层级组织版面，保持清晰可读，不自行添加文案。")
     final_prompt = append_lab_reference_prompt("\n".join(prompt_lines), reference_plan)
     reference_metadata = lab_reference_metadata(reference_plan)
     intent_metadata = public_intent_metadata(intent_plan)

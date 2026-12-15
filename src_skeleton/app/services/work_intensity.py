@@ -842,6 +842,7 @@ def _compact_asset_context(asset_context: dict[str, Any]) -> str:
     compact = {
         "provider_input_plan": asset_context.get("provider_input_plan"),
         "assets": compact_assets,
+        **{key: asset_context[key] for key in ("document_rule", "documents") if key in asset_context},
         "warnings": asset_context.get("warnings", []),
     }
     return json.dumps(compact, ensure_ascii=False)

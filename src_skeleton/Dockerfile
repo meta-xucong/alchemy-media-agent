@@ -15,7 +15,7 @@ RUN if [ "$DEBIAN_MIRROR_HOST" != "deb.debian.org" ]; then \
         sed -i "s|http://deb.debian.org|https://${DEBIAN_MIRROR_HOST}|g" /etc/apt/sources.list.d/debian.sources; \
     fi && \
     apt-get update && \
-    apt-get install -y --no-install-recommends fonts-noto-cjk && \
+    apt-get install -y --no-install-recommends fonts-noto-cjk libgl1 libglib2.0-0 && \
     rm -rf /var/lib/apt/lists/*
 
 COPY src_skeleton/requirements.txt ./requirements.txt
@@ -26,6 +26,8 @@ RUN python -m pip install --index-url "$PIP_INDEX_URL" --upgrade pip && \
 COPY scripts/fetch_v3_identity_models.py ./scripts/fetch_v3_identity_models.py
 RUN python ./scripts/fetch_v3_identity_models.py --target /app/models/v3_identity
 
+COPY document_copy.py ./document_copy.py
+RUN python -c "import document_copy as dc; dc._engine()"
 COPY src_skeleton/app ./app
 COPY render_bridge_primary ./render_bridge_primary
 COPY alchemy_creative_agent_3_0/__init__.py ./alchemy_creative_agent_3_0/__init__.py

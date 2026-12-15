@@ -7,6 +7,7 @@ from typing import Any
 from app.providers.base import ProviderCapabilities, ProviderCapabilityMismatchError
 from app.repositories import repository
 from app.schemas import Asset, AssetIntent, ImageGenerationRequest, ImagePromptPlan
+import document_copy as dc
 from app.storage import media_store
 
 
@@ -95,7 +96,7 @@ def build_advanced_asset_plan(asset_intents: list[AssetIntent], *, user_prompt: 
                 "has_stored_file": stored,
                 "provider_input_mode": provider_input_mode,
                 "reference_image_url": media_store.asset_url(intent.asset_id) if provider_input_mode == "reference_image" else None,
-                "prompt_constraints": _prompt_constraints(intent, asset, placement_intent),
+                "prompt_constraints": _prompt_constraints(intent, asset, placement_intent, user_prompt=user_prompt),
                 "negative_constraints": _negative_constraints(intent),
                 "postprocess_steps": _postprocess_steps(intent) if intent.role == "logo_overlay" and provider_input_mode == "postprocess_only" else [],
             }
@@ -279,6 +280,17 @@ def reference_image_paths(asset_plan: dict[str, Any] | None, *, max_images: int 
     return paths
 
 
+def document_sources(plan: dict[str, Any], prompt: str) -> list[tuple[int, Path]]:
+    """Keep the actual provider image order, including when only one input owns copy."""
+    items = [item for item in plan.get("assets", []) if item.get("provider_input_mode") == "reference_image"
+             and dc.eligible(prompt, item.get("role"), item.get("notes"))]
+    if not items:
+        return []
+    selected = {_reference_path_for_asset_item(item) for item in items}
+    paths = reference_image_paths(plan, max_images=len(plan["assets"]))
+    return [(index, path) for index, path in enumerate(paths, 1) if path in selected]
+
+
 def _reference_path_for_asset_item(item: dict[str, Any]):
     storage_path = item.get("storage_path")
     if storage_path:
@@ -450,7 +462,10 @@ def _provider_input_mode(intent: AssetIntent, stored: bool, placement_intent: di
     return "material_brief_only"
 
 
-def _prompt_constraints(intent: AssetIntent, asset: Asset | None, placement_intent: dict[str, Any] | None = None) -> list[str]:
+def _prompt_constraints(intent: AssetIntent, asset: Asset | None, placement_intent: dict[str, Any] | None = None,
+                        *, user_prompt: str = "") -> list[str]:
+    if dc.eligible(user_prompt, intent.role, intent.notes):
+        return ["按要求重排上传原稿。除用户明确更改的部分外，完整保留原有标题、分组、明细与对应数值，不能用装饰符号代替。"]
     label = ROLE_LABELS.get(intent.role, intent.role)
     brief = _material_brief_hint(asset)
     vision_hint = _vision_prompt_hint(asset)

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import document_copy as dc
+
 from pathlib import Path
 from typing import Any
 
@@ -87,6 +89,10 @@ def build_lab_reference_plan(
         if suggested == "logo_reference" and not permissions.logo_or_trademark_allowed:
             suggested = None
         role = item.role or directive.get("recommended_role") or asset.role or suggested or "subject_reference"
+        if not item.role and role in {"composition_reference", "style_material_reference"} and dc.eligible(
+            user_prompt, asset.role or "", item.notes
+        ):
+            role = "subject_reference"
         strength = item.constraint_strength or directive.get("recommended_strength") or asset.constraint_strength or "strong"
         planned_assets.append(_planned_asset(asset, role=role, strength=strength, notes=item.notes, path=path, director_directive=directive))
     if not planned_assets:
@@ -111,7 +117,9 @@ def lab_reference_prompt_block(reference_plan: dict[str, Any] | None) -> str:
         return ""
     lines = [
         "参考图约束：" + str(reference_plan.get("summary") or "").strip(),
-        "稀有风格仍然是主要视觉变量，参考图只固定主体、产品、Logo、材质、色彩或构图线索。",
+        ("风格只调整视觉表现，按用户要求保留参考图中的全部原始信息及其对应关系。"
+         if reference_plan.get("documents") else
+         "稀有风格仍然是主要视觉变量，参考图只固定主体、产品、Logo、材质、色彩或构图线索。"),
     ]
     constraints = [str(item) for item in reference_plan.get("prompt_constraints") or [] if str(item).strip()]
     if constraints:
@@ -239,7 +247,9 @@ def _prompt_constraints(assets: list[dict[str, Any]], *, user_prompt: str) -> li
     for item in assets:
         role = item.get("role")
         notes = str(item.get("notes") or "").strip()
-        if role == "subject_reference":
+        if dc.eligible(user_prompt, role, notes):
+            constraints.append("原稿提供文字内容及对应关系，按要求重排，不局限于提取轮廓或风格。")
+        elif role == "subject_reference":
             constraints.append("保持参考图中的主体轮廓、身份线索和关键可识别特征，但允许稀有风格改变媒介、光线和质感。")
         elif role == "product_reference":
             constraints.append("保持参考图中的产品外观、包装比例、主要颜色和识别点。")
@@ -254,7 +264,7 @@ def _prompt_constraints(assets: list[dict[str, Any]], *, user_prompt: str) -> li
         allow_transformations = [str(value) for value in directive.get("allow_transformations") or [] if str(value).strip()]
         forbidden_changes = [str(value) for value in directive.get("forbidden_changes") or [] if str(value).strip()]
         if lock_constraints:
-            constraints.append("智能判断需保留：" + "，".join(lock_constraints[:5]))
+            constraints.append("智能判断需保留：" + "，".join(lock_constraints))
         if allow_transformations:
             constraints.append("智能判断允许变化：" + "，".join(allow_transformations[:5]))
         if forbidden_changes:
@@ -289,7 +299,7 @@ def _public_directive(value: dict[str, Any] | None) -> dict[str, Any]:
         "recommended_strength": value.get("recommended_strength"),
         "role_source": value.get("role_source"),
         "provider_input_requirement": value.get("provider_input_requirement"),
-        "lock_constraints": [str(item) for item in (value.get("lock_constraints") or []) if str(item).strip()][:6],
+        "lock_constraints": [str(item) for item in (value.get("lock_constraints") or []) if str(item).strip()],
         "allow_transformations": [str(item) for item in (value.get("allow_transformations") or []) if str(item).strip()][:6],
         "forbidden_changes": [str(item) for item in (value.get("forbidden_changes") or []) if str(item).strip()][:6],
         "compatibility_note": value.get("compatibility_note"),

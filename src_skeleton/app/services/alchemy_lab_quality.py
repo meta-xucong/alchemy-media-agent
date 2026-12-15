@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import document_copy as dc
+
 import re
 from typing import Any
 
@@ -22,7 +24,9 @@ async def enhance_lab_prompt(
     composer_factory: Any | None = None,
 ) -> Any:
     requested_mode = _quality_mode(getattr(request, "quality_enhancement", "auto"))
-    hygiene_prompt, hygiene_metadata = prompt_hygiene(str(prompt.final_prompt or ""))
+    intent = (prompt.prompt_metadata or {}).get("intent_director") or {}
+    preserve_copy = dc.reflow(getattr(request, "idea", "")) or bool(intent.get("must_keep"))
+    hygiene_prompt, hygiene_metadata = prompt_hygiene(str(prompt.final_prompt or ""), preserve_copy=preserve_copy)
     prompt = prompt.model_copy(
         update={
             "final_prompt": hygiene_prompt,
@@ -58,7 +62,7 @@ async def enhance_lab_prompt(
             base_prompt=hygiene_prompt,
             strategy=strategy,
         )
-        local_prompt, final_hygiene = prompt_hygiene(local_prompt)
+        local_prompt, final_hygiene = prompt_hygiene(local_prompt, preserve_copy=preserve_copy)
         merged_hygiene = _merge_hygiene_metadata(hygiene_metadata, final_hygiene)
         return _with_quality_metadata(
             prompt.model_copy(update={"final_prompt": local_prompt}),
@@ -92,7 +96,8 @@ async def enhance_lab_prompt(
             base_prompt=hygiene_prompt,
             llm_plan=llm_plan,
         )
-        enhanced_prompt, final_hygiene = prompt_hygiene(enhanced_prompt)
+        exact = any(role["rendering_policy"] == "exact" for role in _text_hierarchy_metadata(llm_plan)["text_roles"])
+        enhanced_prompt, final_hygiene = prompt_hygiene(enhanced_prompt, preserve_copy=preserve_copy or exact)
         merged_hygiene = _merge_hygiene_metadata(hygiene_metadata, final_hygiene)
         return _with_quality_metadata(
             prompt.model_copy(update={"final_prompt": enhanced_prompt}),
@@ -113,7 +118,7 @@ async def enhance_lab_prompt(
                 base_prompt=hygiene_prompt,
                 strategy=strategy,
             )
-            local_prompt, final_hygiene = prompt_hygiene(local_prompt)
+            local_prompt, final_hygiene = prompt_hygiene(local_prompt, preserve_copy=preserve_copy)
             merged_hygiene = _merge_hygiene_metadata(hygiene_metadata, final_hygiene)
             return _with_quality_metadata(
                 prompt.model_copy(update={"final_prompt": local_prompt}),
@@ -173,16 +178,22 @@ async def plan_lab_quality(
     )
 
 
-def prompt_hygiene(prompt: str) -> tuple[str, dict[str, Any]]:
+def style_directions(items) -> list[str]:
+    # Style presets describe the medium, never a mandate to replace supplied copy.
+    legacy = ("少量伪文字", "不要长段可读文字", "use placeholder typography", "no long readable text", "use pseudo-typography")
+    return [str(item) for item in items or [] if not any(t in str(item).lower() for t in legacy)]
+
+
+def prompt_hygiene(prompt: str, *, preserve_copy: bool = False) -> tuple[str, dict[str, Any]]:
     removed: list[str] = []
     seen: set[str] = set()
     lines: list[str] = []
     for raw_line in str(prompt or "").splitlines():
-        line = " ".join(raw_line.strip().split())
+        line = raw_line if preserve_copy else " ".join(raw_line.strip().split())
         if not line:
             continue
         signature = _line_signature(line)
-        if signature in seen:
+        if not preserve_copy and signature in seen:
             removed.append(line[:160])
             continue
         seen.add(signature)
@@ -190,7 +201,7 @@ def prompt_hygiene(prompt: str) -> tuple[str, dict[str, Any]]:
         lines.append(line)
     text = "\n".join(lines).strip()
     truncated = False
-    if len(text) > MAX_FINAL_PROMPT_CHARS:
+    if not preserve_copy and len(text) > MAX_FINAL_PROMPT_CHARS:
         text = text[:MAX_FINAL_PROMPT_CHARS].rstrip()
         truncated = True
     return text, {
@@ -407,13 +418,13 @@ def _style_snapshot(style: Any) -> dict[str, Any]:
         "family": getattr(style, "family", ""),
         "category": getattr(style, "category", ""),
         "tags": list(getattr(style, "tags", []) or [])[:12],
-        "prompt_directives": list(getattr(style, "prompt_directives", []) or [])[:8],
-        "negative_directives": list(getattr(style, "negative_directives", []) or [])[:8],
+        "prompt_directives": style_directions(getattr(style, "prompt_directives", []))[:8],
+        "negative_directives": style_directions(getattr(style, "negative_directives", []))[:8],
     }
 
 
 def _style_summary(style: Any) -> str:
-    directives = [str(item).strip() for item in (getattr(style, "prompt_directives", []) or []) if str(item).strip()]
+    directives = style_directions(getattr(style, "prompt_directives", []))
     name = str(getattr(style, "display_name", "") or "").strip()
     return "，".join([name, *directives[:5]]) if directives else name
 
@@ -429,15 +440,13 @@ def _text_hierarchy_metadata(plan: dict[str, Any]) -> dict[str, Any]:
         roles.append(
             {
                 "role_name": _clean_text(item.get("role_name"))[:80],
-                "content": _clean_text(item.get("content"))[:140],
+                "content": str(item.get("content") or "").strip(),
                 "importance": importance if importance in TEXT_IMPORTANCE_LEVELS else "secondary",
                 "rendering_policy": policy if policy in TEXT_RENDERING_POLICIES else "semantic",
                 "placement_intent": _clean_text(item.get("placement_intent"))[:180],
                 "reason": _clean_text(item.get("reason"))[:180],
             }
         )
-        if len(roles) >= 6:
-            break
     return {
         "applied": True,
         "has_text_intent": bool(raw.get("has_text_intent") or roles),
@@ -478,7 +487,7 @@ def _text_hierarchy_prompt_lines(text_hierarchy: dict[str, Any]) -> list[str]:
 def _negative_guidance(plan: dict[str, Any], *, style: Any) -> str:
     items = []
     for source in [plan.get("negative_guidance"), getattr(style, "negative_directives", [])]:
-        for item in source or []:
+        for item in style_directions(source):
             clean = _clean_text(item)
             if clean:
                 items.append(clean)

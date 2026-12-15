@@ -3,17 +3,33 @@ from __future__ import annotations
 from statistics import mean
 from typing import Any
 
+import document_copy as dc
 from app.schemas import GenerationJob, GenerationOutput, VisualReviewResult
+from app.storage import media_store
 from app.services.utils import now_iso
 
 
 def review_image_output(job: GenerationJob, output: GenerationOutput) -> VisualReviewResult | None:
-    if not job.asset_plan or job.asset_mode != "advanced":
+    plan = job.asset_plan or {}
+    variables = getattr(getattr(job, "prompt_plan", None), "variables", {}) or {}
+    documents = variables.get("documents") or plan.get("documents")
+    if not documents and (not plan or job.asset_mode != "advanced"):
         return None
 
     checks: dict[str, Any] = {}
     issues: list[dict[str, Any]] = []
-    roles = {str(item.get("role")) for item in job.asset_plan.get("assets", []) if item.get("role")}
+    if documents:
+        expected = [row for doc in documents for row in doc["rows"]]
+        try:
+            path = media_store.output_path(job_id=job.id, output_id=output.id, output_format=output.format)
+            missing = dc.missing_fields(expected, dc.read_rows(path))
+        except Exception:
+            missing = None
+        checks["source_copy"] = _check(1.0 if missing == 0 else 0.0, "仅核对可识别原文字段及对应数值。")
+        if missing != 0:
+            issues.append({"severity": "high", "code": "source_copy_unverified",
+                           "message": "未能核实全部原文和数值的对应关系，请对照原图及指定的改动检查。"})
+    roles = {str(item.get("role")) for item in plan.get("assets", []) if item.get("role")}
     if roles & {"style_reference", "background_reference"}:
         checks["style_alignment"] = _check(
             _score(output, "asset_consistency", fallback=0.82),
@@ -37,7 +53,7 @@ def review_image_output(job: GenerationJob, output: GenerationOutput) -> VisualR
         checks["advanced_material_usage"] = _check(0.75, "高级素材链路已启用，但当前角色主要依赖提示词约束。")
 
     reference_count = 0
-    provider_input_plan = job.asset_plan.get("provider_input_plan") or {}
+    provider_input_plan = plan.get("provider_input_plan") or {}
     if isinstance(provider_input_plan, dict):
         reference_count = int(provider_input_plan.get("reference_image_count") or 0)
     reference_roles = {"style_reference", "subject_reference", "portrait_identity", "background_reference", "composition_reference"}
@@ -55,7 +71,9 @@ def review_image_output(job: GenerationJob, output: GenerationOutput) -> VisualR
     scores = [float(item.get("score", 0)) for item in checks.values() if isinstance(item, dict) and item.get("score") is not None]
     overall = mean(scores) if scores else 0.0
     recommendation = None
-    if issues:
+    if documents and issues:
+        recommendation = "请对照原图检查文字和数值，用户明确指定的删改以本次要求为准。"
+    elif issues:
         recommendation = "建议重新生成前检查素材角色、provider 图片引用能力和 Logo/人物保真设置。"
     elif overall < 0.72:
         recommendation = "建议提高素材保真强度，或切换到支持图片引用更稳定的生图模型。"
@@ -63,7 +81,7 @@ def review_image_output(job: GenerationJob, output: GenerationOutput) -> VisualR
         recommendation = "复检未发现明显结构性风险，可进入人工验收。"
 
     return VisualReviewResult(
-        review_status="ready",
+        review_status="failed" if documents and issues else "ready",
         overall_score=round(overall, 3),
         checks=checks,
         issues=issues,

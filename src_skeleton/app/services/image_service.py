@@ -10,6 +10,7 @@ import re
 from dataclasses import dataclass
 from decimal import Decimal
 
+import document_copy as dc
 from app.providers.base import ProviderRuntimeError
 from app.config import settings
 from app.providers.registry import registry
@@ -31,7 +32,9 @@ from app.services.asset_planning import (
     apply_asset_plan_to_prompt_plan,
     asset_context_for_prompt_planner,
     build_advanced_asset_plan,
+    document_sources,
     logo_overlay_specs,
+    request_reference_paths,
     validate_asset_plan_with_provider,
 )
 from app.services.evaluation import score_image_output
@@ -354,19 +357,14 @@ async def create_image_job(
         job.updated_at = now_iso()
         return repository.save_job(job)
 
-    prompt_plan, planning_summary = await apply_work_intensity(
-        prompt_plan,
-        original_prompt=prompt,
-        work_intensity=work_intensity,
-        provider_preference=provider_preference,
-        asset_context=asset_context_for_prompt_planner(advanced_asset_plan),
-    )
-    if advanced_asset_plan:
-        prompt_plan = apply_asset_plan_to_prompt_plan(
-            prompt_plan,
-            original_prompt=prompt,
-            asset_plan=advanced_asset_plan,
+    try:
+        prompt_plan, planning_summary = await _plan_image(
+            ImageGenerationRequest(prompt_plan=prompt_plan, asset_ids=asset_ids, asset_plan=advanced_asset_plan,
+                                   asset_mode=asset_mode, asset_intents=asset_intents, provider_preference=provider_preference),
+            prompt, work_intensity,
         )
+    except dc.DocumentUnavailable as exc:
+        return _document_failure(job, exc)
     job.prompt_plan = prompt_plan
     job.asset_plan = advanced_asset_plan
     job.provenance = {
@@ -606,6 +604,8 @@ async def run_submitted_image_job(job_id: str, request: ImageGenerationRequest, 
         from app.services.image_recovery import watch_image
         watch_image(result)
         return result
+    except dc.DocumentUnavailable as exc:
+        return _document_failure(job, exc)
     except Exception as exc:
         logger.exception("V1 image background job failed: %s", job_id)
         failed = repository.get_job(job_id) or job
@@ -625,6 +625,48 @@ async def run_submitted_image_job(job_id: str, request: ImageGenerationRequest, 
         return saved
 
 
+def _document_failure(job: GenerationJob, exc: dc.DocumentUnavailable) -> GenerationJob:
+    job.status = JobStatus.failed
+    job.error = ProviderError(code="source_document_unreadable", message=str(exc), retryable=False)
+    job.updated_at = now_iso()
+    saved = repository.save_job(job)
+    _emit_image_events(saved)
+    return saved
+
+
+def _document_context(request: ImageGenerationRequest, prompt: str) -> dict | None:
+    context = asset_context_for_prompt_planner(request.asset_plan)
+    if request.asset_plan:
+        sources = document_sources(request.asset_plan, prompt)
+    elif request.asset_ids and dc.reflow(prompt):
+        sources = list(enumerate(request_reference_paths(request, max_images=len(request.asset_ids)), 1))
+    else:
+        return context
+    if not sources:
+        return context
+    return {**(context or {}), "document_rule": dc.GUIDANCE, "documents": dc.collect(sources)}
+
+
+async def _plan_image(request: ImageGenerationRequest, original_prompt: str, work_intensity: str):
+    context = await asyncio.to_thread(_document_context, request, original_prompt)
+    plan, summary = await apply_work_intensity(
+        request.prompt_plan, original_prompt=original_prompt, work_intensity=work_intensity,
+        provider_preference=request.provider_preference, asset_context=context,
+    )
+    documents = (context or {}).get("documents")
+    if documents:
+        draft = str(plan.variables.get("generation_prompt") or "")
+        if dc.contradicts(draft):
+            draft = ""
+        text = "\n".join(part for part in (
+            draft, original_prompt if original_prompt not in draft else "", dc.instruction(documents)
+        ) if part)
+        plan = plan.model_copy(update={"variables": {**plan.variables, "generation_prompt": text, "documents": documents}})
+    if request.asset_plan:
+        plan = apply_asset_plan_to_prompt_plan(plan, original_prompt=original_prompt, asset_plan=request.asset_plan)
+    return plan, summary
+
+
 async def _prepare_submitted_image_run(job: GenerationJob, request: ImageGenerationRequest) -> tuple[GenerationJob, ImageGenerationRequest]:
     if not job.prompt_plan:
         return job, request
@@ -634,19 +676,7 @@ async def _prepare_submitted_image_run(job: GenerationJob, request: ImageGenerat
 
     original_prompt = str(variables.get("original_prompt") or job.provenance.get("original_prompt") or job.prompt_plan.main_subject)
     work_intensity = str(variables.get("pending_work_intensity") or settings.image_work_intensity)
-    prompt_plan, planning_summary = await apply_work_intensity(
-        job.prompt_plan,
-        original_prompt=original_prompt,
-        work_intensity=work_intensity,
-        provider_preference=request.provider_preference,
-        asset_context=asset_context_for_prompt_planner(request.asset_plan),
-    )
-    if request.asset_plan:
-        prompt_plan = apply_asset_plan_to_prompt_plan(
-            prompt_plan,
-            original_prompt=original_prompt,
-            asset_plan=request.asset_plan,
-        )
+    prompt_plan, planning_summary = await _plan_image(request, original_prompt, work_intensity)
 
     prompt_plan = prompt_plan.model_copy(
         update={
