@@ -303,6 +303,7 @@ MOBILE_STATIC_DIR = Path(__file__).resolve().parent / "mobile_static"
 IMMUTABLE_IMAGE_HEADERS = {"Cache-Control": "private, no-store"}
 APP_SHELL_HEADERS = {"Cache-Control": "no-store"}
 SHELL_ASSET_VERSION_LENGTH = 16
+_shell_asset_workers = ThreadPoolExecutor(max_workers=4, thread_name_prefix="asset-version")
 _shell_asset_version_cache: dict[Path, tuple[int, int, str]] = {}
 V2_BRIDGE_PROJECT_ID = "alchemy_v2_bridge"
 V2_IDEMPOTENCY_PREFIX = "v2:"
@@ -469,9 +470,12 @@ def _shell_versioned_assets() -> dict[str, Path]:
 def _asset_versioned_shell_response(path: Path, *, extra_assets: dict[str, Path] | None = None) -> HTMLResponse:
     html = path.read_text(encoding="utf-8")
     assets = {**(extra_assets or {}), **_shell_versioned_assets()}
-    for token, asset in assets.items():
-        if token in html:
-            html = html.replace(token, _shell_asset_version(asset))
+    selected = {token: asset for token, asset in assets.items() if token in html}
+    # Avoid serial cold filesystem waits while a CPU-heavy project read is active.
+    cold = any(asset not in _shell_asset_version_cache for asset in selected.values())
+    versions = (_shell_asset_workers.map if cold else map)(_shell_asset_version, selected.values())
+    for token, version in zip(selected, versions):
+        html = html.replace(token, version)
     return HTMLResponse(html, headers=APP_SHELL_HEADERS)
 
 
@@ -2719,7 +2723,17 @@ async def v3_resume_settlement(job_id: str, request: Request, authorization: str
 @app.get("/api/v3/creative-agent/jobs/{job_id}/export")
 async def v3_export_job_endpoint(job_id: str, request: Request, authorization: str = Header(default="")):
     await _require_v3_job_read_visible(request, job_id, authorization)
-    return _run_v3_handler(v3_route_handlers.get_job_export, job_id)
+    payload = await _run_v3_handler_threaded(v3_route_handlers.get_job_export, job_id)
+    if not getattr(request.state, "alchemy_api_key_id", None):
+        return payload
+    # Old copied examples read manifest.generated_assets. Only publish deliverable
+    # identifiers and authenticated same-origin paths, never the internal manifest.
+    assets = []
+    for item in (payload.get("manifest") or {}).get("generated_assets", []):
+        output_id = item.get("output_id")
+        if isinstance(output_id, str) and output_id.isascii() and output_id.replace("_", "").replace("-", "").isalnum():
+            assets.append({"output_id": output_id, "download_url": f"/api/v3/creative-agent/outputs/{output_id}/download"})
+    return {"manifest": {"job_id": job_id, "generated_assets": assets}}
 
 
 @app.get("/api/v3/creative-agent/jobs/{job_id}/export/download")
@@ -3062,7 +3076,8 @@ async def _veyra_history_context(request: Request, authorization: str = "") -> d
         return {"authenticated": False, "user_id": None, "is_admin": False}
     user_id = _veyra_user_id_from_request(request, authorization)
     account = await _veyra_account(user_id)
-    return {"authenticated": True, "user_id": user_id, "is_admin": _is_veyra_admin_account(account)}
+    admin = getattr(request.state, "alchemy_api_user_id", None) is None and _is_veyra_admin_account(account)
+    return {"authenticated": True, "user_id": user_id, "is_admin": admin}
 
 
 async def _veyra_account(user_id: int):
@@ -3110,6 +3125,7 @@ async def _proxy_v2_request(path: str, request: Request) -> Response:
         if not bridge_secret:
             raise HTTPException(status_code=503, detail={"code": "access_bridge_not_configured", "message": "V2 access bridge is not configured."})
         headers.pop("authorization", None)
+        headers.pop("cookie", None)
         headers.update(
             build_access_headers(
                 user_id=api_user_id,
@@ -3131,7 +3147,8 @@ async def _proxy_v2_request(path: str, request: Request) -> Response:
                 headers=headers,
             )
     except httpx.HTTPError as exc:
-        logger.warning("V2 API proxy failed for %s: %s", target_url, exc)
+        logger.warning("V2 API proxy failed request_id=%s type=%s",
+                       getattr(request.state, "developer_request_id", "-"), type(exc).__name__)
         raise HTTPException(
             status_code=502,
             detail={"code": "v2_proxy_unavailable", "message": "V2 local API is not reachable."},
@@ -3170,7 +3187,8 @@ def _v2_proxy_request_headers(request: Request) -> dict[str, str]:
         "upgrade",
         "content-length",
     }
-    return {key: value for key, value in request.headers.items() if key.lower() not in excluded}
+    return {key.lower(): value for key, value in request.headers.items()
+            if key.lower() not in excluded and not key.lower().startswith("x-alchemy-access-")}
 
 
 def _v2_proxy_response_headers(headers: httpx.Headers) -> dict[str, str]:

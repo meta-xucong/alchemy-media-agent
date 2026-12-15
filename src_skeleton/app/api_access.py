@@ -63,30 +63,59 @@ _WORKBENCH_SURFACES = {"v1", "v2", "v3", "lab"}
 _PRODUCT_PATHS = {
     "GET": [r"projects", rf"projects/{_ID}", "project-outputs", "templates", "workbench-projects",
         rf"projects/{_ID}/planning-operations/{_ID}",
-        rf"jobs/{_ID}", rf"uploads/{_ID}", rf"uploads/{_ID}/content",
+        rf"jobs/{_ID}(?:/export)?", rf"uploads/{_ID}", rf"uploads/{_ID}/content",
         rf"outputs/{_ID}/(?:download|preview|thumbnail)"],
-    "POST": ["projects", rf"projects/{_ID}/jobs", rf"projects/{_ID}/jobs/{_ID}/select",
+    "POST": ["projects", rf"jobs/{_ID}/resume", rf"projects/{_ID}/jobs", rf"projects/{_ID}/jobs/{_ID}/select",
         rf"projects/{_ID}/jobs/{_ID}/generate", "uploads", rf"uploads/{_ID}/complete"],
     "PUT": [rf"uploads/{_ID}/content"],
 }
 
 
+# A new product route is private until its method and path are intentionally added.
+# Account keys are not browser sessions or operator credentials.
+_DELEGATED = {
+    "/v1/": ("v1", {
+        "GET": [rf"sessions/{_ID}/events", rf"assets/{_ID}(?:/content)?",
+                rf"image/jobs/{_ID}", "image/history", "veyra/usage", "providers",
+                rf"outputs/{_ID}/(?:download|thumbnail|preview)"],
+        "POST": ["sessions", rf"sessions/{_ID}/messages", "assets/upload-url",
+                 rf"assets/(?:upload-url/)?{_ID}/complete", rf"assets/{_ID}/masks", "image/jobs",
+                 rf"image/jobs/{_ID}/(?:resume|cancel|revise)"],
+        "PUT": [rf"assets/(?:upload-url/)?{_ID}/content", rf"assets/{_ID}/intent", rf"image/history/{_ID}/favorite"],
+        "DELETE": [rf"image/history/{_ID}"],
+    }),
+    "/api/v2/": ("v2", {
+        "GET": ["health", "veyra/history", "veyra/usage", "provider-capabilities",
+                rf"creative/(?:runs|submissions)/{_ID}", rf"uploads/{_ID}(?:/content)?",
+                rf"(?:prompt-cases|case-profiles)/{_ID}", "templates(?:/page|/index)?",
+                "structured-templates(?:/references)?",
+                r"structured-templates/media/[0-9a-f]{16}/[1-9][0-9]*/(?:grid|preview|sample-grid|original)",
+                r"case-(?:thumbnails|assets)/(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_-][A-Za-z0-9_.-]*",
+                rf"image/jobs/{_ID}", "image/history", rf"image/history/{_ID}/(?:thumbnail|preview)",
+                rf"outputs/{_ID}/download"],
+        "POST": ["creative/runs(?:/async)?", "uploads", rf"uploads/{_ID}/complete", "prompt-cases/search",
+                 "image/jobs", rf"image/jobs/{_ID}/(?:resume|cancel)", rf"image/history/{_ID}/reference-asset",
+                 rf"outputs/{_ID}/(?:feedback|revisions(?:/async)?)"],
+        "PUT": [rf"uploads/{_ID}/content", rf"image/history/{_ID}/favorite"],
+        "DELETE": [rf"image/history/{_ID}"],
+    }),
+    "/api/lab/": ("lab", {
+        "GET": ["modules", "history", rf"uploads/{_ID}(?:/content)?", "rare-style-explorer/(?:history|styles)",
+                rf"rare-style-explorer/(?:sessions|submissions)/{_ID}", rf"outputs/{_ID}/(?:download|preview|thumbnail)"],
+        "POST": ["uploads", rf"uploads/{_ID}/complete", "rare-style-explorer/(?:styles/search|sessions)",
+                 rf"rare-style-explorer/sessions/{_ID}/(?:cancel|resume|favorites)"],
+        "PUT": [rf"uploads/{_ID}/content"],
+    }),
+    "/api/v3/creative-agent/": ("v3", _PRODUCT_PATHS),
+}
+
+
 def _surface_for_path(method: str, path: str) -> str | None:
-    prefix = "/api/v3/creative-agent/"
-    if path in {"/api/access/capabilities", "/api/access/workbench/open"}:
+    if (method, path) in {("GET", "/api/access/capabilities"), ("POST", "/api/access/workbench/open")}:
         return "capabilities"
-    if path.startswith("/v1/"):
-        if path.startswith(("/v1/admin/", "/v1/runtime/")):
-            return None
-        return "v1"
-    if path.startswith("/api/v2/"):
-        if path.startswith(("/api/v2/veyra/login", "/api/v2/veyra/billing", "/api/v2/admin/")):
-            return None
-        return "v2"
-    if path.startswith("/api/lab/"):
-        return "lab"
-    if path.startswith(prefix) and any(re.fullmatch(pattern, path[len(prefix):]) for pattern in _PRODUCT_PATHS.get(method, ())):
-        return "v3"
+    for prefix, (product, routes) in _DELEGATED.items():
+        if path.startswith(prefix) and any(re.fullmatch(pattern, path[len(prefix):]) for pattern in routes.get(method, ())):
+            return product
     return None
 
 
@@ -116,7 +145,7 @@ def key_allows(method, path, surfaces=None):
     surface = _surface_for_path(method, path)
     if surface == "capabilities":
         return True
-    allowed = set(surfaces or ("v3",))
+    allowed = set(("v3",) if surfaces is None else surfaces)
     return surface in allowed
 
 
@@ -188,7 +217,7 @@ def install_api_access(app, *, session_user, account_loader, admin_resolver):
                     return _error("account_inactive", 403)
                 store.record_use(identity["id"])
                 request.state.alchemy_api_user_id = identity["owner_id"]
-                request.state.alchemy_api_user_is_admin = not workbench_access and str(account.role or "").lower() == "admin"
+                request.state.alchemy_api_user_is_admin = False
                 request.state.alchemy_api_key_surfaces = surfaces
                 if not workbench_access:
                     request.state.alchemy_api_key_id = identity["id"]

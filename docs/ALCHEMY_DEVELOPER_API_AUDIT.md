@@ -10,3 +10,7 @@ The goal is actionable integration failures, account isolation and safe recovery
 * Broad route prefixes and admin privileges inherited from a key owner are unsuitable for delegated access. Restrict methods to product operations, preserve browser administration and the separate workbench catalog grant. Do not leak account cookies or user-supplied internal headers across the signed V2 bridge.
 * The two website examples parse JSON before checking the HTTP envelope. One takes the newest project job instead of following the accepted operation. Both request an export outside the key contract. Use one implementation, bind the receipt, keep secrets server-side, and expose an actionable read-only recovery path.
 * Verification starts with failing synthetic contracts, followed by local HTTP and UI integration, old client and retry regressions. Use test stores, stubbed services and no real image, payment, credential creation or production writes.
+
+## Concurrent verification finding
+
+The unchanged baseline failed both H5 cold-page checks under a slow V3 read. Thread sampling pointed at serial stat/open/read/hash calls for each referenced asset while a CPU-heavy API read held the interpreter. This is a shell loading issue. Keep the two-second requirement, the exact content hashes, and mtime invalidation. Use a small separate pool for independent cold reads only, without taking any generation, planning or history workers. A local in-memory trial passed both original tests.
