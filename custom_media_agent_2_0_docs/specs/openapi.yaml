@@ -82,6 +82,33 @@ paths:
           description: The same Idempotency-Key was used with a different request.
         "422":
           description: The supplied Idempotency-Key is not a UUID v4, or the request body is invalid.
+  /creative/submissions/{submission_id}:
+    get:
+      tags: [creative]
+      summary: Recover the original account's async run ID without enqueuing work
+      operationId: getCreativeSubmission
+      parameters:
+        - in: path
+          name: submission_id
+          required: true
+          description: Original UUID v4 Idempotency-Key used on POST /creative/runs/async.
+          schema: {type: string, format: uuid}
+      responses:
+        "200":
+          description: Original task acknowledgement
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [run_id]
+                properties:
+                  run_id: {type: string}
+        "401":
+          description: Account credentials are required.
+        "404":
+          description: No matching receipt visible to this account. Do not infer that a new task is safe.
+        "422":
+          description: Invalid submission UUID.
   /creative/runs/{run_id}:
     get:
       tags: [creative]

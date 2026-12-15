@@ -600,9 +600,35 @@ def _require_uploaded_asset_visible(request: Request, asset_id: str, authorizati
         return {"user_id": None, "is_admin": False, "owner_id": _uploaded_asset_owner_id(asset_id)}
     user_id = _veyra_user_id_from_request(request, authorization)
     owner_id = _uploaded_asset_owner_id(asset_id)
-    if owner_id is None or owner_id == user_id:
+    if owner_id == user_id or (owner_id is None and not getattr(request.state, "delegated_access", False)):
         return {"user_id": user_id, "is_admin": False, "owner_id": owner_id}
     raise HTTPException(status_code=403, detail={"error_code": "veyra_asset_forbidden", "message": "Uploaded asset is not visible to this account."})
+
+
+def _check_delegated_uploads(items, field: str, owner: int) -> None:
+    # Check account and completion before admission. Legacy public gallery assets
+    # do not authorize an API key to read an unowned original upload.
+    for index, item in enumerate(items):
+        asset_id = item if isinstance(item, str) else item.asset_id
+        asset = get_uploaded_asset(asset_id.strip())
+        if not asset:
+            status, code = 404, "asset_not_found"
+        elif not _consistent_owner([asset.veyra_user_id], owner):
+            status, code = 403, "veyra_asset_forbidden"
+        elif asset.status != "ready":
+            status, code = 422, "asset_not_ready"
+        else:
+            continue
+        loc = ["body", field, index]
+        if not isinstance(item, str):
+            loc.append("asset_id")
+        raise HTTPException(status, detail={"error_code": code, "fields": [{"loc": loc, "type": code}]})
+
+
+async def _validate_new_creative_request(request: Request, body: CreateCreativeRunRequest) -> None:
+    await _require_active_creative_template(body.template_case_id)
+    if body.assets and getattr(request.state, "delegated_access", False):
+        await _run_sqlite_read_api_call(_check_delegated_uploads, body.assets, "assets", body.veyra_user_id)
 
 
 def _require_creative_asset_count(raw_assets) -> None:
@@ -658,7 +684,7 @@ async def _require_output_visible(request: Request, output_id: str, authorizatio
 async def create_creative_run(body: CreateCreativeRunRequest, request: Request, authorization: str = Header(default="")):
     _require_creative_asset_count(body.assets)
     run_request = _with_veyra_user(body, request, authorization)
-    await _require_active_creative_template(body.template_case_id)
+    await _validate_new_creative_request(request, run_request)
 
     async def run_and_reconcile_bridge_wait():
         run = await creative_manager.run(run_request)
@@ -785,7 +811,7 @@ async def create_creative_run_async(
     _require_creative_asset_count(body.assets)
     run_request = _with_veyra_user(body, request, authorization)
     if idempotency_key is None:
-        await _require_active_creative_template(body.template_case_id)
+        await _validate_new_creative_request(request, run_request)
         return await _enqueue_creative_run(run_request, kind="creative_run")
     task_id = _submission_task_id(idempotency_key, run_request.veyra_user_id)
     payload = _creative_run_payload(run_request)
@@ -793,7 +819,7 @@ async def create_creative_run_async(
         receipt = await _run_sqlite_api_call(get_creative_submission, task_id, payload)
         if receipt is not None:
             return receipt
-        await _require_active_creative_template(body.template_case_id)
+        await _validate_new_creative_request(request, run_request)
         return await _enqueue_creative_run(run_request, kind="creative_run", submission_task_id=task_id)
     except CreativeSubmissionConflict:
         raise HTTPException(status_code=409, detail="This Idempotency-Key already belongs to a different request.") from None
@@ -1204,9 +1230,16 @@ def provider_sync_run(provider_id: str, sync_run_id: str, request: Request, auth
 @app.post("/api/v2/image/jobs", status_code=202)
 async def image_job(body: CreateImageJobRequest, request: Request, authorization: str = Header(default="")):
     try:
-        job = await run_with_generation_capacity(
-            lambda: create_image_job(_image_job_with_veyra_user(body, request, authorization))
-        )
+        job_body = _image_job_with_veyra_user(body, request, authorization)
+        if job_body.input_images and getattr(request.state, "delegated_access", False):
+            _require_creative_asset_count(job_body.input_images)
+            await _run_sqlite_read_api_call(
+                _check_delegated_uploads, job_body.input_images, "input_images", job_body.veyra_user_id
+            )
+            job_body = job_body.model_copy(update={"input_images": [
+                item.model_copy(update={"source_url": None}) for item in job_body.input_images
+            ]})
+        job = await run_with_generation_capacity(lambda: create_image_job(job_body))
         if job.status == "queued":
             _direct_recovery.watch("v2", job.job_id, _recover_direct_job)
         return job
