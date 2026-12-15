@@ -40,6 +40,35 @@ def test_duplicate_prices_and_swapped_correspondence_are_not_passes(dc):
     assert not dc.missing_fields([[10, 20, "A￥15"]], ROWS)
 
 
+@pytest.mark.parametrize("spelling", ["OPEN DAY", "NORTH POINT", "STAFF ROTA", "CELISIA", "AIR BUS LINE"])
+@pytest.mark.parametrize("invert", [False, True])
+def test_only_recover_visible_latin_word_spaces(spelling, invert, dc):
+    import numpy as np
+    bands = []
+    for c in spelling:
+        if c != " ":
+            bands.append(np.zeros((20, 10, 3), dtype=np.uint8))
+        bands.append(np.full((20, 9 if c == " " else 2, 3), 255, dtype=np.uint8))
+    line = np.hstack(bands)
+    if invert:
+        line = 255 - line
+    assert dc._restore_word_spaces(spelling.replace(" ", ""), line) == spelling
+    assert dc._restore_word_spaces("A123", line) == "A123"
+    assert dc._restore_word_spaces("SKU", line) == "SKU"
+
+
+def test_review_keeps_lexical_spaces_in_latin_titles(dc):
+    source = [[8, 10, "OPEN DAY"]]
+    assert dc.missing_fields(source, [[8, 10, "OPENDAY"]])
+    assert not dc.missing_fields(source, [[8, 10, "OPEN  DAY"]])
+
+
+def test_same_line_owner_wins_over_indented_translation_and_other_column(dc):
+    rows = [[5, 30, "主项"], [10, 31.3, "Main"], [41, 30.1, "￥29"],
+            [56, 30.4, "另一项"], [91, 30, "￥35"]]
+    assert dc._amounts(rows) == {("主项", "¥29"): 1, ("另一项", "¥35"): 1}
+
+
 def test_v1_style_default_and_bad_drafts():
     item = AssetIntent(asset_id="ref", role="style_reference", notes="极简模式自动判断素材用途")
     assert "不复刻原图主体" not in " ".join(asset_planning._prompt_constraints(item, None, user_prompt=PROMPT))
