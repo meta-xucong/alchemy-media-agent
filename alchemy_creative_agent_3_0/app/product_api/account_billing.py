@@ -28,6 +28,7 @@ class V3AccountImageBillingCheckpoint(BaseModel):
     charged: bool = False
     code: BillingErrorCode | None = None
     retry_after: float = 0
+    auto_retry_exhausted: bool = False
 
     @property
     def amount(self) -> Decimal:

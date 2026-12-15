@@ -1710,6 +1710,7 @@ async def _recover_v3_pending_settlement(job_id: str, *, from_attempt: str | Non
     service = v3_route_handlers.service
     record = await asyncio.to_thread(service.job_store.get, job_id)
     if (not record or not record.background_generation_request or not service._billing_owns_finalization(record)
+            or record.account_image_billing.auto_retry_exhausted
             or record.generation_result is None or record.account_image_billing.code not in {None, "wallet_unavailable"}):
         return False
     md = record.request.metadata
@@ -2703,13 +2704,6 @@ async def v3_get_job_endpoint(job_id: str, request: Request, authorization: str 
     status = await _run_v3_handler_threaded(v3_route_handlers.get_job, job_id)
     metadata = status.get("metadata") if isinstance(status, dict) else None
     project_id = str(metadata.get("project_id") or "").strip() if isinstance(metadata, dict) else ""
-    billing = metadata.get("image_billing") if isinstance(metadata, dict) else None
-    if (owner_user_id is not None and isinstance(billing, dict) and billing.get("status") == "pending"
-            and await run_in_threadpool(v3_route_handlers.service.account_image_billing_retry_owner, job_id) == owner_user_id):
-        if project_id:
-            _start_v3_project_generation_background(project_id, job_id, {"metadata": {"veyra_user_id": owner_user_id}})
-        else:
-            return await _run_v3_handler_threaded(v3_route_handlers.post_generate, job_id, {})
     if (project_id and status.get("status") == "planned"
             and (owner_user_id is not None or not settings.veyra_auth_enabled)):
         return await run_in_threadpool(_recover_v3_planned_auto_generation, project_id, status)
@@ -2896,9 +2890,28 @@ async def get_rare_style_explorer_session(session_id: str, request: Request, aut
     )
     if not session:
         raise HTTPException(status_code=404, detail={"code": "exploration_session_not_found", "message": "Exploration session not found."})
-    if session.primary_transport and session.status in {"queued", "running"}:
-        from app.services.alchemy_lab import run_exploration_session
-        session = await run_exploration_session(session.id, veyra_user_id=context.get("user_id"))
+    return {"session": await public_exploration_session_with_bridge_status(session), "board": comparison_board(session)}
+
+
+@app.post("/api/lab/rare-style-explorer/sessions/{session_id}/resume")
+async def resume_lab_settlement(session_id: str, request: Request, authorization: str = Header(default="")):
+    from app.services.alchemy_lab import run_exploration_session
+    from app.services.image_recovery import settlement_paused
+
+    context = await _veyra_history_context(request, authorization)
+    owner = context.get("user_id")
+    session = await _run_sqlite_api_call(get_exploration_session, session_id, veyra_user_id=owner, is_admin=False)
+    if not session or not owner or session.veyra_user_id != owner:
+        raise HTTPException(404, detail={"code": "exploration_session_not_found"})
+    current = next((v for v in session.variants if v.status not in {"succeeded", "failed"}), None)
+    child_id = (current.provider_metadata or {}).get("job_id") if current else None
+    job = await _run_sqlite_api_call(repository.get_job, child_id) if child_id else None
+    if (not session.primary_transport or session.status != "running" or not settlement_paused(job)
+            or job.session_id != f"ses_{session_id}"
+            or not str(job.idempotency_key).startswith(f"lab:{session_id}:{current.id}:attempt:")
+            or job.raw_response_summary["primary_image_transport"]["debit"]["user_id"] != owner):
+        raise HTTPException(409, detail={"code": "settlement_not_paused"})
+    session = await run_exploration_session(session_id, veyra_user_id=owner)
     return {"session": await public_exploration_session_with_bridge_status(session), "board": comparison_board(session)}
 
 
@@ -3882,8 +3895,27 @@ async def get_image_job(job_id: str, request: Request, authorization: str = Head
     if not job or job.job_type != "image":
         raise HTTPException(status_code=404, detail={"code": "job_not_found", "message": "Image job not found."})
     await _require_v1_session_access(request, job.session_id, authorization)
-    from app.services.primary_image_transport import public_image_job, resume_primary_job
-    return public_image_job(await resume_primary_job(job.id) or job)
+    from app.services.primary_image_transport import KEY, overdue_bridge_task_ids, public_image_job, resume_primary_job
+    # Preserve the legacy status reconciliation for a *known* remote task only.
+    # A status read must never retry a frozen debit.
+    if overdue_bridge_task_ids(job) and not job.raw_response_summary[KEY].get("debit"):
+        job = await resume_primary_job(job.id) or job
+    return public_image_job(job)
+
+
+@app.post("/v1/image/jobs/{job_id}/resume")
+async def resume_image_settlement(job_id: str, request: Request, authorization: str = Header(default="")):
+    from app.services.image_recovery import settlement_paused
+    from app.services.primary_image_transport import KEY, product_for, public_image_job, resume_primary_job
+
+    job = await _run_sqlite_api_call(repository.get_job, job_id)
+    if not job or job.job_type != "image":
+        raise HTTPException(404, detail={"code": "job_not_found"})
+    owner = await _require_v1_session_access(request, job.session_id, authorization, write=True)
+    if (not owner or not settlement_paused(job) or product_for(job) != "v1"
+            or job.raw_response_summary[KEY]["debit"]["user_id"] != owner):
+        raise HTTPException(409, detail={"code": "settlement_not_paused"})
+    return public_image_job(await resume_primary_job(job_id))
 
 
 @app.post("/v1/image/jobs/{job_id}/cancel")

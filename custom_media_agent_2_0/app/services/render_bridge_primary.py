@@ -480,6 +480,13 @@ async def _generate(record: dict, select_provider, client):
         if cache.exists():
             result = _read_checkpoint(record, index, client, unit)
         else:
+            if task_queue.bridge_finalization_started(record["job_id"]):
+                raise BridgeWait("bridge_checkpoint_original_unavailable", terminal=True)
+            if record.get("versioned_cache"):
+                with _cleanup_db() as db:
+                    if db.execute("SELECT 1 FROM cache_versions WHERE job_id=? AND slot>=?",
+                                  (record["job_id"], index)).fetchone():
+                        raise BridgeWait("bridge_checkpoint_original_unavailable", terminal=True)
             if any(_cache_path(record, later).exists() for later in range(index + 1, count)):
                 raise BridgeWait("bridge_checkpoint_binding_missing", terminal=True)
             try:

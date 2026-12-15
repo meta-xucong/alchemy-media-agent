@@ -39,9 +39,15 @@ async def start():
         tasks.watch("lab", session_id, _resume_lab, immediate=True)
 
 
+def settlement_paused(job):
+    return bool(job and job.status == JobStatus.generating
+                and (job.raw_response_summary.get(primary.KEY) or {}).get("debit")
+                and job.error and job.error.provider == "veyra_billing" and not job.error.retryable)
+
+
 def _pending_image(job):
     return bool(job and job.status == JobStatus.generating
-                and job.raw_response_summary.get(primary.KEY)
+                and job.raw_response_summary.get(primary.KEY) and not settlement_paused(job)
                 and getattr(job.error, "code", None) != "api_execution_unknown")
 
 
@@ -104,7 +110,8 @@ async def _resume_lab(session_id):
                 job_id = (variant.provider_metadata or {}).get("job_id")
                 if job_id:
                     job = await lab._run_lab_checkpoint_call(repository.get_job, job_id)
-                    if not job or getattr(job.error, "code", None) == "api_execution_unknown":
+                    if (not job or settlement_paused(job)
+                            or getattr(job.error, "code", None) in {"api_execution_unknown", "primary_reconciliation_required"}):
                         return False
         result = await lab.run_exploration_session(session_id)
         return _active_lab(result)

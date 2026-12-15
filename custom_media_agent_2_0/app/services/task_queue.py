@@ -739,7 +739,7 @@ def resume_bridge_owned_task(*, task_id: str, run_id: str, job_id: str):
         job = repository.get_image_job(job_id)
         if job is None:
             raise ValueError("bridge_queue_job_missing")
-        if row["kind"] != "creative_run":
+        if row["kind"] not in {"creative_run", "revision_run"}:
             raise ValueError("bridge_queue_kind_mismatch")
         if row["status"] not in {"queued", "running", "failed"}:
             raise ValueError("bridge_reconciliation_not_resumable")
@@ -755,14 +755,22 @@ def resume_bridge_owned_task(*, task_id: str, run_id: str, job_id: str):
             return job
         error = dict(frozen_job.error or {})
         detail = dict(error.get("detail") or {})
-        if (frozen_job.provider_id != "render_bridge" or frozen_job.status != "failed"
-                or frozen_job.outputs or not isinstance(detail, dict)
-                or detail.get("queue_reconciliation_required") is not True
-                or job.status in {"completed", "cancelled"} or job.outputs):
-            raise ValueError("bridge_reconciliation_not_resumable")
+        finalization = None
         if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='v2_bridge_finalizations'").fetchone():
-            if conn.execute("SELECT 1 FROM v2_bridge_finalizations WHERE job_id=?", (job_id,)).fetchone():
+            finalization = conn.execute("SELECT * FROM v2_bridge_finalizations WHERE job_id=?", (job_id,)).fetchone()
+        if finalization:
+            # This path is entered only by the owner-authorized POST. No new task or price.
+            billing = _json_loads(finalization["billing_json"]).get("billing") or {}
+            if (finalization["state"] != "finalizing" or not billing
+                    or billing.get("reference_id") != task_id or billing.get("user_id") != job.veyra_user_id
+                    or detail.get("state") != "billing_finalization_paused"
+                    or ((job.error or {}).get("detail") or {}).get("state") != detail.get("state")):
                 raise ValueError("bridge_finalization_started")
+        elif (row["kind"] != "creative_run" or frozen_job.provider_id != "render_bridge"
+              or detail.get("queue_reconciliation_required") is not True):
+            raise ValueError("bridge_reconciliation_not_resumable")
+        if frozen_job.status != "failed" or frozen_job.outputs or job.status in {"completed", "cancelled"} or job.outputs:
+            raise ValueError("bridge_reconciliation_not_resumable")
         pending = int(conn.execute("SELECT COUNT(*) FROM v2_tasks WHERE status='queued'").fetchone()[0])
         if pending >= settings.task_queue_max_pending:
             raise QueueCapacityExceeded("V2 task queue is full.")
@@ -1078,6 +1086,16 @@ def _bridge_finalization_table(conn: sqlite3.Connection) -> None:
     )""")
 
 
+def bridge_finalization_started(job_id: str) -> bool:
+    """A missing checkpoint can never authorize a new call after settlement starts."""
+    if not settings.task_queue_db_path.exists():
+        return False
+    with _connect() as conn:
+        if not conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='v2_bridge_finalizations'").fetchone():
+            return False
+        return conn.execute("SELECT 1 FROM v2_bridge_finalizations WHERE job_id=?", (job_id,)).fetchone() is not None
+
+
 def begin_bridge_finalization(job_id: str, billing: dict | None) -> dict | None:
     """Freeze debit arguments before awaiting charge; serialize against cancel.
 
@@ -1101,7 +1119,7 @@ def begin_bridge_finalization(job_id: str, billing: dict | None) -> dict | None:
             return None
         row = conn.execute("SELECT * FROM v2_bridge_finalizations WHERE job_id=?", (job_id,)).fetchone()
         if row is not None:
-            return None if row["state"] == "cancelled" else _json_loads(row["billing_json"])
+            return None if row["state"] == "cancelled" else {**_json_loads(row["billing_json"]), "resuming": True}
         payload = {"billing": billing}
         conn.execute("INSERT INTO v2_bridge_finalizations VALUES (?, 'finalizing', ?)", (job_id, _json_dumps(payload)))
         conn.commit()

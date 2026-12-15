@@ -282,6 +282,18 @@ def test_live_settlement_after_partial_review_never_reopens_generation(offline_w
                 await asyncio.to_thread(w.execute)
                 await asyncio.sleep(.1)
             assert not w.queue and not tasks.tasks
+            current = w.service.job_store.get(w.job)
+            monkeypatch.setattr("alchemy_creative_agent_3_0.app.product_api.service.time",
+                                lambda: current.account_image_billing.retry_after + 1)
+
+            async def owner(*args):
+                return 41
+            monkeypatch.setattr(main, "_require_v3_job_read_visible", owner)
+            await main.v3_get_job_endpoint(w.job, None, "")
+            assert not w.queue
+            if failure != "response_lost":
+                assert not await main._recover_v3_pending_settlement(w.job)
+                assert not w.queue
         finally:
             await tasks.close()
 

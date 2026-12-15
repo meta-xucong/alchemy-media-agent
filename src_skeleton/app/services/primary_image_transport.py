@@ -278,7 +278,7 @@ async def _run_owned(job, request, *, edit, transport, existing, existing_task_i
     state = job.raw_response_summary[KEY]
     outputs = list(job.outputs) or [GenerationOutput.model_validate(value) for value in state.get("outputs", [])]
     job.outputs = []
-    if len(outputs) > request.prompt_plan.count:
+    if len(outputs) > request.prompt_plan.count or (state.get("debit") and len(outputs) != request.prompt_plan.count):
         raise PrimaryError("bridge_checkpoint_binding_mismatch")
     for index in range(request.prompt_plan.count):
         unit = primary_request(job, request, index, edit=edit)

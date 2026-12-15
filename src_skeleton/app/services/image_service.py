@@ -860,6 +860,9 @@ async def _run_image_request_owned(
             if primary_handled:
                 job.outputs = []
             job.error = _billing_provider_error(exc)
+            if primary_handled:
+                from render_bridge_primary.recovery import retry_wallet_error
+                job.error.retryable = retry_wallet_error(exc, resuming=bool(frozen_debit))
             job.updated_at = now_iso()
             saved = repository.save_job(job, primary_reconciliation_task_ids=existing_task_ids)
             _emit_image_events(saved)

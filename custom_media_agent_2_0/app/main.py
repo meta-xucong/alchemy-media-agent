@@ -643,6 +643,9 @@ async def create_creative_run(body: CreateCreativeRunRequest, request: Request, 
 
     async def run_and_reconcile_bridge_wait():
         run = await creative_manager.run(run_request)
+        for job in run.generation_jobs:
+            if (job.error or {}).get("error_code") == "bridge_finalization_wait":
+                _direct_recovery.watch("v2", job.job_id, _recover_direct_job)
         return await _resume_direct_bridge_run(run)
 
     try:
@@ -706,6 +709,9 @@ async def _resume_direct_bridge_run(run: CreativeRun) -> CreativeRun:
             created_at=datetime.fromisoformat(frozen["created_at"]),
             _qr_preservation_enabled=frozen["qr"] is True,
         )
+        if (job.error or {}).get("error_code") == "bridge_finalization_wait":
+            _direct_recovery.watch("v2", job.job_id, _recover_direct_job)
+            return await _save_direct_bridge_run_projection(run, job)
         if job.status in {"completed", "cancelled"}:
             return await _save_direct_bridge_run_projection(run, job)
         error = job.error or {}

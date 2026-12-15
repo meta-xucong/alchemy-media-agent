@@ -303,11 +303,14 @@ async def create_image_job(
         except (VeyraInsufficientBalance, VeyraAuthError) as exc:
             error = _billing_provider_error(exc)
             if frozen:
-                error.code = "bridge_finalization_wait"
-                error.retryable = True
-                error.detail = {**error.detail, "state": "billing_finalization_pending"}
+                from render_bridge_primary.recovery import retry_wallet_error
+                error.retryable = retry_wallet_error(exc, resuming=bool(finalization.get("resuming")))
+                if error.retryable:
+                    error.code = "bridge_finalization_wait"
+                state = "billing_finalization_pending" if error.retryable else "billing_finalization_paused"
+                error.detail = {**error.detail, "state": state}
             waiting = _failed_job(request, provider_id=result.provider, error=error, job_id=job_id, created_at=created_at)
-            if frozen and task_queue.current_claim() is None:
+            if frozen and error.retryable and task_queue.current_claim() is None:
                 waiting = waiting.model_copy(update={"status": "queued"})
             return _save_job(waiting)
 

@@ -4559,7 +4559,7 @@ class V3ProductApiService:
         if record is None or not self._billing_owns_finalization(record):
             return None
         bill = record.account_image_billing
-        if bill.code == "delivery_unavailable" or bill.retry_after > time():
+        if bill.code not in {None, "wallet_unavailable"} or bill.auto_retry_exhausted or bill.retry_after > time():
             return None
         return bill.user_id
 
@@ -4598,12 +4598,15 @@ class V3ProductApiService:
                         raise V3AccountImageBillingError("wallet_unavailable")
                     self.account_image_billing.debit(bill.user_id, bill.amount, record.job_id)
                 except (V3AccountImageBillingError, OSError) as exc:
+                    bill.auto_retry_exhausted = bill.code is not None
                     bill.code = exc.code if isinstance(exc, V3AccountImageBillingError) else "delivery_unavailable"
                     bill.retry_after = time() + 15
                     self.job_store.save(record)
                     return self._status_from_record(record)
                 bill.charged = True
                 bill.code = None
+                bill.retry_after = 0
+                bill.auto_retry_exhausted = False
                 self.job_store.save(record)
         if not self._persist_output_store_job_closure(record, generation_result):
             # Durable restart recovery is an auxiliary projection.  It must

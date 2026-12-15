@@ -223,7 +223,8 @@ def test_settlement_uses_existing_outputs_after_top_up(make_service):
     assert service.account_image_billing_retry_owner(record.job_id) is None
     record.account_image_billing.retry_after = 0
     service.job_store.save(record)
-    assert service.account_image_billing_retry_owner(record.job_id) == USER_ID
+    # Only an explicit user action can continue after an insufficient balance.
+    assert service.account_image_billing_retry_owner(record.job_id) is None
 
     wallet.insufficient_balance = False
     status = service.generate_asset_series(record.job_id)

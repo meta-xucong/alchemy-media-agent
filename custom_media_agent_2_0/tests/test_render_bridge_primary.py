@@ -1544,6 +1544,86 @@ def test_finalization_restart_replays_frozen_debit_even_if_runtime_policy_change
     assert len(isolated.calls) == 1
 
 
+@pytest.mark.parametrize("declined", [True, False])
+@pytest.mark.parametrize("mode", ["direct", "queue", "missing"])
+def test_wallet_hold_is_bounded_across_restart(isolated, monkeypatch, declined, mode):
+    from datetime import timedelta
+    from app.agents.runtime import CreativeManagerRuntime
+    from app.schemas import CreativeRun
+    from app.services import queue_worker
+    from app import main
+    from app.services.queue_worker import _job_retry_directive
+
+    calls = []
+    funded = False
+    async def preflight(**kwargs):
+        pass
+
+    class Wallet:
+        async def debit(self, **params):
+            calls.append(params)
+            if not funded:
+                if declined:
+                    raise generation.VeyraInsufficientBalance("balance changed")
+                raise generation.VeyraAuthError("unavailable")
+            return SimpleNamespace(**params, balance_after=0, replayed=True)
+
+    rule = SimpleNamespace(key="alchemy:v2", source="v2", charge_amount=1)
+    monkeypatch.setattr(generation, "get_billing_rule", lambda _: rule)
+    monkeypatch.setattr(generation, "_should_bill_veyra", lambda *a, **k: True)
+    monkeypatch.setattr(generation, "_ensure_veyra_balance", preflight)
+    monkeypatch.setattr(generation, "VeyraSub2APIClient", Wallet)
+    monkeypatch.setattr(generation, "record_veyra_usage", lambda record: None)
+    now = generation.utc_now()
+    req = request(2).model_copy(update={"veyra_user_id": 17, "run_id": "wallet-hold"})
+    if mode == "queue":
+        job = asyncio.run(generation.create_running_image_job(req))
+        run = CreativeRun(run_id=req.run_id, status="generating", mode="smart_enhance", intent_summary="offline",
+                          trace_id="trace", created_at=now, updated_at=now, generation_jobs=[job])
+        repository.save_creative_run(run)
+        task_queue.enqueue_creative_task(kind="creative_run", request_payload={"user_prompt": "offline", "veyra_user_id": 17}, queued_run=run)
+        claim = task_queue.claim_next_task("before-restart")
+        with task_queue.claimed_task(claim):
+            isolated.pending = True
+            pending = asyncio.run(generation.create_image_job(req, job_id=job.job_id))
+            assert pending.error["error_code"] == "bridge_wait"
+            assert task_queue.retry_task(claim, "recover", run, retry_delay_seconds=0, consume_attempt=False)
+        isolated.pending = False
+        ticks = []
+        for tick in range(3):
+            clock = now + timedelta(seconds=125 * tick + 2)
+            monkeypatch.setattr(task_queue, "utc_now", lambda: clock)
+            ticks.append(queue_worker.process_next_task_once(CreativeManagerRuntime(), "after-restart"))
+        assert ticks == [True, not declined, False]
+        assert task_queue.get_run_snapshot(req.run_id).status == "failed"
+        assert len(calls) == (1 if declined else 2)
+        funded = True
+        task_queue.resume_bridge_owned_task(task_id=claim.task_id, run_id=req.run_id, job_id=job.job_id)
+        assert queue_worker.process_next_task_once(CreativeManagerRuntime(), "resume")
+        assert not queue_worker.process_next_task_once(CreativeManagerRuntime(), "idle")
+        assert task_queue.get_run_snapshot(req.run_id).status == "completed"
+        job = repository.get_image_job(job.job_id)
+    else:
+        first = asyncio.run(generation.create_image_job(req, job_id="settle"))
+        for _ in range(3):
+            asyncio.run(main._recover_direct_job(first.job_id))
+        assert len(calls) == (1 if declined else 2)
+        assert first.job_id not in repository.pending_primary_job_ids()
+        assert _job_retry_directive(repository.get_image_job(first.job_id).error) is None
+        funded = True
+        if mode == "missing":
+            bridge._cache_path(bridge.load_frozen(first.job_id), 1).unlink()
+            held = asyncio.run(main._continue_direct_job(first.job_id, req))
+            assert held.status == "failed" and not held.outputs
+            assert len(calls) == (1 if declined else 2)
+            assert len(isolated.calls) == 2
+            return
+        job = asyncio.run(main._continue_direct_job(first.job_id, req))
+    assert job.status == "completed" and len(job.outputs) == 2
+    assert len(calls) == (2 if declined else 3) and all(p == calls[0] for p in calls)
+    assert len(isolated.created_units) == 2
+
+
 def test_uncertain_billing_retains_nonconsuming_finalization_wait(isolated, monkeypatch):
     from app.services.queue_worker import _job_retry_directive
     from app.services.veyra_auth import VeyraAuthError

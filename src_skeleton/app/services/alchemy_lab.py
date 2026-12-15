@@ -956,6 +956,8 @@ async def _run_exploration_session_owned(session_id: str, *, veyra_user_id: int 
         _replace_variant(session, result)
         session.errors = [item.error for item in session.variants if item.error]
         if result.status == "running":
+            if result.error:
+                session.progress["message"] = result.error.message
             session.updated_at = now_iso()
             return await _save_runner_state(session)
         wait_seconds = _cooldown_after_variant(session.request, result, is_last=index >= total - 1)
@@ -1921,7 +1923,10 @@ def _variant_from_job(variant: GenerationVariant, job: GenerationJob, *, attempt
             }
         )
     if job.raw_response_summary.get("primary_image_transport") and job.status not in {JobStatus.failed, JobStatus.canceled, JobStatus.rejected, JobStatus.provider_not_configured}:
-        return variant.model_copy(update={"status": "running", "error": None, "provider_metadata": {"job_id": job.id, "primary_transport": True, "attempt": attempt}})
+        from app.services.image_recovery import settlement_paused
+        error = _exploration_error_from_provider_error(job.error, attempt=attempt) if settlement_paused(job) else None
+        return variant.model_copy(update={"status": "running", "error": error,
+                                          "provider_metadata": {"job_id": job.id, "primary_transport": True, "attempt": attempt}})
     error = job.error
     exploration_error = _exploration_error_from_provider_error(error, attempt=attempt) if error else None
     return variant.model_copy(

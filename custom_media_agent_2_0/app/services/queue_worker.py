@@ -192,6 +192,13 @@ def process_next_task_once(runtime: CreativeManagerRuntime, worker_id: str | Non
                     consume_attempt=retry_directive.consume_attempt,
                 )
                 return True
+            held = next((job.error for job in run.generation_jobs
+                         if (job.error or {}).get("provider") == "veyra_billing"
+                         and isinstance(job.error.get("detail"), dict)
+                         and job.error["detail"].get("state") == "billing_finalization_paused"), None)
+            if held:
+                task_queue.fail_task(record, held["message"], run, force_terminal=True)
+                return True
             bridge_terminal_job = next(
                 (
                     job
@@ -361,6 +368,9 @@ def _job_retry_directive(error: dict) -> QueueRetryDirective | None:
     provider = str(error.get("provider") or "")
     lowered = message.lower()
     detail = error.get("detail") if isinstance(error.get("detail"), dict) else {}
+    if provider == "veyra_billing" and (detail.get("state") == "billing_finalization_paused"
+                                        or detail.get("reason") == "user_balance_insufficient"):
+        return None
     if provider == "veyra_billing" and code == "bridge_finalization_wait":
         return QueueRetryDirective(message="Completing the existing image and billing transaction; no new image will be generated.",
                                    retry_delay_seconds=120.0, consume_attempt=False)

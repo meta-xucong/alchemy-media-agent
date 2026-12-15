@@ -204,7 +204,7 @@ def test_v1_timeout_projects_terminal_curated_error_but_keeps_unknown_task(runti
         ('failed', 'bridge_failed'),
     ],
 )
-def test_v1_overdue_terminal_job_reconciles_same_bridge_task(runtime, tmp_path, remote_state, expected_error):
+def test_v1_overdue_terminal_job_reconciles_same_bridge_task(runtime, monkeypatch, tmp_path, remote_state, expected_error):
     bridge, api = runtime
     bridge.state = 'execution_unknown'
     bridge.attention_code = 'execution_reconciliation_overdue'
@@ -218,7 +218,12 @@ def test_v1_overdue_terminal_job_reconciles_same_bridge_task(runtime, tmp_path, 
     bridge.state = remote_state
     if remote_state == 'failed':
         bridge.attention_code = None
-    resumed = asyncio.run(primary.resume_primary_job(job.id))
+    from app import main
+    async def owner(*args, **kwargs):
+        return 41
+    monkeypatch.setattr(main, "_require_v1_session_access", owner)
+    asyncio.run(main.get_image_job(job.id, None, ""))
+    resumed = repository.get_job(job.id)
 
     assert resumed.status == JobStatus.failed
     assert resumed.error.code == expected_error
@@ -704,7 +709,75 @@ def test_batch_keeps_first_completed_unit_while_second_is_pending(runtime):
     assert done.outputs[0].id == first_id and bridge.creates == 2 and not api.calls
 
 
-def test_authenticated_job_poll_resumes_only_after_access_check(runtime, monkeypatch):
+@pytest.mark.parametrize("product", ["v1", "lab"])
+@pytest.mark.parametrize("declined", [True, False])
+def test_wallet_hold_survives_ticks_and_owner_can_resume(runtime, monkeypatch, product, declined):
+    from app import main
+    from app.services import image_recovery as recovery
+
+    calls = []
+    funded = False
+
+    async def rule(key):
+        return SimpleNamespace(enabled=True, charge_amount=1, key="test", source="test")
+
+    async def preflight(**kwargs):
+        pass
+
+    async def debit(**params):
+        calls.append(params)
+        if not funded:
+            if declined:
+                raise images.VeyraInsufficientBalance("balance changed")
+            raise images.VeyraAuthError("wallet temporarily unavailable")
+        return SimpleNamespace(**params, balance_after=0, replayed=False)
+
+    async def owner(*args, **kwargs):
+        return 41
+
+    async def context(*args, **kwargs):
+        return {"user_id": 41, "is_admin": False}
+
+    monkeypatch.setattr(images, "_should_check_veyra_billing", lambda *a: True)
+    monkeypatch.setattr(images, "_should_bill_veyra", lambda *a: True)
+    monkeypatch.setattr(images, "load_billing_rule", rule)
+    monkeypatch.setattr(images, "ensure_sufficient_balance", preflight)
+    monkeypatch.setattr(images, "debit_balance", debit)
+    monkeypatch.setattr(images, "record_veyra_usage", lambda record: None)
+    monkeypatch.setattr(main, "_require_v1_session_access", owner)
+    monkeypatch.setattr(main, "_veyra_history_context", context)
+
+    async def simulate():
+        nonlocal funded
+        if product == "lab":
+            session = make_lab_session(veyra_user_id=41)
+            target = await lab.run_exploration_session(session.id)
+            tick = recovery._resume_lab
+        else:
+            target = await submit(count=2, veyra_user_id=41)
+            tick = recovery._resume_image
+        for _ in range(3):
+            await tick(target.id)
+        assert len(calls) == (1 if declined else 2)
+        funded = True
+        if product == "lab":
+            await main.get_rare_style_explorer_session(target.id, None, "")
+        else:
+            await main.get_image_job(target.id, None, "")
+        assert len(calls) == (1 if declined else 2)
+        if product == "lab":
+            await main.resume_lab_settlement(target.id, None, "")
+            assert lab.lab_store.get(target.id).status == "completed"
+        else:
+            await main.resume_image_settlement(target.id, None, "")
+            assert repository.get_job(target.id).status == JobStatus.ready
+        assert not await tick(target.id)
+        assert len(calls) == (2 if declined else 3) and all(p == calls[0] for p in calls)
+        assert runtime[0].creates == (1 if product == "lab" else 2)
+    asyncio.run(simulate())
+
+
+def test_authenticated_job_poll_is_read_only_and_background_resumes(runtime, monkeypatch):
     from app import main
     from fastapi import HTTPException
     from starlette.requests import Request
@@ -719,6 +792,10 @@ def test_authenticated_job_poll_resumes_only_after_access_check(runtime, monkeyp
     assert repository.get_job(first.id).status == JobStatus.generating and not bridge.acks
     async def allow(*args, **kwargs): return 41
     monkeypatch.setattr(main, '_require_v1_session_access', allow)
+    result = asyncio.run(main.get_image_job(first.id, req, 'fixture'))
+    assert result.status == JobStatus.generating and not bridge.acks
+    from app.services import image_recovery
+    assert not asyncio.run(image_recovery._resume_image(first.id))
     result = asyncio.run(main.get_image_job(first.id, req, 'fixture'))
     assert result.status == JobStatus.ready and bridge.creates == 1 and not api.calls
 
@@ -788,7 +865,7 @@ def test_legacy_reservation_without_receipt_identity_cannot_be_replayed(runtime)
                        replay_identity='receipt_primary')
 
 
-def test_lab_authenticated_poll_restores_pending_session(runtime, monkeypatch):
+def test_lab_authenticated_poll_is_read_only_and_background_restores_session(runtime, monkeypatch):
     from app import main
     from starlette.requests import Request
     bridge, api = runtime
@@ -810,6 +887,10 @@ def test_lab_authenticated_poll_restores_pending_session(runtime, monkeypatch):
     bridge.state = 'artifacts_ready'
     result = asyncio.run(main.get_rare_style_explorer_session(session.id, req, 'fixture'))
     _assert_lab_response_schema(result)
+    assert result["session"]["status"] == "running" and not bridge.acks
+    from app.services import image_recovery
+    assert not asyncio.run(image_recovery._resume_lab(session.id))
+    result = asyncio.run(main.get_rare_style_explorer_session(session.id, req, 'fixture'))
     assert result['session']['status'] == 'completed'
     assert bridge.creates == 1 and api.calls == 0
 

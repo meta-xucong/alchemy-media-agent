@@ -9,6 +9,16 @@ from collections.abc import Awaitable, Callable
 logger = logging.getLogger(__name__)
 
 
+def retry_wallet_error(error: Exception, *, resuming: bool) -> bool:
+    """Only a first, temporary wallet failure permits an unattended continuation."""
+    if resuming or getattr(error, "code", None) != "veyra_auth_error":
+        return False
+    reason = getattr(error, "reason", "unknown")
+    return (reason in {"unknown", "transport_error", "response_non_json", "response_invalid_shape",
+                       "response_missing_data", "upstream_http_408", "upstream_http_429"}
+            or reason.startswith("upstream_http_5"))
+
+
 class RecoveryTasks:
     """Coalesce notifications and bound simultaneous continuations per application."""
 
