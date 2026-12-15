@@ -867,6 +867,8 @@ async def _run_image_request_owned(
             saved = repository.save_job(job, primary_reconciliation_task_ids=existing_task_ids)
             _emit_image_events(saved)
             return saved
+    if primary_handled and job.status == JobStatus.ready:
+        job.raw_response_summary["primary_image_transport"]["delivery_pending"] = True
     job.updated_at = now_iso()
     saved = repository.save_job(job, primary_reconciliation_task_ids=existing_task_ids)
     if saved.status == JobStatus.ready:
@@ -882,13 +884,15 @@ async def _run_image_request_owned(
                     replayed=billing_result.replayed,
                 )
             )
-        _persist_history_records(saved)
-        if primary_handled:
+        if not primary_handled:
+            _persist_history_records(saved)
+        else:
             try:
                 await finish_primary(saved, request)
             except Exception:
-                # Persisted success remains success; the next authenticated poll retries ACK.
-                logger.exception("Primary image acknowledgement pending: %s", job.id)
+                from app.services.image_recovery import watch_delivery
+                watch_delivery(saved.id)
+                logger.exception("Primary image delivery pending: %s", job.id)
     _emit_image_events(saved)
     return saved
 
@@ -1063,7 +1067,8 @@ def _persist_history_records(job: GenerationJob) -> None:
                 "veyra_user_id": output.metadata.get("veyra_user_id"),
                 "created_at": job.created_at,
                 "updated_at": job.updated_at,
-            }
+            },
+            only_missing=bool(job.raw_response_summary.get("primary_image_transport")),
         )
 
 

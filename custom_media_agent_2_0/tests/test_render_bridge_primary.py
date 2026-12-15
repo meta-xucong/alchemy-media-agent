@@ -97,6 +97,8 @@ def isolated(tmp_path, monkeypatch):
     monkeypatch.setattr(task_queue, "settings", replace(settings, task_queue_db_path=tmp_path / "queue.sqlite3"))
     original_storage = settings.storage_dir
     object.__setattr__(settings, "storage_dir", tmp_path / "storage")
+    from app.services import image_history
+    monkeypatch.setattr(image_history, "settings", replace(settings, image_history_path=tmp_path / "history.jsonl"))
     fake = Transport()
     monkeypatch.setattr(bridge, "transport", lambda *args: fake)
     monkeypatch.setattr(bridge, "enabled", lambda: fake.settings.enabled)
@@ -367,6 +369,68 @@ def test_v2_entry_fails_store_busy_without_api_and_retains_same_preflight_unit(
     assert len(client.input_payloads) == 2
     assert client.input_payloads[0]["input_key"] == client.input_payloads[1]["input_key"]
     assert client.uploads[-1] == (client.input_payloads[0]["input_key"], image_bytes(), "image/png")
+
+
+@pytest.mark.parametrize("mode", ["direct", "queue"])
+@pytest.mark.parametrize("boundary", ["history", "ack", "deleted"])
+def test_completed_restart_needs_no_read_or_render(isolated, monkeypatch, tmp_path, mode, boundary):
+    from dataclasses import replace
+    from contextlib import nullcontext
+    from app.services import image_history
+    from app.schemas import CreativeRun
+
+    history_path = tmp_path / "logs" / "history.jsonl"
+    monkeypatch.setattr(image_history, "settings", replace(settings, persist_image_history=True,
+                                                           image_history_path=history_path))
+    monkeypatch.setattr(isolated, "retire_units", lambda units: len(units) == 2, raising=False)
+    req = request(2).model_copy(update={"run_id": "repair"})
+    job = asyncio.run(generation.create_running_image_job(req))
+    now = generation.utc_now()
+    scope = nullcontext()
+    if mode == "queue":
+        run = CreativeRun(run_id=req.run_id, status="generating", mode="smart_enhance", intent_summary="offline",
+                          trace_id="trace", created_at=now, updated_at=now, generation_jobs=[job])
+        repository.save_creative_run(run)
+        task_queue.enqueue_creative_task(kind="creative_run", request_payload={"user_prompt": "offline"}, queued_run=run)
+        scope = task_queue.claimed_task(task_queue.claim_next_task("interrupted"))
+
+    def cut(*args, **kwargs):
+        raise asyncio.CancelledError
+
+    with monkeypatch.context() as patch, scope:
+        if boundary == "ack":
+            patch.setattr(generation, "persist_image_job_history", image_history.persist_image_job_history)
+            patch.setattr(bridge, "acknowledge", cut)
+        else:
+            patch.setattr(generation, "persist_image_job_history", cut)
+        with pytest.raises(asyncio.CancelledError):
+            asyncio.run(generation.create_image_job(req, job_id=job.job_id))
+    saved = repository.get_image_job(job.job_id)
+    assert saved.status == "completed" and len(saved.outputs) == 2 and not isolated.acks
+    if boundary == "deleted":
+        repository.delete_output(saved.outputs[0].output_id)
+    if boundary == "ack" and mode == "direct":
+        from app import main
+        from render_bridge_primary.http import BridgeError
+
+        async def offline(*args, **kwargs):
+            raise BridgeError("bridge_unreachable")
+
+        with monkeypatch.context() as patch:
+            patch.setattr(isolated, "acknowledge", offline)
+            assert asyncio.run(main._recover_direct_publications("startup"))
+        assert not asyncio.run(main._recover_direct_publications("startup"))
+    else:
+        assert asyncio.run(bridge.maintain_completed_caches()) == int(boundary != "deleted")
+    assert asyncio.run(bridge.maintain_completed_caches()) == 0
+    assert len(isolated.calls) == 2
+    if boundary == "deleted":
+        assert not isolated.acks and not history_path.exists()
+        return
+    assert len(set(isolated.acks)) == len(isolated.acks) == 2
+    rows = history_path.read_text(encoding="utf-8").splitlines()
+    assert len(rows) == 2
+    assert {json.loads(row)["output_id"] for row in rows} == {o.output_id for o in saved.outputs}
 
 
 def test_batch_caches_first_unit_while_second_waits(isolated, monkeypatch):

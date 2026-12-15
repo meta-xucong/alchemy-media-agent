@@ -187,6 +187,11 @@ class MemoryRepository:
                             completed = {item["id"]: item for item in primary.get("outputs", [])}
                             completed.update({item["id"]: item for item in incoming.get("outputs", [])})
                             merged = {**incoming, "billing_finalizing": bool(primary.get("billing_finalizing") or incoming.get("billing_finalizing")), "debit": primary.get("debit") or incoming.get("debit"), "outputs": list(completed.values()), "units": {**primary.get("units", {}), **incoming.get("units", {})}}
+                            # A stale Lab metadata save cannot recreate a completed delivery intent.
+                            if latest.status == JobStatus.ready:
+                                merged.pop("delivery_pending", None)
+                                if primary.get("delivery_pending"):
+                                    merged["delivery_pending"] = True
                             if "original_versions" in primary:
                                 merged["original_versions"] = {
                                     **incoming.get("original_versions", {}), **primary["original_versions"]
@@ -222,6 +227,24 @@ class MemoryRepository:
         finally:
             connection.close()
         return canonical_job
+
+    def complete_primary_delivery(self, job_id: str, output_ids: list[str]) -> None:
+        """Clear only the delivery intent, never replace fresher metadata or deleted outputs."""
+        connection = connect(self.database_path)
+        try:
+            with connection:
+                connection.execute("BEGIN IMMEDIATE")
+                payload = self.jobs.get_record_json_on(connection, job_id)
+                if payload is None:
+                    return
+                job = GenerationJob.model_validate_json(payload)
+                if job.status != JobStatus.ready or [o.id for o in job.outputs] != output_ids:
+                    return
+                state = job.raw_response_summary.get("primary_image_transport") or {}
+                if state.pop("delivery_pending", None):
+                    self.jobs.put_on(connection, job_id, job)
+        finally:
+            connection.close()
 
     def begin_primary_finalization(self, job_id: str, debit: dict[str, Any]) -> dict[str, Any] | None:
         """Serialize the irreversible debit boundary against owner cancellation."""

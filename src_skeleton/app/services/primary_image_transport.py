@@ -439,11 +439,17 @@ async def finish_primary(job, request):
         if (durable is None or durable.status != JobStatus.ready
                 or len(durable.outputs) != request.prompt_plan.count):
             return
+        state = durable.raw_response_summary[KEY]
         units, routes = [], []
         for index, output in enumerate(durable.outputs):
             unit = primary_request(durable, request, index, edit=bool(state.get("edit")))
+            if repository.get_output_delete_claim(output.id) or not repository.get_output(output.id):
+                return
             routes.append(_checked_output(transport, unit, durable, index, output))
             units.append(unit)
+        if state.get("delivery_pending"):
+            from app.services.image_service import _persist_history_records
+            _persist_history_records(durable)
         # Confirm the entire batch before completing a claim or releasing any original.
         for unit, route in zip(units, routes, strict=True):
             if route == "api":
@@ -461,6 +467,9 @@ async def finish_primary(job, request):
                         first_error = exc
         if first_error is not None:
             raise first_error
+        if state.get("delivery_pending"):
+            repository.complete_primary_delivery(job.id, [o.id for o in durable.outputs])
+
 
 async def resume_primary_job(job_id):
     from app.services.image_service import _run_image_request
@@ -468,13 +477,12 @@ async def resume_primary_job(job_id):
     if not job or not frozen_request(job):
         return job
     if job.status == JobStatus.ready:
-        # History may have been interrupted after the ready checkpoint.
-        from app.services.image_service import _persist_history_records
-        _persist_history_records(job)
-        try:
-            await finish_primary(job, frozen_request(job))
-        except Exception:
-            pass  # ACK is retryable; do not turn a published image into a failure.
+        if job.raw_response_summary[KEY].get("delivery_pending"):
+            try:
+                await finish_primary(job, frozen_request(job))
+            except Exception:
+                from app.services.image_recovery import watch_delivery
+                watch_delivery(job.id)
         return job
     overdue_tasks = overdue_bridge_task_ids(job)
     if overdue_tasks:

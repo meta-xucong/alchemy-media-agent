@@ -110,7 +110,7 @@ async def create_image_job(
         if previous and previous.status == "cancelled":
             return previous
         if previous and previous.status == "completed":
-            await bridge_primary.acknowledge(frozen)
+            await bridge_primary.acknowledge(frozen, repair_history=True)
             return await finish_image_review(previous)
         if previous and previous.status == "failed":
             detail = (previous.error or {}).get("detail") or {}
@@ -318,6 +318,10 @@ async def create_image_job(
         current = repository.get_image_job(job_id)
         if frozen and current is not None and current.status == "cancelled":
             return current
+        if frozen:
+            # Publish the recovery intent first. The consumer requires a complete,
+            # verified native job and cannot advance a still-running generation.
+            bridge_primary.request_cache_cleanup(job_id)
         saved = _save_job_unfenced(
             _job_from_result(
                 request,

@@ -4,6 +4,7 @@ import asyncio
 import hashlib
 import json
 import logging
+import sqlite3
 from collections import OrderedDict
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
@@ -146,7 +147,17 @@ async def _run_sqlite_read_api_call(function, *args, **kwargs):
 
 
 _direct_recovery = RecoveryTasks()
+_publication_recovery = RecoveryTasks()
 _direct_resume_locks: WeakValueDictionary[str, asyncio.Lock] = WeakValueDictionary()
+
+
+async def _recover_direct_publications(_key: str) -> bool:
+    from app.services.render_bridge_primary import maintain_completed_caches, publication_pending
+    try:
+        await asyncio.wait_for(maintain_completed_caches(), timeout=5)
+        return publication_pending()
+    except (TimeoutError, OSError, sqlite3.Error):
+        return True
 
 
 @asynccontextmanager
@@ -183,12 +194,16 @@ async def lifespan(_: FastAPI):
         )
     direct_ids = await asyncio.to_thread(repository.pending_primary_job_ids)
     _direct_recovery.start(1)
+    if not settings.task_queue_inline_worker_enabled:
+        _publication_recovery.start(1)
+        _publication_recovery.watch("v2-delivery", "startup", _recover_direct_publications, immediate=True)
     for job_id in direct_ids:
         _direct_recovery.watch("v2", job_id, _recover_direct_job, immediate=True)
     try:
         yield
     finally:
         await _direct_recovery.close()
+        await _publication_recovery.close()
     if startup_sync_task and not startup_sync_task.done():
         startup_sync_task.cancel()
     if search_prewarm_task and not search_prewarm_task.done():

@@ -187,7 +187,7 @@ class LocalMediaStore:
         ext = "jpg" if output_format == "jpeg" else output_format
         return self.generated_root / job_id / f"{output_id}.{ext}"
 
-    def save_history_record(self, record: dict[str, Any]) -> None:
+    def save_history_record(self, record: dict[str, Any], *, only_missing: bool = False) -> None:
         self.history_file.parent.mkdir(parents=True, exist_ok=True)
         # A first native append must have a real (empty) source import receipt.
         # Otherwise a prepared empty store sees its own new JSONL as an unknown
@@ -201,6 +201,13 @@ class LocalMediaStore:
         connection = connect(self.root / "repository.sqlite3")
         try:
             with connection:
+                if only_missing:
+                    connection.execute("BEGIN IMMEDIATE")
+                    existing = self.get_history_record_on(connection, record["id"], include_missing=True)
+                    if existing:
+                        if existing.get("job_id") != record["job_id"]:
+                            raise ValueError("History output binding changed")
+                        return
                 self._upsert_history_index(connection, record)
         finally:
             connection.close()

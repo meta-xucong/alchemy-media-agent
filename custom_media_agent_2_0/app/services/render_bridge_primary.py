@@ -383,6 +383,14 @@ def cleanup_published_job_cache(job_id: str):
         return False
 
 
+def publication_pending() -> bool:
+    path = settings.data_dir / 'render_bridge_primary' / 'cleanup.sqlite3'
+    if not path.exists():
+        return False
+    with _cleanup_db() as db:
+        return db.execute("SELECT 1 FROM cleanup LIMIT 1").fetchone() is not None
+
+
 async def maintain_completed_caches(limit=8):
     """Bounded existing-worker maintenance; ACK only, never render or bill."""
     path = settings.data_dir / 'render_bridge_primary' / 'cleanup.sqlite3'
@@ -398,7 +406,7 @@ async def maintain_completed_caches(limit=8):
             record = load_frozen(job_id)
             job = repository.get_image_job(job_id)
             if record is None or job is None or job.status != 'completed': continue
-            if await acknowledge(record): completed += 1
+            if await acknowledge(record, repair_history=True): completed += 1
         except (ValueError, KeyError, TypeError):
             # A malformed historical cache stays protected. It cannot stop the
             # ordinary queue worker or authorize a fresh image/debit attempt.
@@ -413,6 +421,22 @@ async def generate(record: dict, select_provider):
         return await _generate(record, select_provider, client)
     finally:
         await client.close()
+
+
+def _write_checkpoint(record, index, result):
+    cache = _cache_path(record, index)
+    cache.parent.mkdir(parents=True, exist_ok=True)
+    temporary = cache.with_suffix(f".{os.getpid()}.tmp")
+    with temporary.open("w", encoding="utf-8") as handle:
+        handle.write(result.model_dump_json())
+        handle.flush()
+        os.fsync(handle.fileno())
+    os.replace(temporary, cache)
+    if record.get("versioned_cache"):
+        from render_bridge_primary.checkpoint import file_version
+        with _cleanup_db() as db:
+            db.execute("INSERT INTO cache_versions VALUES (?, ?, ?)",
+                       (record["job_id"], index, file_version(cache)))
 
 
 def _read_checkpoint(record, index, client, unit, *, native=None):
@@ -559,20 +583,7 @@ async def _generate(record: dict, select_provider, client):
                     output.metadata["render_bridge_primary"] = {
                         "route": "api", "reason": decision.reason, "execution_key": decision.execution_key,
                         "origin_key": decision.origin_key}
-            def persist():
-                cache.parent.mkdir(parents=True, exist_ok=True)
-                temporary = cache.with_suffix(f".{os.getpid()}.tmp")
-                with temporary.open("w", encoding="utf-8") as handle:
-                    handle.write(result.model_dump_json())
-                    handle.flush()
-                    os.fsync(handle.fileno())
-                os.replace(temporary, cache)
-                if record.get("versioned_cache"):
-                    from render_bridge_primary.checkpoint import file_version
-                    with _cleanup_db() as db:
-                        db.execute("INSERT INTO cache_versions VALUES (?, ?, ?)",
-                                   (record["job_id"], index, file_version(cache)))
-            task_queue.persist_claimed_operation(persist)
+            task_queue.persist_claimed_operation(lambda: _write_checkpoint(record, index, result))
             # The API may return HTTP success with bytes that are not an image.
             # Validate the saved response before the product can start billing.
             if decision.route == "api":
@@ -586,19 +597,19 @@ async def _generate(record: dict, select_provider, client):
         model=result.model, outputs=all_outputs, raw_response_summary={"render_bridge_primary": True})
 
 
-async def acknowledge(record: dict):
+async def acknowledge(record: dict, *, repair_history: bool = False):
     from render_bridge_primary import PrimaryError
     from render_bridge_primary.http import BridgeError
     try:
         request_cache_cleanup(record['job_id'])
-        await _acknowledge(record)
+        await _acknowledge(record, repair_history=repair_history)
     except (BridgeWait, PrimaryError, BridgeError, OSError, sqlite3.Error):
         # Native output/debit is already durable; ACK outage cannot undo success.
         return False
     return True
 
 
-async def _acknowledge(record: dict):
+async def _acknowledge(record: dict, *, repair_history: bool):
     client = transport()
     try:
         if record.get('cache_retired'):
@@ -615,6 +626,10 @@ async def _acknowledge(record: dict):
             unit = _unit_request(record, index, client)
             cached = _read_checkpoint(record, index, client, unit, native=native)
             checked.append((unit, cached.provider))
+        if repair_history:
+            from app.services.image_history import persist_image_job_history
+            task_queue.ensure_current_claim()
+            persist_image_job_history(job, only_missing=True)
         for index, (unit, provider) in enumerate(checked):
             task_queue.ensure_current_claim()
             if provider == "render_bridge":

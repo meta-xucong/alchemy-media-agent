@@ -27,6 +27,10 @@ class Client:
 
 @pytest.fixture
 def published(tmp_path, monkeypatch):
+    from app.services import image_history, output_storage
+    local = replace(bridge.settings, storage_dir=tmp_path / 'storage', image_history_path=tmp_path / 'history.jsonl')
+    for module in (bridge, generation, image_history, output_storage):
+        monkeypatch.setattr(module, 'settings', local)
     monkeypatch.setenv('ALCHEMY_RENDER_BRIDGE_PRIMARY_STATE_ROOT', str(tmp_path / 'ledger'))
     monkeypatch.setenv('ALCHEMY_RENDER_BRIDGE_PRIMARY_CONFIG', str(tmp_path / 'no-config'))
     request = CreateImageJobRequest(veyra_user_id=17, prompt_plan=ImagePromptPlan(
@@ -49,7 +53,7 @@ def published(tmp_path, monkeypatch):
         image={'mime_type': 'image/png', 'width': 2, 'height': 3, 'size': len(content)})
     transport._save(unit, data, image=content)
     cached = bridge.provider_result(transport.cached_result(unit))
-    bridge._cache_path(record, 0).write_text(cached.model_dump_json(), encoding="utf-8")
+    bridge._write_checkpoint(record, 0, cached)
     job = generation._job_from_result(request, cached, job_id="job", created_at=now)
     repository.save_image_job(job)
     monkeypatch.setattr(bridge, 'transport', lambda *a: transport)

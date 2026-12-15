@@ -115,7 +115,7 @@ def process_next_task_once(runtime: CreativeManagerRuntime, worker_id: str | Non
                 from app.services import render_bridge_primary
                 frozen = render_bridge_primary.load_frozen()
                 if frozen is not None:
-                    asyncio.run(render_bridge_primary.acknowledge(frozen))
+                    asyncio.run(render_bridge_primary.acknowledge(frozen, repair_history=True))
                 _complete_task_with_bounded_retry(record, run)
                 return True
             # A frozen request already passed billing preflight before admission.

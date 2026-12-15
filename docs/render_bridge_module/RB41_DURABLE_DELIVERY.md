@@ -35,3 +35,23 @@ alone can bind the native version. An ID-only adapter has no file. PR38 and
 PR39 frozen fixtures predate both adapter and cache version fields, so their
 replay must use the old binding rules. New snapshots require their version
 record and may not infer one from a file on recovery.
+
+Crash tests distinguish the publication boundary from billing. V1 and V2
+committed ready/completed before the first registration intent. The recovery
+worker therefore saw no work. Lab already follows its current child, and must
+not lose its specialized history when a generic acknowledgement is replayed.
+A V3 debit receipt proved payment but a missing original still passed closure.
+Keep the publication intent with the ready write (V1/Lab) or register it before
+publication in the existing cache queue (V2). Only a full matching set of
+durable native outputs can advance that intent. Insert missing indexed rows
+without overwriting a newer projection. V3 must recheck the frozen set on
+charged recovery, without entering the wallet again.
+
+The older cache retirement fixture constructed a newly versioned request
+but bypassed the writer with a raw JSON write. Use the real checkpoint
+writer in that fixture as well. Never backfill an absent version on read.
+
+For the stand-alone V2 process a maintenance pass with zero successes can
+mean a registration outage. The durable pending queue, not the success count,
+is authoritative for the next wakeup. Keep maintenance outside the generation
+slot budget.

@@ -22,21 +22,48 @@ def _active_ids():
             AND json_type(payload, '$.raw_response_summary.primary_image_transport')='object'
             AND COALESCE(json_extract(payload, '$.idempotency_key'),'') NOT LIKE 'lab:%'
             ORDER BY rowid""")]
+        deliveries = [row[0] for row in db.execute("""
+            SELECT record_key FROM v1_records WHERE namespace='jobs'
+            AND json_extract(payload, '$.status')='ready'
+            AND json_extract(payload, '$.raw_response_summary.primary_image_transport.delivery_pending')=1""")]
     with closing(connect(lab.lab_store.database_path)) as db:
         sessions = [row[0] for row in db.execute("""
             SELECT record_key FROM v1_records WHERE namespace='lab_sessions'
             AND json_extract(payload, '$.status') IN ('queued','running')
             AND json_extract(payload, '$.primary_transport')=1 ORDER BY rowid""")]
-    return jobs, sessions
+    return jobs, sessions, deliveries
 
 
 async def start():
-    jobs, sessions = await asyncio.to_thread(_active_ids)
+    jobs, sessions, deliveries = await asyncio.to_thread(_active_ids)
     tasks.start(2)
     for job_id in jobs:
         tasks.watch("v1", job_id, _resume_image, immediate=True)
     for session_id in sessions:
         tasks.watch("lab", session_id, _resume_lab, immediate=True)
+    for job_id in deliveries:
+        watch_delivery(job_id, immediate=True)
+
+
+def watch_delivery(job_id, *, immediate=False):
+    tasks.watch("delivery", job_id, _resume_delivery, immediate=immediate)
+
+
+async def _resume_delivery(job_id):
+    """Reconcile publication only. Never dispatch, review or settle from a ready row."""
+    from render_bridge_primary.http import BridgeError
+
+    job = await asyncio.to_thread(repository.get_job, job_id)
+    if (not job or job.status != JobStatus.ready
+            or not (job.raw_response_summary.get(primary.KEY) or {}).get("delivery_pending")):
+        return False
+    request = primary.frozen_request(job)
+    if request:
+        try:
+            await primary.finish_primary(job, request)
+        except (BridgeError, OSError):
+            return True
+    return False
 
 
 def settlement_paused(job):

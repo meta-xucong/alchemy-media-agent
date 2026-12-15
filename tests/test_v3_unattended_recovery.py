@@ -159,7 +159,7 @@ def test_only_accepted_executor_work_survives_queued_restart(offline_worker):
     assert len(w.calls) == len(set(w.calls)) == 2
 
 
-@pytest.mark.parametrize("boundary", ["review", "vision_unavailable", "debit"])
+@pytest.mark.parametrize("boundary", ["review", "vision_unavailable", "debit", "charged", "lost_file"])
 def test_restart_finalizing_never_reenters_generation(offline_worker, monkeypatch, boundary):
     from app.services.image_recovery import tasks
 
@@ -183,7 +183,10 @@ def test_restart_finalizing_never_reenters_generation(offline_worker, monkeypatc
             w.debits.append(args)
         raise WorkerStopped
 
-    if boundary == "debit":
+    if boundary in {"charged", "lost_file"}:
+        approve_offline(w.service)
+        monkeypatch.setattr(w.service, "_persist_output_store_job_closure", stop)
+    elif boundary == "debit":
         approve_offline(w.service)
         monkeypatch.setattr(w.service.account_image_billing, "debit", stop)
     else:
@@ -195,6 +198,10 @@ def test_restart_finalizing_never_reenters_generation(offline_worker, monkeypatc
         approve_offline(service)
     record = service.job_store.get(w.job)
     assert record.status.value == "finalizing"
+    if boundary in {"charged", "lost_file"}:
+        assert record.account_image_billing.charged
+        if boundary == "lost_file":
+            Path(service.output_store.list_by_job(w.job)[0].file_path).unlink()
     assert len(w.calls) == 2
     monkeypatch.setattr(service.scenario_runtime, "generate_job", lambda *a, **k: pytest.fail("replayed generation"))
 
@@ -202,7 +209,7 @@ def test_restart_finalizing_never_reenters_generation(offline_worker, monkeypatc
         tasks.start(1)
         try:
             main._recover_v3_interrupted_background_generations()
-            if boundary == "debit":
+            if boundary in {"debit", "charged", "lost_file"}:
                 assert ("v3", w.job) in tasks.tasks
                 assert not w.queue
                 # Advance past the stored wallet cooldown without a browser poll.
@@ -220,6 +227,11 @@ def test_restart_finalizing_never_reenters_generation(offline_worker, monkeypatc
     w.execute()
     assert len(w.calls) == 2
     saved = service.job_store.get(w.job)
+    if boundary == "lost_file":
+        assert saved.status.value == "finalizing" and saved.account_image_billing.charged
+        assert saved.account_image_billing.code == "delivery_unavailable"
+        assert len(w.debits) == 1
+        return
     if boundary == "vision_unavailable":
         assert saved.status.value == "blocked"
         assert not w.debits

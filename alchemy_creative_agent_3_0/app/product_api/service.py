@@ -4576,7 +4576,7 @@ class V3ProductApiService:
         if generation_result is None:
             return self._status_from_record(record)
         bill = record.account_image_billing
-        if bill is not None and bill.unit_price is not None and not bill.charged:
+        if bill is not None and bill.unit_price is not None:
             _delivery, eligible, _assets = self._public_final_delivery_projection(generation_result)
             if bill.output_ids or eligible:
                 if not bill.output_ids:
@@ -4594,9 +4594,10 @@ class V3ProductApiService:
                             or set(bill.output_ids) != eligible or not eligible.issubset(stored_ids)
                             or not all(self.output_store.file_for_variant(value, "download") for value in bill.output_ids)):
                         raise V3AccountImageBillingError("delivery_unavailable")
-                    if self.account_image_billing is None:
-                        raise V3AccountImageBillingError("wallet_unavailable")
-                    self.account_image_billing.debit(bill.user_id, bill.amount, record.job_id)
+                    if not bill.charged:
+                        if self.account_image_billing is None:
+                            raise V3AccountImageBillingError("wallet_unavailable")
+                        self.account_image_billing.debit(bill.user_id, bill.amount, record.job_id)
                 except (V3AccountImageBillingError, OSError) as exc:
                     bill.auto_retry_exhausted = bill.code is not None
                     bill.code = exc.code if isinstance(exc, V3AccountImageBillingError) else "delivery_unavailable"

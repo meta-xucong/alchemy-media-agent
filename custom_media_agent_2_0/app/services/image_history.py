@@ -43,14 +43,13 @@ def prepare_history_reads() -> None:
     prepare_favorites_index()
 
 
-def persist_image_job_history(job: ImageJob) -> None:
+def persist_image_job_history(job: ImageJob, *, only_missing: bool = False) -> None:
     if not settings.persist_image_history:
         return
     if not job.outputs:
         return
     _ensure_history_index()
     settings.image_history_path.parent.mkdir(parents=True, exist_ok=True)
-    items: list[ImageHistoryItem] = []
     items = [
         ImageHistoryItem(
                 output_id=output.output_id,
@@ -76,6 +75,23 @@ def persist_image_job_history(job: ImageJob) -> None:
         connection = _history_connect()
         try:
             with connection:
+                if only_missing:
+                    connection.execute("BEGIN IMMEDIATE")
+                    missing = []
+                    for item in items:
+                        output = repository.get_output(item.output_id)
+                        if not output or output.job_id != job.job_id:
+                            raise ValueError("Output no longer belongs to the published job")
+                        row = connection.execute(
+                            "SELECT job_id FROM v2_image_history WHERE output_id=?", (item.output_id,)
+                        ).fetchone()
+                        if row is None:
+                            missing.append(item)
+                        elif row[0] != item.job_id:
+                            raise ValueError("History output binding changed")
+                    items = missing
+                    if not items:
+                        return
                 for item in items:
                     _upsert_history_item(connection, item)
                 # Native writes establish the indexed authority before creating

@@ -1555,6 +1555,60 @@ def test_completed_native_outputs_retire_only_duplicate_bytes(runtime):
     assert bridge.creates == 2 and api.calls == 0
 
 
+@pytest.mark.parametrize("product", ["v1", "lab"])
+@pytest.mark.parametrize("boundary", ["ready", "history", "ack"])
+def test_published_batch_restart_without_poll(runtime, monkeypatch, product, boundary):
+    from app.services import image_recovery
+
+    bridge, api = runtime
+    count = 1 if product == "lab" else 2
+    calls = []
+
+    def cut(*args, **kwargs):
+        raise asyncio.CancelledError
+
+    def interrupted_history(job):
+        if boundary != "ready":
+            persist(job)
+        cut()
+
+    persist = images._persist_history_records
+    async def run():
+        with monkeypatch.context() as patch:
+            if boundary == "ack":
+                patch.setattr(repository, "complete_primary_delivery", cut)
+            else:
+                patch.setattr(images, "_persist_history_records", interrupted_history)
+            with pytest.raises(asyncio.CancelledError):
+                if product == "lab":
+                    await lab.run_exploration_session(make_lab_session().id)
+                else:
+                    await submit(count=count)
+        job, = repository.list_jobs()
+        assert job.status == JobStatus.ready and len(job.outputs) == count
+        assert len(bridge.acks) == (count if boundary == "ack" else 0)
+        assert len(media_store.list_history_records()) == (0 if boundary == "ready" else count)
+        monkeypatch.setattr(images, "debit_balance", lambda **kw: calls.append(kw))
+        for _ in range(2):
+            repository.recover_interrupted_jobs()
+            await image_recovery.start()
+            try:
+                await asyncio.gather(*list(image_recovery.tasks.tasks.values()))
+            finally:
+                await image_recovery.tasks.close()
+            assert len(bridge.acks) == bridge.creates == count and api.calls == 0 and not calls
+            assert not repository.get_job(job.id).raw_response_summary[primary.KEY].get("delivery_pending")
+            records = media_store.list_history_records()
+            assert {row["id"] for row in records} == {item.id for item in job.outputs}
+            if product == "lab":
+                assert records[0].get("alchemy_lab")
+                assert lab.lab_store.get("lab_test").status == "completed"
+        if product == "v1":
+            assert len(media_store.history_file.read_text(encoding="utf-8").splitlines()) == count
+
+    asyncio.run(asyncio.wait_for(run(), 15))
+
+
 def test_failed_ack_keeps_duplicate_until_native_resume(runtime, monkeypatch):
     bridge, api = runtime
     original = bridge.accept_registered_receipt
