@@ -3717,6 +3717,8 @@ def create_asset_upload_endpoint(body: CreateAssetUploadRequest, request: Reques
     return create_asset_upload(body, veyra_user_id=user_id)
 
 
+# Older downloadable MCP clients used the ticket action as the resource prefix.
+@app.put("/v1/assets/upload-url/{asset_id}/content", include_in_schema=False)
 @app.put("/v1/assets/{asset_id}/content")
 async def put_asset_content_endpoint(asset_id: str, request: Request, authorization: str = Header(default="")):
     _require_asset_visible(request, asset_id, authorization)
@@ -3753,6 +3755,7 @@ def get_asset_content_endpoint(asset_id: str, request: Request, authorization: s
     return FileResponse(path, media_type=asset.mime_type)
 
 
+@app.post("/v1/assets/upload-url/{asset_id}/complete", include_in_schema=False)
 @app.post("/v1/assets/{asset_id}/complete")
 def complete_asset_upload_endpoint(asset_id: str, request: Request, authorization: str = Header(default="")):
     _require_asset_visible(request, asset_id, authorization)

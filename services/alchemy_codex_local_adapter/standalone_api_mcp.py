@@ -19,7 +19,7 @@ TOOL_SCHEMAS = [
         **tool,
         "title": "Alchemy 生图工作台",
         "description": "Open the Alchemy V1, V2, V3 and LAB workbench panel in the current Codex chat. "
-                       "It stages selections in the unsent composer. The private URL is a browser fallback.",
+                       "It stages selections in the unsent composer. The private link opens the same workbench outside the panel.",
         "_meta": {
             "ui": {"resourceUri": WORKBENCH_URI},
             "openai/ui": {"entrypoints": [{"type": "thread"}], "preferredModelDisplayMode": "fullscreen"},

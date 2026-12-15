@@ -64,6 +64,28 @@ def native(tmp_path, monkeypatch):
         tools=ProductTools("https://testserver", "session-a", opener=opener), pending=pending, tmp=tmp_path)
 
 
+def test_v1_mcp_upload_compatibility_uses_the_same_owner_guard(native, monkeypatch):
+    import app.main as main
+    from services.alchemy_codex_local_adapter.versioned_tools import VersionedTools
+
+    ref = native.tmp / "source.png"
+    Image.new("RGB", (32, 32), (80, 110, 140)).save(ref)
+    monkeypatch.setattr(main, "create_asset_upload", lambda *a, **kw: {"asset_id": "asset_file"})
+    monkeypatch.setattr(main, "get_asset", lambda key: SimpleNamespace(id=key, veyra_user_id=101))
+    monkeypatch.setattr(main, "_asset_owner_id", lambda key: 101)
+    monkeypatch.setattr(main, "store_asset_content", lambda key, body: SimpleNamespace(id=key, status="stored"))
+    monkeypatch.setattr(main, "complete_asset_upload", lambda key: {"id": key, "status": "ready"})
+    client = VersionedTools("https://testserver", "session-a", opener=native.opener)
+    item = client.call("alchemy_v1_upload_asset", {"file_path": str(ref), "user_confirmed_rights": True})
+    assert item["status"] == "ready" and item["asset_id"] == "asset_file"
+    for prefix in ("/v1/assets/", "/v1/assets/upload-url/"):
+        for method, tail, data in (("PUT", "content", {"content_base64":"eA=="}), ("POST", "complete", {})):
+            url = prefix + "asset_file/" + tail
+            for token, code in [("session-b", 403), ("session-a", 200)]:
+                assert native.http.request(method, url, headers={"Authorization": f"Bearer {token}"}, json=data).status_code == code
+    assert not native.pending
+
+
 def test_native_upload_project_and_planning_roundtrip(native):
     path = native.tmp / "reference.png"
     Image.new("RGB", (32, 32), (80, 110, 140)).save(path)

@@ -135,8 +135,15 @@ def test_versioned_mcp_adapter_uses_existing_http_routes_without_retrying(tmp_pa
     image_path = tmp_path / "ref.png"
     Image.new("RGB", (2, 2), color=(255, 255, 255)).save(image_path)
     upload_opener = Opener()
-    upload_opener.replies = [{"asset_id": "asset_1"}, {"asset_id": "asset_1", "status": "uploaded"}, {"asset_id": "asset_1", "status": "ready"}]
+    upload_opener.replies = [{"asset_id": "asset_1", "upload_url": "/v1/assets/asset_1/content"},
+                             {"id": "asset_1", "status": "stored"}, {"id": "asset_1", "status": "ready"}]
     upload_client = VersionedTools("https://alchemy.example", "alk_live_test", opener=upload_opener)
-    assert upload_client.call("alchemy_v1_upload_asset", {"file_path": str(image_path), "user_confirmed_rights": True, "role": "subject_reference"})["status"] == "ready"
+    result = upload_client.call("alchemy_v1_upload_asset", {"file_path": str(image_path), "user_confirmed_rights": True, "role": "subject_reference"})
+    assert [req.full_url for req in upload_opener.calls] == [
+        "https://alchemy.example/v1/assets/upload-url",
+        "https://alchemy.example/v1/assets/asset_1/content",
+        "https://alchemy.example/v1/assets/asset_1/complete",
+    ]
+    assert result["status"] == "ready" and result["asset_id"] == result["id"] == "asset_1"
     assert json.loads(upload_opener.calls[0].data)["declared_role"] == "subject_reference"
     assert [request.method for request in upload_opener.calls] == ["POST", "PUT", "POST"]

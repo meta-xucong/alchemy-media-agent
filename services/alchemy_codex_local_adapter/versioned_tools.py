@@ -374,7 +374,10 @@ class VersionedTools:
             payload["declared_role" if path.startswith("/v1/") else "role"] = args["role"]
         if consent_key:
             payload["consent"] = {"user_confirmed_rights": bool(args[consent_key])}
-        created = self._request("POST", path, payload)
+        # V1 creates an upload ticket at an action URL. Content and completion
+        # belong to the asset resource, regardless of the returned upload URL.
+        ticket = path + "/upload-url" if path == "/v1/assets" else path
+        created = self._request("POST", ticket, payload)
         asset_id = created.get("asset_id")
         if not isinstance(asset_id, str) or not re.fullmatch(_ID, asset_id):
             raise VersionedToolError("product_api_response_invalid", outcome_unknown=True)
@@ -384,7 +387,12 @@ class VersionedTools:
             stored = self._request("PUT", f"{path}/{asset_id}/content", {"content_base64": base64.b64encode(content).decode("ascii"), "mime_type": mime})
             if stored.get("status") in {"failed", "rejected", "scan_failed", "normalize_failed", "analysis_failed"}:
                 return _compact(stored)
-            return _compact(self._request("POST", f"{path}/{asset_id}/complete", {}))
+            completed = self._request("POST", f"{path}/{asset_id}/complete", {})
+            if path == "/v1/assets":
+                if completed.get("id", asset_id) != asset_id or completed.get("asset_id", asset_id) != asset_id:
+                    raise VersionedToolError("product_api_response_invalid", outcome_unknown=True)
+                completed["asset_id"] = asset_id
+            return _compact(completed)
         except VersionedToolError as exc:
             exc.context["asset_id"] = asset_id
             raise
@@ -635,7 +643,7 @@ class VersionedTools:
             elif name == "alchemy_v1_create_session":
                 result = self._request("POST", "/v1/sessions", {key: args[key] for key in ("project_id", "title") if key in args})
             elif name == "alchemy_v1_upload_asset":
-                result = self._upload(path="/v1/assets/upload-url", args=args, consent_key="user_confirmed_rights")
+                result = self._upload(path="/v1/assets", args=args, consent_key="user_confirmed_rights")
             elif name == "alchemy_v1_create_image_job":
                 result = self._request("POST", "/v1/image/jobs", {**{key: args[key] for key in ("session_id", "prompt", "asset_ids", "count", "size") if key in args}})
             elif name == "alchemy_v1_get_image_job":
