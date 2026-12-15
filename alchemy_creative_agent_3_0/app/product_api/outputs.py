@@ -179,6 +179,10 @@ class V3GeneratedOutputStore:
         _write_preview_variants(content, preview_path, thumbnail_path)
 
         stored_metadata = _doc281_bind_output_record_metadata(dict(metadata or {}), output_id=output_id)
+        stored_metadata.pop("local_file_version", None)
+        if not include_content_hash and stored_metadata.get("render_bridge_primary"):
+            from render_bridge_primary.checkpoint import file_version
+            stored_metadata["local_file_version"] = file_version(original_path)
         stored_metadata = finalize_doc73_auto_identity_anchor_binding(
             stored_metadata,
             job_id=job_id,
@@ -686,7 +690,7 @@ class V3GeneratedOutputStore:
             return None
         existing_metadata = dict(record.metadata or {})
         incoming = dict(updates or {})
-        for key in _IMMUTABLE_OUTPUT_METADATA_KEYS:
+        for key in _IMMUTABLE_OUTPUT_METADATA_KEYS | {"local_file_version"}:
             if key in incoming and key in existing_metadata and incoming[key] != existing_metadata[key]:
                 raise ValueError(f"output_metadata_immutable:{key}")
         closure = self.get_job_closure(record.job_id)
@@ -809,6 +813,10 @@ class V3GeneratedOutputStore:
         output_dir: Path,
     ) -> bool:
         original_path = output_dir / f"original{_FORMAT_SUFFIXES.get(record.output_format, '.png')}"
+        if "local_file_version" in (record.metadata or {}):
+            from render_bridge_primary.checkpoint import version_matches
+            if not version_matches(original_path, record.metadata["local_file_version"]):
+                return False
         try:
             stat = original_path.stat()
         except OSError:
@@ -1308,6 +1316,10 @@ def _canonical_output_files_match_record(record: V3GeneratedOutputRecord, output
     except (OSError, ValueError):
         return False
     metadata = record.metadata or {}
+    if "local_file_version" in metadata:
+        from render_bridge_primary.checkpoint import version_matches
+        if not version_matches(original_path, metadata["local_file_version"]):
+            return False
     canonical_hash_present = any(key in metadata for key in _IMMUTABLE_OUTPUT_METADATA_KEYS)
     expected_sha = _expected_output_content_sha256(record)
     if canonical_hash_present:

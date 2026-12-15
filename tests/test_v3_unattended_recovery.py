@@ -95,7 +95,7 @@ def offline_worker(tmp_path, monkeypatch):
                            auto=auto, debits=debits, service=handlers.service)
 
 
-@pytest.mark.parametrize("damage", ["none", "missing", "cancel", "no_journal"])
+@pytest.mark.parametrize("damage", ["none", "missing", "cancel", "no_journal", "replaced"])
 def test_project_restart_requires_bound_prefix_and_only_sends_missing_unit(offline_worker, monkeypatch, tmp_path, damage):
     w = offline_worker
     resolve = PrimaryTransport.resolve
@@ -117,6 +117,10 @@ def test_project_restart_requires_bound_prefix_and_only_sends_missing_unit(offli
     original = hashlib.sha256(path.read_bytes()).digest()
     if damage == "missing":
         path.unlink()
+    elif damage == "replaced":
+        assert service.output_store.file_for_variant(first.output_id, "download")
+        Image.new("RGB", (1024, 1024), "magenta").save(path, format="PNG")
+        assert service.output_store.file_for_variant(first.output_id, "download") is None
     elif damage == "cancel":
         record = service.job_store.get(w.job)
         record.request.metadata["render_bridge_primary_cancel_requested"] = True

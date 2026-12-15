@@ -70,6 +70,9 @@ def save_provider_output(*, job_id: str, output: ImageOutput, encoded: str, outp
         "format": fmt,
         "deterministic_text_overlay": overlay_receipt,
     }
+    if provenance:
+        from render_bridge_primary.checkpoint import file_version
+        metadata["local_file_version"] = file_version(output_path)
     # Provider metadata and old receipts never attest that this call edited pixels.
     prior = metadata.get("pixel_preservation")
     if isinstance(prior, dict):

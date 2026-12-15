@@ -1361,7 +1361,7 @@ def test_revision_does_not_duplicate_source_already_in_references(runtime, monke
 
 
 @pytest.mark.parametrize("via_api", [False, True])
-@pytest.mark.parametrize("damage", ["none", "missing", "wrong_unit", "extra_slot", "ledger_missing"])
+@pytest.mark.parametrize("damage", ["none", "missing", "wrong_unit", "extra_slot", "ledger_missing", "replaced"])
 def test_batch_resume_validates_saved_prefix_before_next_unit(runtime, monkeypatch, tmp_path, via_api, damage):
     bridge, api = runtime
     if via_api:
@@ -1380,6 +1380,11 @@ def test_batch_resume_validates_saved_prefix_before_next_unit(runtime, monkeypat
     original_id = saved[0]["id"]
     if damage == "missing":
         media_store.find_output_file(original_id)[0].unlink()
+    if damage == "replaced":
+        path = media_store.find_output_file(original_id)[0]
+        with Image.open(path) as image:
+            size = image.size
+        Image.new("RGB", size, "magenta").save(path, format="PNG")
     if damage == "wrong_unit":
         saved[0]["metadata"]["primary_provenance"]["execution_key"] = "another-unit"
         repository.save_job(pending)

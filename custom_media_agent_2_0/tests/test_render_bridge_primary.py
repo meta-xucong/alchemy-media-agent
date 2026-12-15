@@ -1173,7 +1173,8 @@ def test_unreadable_api_payload_never_enters_billing(isolated, monkeypatch):
     assert len(calls) == 1
 
 
-def test_pending_api_with_a_matching_cache_resumes_without_another_call(isolated):
+@pytest.mark.parametrize("replace_cache", [False, True])
+def test_pending_api_with_a_matching_cache_resumes_without_another_call(isolated, replace_cache):
     isolated.api = True
     calls = []
     class Provider:
@@ -1188,6 +1189,17 @@ def test_pending_api_with_a_matching_cache_resumes_without_another_call(isolated
     frozen = bridge.freeze(request(), "api-checkpoint", generation.utc_now(), False)
     original = asyncio.run(bridge.generate(frozen, select))
     assert asyncio.run(bridge.generate(frozen, select)) == original
+    if replace_cache:
+        path = bridge._cache_path(frozen, 0)
+        entry = json.loads(path.read_text(encoding="utf-8"))
+        stream = io.BytesIO()
+        Image.new("RGB", (23, 19), "magenta").save(stream, format="PNG")
+        entry["outputs"][0]["b64_json"] = base64.b64encode(stream.getvalue()).decode()
+        path.write_text(json.dumps(entry), encoding="utf-8")
+        with pytest.raises(bridge.BridgeWait, match="checkpoint"):
+            asyncio.run(bridge.generate(frozen, select))
+        assert len(calls) == len(isolated.claims) == 1
+        return
     isolated.decisions[isolated.calls[0].key].state = "failed"
     with pytest.raises(bridge.BridgeWait):
         asyncio.run(bridge.generate(frozen, select))
@@ -1557,6 +1569,7 @@ def test_unversioned_frozen_units_preserve_journal_semantics(isolated, tmp_path,
     from render_bridge_primary import PrimarySettings, PrimaryTransport
     frozen = bridge.freeze(request(), "upgrade", generation.utc_now(), False)
     frozen.pop("adapter_version")
+    frozen.pop("versioned_cache")
     # These are the two exact historical adaptations, not migration of a row.
     unit = (bridge._legacy_unit_request(frozen, 0) if version == "pr38" else
             bridge._normalized_unit_request(frozen, 0, versioned=False))

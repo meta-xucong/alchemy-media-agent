@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import io
+import stat
 from pathlib import Path
 
 from PIL import Image
@@ -26,10 +27,28 @@ def matches_execution(result: PrimaryResult | None, stored: dict | None) -> bool
             and ("attempt_id" not in stored or stored["attempt_id"] == result.provenance.get("attempt_id")))
 
 
-def matches_original(result: PrimaryResult, original: Path | bytes, *, mime_type, width, height) -> bool:
+def file_version(path: Path) -> str:
+    """Local storage identity only. Never hash pixels or change the wire identity."""
+    info = path.lstat()
+    if not stat.S_ISREG(info.st_mode):
+        raise ValueError("checkpoint_not_regular")
+    return f"{info.st_ino:x}.{info.st_size:x}.{info.st_mtime_ns:x}.{info.st_ctime_ns:x}"
+
+
+def version_matches(path: Path, version: str) -> bool:
+    try:
+        return file_version(path) == version
+    except (OSError, ValueError):
+        return False
+
+
+def matches_original(result: PrimaryResult, original: Path | bytes, *, mime_type, width, height,
+                     version: str | None = None) -> bool:
     """Use available original bytes directly. No new fingerprints or pixel copies on disk."""
     try:
         if isinstance(original, Path) and (not original.is_file() or original.is_symlink()):
+            return False
+        if version is not None and (not isinstance(original, Path) or not version_matches(original, version)):
             return False
         if result.route == "bridge":
             if result.image is not None:

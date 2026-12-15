@@ -187,6 +187,10 @@ class MemoryRepository:
                             completed = {item["id"]: item for item in primary.get("outputs", [])}
                             completed.update({item["id"]: item for item in incoming.get("outputs", [])})
                             merged = {**incoming, "billing_finalizing": bool(primary.get("billing_finalizing") or incoming.get("billing_finalizing")), "debit": primary.get("debit") or incoming.get("debit"), "outputs": list(completed.values()), "units": {**primary.get("units", {}), **incoming.get("units", {})}}
+                            if "original_versions" in primary:
+                                merged["original_versions"] = {
+                                    **incoming.get("original_versions", {}), **primary["original_versions"]
+                                }
                             job = job.model_copy(update={"raw_response_summary": {**job.raw_response_summary, "primary_image_transport": merged}})
                 canonical_outputs: list[GenerationOutput] = []
                 for output in job.outputs:

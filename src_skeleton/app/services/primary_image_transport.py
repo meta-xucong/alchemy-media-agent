@@ -235,9 +235,11 @@ def _checked_output(transport, unit, job, index, output):
             or not matches_execution(result, output.metadata.get("primary_provenance"))):
         raise PrimaryError("bridge_checkpoint_binding_mismatch")
     path = media_store.output_path(job_id=job.id, output_id=output.id, output_format=output.format)
+    versions = job.raw_response_summary[KEY].get("original_versions")
+    version = versions.get(output.id, "") if versions is not None else None
     # API providers can echo the requested canvas instead of decoded dimensions.
     if (path.parent.resolve() != media_store.generated_root.resolve() / job.id
-            or not matches_original(result, path, mime_type="image/" + output.format,
+            or not matches_original(result, path, mime_type="image/" + output.format, version=version,
                                     width=output.width if result.route == "bridge" else None,
                                     height=output.height if result.route == "bridge" else None)):
         raise PrimaryError("bridge_checkpoint_original_unavailable")
@@ -270,7 +272,8 @@ async def _run_owned(job, request, *, edit, transport, existing, existing_task_i
     else:
         from render_bridge_primary.codex_adapter import CODEX_ADAPTER_VERSION
         job.raw_response_summary[KEY] = {"adapter_version": CODEX_ADAPTER_VERSION,
-                                         "request": request.model_dump(mode="json"), "edit": edit, "units": {}}
+                                         "request": request.model_dump(mode="json"), "edit": edit,
+                                         "original_versions": {}, "units": {}}
         repository.save_job(job)
     state = job.raw_response_summary[KEY]
     outputs = list(job.outputs) or [GenerationOutput.model_validate(value) for value in state.get("outputs", [])]
@@ -393,6 +396,10 @@ async def _run_owned(job, request, *, edit, transport, existing, existing_task_i
             state["units"][str(index)] = dict(provenance)
             item = {**generated.outputs[0], "primary_output_id": output_id, "primary_provenance": dict(provenance)}
             outputs.extend(image_service._store_outputs(job, [item], request=request))
+        if "original_versions" in state:
+            from render_bridge_primary.checkpoint import file_version
+            path = media_store.output_path(job_id=job.id, output_id=output_id, output_format=outputs[index].format)
+            state["original_versions"][output_id] = file_version(path)
         # Job.outputs is publication authority. Keep partial/before-billing
         # materializations only in the private recovery checkpoint.
         state["outputs"] = [output.model_dump(mode="json") for output in outputs]

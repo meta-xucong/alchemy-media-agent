@@ -152,7 +152,7 @@ def freeze(request: CreateImageJobRequest, job_id: str, created_at: datetime, qr
     delivery = variables.get("reference_delivery") or {}
     if qr or (isinstance(delivery, dict) and (delivery.get("deterministic_text_overlay") or {}).get("items")):
         requirements["deterministic_postprocess"] = True
-    record = {"adapter_version": "codex_cli_imagegen_v1",
+    record = {"adapter_version": "codex_cli_imagegen_v1", "versioned_cache": True,
               "request": request.model_dump(mode="json"), "job_id": job_id,
               "created_at": created_at.isoformat(), "qr": qr, "references": references,
               "requirements": requirements, "queue_task_id": task_queue.current_claim().task_id if task_queue.current_claim() else None}
@@ -328,6 +328,8 @@ def _cleanup_db():
     try:
         with db:
             db.execute('CREATE TABLE IF NOT EXISTS cleanup (job_id TEXT PRIMARY KEY, checked_at REAL NOT NULL DEFAULT 0)')
+            db.execute("""CREATE TABLE IF NOT EXISTS cache_versions (
+                job_id TEXT, slot INTEGER, version TEXT NOT NULL, PRIMARY KEY(job_id, slot))""")
             yield db
     finally:
         db.close()
@@ -363,6 +365,7 @@ def _retire_completed_cache(record, client):
         _cache_path(record, index).unlink(missing_ok=True)
     with _cleanup_db() as db:
         db.execute('DELETE FROM cleanup WHERE job_id=?', (record['job_id'],))
+        db.execute('DELETE FROM cache_versions WHERE job_id=?', (record['job_id'],))
     return True
 
 
@@ -412,9 +415,18 @@ async def generate(record: dict, select_provider):
         await client.close()
 
 
-def _read_checkpoint(cache, client, unit, *, native=None):
+def _read_checkpoint(record, index, client, unit, *, native=None):
+    cache = _cache_path(record, index)
     from render_bridge_primary import PrimaryError
     from render_bridge_primary.checkpoint import matches_execution, matches_original
+
+    if record.get("versioned_cache"):
+        from render_bridge_primary.checkpoint import version_matches
+        with _cleanup_db() as db:
+            row = db.execute("SELECT version FROM cache_versions WHERE job_id=? AND slot=?",
+                             (record["job_id"], index)).fetchone()
+        if not row or not version_matches(cache, row[0]):
+            raise BridgeWait("bridge_checkpoint_original_unavailable", terminal=True)
 
     try:
         decision = client.cached_result(unit)
@@ -439,7 +451,8 @@ def _read_checkpoint(cache, client, unit, *, native=None):
         parent = settings.storage_dir.resolve() / "outputs" / native.job_id
         if (not matches_execution(decision, native.metadata.get("render_bridge_primary"))
                 or path.resolve().parent != parent or path.stem != native.output_id
-                or not matches_original(decision, path, mime_type=native.metadata.get("mime_type"), **dimensions)):
+                or not matches_original(decision, path, mime_type=native.metadata.get("mime_type"),
+                                        version=native.metadata.get("local_file_version"), **dimensions)):
             raise BridgeWait("bridge_checkpoint_original_unavailable", terminal=True)
     return result
 
@@ -465,7 +478,7 @@ async def _generate(record: dict, select_provider, client):
             raise BridgeWait(exc.code, terminal=True) from exc
         cache = _cache_path(record, index)
         if cache.exists():
-            result = _read_checkpoint(cache, client, unit)
+            result = _read_checkpoint(record, index, client, unit)
         else:
             if any(_cache_path(record, later).exists() for later in range(index + 1, count)):
                 raise BridgeWait("bridge_checkpoint_binding_missing", terminal=True)
@@ -547,13 +560,21 @@ async def _generate(record: dict, select_provider, client):
                     handle.flush()
                     os.fsync(handle.fileno())
                 os.replace(temporary, cache)
+                if record.get("versioned_cache"):
+                    from render_bridge_primary.checkpoint import file_version
+                    with _cleanup_db() as db:
+                        db.execute("INSERT INTO cache_versions VALUES (?, ?, ?)",
+                                   (record["job_id"], index, file_version(cache)))
             task_queue.persist_claimed_operation(persist)
             # The API may return HTTP success with bytes that are not an image.
             # Validate the saved response before the product can start billing.
             if decision.route == "api":
-                result = _read_checkpoint(cache, client, unit)
+                result = _read_checkpoint(record, index, client, unit)
         all_outputs.extend(result.outputs)
         providers.append(result.provider)
+    # A previously loaded slot can change while the last provider call is in flight.
+    for index in range(count - 1):
+        _read_checkpoint(record, index, client, _unit_request(record, index, client))
     return V2ImageProviderResult(provider=providers[0] if len(set(providers)) == 1 else "render_bridge_primary_mixed",
         model=result.model, outputs=all_outputs, raw_response_summary={"render_bridge_primary": True})
 
@@ -585,7 +606,7 @@ async def _acknowledge(record: dict):
             if native.job_id != job.job_id or native.output_id != f"out_{job.job_id}_{index}":
                 raise BridgeWait("bridge_checkpoint_binding_mismatch", terminal=True)
             unit = _unit_request(record, index, client)
-            cached = _read_checkpoint(_cache_path(record, index), client, unit, native=native)
+            cached = _read_checkpoint(record, index, client, unit, native=native)
             checked.append((unit, cached.provider))
         for index, (unit, provider) in enumerate(checked):
             task_queue.ensure_current_claim()

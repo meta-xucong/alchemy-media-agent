@@ -373,7 +373,7 @@ def _bound_original(record, result, job_id):
             or record.output_id != output_id(_projection(result))):
         return False
     return matches_original(result, Path(record.file_path), mime_type=record.mime_type,
-                            width=record.width, height=record.height)
+                            version=record.metadata.get("local_file_version"), width=record.width, height=record.height)
 
 
 def _durable_original(record, result, job_id, *, allow_pending_ack=False):
