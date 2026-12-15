@@ -812,33 +812,25 @@ def _recover_v3_planned_auto_generation(project_id: str, status: dict) -> dict:
 
     if str(status.get("status") or "").strip().lower() != "planned":
         return status
-    payload = _v3_auto_generation_payload_from_status(status)
     job_id = str(status.get("job_id") or "").strip()
     if not job_id:
         return status
-    if payload is None:
-        # Public status projections intentionally omit some private request
-        # facts. Read the same server-owned record for the recovery decision;
-        # never infer a generation request from a generic planned Job.
-        service = getattr(v3_route_handlers, "service", None)
-        job_store = getattr(service, "job_store", None)
-        record = job_store.get(job_id) if job_store is not None else None
-        request = getattr(record, "request", None)
-        private_status = {
-            "job_id": job_id,
-            "status": getattr(getattr(record, "status", None), "value", getattr(record, "status", "")),
-            "metadata": dict(getattr(request, "metadata", {}) or {}),
-        }
-        payload = _v3_auto_generation_payload_from_status(private_status)
-    if payload is None:
-        return status
     try:
+        # Public reads can lag a worker. Pick intent, state and owner from
+        # the same persisted snapshot before entering normal admission.
         store = getattr(getattr(v3_route_handlers, "service", None), "job_store", None)
         saved = store.get(job_id) if store is not None else None
-        if saved is not None:
-            payload = getattr(saved, "background_generation_request", None) or _v3_payload_with_veyra_owner(
-                payload, saved.request.metadata.get("veyra_user_id"),
-            )
+        if saved is None or getattr(saved.status, "value", saved.status) != "planned":
+            return status
+        private = saved.request.metadata or {}
+        if private.get("project_id") and private["project_id"] != project_id:
+            return status
+        intent = _v3_auto_generation_payload_from_status({"status": "planned", "metadata": private})
+        if intent is None:
+            return status
+        payload = getattr(saved, "background_generation_request", None) or _v3_payload_with_veyra_owner(
+            intent, private.get("veyra_user_id"),
+        )
         started = _start_v3_project_generation_background(project_id, job_id, payload)
         refreshed = _run_v3_handler(v3_route_handlers.get_job, job_id)
         if isinstance(refreshed, dict):
@@ -1328,7 +1320,10 @@ def _run_v3_project_generation_background(
         if owner_id and next_task is not None:
             _submit_v3_background_generation_task(next_task, owner_id)
     metadata = result.get("metadata") if isinstance(result, dict) else None
-    if metadata and (metadata.get("image_billing") or {}).get("status") == "pending":
+    billing = (metadata or {}).get("image_billing") or {}
+    # The wallet has already marked exhausted retries or insufficient funds
+    # for manual resumption. Only a recoverable pending debit needs a wakeup.
+    if billing.get("status") == "pending" and not billing.get("resume_required"):
         from app.services.image_recovery import tasks
 
         async def continue_payment(identifier: str) -> bool:

@@ -253,6 +253,14 @@ def test_live_settlement_after_partial_review_never_reopens_generation(offline_w
     review = w.service._attach_post_generation_review
     reviewed = []
     wallet = {}
+    wakeups = []
+    notify = tasks.notify_from_worker
+
+    def track_wakeup(product, identifier, advance):
+        wakeups.append((product, identifier))
+        notify(product, identifier, advance)
+
+    monkeypatch.setattr(tasks, "notify_from_worker", track_wakeup)
 
     def partial_review(*args, **kwargs):
         result = review(*args, **kwargs)
@@ -293,6 +301,9 @@ def test_live_settlement_after_partial_review_never_reopens_generation(offline_w
                 assert len(w.queue) == 1
                 await asyncio.to_thread(w.execute)
                 await asyncio.sleep(.1)
+            # Do not even schedule a redundant read after the server has
+            # handed settlement back to the owner.
+            assert wakeups == ([] if failure == "insufficient_balance" else [("v3", w.job)])
             assert not w.queue and not tasks.tasks
             current = w.service.job_store.get(w.job)
             monkeypatch.setattr("alchemy_creative_agent_3_0.app.product_api.service.time",

@@ -681,6 +681,13 @@ def test_v3_only_reads_private_handoff_intent_for_planned_status(native, monkeyp
     assert admitted == [("project-1", "job-follow", intent)]
     assert recovered["metadata"]["background_generation_recovered"] is True
 
+    # A browser or MCP may still project planned after a worker finished.
+    # Never use that stale intent to reopen the completed record.
+    record.status = "generated"
+    stale = {"job_id": "job-follow", "status": "planned", "metadata": record.request.metadata}
+    assert native.main._recover_v3_planned_auto_generation("project-1", stale) is stale
+    assert reads == ["job-follow", "job-follow"] and len(admitted) == 1
+
 
 @pytest.mark.parametrize("method,path", [("GET","/api/access/keys"),("POST","/api/access/keys"),
     ("GET","/api/access/admin/keys"),("GET","/v1/admin/retention/settings"),
