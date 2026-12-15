@@ -6,7 +6,7 @@ from typing import Any
 
 from app.providers.base import ProviderCapabilities, ProviderCapabilityMismatchError
 from app.repositories import repository
-from app.schemas import Asset, AssetIntent, ImagePromptPlan
+from app.schemas import Asset, AssetIntent, ImageGenerationRequest, ImagePromptPlan
 from app.storage import media_store
 
 
@@ -229,6 +229,23 @@ def validate_asset_plan_with_provider(asset_plan: dict[str, Any] | None, capabil
             provider=capabilities.provider,
             detail={"missing_capability": "mask_edit"},
         )
+
+
+def request_reference_paths(request: ImageGenerationRequest, *, max_images: int) -> list[Path]:
+    """Use the same admitted inputs for the bridge and direct generation."""
+    plan = request.asset_plan or (request.prompt_plan.variables or {}).get("asset_plan")
+    if plan:
+        # Only the plan can distinguish an input from a mask or postprocess-only logo.
+        return reference_image_paths(plan, max_images=max_images)
+    if len(request.asset_ids) > max_images:
+        raise ProviderCapabilityMismatchError("Too many input images for this provider.")
+    paths = []
+    for key in request.asset_ids:
+        path = media_store.find_asset_file(key)
+        if path is None or not path.is_file():
+            raise ProviderCapabilityMismatchError("A required input image is unavailable.")
+        paths.append(path)
+    return paths
 
 
 def reference_image_paths(asset_plan: dict[str, Any] | None, *, max_images: int = 5) -> list:

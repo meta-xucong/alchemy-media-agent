@@ -10,7 +10,7 @@ from app.config import settings
 from app.schemas import GenerationOutput, ImageGenerationRequest, JobStatus, ProviderError
 from app.repositories import repository
 from app.storage import media_store
-from app.services.asset_planning import reference_image_paths
+from app.services.asset_planning import request_reference_paths
 
 KEY = "primary_image_transport"
 
@@ -73,14 +73,7 @@ def _legacy_primary_request(job, request, index, *, edit=False):
     from app.providers.openai_image import OpenAIGPTImageProvider
     plan = request.prompt_plan
     variables = plan.variables or {}
-    paths = reference_image_paths(request.asset_plan, max_images=10000)
-    # Basic source assets are not merely prompt hints.
-    if not request.asset_plan:
-        for asset_id in request.asset_ids:
-            path = media_store.find_asset_file(asset_id)
-            if path is None:
-                raise ValueError("Primary image reference is unavailable")
-            paths.append(path)
+    paths = request_reference_paths(request, max_images=10000)
     refs = tuple(Reference(content=p.read_bytes(), mime_type=mimetypes.guess_type(str(p))[0] or "application/octet-stream",
                            reference_key=Path(p).stem) for p in paths)
     hard = {"output_format": plan.output_format}

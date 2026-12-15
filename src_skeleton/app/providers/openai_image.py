@@ -26,7 +26,7 @@ from app.providers.base import (
     ProviderRuntimeError,
     current_image_execution,
 )
-from app.services.asset_planning import reference_image_paths
+from app.services.asset_planning import request_reference_paths
 from app.services.provider_reference import (
     prepare_provider_reference_image,
     prepare_provider_reference_images,
@@ -396,7 +396,6 @@ class OpenAIGPTImageProvider:
         prompt = self._render_prompt(plan)
         output_count = plan.count
         outputs = []
-        asset_plan = request.asset_plan or (plan.variables.get("asset_plan") if getattr(plan, "variables", None) else None)
         reference_capacity = self.reference_image_capacity()
         # The standard GPT Image 2 edit contract accepts up to sixteen input
         # images.  Read one extra standard-route item so an over-capacity
@@ -408,7 +407,7 @@ class OpenAIGPTImageProvider:
             reference_limit += 1
         else:
             reference_limit = max(reference_limit, int(getattr(settings, "max_asset_upload_count", 6) or 6))
-        reference_paths = reference_image_paths(asset_plan, max_images=reference_limit)
+        reference_paths = request_reference_paths(request, max_images=reference_limit)
         repair_canvas = self._identity_repair_canvas_path(plan)
         if repair_canvas is not None:
             reference_paths = [repair_canvas, *reference_paths]

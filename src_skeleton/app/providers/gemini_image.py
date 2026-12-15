@@ -12,7 +12,7 @@ import httpx
 from app.config import settings
 from app.schemas import CostEstimate, ImageGenerationRequest, ImageGenerationResult
 from app.providers.base import ProviderCapabilities, ProviderNotConfiguredError, ProviderRuntimeError
-from app.services.asset_planning import reference_image_paths
+from app.services.asset_planning import request_reference_paths
 
 
 _SUPPORTED_ASPECT_RATIOS = ("1:1", "2:3", "3:2", "3:4", "4:3", "4:5", "5:4", "9:16", "16:9", "21:9")
@@ -110,8 +110,7 @@ class GeminiImageProvider:
             raise ProviderNotConfiguredError("GEMINI_IMAGE_API_KEY or GEMINI_API_KEY is not configured.", provider=self.name)
         plan = request.prompt_plan
         prompt = self._render_prompt(plan)
-        asset_plan = request.asset_plan or (plan.variables.get("asset_plan") if getattr(plan, "variables", None) else None)
-        reference_paths = reference_image_paths(asset_plan, max_images=3)
+        reference_paths = request_reference_paths(request, max_images=3)
         outputs: list[dict[str, Any]] = []
         request_count = max(1, min(plan.count, 4))
         async with _gemini_image_generation_lock:
