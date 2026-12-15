@@ -48,9 +48,44 @@ V3 中选择已有项目后，点「继续所选项目 · 带到 Codex」会在�
 
 Codex 使用 `alchemy_get_workbench_run` 查询同一任务。V3 要同时传回执里的项目 ID。任务完成后用 `alchemy_read_workbench_image` 的 `both` 取预览和原图附件，并展示可用的审核结果。若在 MCP 中把 `ALCHEMY_WORKBENCH_OUTPUT_DIR` 配为已存在且可写的本机绝对目录，原图会原样保存并附入会话。
 
+## 已有安装如何升级
+
+已有的服务名、密钥和输出目录可以继续使用。将新版 ZIP 解压到新目录，把现有 `alchemy_api` 的 `cwd` 指向包含 `alchemy_api_mcp` 的目录，然后重启 Codex。只保留一个同名服务。用 `alchemy_list_capabilities` 验证连接，打开工作台即可检查画幅选项，无需提交生图。旧版的素材编号列表和已保存的选型仍可使用。新参数需要更新本机安装包，自建站请先更新服务端。
+
+## 参考图与画幅
+
+例如，可以在会话中告诉 Codex「图一是菜单，保留每个品名、价格和对应关系。图二只参考配色，不使用它的文字。竖版 3:4。」只上传用户指定且有权使用的图片。先用所选版本的上传工具取得可用的素材编号，再按原顺序将素材和用途一起提交。上传本身不会自动关联到下一次生图。
+
+| 版本 | 工作台参数 | 独立工具 |
+| --- | --- | --- |
+| V1 | `asset_ids` 或 `asset_intents` | `alchemy_v1_create_image_job` 也支持这两种写法。每张图可填 `asset_id`、`role`、`notes` 和 `preservation` |
+| V2 | `asset_ids` 或 `assets` | 模板、原文保留和多图融合用 `alchemy_v2_create_creative_run`。带素材时返回异步任务编号。只有已编排好的提示词才用 `alchemy_v2_create_image_job` 直接提交 |
+| V3 | `asset_ids` | 沿用项目工具的 `uploaded_asset_ids`，查询时保留项目编号 |
+| Lab | `lab_reference_assets` | `alchemy_lab_create_session` 使用 `reference_assets`，每项含 `asset_id`，可加 `role`、`notes` 和 `constraint_strength` |
+
+一次只用一种素材列表。V2 的两图示例只展示素材参数，请换成实际上传编号。
+
+```json
+{
+  "assets": [
+    {"asset_id": "menu_id", "role": "subject_reference", "reference_mode": "extract_content", "notes": "逐项保留品名和价格"},
+    {"asset_id": "poster_id", "role": "style_reference", "reference_mode": "style_only", "notes": "只参考配色"}
+  ]
+}
+```
+
+四个入口的工作台均支持 1:1、2:3、3:2、3:4、4:3、4:5、5:4、9:16、16:9。画幅预设保留原生分辨率。需要精确像素时请明确说明尺寸，避免同时提交冲突的画幅和像素值。
+
+## 回执、查询与审核
+
+- 每个新任务只提交一次。保存完整选型、引用素材、原请求及回执。独立 Lab 和 V2 创意任务可以在首次提交前生成并保存 UUID v4 作为 `selection_id`。同一个键只对应相同的完整请求。
+- Lab 先保存任务再准备素材。刚收到的 `queued` 回执可能还没有图片或风格列表。回执丢失时，用 `alchemy_lab_get_session` 单独传 `selection_id` 只读找回。已有 `session_id` 时只传它。暂时查不到也不要换键或再提交。
+- 拿到 `run_id` 后只查询这个任务。V2 工作台轮询默认使用轻量结果，完整审核和过程详情用 `alchemy_v2_get_creative_run` 读取。不要再调创建图片任务的工具。独立直出接口超时后也应先核对历史记录。
+- 任务完成和审核通过分别判断。每张图的 `review` 为空或为 `skipped` 时，审核结论未知。V1 和 Lab 的 `checks.source_copy` 仅核对可识别的原文字段和数值。需要复核的成图仍可下载。
+
 ## 费用与密钥
 
-- MCP 调用 Alchemy 已有认证 API；账户归属、权限、审核、存储和计费仍由 Alchemy 服务端处理。
-- 查询类工具不会创建生图任务。生成等写操作可能修改账户数据；生图会按账户原有规则计费。
+- MCP 调用 Alchemy 已有认证 API。账户归属、权限、审核、存储和计费仍由 Alchemy 服务端处理。
+- 查询类工具不会创建生图任务。生成等写操作可能修改账户数据，生图会按账户原有规则计费。
 - 写操作超时且结果不确定时，先查询已有项目或任务，不要直接重复提交。
 - 不再使用时，可在 Alchemy 的 API 与 MCP 页面停用密钥。

@@ -50,6 +50,41 @@ Codex submits a generation request with `alchemy_generate_workbench` after you a
 
 When the task finishes, use `alchemy_read_workbench_image` with `both` to retrieve the preview and original and show available review results. Setting `ALCHEMY_WORKBENCH_OUTPUT_DIR` to an existing, writable absolute path saves original images to that folder and attaches them to the chat.
 
+## Upgrading an existing installation
+
+Keep your service name, API key, and output folder. Extract the new ZIP into a new folder, change the existing `alchemy_api` server's `cwd` to the folder containing `alchemy_api_mcp`, and restart Codex. Keep a single server entry. Check `alchemy_list_capabilities` and open the workbench to verify the presets without generating images. Previously saved selections and ID lists still work. Update the local package to use the new fields. For self-hosted installations, update the server first.
+
+## References and aspect ratios
+
+Try telling Codex “Use image one as the menu. Keep every item paired with its original price. Use only the colors from image two and ignore its text. Use portrait 3:4.” Upload only authorized images selected by the user. Use the upload tool for the selected product. Include the returned IDs and each image's purpose in the same order when submitting. Uploading an image does not attach it to the next task.
+
+| Product | Workbench argument | Standalone tool |
+| --- | --- | --- |
+| V1 | `asset_ids` or `asset_intents` | `alchemy_v1_create_image_job` accepts both forms. Each intent can include `asset_id`, `role`, `notes`, and `preservation` |
+| V2 | `asset_ids` or `assets` | Use `alchemy_v2_create_creative_run` for templates, source copy, or combining references. With assets it queues a run. Use `alchemy_v2_create_image_job` only for an already composed prompt |
+| V3 | `asset_ids` | The project tool still accepts `uploaded_asset_ids`. Keep the project ID for polling |
+| Lab | `lab_reference_assets` | Use `reference_assets` with `alchemy_lab_create_session`. Each item requires `asset_id` and can include `role`, `notes`, and `constraint_strength` |
+
+Pass just one reference list per request. This V2 example shows only the asset arguments. Replace both IDs with the IDs from the upload step.
+
+```json
+{
+  "assets": [
+    {"asset_id": "menu_id", "role": "subject_reference", "reference_mode": "extract_content", "notes": "Keep each item and its price"},
+    {"asset_id": "poster_id", "role": "style_reference", "reference_mode": "style_only", "notes": "Use only the palette"}
+  ]
+}
+```
+
+All four workbench products support 1:1, 2:3, 3:2, 3:4, 4:3, 4:5, 5:4, 9:16, and 16:9. Presets preserve native resolution. For exact pixels, specify the required dimensions and omit conflicting aspect settings.
+
+## Receipts, polling, and reviews
+
+- Submit each new task once. Save its selection, references, complete request, and receipt. For standalone Lab sessions and V2 creative runs you can generate and save a UUID v4 as `selection_id` before submitting. Each ID belongs to one unchanged request.
+- Lab saves the task before preparing references. A `queued` receipt can have empty styles and outputs. If the receipt is lost, use `alchemy_lab_get_session` with only `selection_id` to look it up without submitting. If you already have a `session_id`, pass only that ID. Even if the receipt has not appeared yet, keep the key and avoid resubmitting.
+- Poll only the returned `run_id`. V2 workbench polling uses a compact view. Use `alchemy_v2_get_creative_run` for full review details and intermediate results. Never start another image job to fetch results. Check history after an uncertain direct submission.
+- Completion and review are separate. A missing `review` or a `skipped` status means the verdict is unknown. V1 and Lab report recognizable source fields and values under `checks.source_copy` when available. Images flagged for review remain downloadable.
+
 ## Billing and keys
 
 - Alchemy handles account ownership, permissions, reviews, storage, and billing.

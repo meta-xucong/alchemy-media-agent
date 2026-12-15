@@ -70,7 +70,13 @@
             <small id="project-notice" role="status"></small>
           </div>
           <div class="options">
-            <label><span id="ratio-label">画幅</span> <select id="ratio"><option value="">自动</option><option value="2:3">竖版</option><option value="1:1">方图</option><option value="3:2">横版</option></select></label>
+            <label><span id="ratio-label">画幅</span> <select id="ratio">
+              <option value="">自动</option><option value="1:1">1:1</option>
+              <option value="2:3">2:3</option><option value="3:4">3:4</option>
+              <option value="4:5">4:5</option><option value="9:16">9:16</option>
+              <option value="3:2">3:2</option><option value="4:3">4:3</option>
+              <option value="5:4">5:4</option><option value="16:9">16:9</option>
+            </select></label>
             <label><span id="count-label">生成数量</span> <input id="count" type="number" min="1" max="10" required value="1"></label>
             <label id="lab-per-style" hidden>每种风格最多 <input id="images-per-style" data-setting="per_style" type="number" min="1" max="4" required value="1"></label>
           </div>

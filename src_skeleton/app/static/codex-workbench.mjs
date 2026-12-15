@@ -1,4 +1,4 @@
-import { caseThumbnail, countLimits, formats, initialDraft, intensities, isCatalog, labFamilies, labFreshness, labIntent, labModes, labPath, labQualities, products, qualities, ratios, selectionParameters, supportsRatio, transformModes, updateDraft, v3ProjectsPath, v3ProjectSettings, variationModes } from "./codex-workbench-state.mjs?v=5";
+import { caseThumbnail, countLimits, formats, initialDraft, intensities, isCatalog, labFamilies, labFreshness, labIntent, labModes, labPath, labQualities, products, qualities, ratios, selectionParameters, supportsRatio, transformModes, updateDraft, v3ProjectsPath, v3ProjectSettings, variationModes } from "./codex-workbench-state.mjs?v=6";
 
 const el = (id) => document.getElementById(id);
 const workbenchPanel = globalThis.alchemyWorkbenchPanel;

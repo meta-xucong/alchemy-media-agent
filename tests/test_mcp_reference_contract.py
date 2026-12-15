@@ -1,0 +1,193 @@
+"""Offline HTTP contract checks for the shipped Codex MCP. No provider or production account."""
+from io import BytesIO
+import json
+from unittest.mock import Mock
+from uuid import UUID
+
+import pytest
+
+from services.alchemy_codex_local_adapter.versioned_tools import VersionedTools, VersionedToolError
+
+KEY = "12345678-1234-4123-a123-1234567890ab"
+PROMPT = "生成带实物饮品图片的菜单，将菜单明细缩小展示。\n备注：雪天 小甜品配咖啡更搭哦\n3Km内满68元包运"
+V1 = [{"asset_id": "menu", "role": "subject_reference", "preservation": "strict", "notes": "保留菜单明细"},
+      {"asset_id": "style", "role": "style_reference", "notes": "只参考配色", "strength": 0.6}]
+V2 = [{"asset_id": "menu", "role": "subject_reference", "reference_mode": "extract_content"},
+      {"asset_id": "style", "role": "style_reference", "reference_mode": "style_only", "notes": "palette only"}]
+LAB = [{"asset_id": "menu", "role": "subject_reference", "constraint_strength": "strong", "notes": "原始明细"}]
+RUN = {"run_id": "run_original", "status": "queued"}
+SESSION = {"session": {"id": "lab_original", "status": "queued"}}
+
+
+def selection(product, ratio="3:4", **kwargs):
+    params = ({"images_per_style": 1, "target_count": 1, "selected_style_ids": ["M002"]} if product == "lab"
+              else {"count": 1, **({"project_id": "project"} if product == "v3" else {})})
+    return dict(selection={"selection_id": KEY, "settings_version": 2,
+                           "parameters": {"product": product, "aspect_ratio": ratio, **params}},
+                user_confirmed=True, prompt=PROMPT, **kwargs)
+
+
+@pytest.fixture
+def client():
+    tools = VersionedTools("https://offline.invalid", "fixture", opener=Mock())
+    tools._request = Mock()
+    return tools
+
+
+@pytest.mark.parametrize("workbench", [False, True])
+def test_references_keep_order_and_purpose(client, workbench):
+    client._request.side_effect = ([{"id": "session"}] if workbench else []) + [
+        {"id": "job", "status": "queued"}, RUN, SESSION]
+    if workbench:
+        for product, refs in (("v1", {"asset_intents": V1}), ("v2", {"assets": V2}), ("lab", {"lab_reference_assets": LAB})):
+            client.call("alchemy_generate_workbench", selection(product, **refs))
+    else:
+        client.call("alchemy_v1_create_image_job", {"session_id": "session", "prompt": PROMPT, "asset_intents": V1})
+        client.call("alchemy_v2_create_creative_run", {"user_prompt": PROMPT, "assets": V2, "selection_id": KEY})
+        client.call("alchemy_lab_create_session", {"idea": PROMPT, "reference_assets": LAB, "selection_id": KEY})
+    v1, v2, lab = client._request.call_args_list[-3:]
+    assert v1.args[2]["asset_mode"] == "advanced" and v1.args[2]["asset_intents"] == V1
+    assert not v1.args[2].get("asset_ids")
+    assert v2.args[1] == "/api/v2/creative/runs/async" and v2.args[2]["assets"] == V2
+    assert v2.kwargs["submission_id"] == lab.kwargs["submission_id"] == KEY
+    assert lab.args[2]["reference_assets"] == LAB and lab.args[2]["reference_mode"] == "guided"
+    assert v1.args[2]["prompt"] == v2.args[2]["user_prompt"] == lab.args[2]["idea"] == PROMPT
+
+
+def test_old_ids_and_direct_jobs(client):
+    client._request.return_value = RUN
+    client.call("alchemy_generate_workbench", selection("v2", "2:3", asset_ids=["menu"]))
+    assert client._request.call_args.args[2]["assets"] == ["menu"]
+    client.call("alchemy_v2_create_creative_run", {"user_prompt": PROMPT, "asset_ids": ["menu"]})
+    assert client._request.call_args.args[2]["assets"] == ["menu"]
+    client._request.side_effect = [
+        {"asset_id": "menu", "role": "subject_reference", "mime_type": "image/jpeg", "status": "ready"},
+        {"job_id": "job"},
+    ]
+    client.call("alchemy_v2_create_image_job", {"prompt": PROMPT, "asset_ids": ["menu"]})
+    assert client._request.call_args_list[-2].args == ("GET", "/api/v2/uploads/menu")
+    assert client._request.call_args.args[1] == "/api/v2/image/jobs"
+    item, = client._request.call_args.args[2]["input_images"]
+    assert item["asset_id"] == "menu" and item["provider_input_required"] and item["mime_type"] == "image/jpeg"
+
+
+@pytest.mark.parametrize("asset", [{"asset_id": "other", "status": "ready"}, {"asset_id": "menu", "status": "stored"}])
+def test_direct_v2_stops_before_unbound_job(client, asset):
+    client._request.return_value = asset
+    with pytest.raises(VersionedToolError):
+        client.call("alchemy_v2_create_image_job", {"prompt": PROMPT, "assets": V2})
+    client._request.assert_called_once_with("GET", "/api/v2/uploads/menu")
+
+
+@pytest.mark.parametrize("product,refs", [
+    ("v1", dict(asset_intents=V1, asset_ids=["id"])), ("v2", dict(assets=V2, asset_ids=["id"])),
+    ("v3", dict(assets=V2)), ("v1", dict(assets=V2)), ("lab", dict(asset_ids=["id"])),
+    ("lab", dict(lab_reference_assets=[{"asset_id": "id", "storage_path": "bad"}])),
+    ("v1", dict(asset_intents=[dict(V1[0], strength=2)])),
+])
+def test_mixed_or_invalid_refs_fail_before_even_creating_session(client, product, refs):
+    with pytest.raises(VersionedToolError):
+        client.call("alchemy_generate_workbench", selection(product, "1:1", **refs))
+    client._request.assert_not_called()
+
+
+def test_old_v2_read_fallback_never_resubmits_or_hides_auth_failures(client):
+    client._request.side_effect = [VersionedToolError("unsupported_view", http_status=422), RUN,
+                                   VersionedToolError("forbidden", http_status=403)]
+    args = {"product": "v2", "run_id": RUN["run_id"]}
+    assert client.call("alchemy_get_workbench_run", args)["run_id"] == RUN["run_id"]
+    with pytest.raises(VersionedToolError, match="forbidden"):
+        client.call("alchemy_get_workbench_run", args)
+    assert [entry.args for entry in client._request.call_args_list] == [
+        ("GET", "/api/v2/creative/runs/run_original?view=" + view)
+        for view in ("compact", "full", "compact")
+    ]
+
+
+@pytest.mark.parametrize("product", ["v1", "v2", "v3"])
+def test_uncertain_workbench_creation_does_not_resend(product):
+    opener = Mock()
+    opener.open.side_effect = ([BytesIO(b'{"id":"session"}')] if product == "v1" else []) + [TimeoutError()]
+    client = VersionedTools("https://offline.invalid", "fixture", opener=opener)
+    with pytest.raises(VersionedToolError) as exc:
+        client.call("alchemy_generate_workbench", selection(product, asset_ids=["asset"]))
+    error = exc.value.as_dict()
+    assert error["outcome_unknown"] and not error["automatic_retry"] and error["selection_id"] == KEY
+    assert opener.open.call_count == (2 if product == "v1" else 1)
+    request = opener.open.call_args.args[0]
+    assert (request.get_header("Idempotency-key") or json.loads(request.data)["idempotency_key"]) == KEY
+
+
+def test_v2_asset_submission_uses_single_durable_key_and_no_job_write():
+    opener = Mock()
+    opener.open.side_effect = [TimeoutError(), BytesIO(json.dumps(RUN).encode())]
+    client = VersionedTools("https://offline.invalid", "fixture", opener=opener)
+    args = {"user_prompt": PROMPT, "assets": V2}
+    with pytest.raises(VersionedToolError) as exc:
+        client.call("alchemy_v2_create_creative_run", args)
+    assert opener.open.call_count == 1
+    key = exc.value.as_dict()["selection_id"]
+    result = client.call("alchemy_v2_create_creative_run", {**args, "selection_id": key})
+    assert result["run_id"] == RUN["run_id"] and result["selection_id"] == key
+    first, replay = [entry.args[0] for entry in opener.open.call_args_list]
+    assert first.data == replay.data
+    assert first.full_url == replay.full_url == "https://offline.invalid/api/v2/creative/runs/async"
+    assert first.get_header("Idempotency-key") == replay.get_header("Idempotency-key") == key
+
+
+@pytest.mark.parametrize("workbench", [False, True])
+def test_lost_lab_ack_has_one_post_and_read_only_recovery(workbench):
+    opener = Mock()
+    opener.open.side_effect = [TimeoutError(), BytesIO(json.dumps(SESSION).encode())]
+    client = VersionedTools("https://offline.invalid", "fixture", opener=opener)
+    with pytest.raises(VersionedToolError) as exc:
+        if workbench:
+            client.call("alchemy_generate_workbench", selection("lab", "2:3", lab_reference_assets=LAB))
+        else:
+            client.call("alchemy_lab_create_session", {"idea": PROMPT, "reference_assets": LAB})
+    result = exc.value.as_dict()
+    assert result["outcome_unknown"] and not result["automatic_retry"] and "alchemy_lab_get_session" in result["instruction"]
+    key = result["selection_id"]
+    assert UUID(key).version == 4 and (not workbench or key == KEY)
+    assert client.call("alchemy_lab_get_session", {"selection_id": key}) == SESSION
+    write, read = [call.args[0] for call in opener.open.call_args_list]
+    assert write.method == "POST" and write.get_header("Idempotency-key") == key
+    assert read.method == "GET" and read.full_url.endswith("/submissions/" + key)
+    with pytest.raises(VersionedToolError):
+        client.call("alchemy_lab_get_session", {"selection_id": key, "session_id": "other"})
+    assert opener.open.call_count == 2
+
+
+@pytest.mark.parametrize("status,flag", [("ready", False), ("failed", True), ("skipped", None), (None, None)])
+def test_review_is_distinct_from_job_status(client, status, flag):
+    review = {"review_status": status, "checks": {"source_copy": {"score": 0 if flag else 1}}} if status else None
+    v1 = {"id": "job", "status": "ready", "outputs": [{"id": "out", "visual_review": review}]}
+    lab = {"session": {"id": "job", "status": "completed", "variants": [
+        {"id": "v", "asset": {"output_id": "out", "review": review}}]},
+        "board": {"groups": [{"cards": [{"variant_id": "v", "image_url": "/image"}]}]}}
+    for p, raw in (("v1", v1), ("lab", lab)):
+        client._request.return_value = raw
+        result = client.call("alchemy_get_workbench_run", {"product": p, "run_id": "job"})
+        item, = result["outputs"]
+        assert result["terminal"] and item["review"] == review and item["needs_review"] is flag
+
+
+@pytest.mark.parametrize("product", ["v1", "v2", "v3", "lab"])
+@pytest.mark.parametrize("ratio", ["1:1", "2:3", "3:2", "3:4", "4:3", "4:5", "5:4", "9:16", "16:9"])
+def test_ratio_presets_are_not_fixed_pixel_requests(client, product, ratio):
+    from app.services.canvas_intent import exact_canvas_size
+    client._request.side_effect = {
+        "v1": [{"id": "session"}, {"id": "job"}], "v2": [RUN], "lab": [SESSION],
+        "v3": [{"metadata": {"current_operation": {"operation_id": "op"}}}],
+    }[product]
+    client.call("alchemy_generate_workbench", selection(product, ratio))
+    body = client._request.call_args.args[2]
+    if product == "lab":
+        assert body["aspect_ratio"] == {"1:1": "square", "2:3": "portrait", "3:2": "landscape"}.get(ratio, ratio)
+    elif product == "v1":
+        assert body["size_mode"] == "aspect" and body["size"] == exact_canvas_size(ratio)
+    elif product == "v2":
+        assert "size" not in body["output"] and body["output"]["aspect_ratio"] == exact_canvas_size(ratio)
+    else:
+        assert body["metadata"] == body["auto_generate"]["metadata"]
+        assert body["metadata"]["requested_image_size"] == exact_canvas_size(ratio)

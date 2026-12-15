@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { runInNewContext } from "node:vm";
 import "../src_skeleton/app/static/lab-quantity.js";
-import { caseThumbnail, initialDraft, selectionParameters, updateDraft } from "../src_skeleton/app/static/codex-workbench-state.mjs";
+import { caseThumbnail, initialDraft, ratios, selectionParameters, updateDraft, v3ProjectSettings } from "../src_skeleton/app/static/codex-workbench-state.mjs";
 
 const styles = new Map([["M001", {}], ["M002", {}]]);
 const limits = { maxSelectedStyles: 8, maxImagesPerStyle: 4, maxTotalImages: 12 };
@@ -61,8 +61,25 @@ test("V2 preserves the chosen case, count and ratio", () => {
     prompt_transform_mode: "enhanced", subject: " tea " }, styles, limits);
   assert.deepEqual(selectionParameters(draft), { product: "v2", template_case_id: "case_selected", count: 2,
     aspect_ratio: "2:3", prompt_transform_mode: "enhanced", subject: "tea" });
-  assert.throws(() => updateDraft(draft, { ratio: "4:5" }, styles, limits));
+  assert.throws(() => updateDraft(draft, { ratio: "5:0" }, styles, limits));
   assert.throws(() => updateDraft(draft, { count: 5 }, styles, limits));
+});
+
+test("native panel and web retain supported presets and saved V3 canvas settings", async () => {
+  const html = await readFile(new URL("../src_skeleton/app/static/codex-workbench.html", import.meta.url), "utf8");
+  const options = [...html.match(/<select id="ratio">(.+?)<\/select>/s)[1].matchAll(/<option value="([^"]*)"/g)].map(m => m[1]);
+  assert.deepEqual(options, ratios);
+  for (const ratio of ["1:1", "2:3", "3:2", "4:5", "5:4", "3:4", "4:3", "9:16", "16:9"]) {
+    for (const product of ["v1", "v2", "v3", "lab"]) {
+      const draft = updateDraft(initialDraft(product), { ratio }, styles, limits);
+      assert.equal(selectionParameters(draft).aspect_ratio, ratio);
+    }
+    const size = ratio.split(":").map(part => Number(part) * 128).join("x");
+    assert.equal(v3ProjectSettings({ generation_preferences: { requested_image_size: size } }).ratio, ratio);
+  }
+  assert.equal(v3ProjectSettings({ generation_preferences: { requested_image_size: "1152x2048" } }).ratio, "9:16");
+  assert.equal(v3ProjectSettings({ generation_preferences: { requested_image_size: "2048x1152" } }).ratio, "16:9");
+  assert.equal(v3ProjectSettings({ generation_preferences: { requested_image_size: "1024x1535" } }).ratio, "");
 });
 
 test("LAB defaults to automatic sampling and normalizes incompatible quantities", () => {

@@ -15,6 +15,7 @@ import re
 from typing import Any
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode, urlsplit
+from uuid import uuid4
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
 MAX_UPLOAD_BYTES = 12 * 1024 * 1024
@@ -28,9 +29,12 @@ def _tool(name: str, description: str, required: list[str], **properties: Any) -
 
 _TEXT = {"type": "string", "minLength": 1}
 _ID_SCHEMA = {"type": "string", "pattern": _ID}
-_RATIO = {"type": "string", "enum": ["1:1", "4:5", "3:2", "2:3", "9:16", "16:9"]}
+# Preset transport sizes mirror exact_canvas_size, never a pixel delivery lock.
+_PRESET_SIZE = {"1:1": "1024x1024", "2:3": "1024x1536", "3:2": "1536x1024",
+                "3:4": "1152x1536", "4:3": "1536x1152", "4:5": "1280x1600",
+                "5:4": "1600x1280", "9:16": "864x1536", "16:9": "1536x864"}
+_RATIO = {"type": "string", "enum": list(_PRESET_SIZE)}
 _WORKBENCH_PRODUCT = {"type": "string", "enum": ["v1", "v2", "v3", "lab"]}
-_NATIVE_SIZE = {"1:1": "1024x1024", "2:3": "1024x1536", "3:2": "1536x1024"}
 _V3_PATH = "/api/v3/creative-agent"
 _IDS = {"type": "array", "items": _ID_SCHEMA}
 _QUALITY = {"type": "string", "enum": ["auto", "low", "medium", "high"]}
@@ -70,10 +74,27 @@ _SELECTION_PARAMETERS = _tool("", "", ["product"], product=_WORKBENCH_PRODUCT, a
     **{key: _TEXT for key in (*_V2_VARIABLE_LABELS, *_V3_BRAND_FIELDS)},
     **{key: {"type": "boolean"} for key in _V3_REFERENCE_SWITCHES},
     **_LAB_SETTINGS)["inputSchema"]
+_STRENGTH = {"type": "string", "enum": ["required", "strong", "soft"]}
+_V1_INTENT = _tool("", "", ["asset_id", "role"], asset_id=_ID_SCHEMA,
+    role={"type": "string", "enum": ["style_reference", "subject_reference", "logo_overlay", "portrait_identity",
+                                    "background_reference", "composition_reference", "local_edit", "negative_reference"]},
+    notes=_TEXT, priority={"type": "integer", "minimum": 1, "maximum": 100},
+    strength={"type": "number", "minimum": 0, "maximum": 1},
+    preservation={"type": "string", "enum": ["loose", "medium", "strict", "exact"]},
+    consent=_tool("", "", [], **{field: {"type": "boolean"} for field in (
+        "user_confirmed_rights", "portrait_identity_allowed", "logo_or_trademark_allowed", "commercial_use_allowed",
+    )})["inputSchema"])["inputSchema"]
+_V1_INTENTS = {"type": "array", "items": _V1_INTENT}
+_V2_ROLE = {"type": "string", "enum": ["style_reference", "subject_reference", "logo_reference", "face_reference",
+                                      "background_reference", "composition_reference", "color_reference", "negative_reference"]}
+_V2_ASSET = _tool("", "", ["asset_id"], asset_id=_ID_SCHEMA, role=_V2_ROLE, notes=_TEXT,
+    reference_mode={"type": "string", "enum": ["preserve", "replace_slot", "style_only", "extract_content", "avoid"]},
+    constraint_strength=_STRENGTH)["inputSchema"]
+_V2_ASSETS = {"type": "array", "items": _V2_ASSET}
 _REFERENCE = _tool("", "", ["asset_id"], asset_id=_ID_SCHEMA,
     role={"type": "string", "enum": ["subject_reference", "product_reference", "logo_reference",
                                     "style_material_reference", "composition_reference", "negative_reference"]},
-    constraint_strength={"type": "string", "enum": ["required", "strong", "soft"]},
+    constraint_strength=_STRENGTH,
     notes=_TEXT)["inputSchema"]
 _SELECTION = _tool("", "", ["selection_id", "parameters"], selection_id=_SUBMISSION_ID,
                    settings_version={"type": "integer", "minimum": 2, "maximum": 2},
@@ -82,16 +103,25 @@ _SURFACES = {
     "v1": [
         _tool("alchemy_v1_create_session", "Create one V1 orchestration session.", ["project_id"], project_id=_ID_SCHEMA, title=_TEXT),
         _tool("alchemy_v1_upload_asset", "Upload one explicitly selected local image to V1.", ["file_path", "user_confirmed_rights"], file_path=_TEXT, user_confirmed_rights={"type": "boolean"}, role={"type": "string"}),
-        _tool("alchemy_v1_create_image_job", "Create one V1 image job through the existing generation path.", ["session_id", "prompt"], session_id=_ID_SCHEMA, prompt=_TEXT, asset_ids={"type": "array", "items": _ID_SCHEMA}, count={"type": "integer", "minimum": 1, "maximum": 10}, size={"type": "string"}),
+        _tool("alchemy_v1_create_image_job", "Create one V1 job. Use asset_ids or per-image asset_intents with role and notes. Never infer rights.",
+              ["session_id", "prompt"], session_id=_ID_SCHEMA, prompt=_TEXT, asset_ids=_IDS, asset_intents=_V1_INTENTS,
+              count={"type": "integer", "minimum": 1, "maximum": 10}, size={"type": "string"}, aspect_ratio=_RATIO),
         _tool("alchemy_v1_get_image_job", "Read exactly one V1 image job.", ["job_id"], job_id=_ID_SCHEMA),
         _tool("alchemy_v1_list_history", "List account-scoped V1 image history.", [], limit={"type": "integer", "minimum": 1, "maximum": 200}, offset={"type": "integer", "minimum": 0}),
         _tool("alchemy_v1_revise_image", "Create one V1 revision from an explicit output; never retries an unknown write.", ["job_id", "output_id", "feedback"], job_id=_ID_SCHEMA, output_id=_ID_SCHEMA, feedback=_TEXT),
     ],
     "v2": [
-        _tool("alchemy_v2_create_creative_run", "Create one V2 creative run through the independent V2 service.", ["user_prompt"], user_prompt=_TEXT, template_case_id=_ID_SCHEMA, count={"type": "integer", "minimum": 1, "maximum": 8}),
+        _tool("alchemy_v2_create_creative_run", "For V2 uploads, templates or document reflow use this tool. "
+              "Use asset_ids or assets with per-image role, notes and reference_mode. With references or a selection_id "
+              "it queues one run. Poll the returned run_id. Never start a second image job for it.",
+              ["user_prompt"], user_prompt=_TEXT, template_case_id=_ID_SCHEMA, count={"type": "integer", "minimum": 1, "maximum": 8},
+              asset_ids=_IDS, assets=_V2_ASSETS, selection_id=_SUBMISSION_ID, aspect_ratio=_RATIO),
         _tool("alchemy_v2_get_creative_run", "Read exactly one V2 creative run.", ["run_id"], run_id=_ID_SCHEMA),
-        _tool("alchemy_v2_upload_asset", "Upload one explicitly selected local image to V2.", ["file_path"], file_path=_TEXT, role={"type": "string"}, intended_use={"type": "string"}),
-        _tool("alchemy_v2_create_image_job", "Create one structured V2 image job.", ["prompt"], prompt=_TEXT, run_id=_ID_SCHEMA, count={"type": "integer", "minimum": 1, "maximum": 10}, size={"type": "string"}, provider_hint={"type": "string"}),
+        _tool("alchemy_v2_upload_asset", "Upload one explicitly selected local image to V2.", ["file_path"], file_path=_TEXT, role=_V2_ROLE, intended_use=_TEXT, constraint_strength=_STRENGTH),
+        _tool("alchemy_v2_create_image_job", "Low-level V2 job for an already composed prompt. For document copy, "
+              "template planning or recoverable submission use alchemy_v2_create_creative_run instead. Never retry an unknown write.",
+              ["prompt"], prompt=_TEXT, run_id=_ID_SCHEMA, count={"type": "integer", "minimum": 1, "maximum": 10},
+              size=_TEXT, aspect_ratio=_RATIO, provider_hint=_TEXT, asset_ids=_IDS, assets=_V2_ASSETS),
         _tool("alchemy_v2_get_image_job", "Read exactly one V2 image job.", ["job_id"], job_id=_ID_SCHEMA),
         _tool("alchemy_v2_list_history", "List account-scoped V2 image history.", [], limit={"type": "integer", "minimum": 1, "maximum": 200}, offset={"type": "integer", "minimum": 0}),
         _tool("alchemy_v2_search_cases", "Search EvolinkAI cases. Reuse the query and pass next_cursor to get the next page.", [],
@@ -104,8 +134,13 @@ _SURFACES = {
         _tool("alchemy_lab_list_styles", "List enabled Alchemy Lab styles.", []),
         _tool("alchemy_lab_search_styles", "Search Alchemy Lab styles.", [], query={"type": "string"}),
         _tool("alchemy_lab_upload_reference", "Upload one explicitly selected local Lab reference image.", ["file_path", "user_confirmed_rights"], file_path=_TEXT, user_confirmed_rights={"type": "boolean"}, role={"type": "string"}),
-        _tool("alchemy_lab_create_session", "Create one Alchemy Lab exploration session.", ["idea"], idea=_TEXT, selected_style_ids={"type": "array", "items": _ID_SCHEMA}, target_count={"type": "integer", "minimum": 1, "maximum": 24}, images_per_style={"type": "integer", "minimum": 1, "maximum": 4}, reference_assets={"type": "array", "items": {"type": "object"}}),
-        _tool("alchemy_lab_get_session", "Read one account-scoped Lab session.", ["session_id"], session_id=_ID_SCHEMA),
+        _tool("alchemy_lab_create_session", "Create one Lab session. Pass uploaded references as reference_assets. "
+              "Keep the same UUID v4 selection_id for the same task. On lost acknowledgement use alchemy_lab_get_session.",
+              ["idea"], idea=_TEXT, selected_style_ids=_IDS, aspect_ratio=_RATIO, quality_enhancement=_LAB_QUALITY,
+              images_per_style={"type": "integer", "minimum": 1, "maximum": 4}, selection_id=_SUBMISSION_ID,
+              reference_assets={"type": "array", "items": _REFERENCE}, **_LAB_SETTINGS),
+        _tool("alchemy_lab_get_session", "Read one Lab session by session_id OR recover a lost receipt by selection_id. Never writes.",
+              [], session_id=_ID_SCHEMA, selection_id=_SUBMISSION_ID),
         _tool("alchemy_lab_list_history", "List account-scoped Alchemy Lab history, newest first. Use offset to read older records.", [], limit={"type": "integer", "minimum": 1, "maximum": 200}, offset={"type": "integer", "minimum": 0}),
         _tool("alchemy_lab_update_favorites", "Update favorites for one account-owned Lab session.", ["session_id", "variant_ids"], session_id=_ID_SCHEMA, variant_ids={"type": "array", "items": _ID_SCHEMA}),
     ],
@@ -123,9 +158,12 @@ VERSIONED_TOOL_SCHEMAS.extend([
           "user_confirmed=true. Reuse the same selection_id on receipt loss. After submission, keep checking "
           "alchemy_get_workbench_run for the original run, then use alchemy_read_workbench_image with rendition=both "
           "for each returned output and attach the native media in chat. For explicitly requested reference images, "
-          "upload through the selected product's existing tool and use its returned IDs.", ["selection", "prompt", "user_confirmed"],
+          "upload through the selected product's tool. Use asset_ids for V1/V2/V3, or for per-image purposes use "
+          "V1 asset_intents, V2 assets (extract_content for source entries, style_only for style), LAB lab_reference_assets. "
+          "Use only one list and preserve ordering. Never infer consent. On LAB receipt loss use alchemy_lab_get_session "
+          "by selection_id.", ["selection", "prompt", "user_confirmed"],
           selection=_SELECTION, prompt=_TEXT, user_confirmed={"type": "boolean"}, asset_ids=_IDS,
-          lab_reference_assets={"type": "array", "items": _REFERENCE}),
+          asset_intents=_V1_INTENTS, assets=_V2_ASSETS, lab_reference_assets={"type": "array", "items": _REFERENCE}),
     _tool("alchemy_get_workbench_run",
           "Read the original workbench run. If not terminal, continue polling this same ID without resubmitting. "
           "For each terminal output, call alchemy_read_workbench_image with rendition=both and return the preview "
@@ -159,8 +197,13 @@ class VersionedToolError(ValueError):
         if self.http_status is not None:
             result["http_status"] = self.http_status
         if self.outcome_unknown:
-            instruction = ("Recover the acknowledgement using the same selection ID and identical prompt only."
-                           if "selection_id" in self.context else "Do not repeat the write; query the existing resource first.")
+            if self.context.get("product") == "lab" and "selection_id" in self.context:
+                instruction = ("Use alchemy_lab_get_session with the same selection_id to recover the receipt. "
+                               "A missing receipt is not proof of failure. Do not submit again.")
+            elif "selection_id" in self.context:
+                instruction = "Only recover with the same selection_id and identical request, including all settings and references."
+            else:
+                instruction = "Do not repeat the write; query the existing resource first."
             result.update({"outcome_unknown": True, "instruction": instruction})
         elif self.http_status == 401:
             result["instruction"] = "Use a valid Alchemy API key or existing account session."
@@ -185,6 +228,8 @@ def _validate(value: Any, schema: dict[str, Any]) -> None:
                  and (not schema.get("pattern") or re.fullmatch(schema["pattern"], value) is not None))
     elif kind == "integer":
         valid = type(value) is int and schema.get("minimum", value) <= value <= schema.get("maximum", value)
+    elif kind == "number":
+        valid = type(value) in (int, float) and schema["minimum"] <= value <= schema["maximum"]
     elif kind == "boolean":
         valid = type(value) is bool
     else:
@@ -208,6 +253,21 @@ def _compact(value: Any) -> Any:
             continue
         result[key] = _compact(item)
     return result
+
+
+def _check_references(product, args):
+    allowed = {"v1": {"asset_ids", "asset_intents"}, "v2": {"asset_ids", "assets"},
+               "v3": {"asset_ids"}, "lab": {"lab_reference_assets"}}
+    supplied = {field for field in ("asset_ids", "asset_intents", "assets", "lab_reference_assets") if args.get(field)}
+    if len(supplied) > 1 or not supplied.issubset(allowed[product]):
+        raise VersionedToolError("workbench_reference_type_invalid")
+
+
+def _reviewed_output(output_id, image):
+    review = image.get("review") or image.get("visual_review") or (image.get("metadata") or {}).get("visual_review")
+    verdict = review.get("review_status") or review.get("decision") if isinstance(review, dict) else None
+    needs_review = {"ready": False, "pass": False, "needs_review": True, "failed": True}.get(verdict)
+    return {"output_id": output_id, "review": review, "needs_review": needs_review}
 
 
 class _NoRedirect(HTTPRedirectHandler):
@@ -397,6 +457,37 @@ class VersionedTools:
             exc.context["asset_id"] = asset_id
             raise
 
+    def _submit_with_receipt(self, product, path, payload, key):
+        key = (key or str(uuid4())).lower()
+        try:
+            result = self._request("POST", path, payload, submission_id=key)
+            self._receipt_id((result.get("session") or {}).get("id") if product == "lab" else result.get("run_id"))
+        except VersionedToolError as exc:
+            exc.context.update(product=product, selection_id=key)
+            raise
+        return {**result, "selection_id": key}
+
+    def _v2_job_inputs(self, args):
+        # A low-level job has no creative run to resolve IDs. Use only ready
+        # uploads visible to this account. No client URLs or storage paths.
+        images = []
+        for ref in args.get("assets") or [{"asset_id": item} for item in args.get("asset_ids", [])]:
+            asset_id = ref["asset_id"]
+            uploaded = self._request("GET", f"/api/v2/uploads/{asset_id}")
+            if uploaded.get("asset_id") != asset_id or uploaded.get("status") != "ready":
+                raise VersionedToolError("v2_reference_not_ready")
+            role = ref.get("role") or uploaded.get("role") or (uploaded.get("brief") or {}).get("role") or "subject_reference"
+            _validate(role, _V2_ROLE)
+            images.append({
+                "asset_id": asset_id, "mime_type": uploaded.get("mime_type"), "role": role,
+                "role_source": "user_explicit" if ref.get("role") else uploaded.get("role_source", "system_suggestion"),
+                "constraint_strength": ref.get("constraint_strength") or uploaded.get("constraint_strength") or "strong",
+                "reference_mode": ref.get("reference_mode") or uploaded.get("reference_mode") or "preserve",
+                "prompt_instruction": ref.get("notes", ""), "provider_input_required": True,
+                "reference_index": len(images) + 1,
+            })
+        return images
+
     def _generate_workbench(self, args):
         if not args["user_confirmed"]:
             raise VersionedToolError("workbench_generation_requires_instruction")
@@ -405,10 +496,9 @@ class VersionedTools:
         web_settings = selection.get("settings_version") == 2
         product = params["product"]
         ratio = {"aspect_ratio": params["aspect_ratio"]} if "aspect_ratio" in params else {}
-        assets = args.get("asset_ids", [])
+        _check_references(product, args)
+        assets = args.get("assets") or args.get("asset_ids", [])
         references = args.get("lab_reference_assets", [])
-        if (references and product != "lab") or (assets and product == "lab"):
-            raise VersionedToolError("workbench_reference_type_invalid")
         allowed = {
             "v1": {"count", "quality", "output_format"},
             "v2": {"count", "template_case_id"},
@@ -419,11 +509,9 @@ class VersionedTools:
         count = params.get("count", 0)
         limit = {"v1": 10, "v2": 4 if web_settings else 8, "v3": 4}.get(product)
         if (set(params) - {"product", "aspect_ratio"} - allowed_fields
-                or limit is not None and not 1 <= count <= limit
-                or (web_settings or product in {"v1", "v3"}) and ratio and params["aspect_ratio"] not in _NATIVE_SIZE
-                or not web_settings and product in {"v2", "lab"} and params.get("aspect_ratio") == "2:3"):
+                or limit is not None and not 1 <= count <= limit):
             raise VersionedToolError("workbench_selection_invalid")
-        size = _NATIVE_SIZE.get(params.get("aspect_ratio"))
+        size = _PRESET_SIZE.get(params.get("aspect_ratio"))
         if product == "v2":
             case_id = params.get("template_case_id")
             payload = {"user_prompt": args["prompt"], "output": {"count": count, **ratio}}
@@ -453,7 +541,7 @@ class VersionedTools:
                 if not per_style or not target or (styles and target > count):
                     raise VersionedToolError("workbench_lab_selection_invalid")
                 payload.update({field: params[field] for field in _LAB_SETTINGS if field in params})
-                payload.update(aspect_ratio=_LAB_ASPECT.get(params.get("aspect_ratio"), "square"),
+                payload.update(aspect_ratio=_LAB_ASPECT.get(params.get("aspect_ratio"), params.get("aspect_ratio", "square")),
                                avoid_generic=True, reference_mode="guided" if references else "off")
             elif not 1 <= count <= 24:
                 raise VersionedToolError("workbench_lab_selection_invalid")
@@ -469,6 +557,9 @@ class VersionedTools:
                 payload = {"session_id": session_id, "prompt": args["prompt"], "count": count,
                            "quality": params.get("quality", "high"), "output_format": params.get("output_format", "png"),
                            "asset_ids": assets, "idempotency_key": key}
+                if args.get("asset_intents"):
+                    payload.pop("asset_ids")
+                    payload.update(asset_mode="advanced", asset_intents=args["asset_intents"])
                 if size:
                     payload["size"] = size
                     payload["size_mode"] = "aspect"
@@ -480,7 +571,7 @@ class VersionedTools:
             else:
                 result = self._workbench_run(product, self._request("POST", path, payload, submission_id=key))
         except VersionedToolError as exc:
-            exc.context["selection_id"] = key
+            exc.context.update(selection_id=key, product=product)
             raise
         return {**result, "selection_id": key,
                 "follow_up": "Poll alchemy_get_workbench_run with this product, run_id and project_id when present. When terminal, "
@@ -566,7 +657,7 @@ class VersionedTools:
             run_id, status = payload.get("id"), payload.get("status")
             terminal = {"ready", "failed", "rejected", "canceled", "provider_not_configured"}
             selected = []
-            outputs = [{"output_id": image.get("id"), "review": image.get("review")} for image in payload.get("outputs", [])]
+            outputs = [_reviewed_output(image.get("id"), image) for image in payload.get("outputs", [])]
         elif product == "v2":
             run_id, status = payload.get("run_id"), payload.get("status")
             terminal = {"completed", "failed", "cancelled", "blocked_by_policy", "waiting_for_user"}
@@ -589,7 +680,7 @@ class VersionedTools:
                     if not output_id:
                         match = re.fullmatch(rf"/v1/outputs/({_ID[1:-1]})/(?:download|preview|thumbnail)", card["image_url"])
                         output_id = match.group(1) if match else None
-                    outputs.append({"output_id": output_id, "review": asset.get("review")})
+                    outputs.append(_reviewed_output(output_id, asset))
         if not isinstance(run_id, str) or not re.fullmatch(_ID, run_id) or expected_id is not None and expected_id != run_id:
             raise VersionedToolError("workbench_run_id_mismatch", outcome_unknown=expected_id is None)
         result = {"product": product, "run_id": run_id, "status": status, "terminal": status in terminal,
@@ -607,9 +698,16 @@ class VersionedTools:
                     break
         return result
 
-    def _read_v2_run(self, run_id: str) -> dict[str, Any]:
-        # Keep MCP's original contract even if this key also serves a compact client.
-        return self._request("GET", f"/api/v2/creative/runs/{run_id}?view=full")
+    def _read_v2_run(self, run_id: str, *, compact=False) -> dict[str, Any]:
+        path = f"/api/v2/creative/runs/{run_id}"
+        if compact:
+            try:
+                return self._request("GET", path + "?view=compact")
+            except VersionedToolError as exc:
+                if exc.http_status not in {400, 422}:
+                    raise
+        # Explicit detail requests and older deployments keep the full view.
+        return self._request("GET", path + "?view=full")
 
     def call(self, name: str, arguments: Any) -> dict[str, Any]:
         schema = next((item["inputSchema"] for item in VERSIONED_TOOL_SCHEMAS if item["name"] == name), None)
@@ -617,6 +715,8 @@ class VersionedTools:
             raise VersionedToolError("versioned_tool_unknown")
         _validate(arguments, schema)
         args = dict(arguments)
+        if args.get("size") and args.get("aspect_ratio"):
+            raise VersionedToolError("ambiguous_canvas_request")
         try:
             if name == WORKBENCH_IMAGE_TOOL:
                 return self._read_workbench_image(args)
@@ -633,7 +733,7 @@ class VersionedTools:
                 if product == "v3":
                     result = self._read_v3_workbench_run(args.get("project_id"), run_id)
                 elif product == "v2":
-                    result = self._workbench_run(product, self._read_v2_run(run_id), run_id)
+                    result = self._workbench_run(product, self._read_v2_run(run_id, compact=True), run_id)
                 else:
                     prefix = {"v1": "/v1/image/jobs/",
                               "lab": "/api/lab/rare-style-explorer/sessions/"}[product]
@@ -645,7 +745,14 @@ class VersionedTools:
             elif name == "alchemy_v1_upload_asset":
                 result = self._upload(path="/v1/assets", args=args, consent_key="user_confirmed_rights")
             elif name == "alchemy_v1_create_image_job":
-                result = self._request("POST", "/v1/image/jobs", {**{key: args[key] for key in ("session_id", "prompt", "asset_ids", "count", "size") if key in args}})
+                _check_references("v1", args)
+                body = {k: args[k] for k in ("session_id", "prompt", "asset_ids", "count", "size") if k in args}
+                if args.get("asset_intents"):
+                    body.pop("asset_ids", None)
+                    body.update(asset_mode="advanced", asset_intents=args["asset_intents"])
+                if args.get("aspect_ratio"):
+                    body.update(size=_PRESET_SIZE[args["aspect_ratio"]], size_mode="aspect")
+                result = self._request("POST", "/v1/image/jobs", body)
             elif name == "alchemy_v1_get_image_job":
                 result = self._request("GET", f"/v1/image/jobs/{args['job_id']}")
             elif name == "alchemy_v1_list_history":
@@ -653,19 +760,33 @@ class VersionedTools:
             elif name == "alchemy_v1_revise_image":
                 result = self._request("POST", f"/v1/image/jobs/{args['job_id']}/revise", {key: args[key] for key in ("output_id", "feedback") if key in args})
             elif name == "alchemy_v2_create_creative_run":
+                _check_references("v2", args)
                 output = {"count": args.get("count", 1)}
-                result = self._request("POST", "/api/v2/creative/runs", {"user_prompt": args["user_prompt"], "template_case_id": args.get("template_case_id"), "output": output})
+                if args.get("aspect_ratio"):
+                    output["aspect_ratio"] = _PRESET_SIZE[args["aspect_ratio"]]
+                body = {"user_prompt": args["user_prompt"], "template_case_id": args.get("template_case_id"), "output": output}
+                refs = args.get("assets") or args.get("asset_ids")
+                if refs:
+                    body["assets"] = refs
+                if refs or args.get("selection_id"):
+                    result = self._submit_with_receipt("v2", "/api/v2/creative/runs/async", body, args.get("selection_id"))
+                else:
+                    result = self._request("POST", "/api/v2/creative/runs", body)
             elif name == "alchemy_v2_get_creative_run":
                 result = self._read_v2_run(args["run_id"])
             elif name == "alchemy_v2_upload_asset":
                 result = self._upload(path="/api/v2/uploads", args=args)
             elif name == "alchemy_v2_create_image_job":
+                _check_references("v2", args)
                 plan = {"plan_id": "mcp_plan", "mode": "smart_enhance", "prompt": args["prompt"],
-                        "provider_parameters": {"count": args.get("count", 1), "size": args.get("size") or "1024x1024"}}
+                        "provider_parameters": {"count": args.get("count", 1),
+                                                "size": args.get("size") or _PRESET_SIZE[args.get("aspect_ratio", "1:1")]}}
                 if not args.get("size"):
                     plan["user_variables"] = {"size_mode": "aspect"}
-                result = self._request("POST", "/api/v2/image/jobs", {
-                    "run_id": args.get("run_id"), "prompt_plan": plan, "provider_hint": args.get("provider_hint")})
+                body = {"run_id": args.get("run_id"), "prompt_plan": plan, "provider_hint": args.get("provider_hint")}
+                if inputs := self._v2_job_inputs(args):
+                    body["input_images"] = inputs
+                result = self._request("POST", "/api/v2/image/jobs", body)
             elif name == "alchemy_v2_get_image_job":
                 result = self._request("GET", f"/api/v2/image/jobs/{args['job_id']}")
             elif name == "alchemy_v2_list_history":
@@ -685,9 +806,17 @@ class VersionedTools:
             elif name == "alchemy_lab_upload_reference":
                 result = self._upload(path="/api/lab/uploads", args=args, consent_key="user_confirmed_rights")
             elif name == "alchemy_lab_create_session":
-                result = self._request("POST", "/api/lab/rare-style-explorer/sessions", {key: args[key] for key in ("idea", "selected_style_ids", "target_count", "images_per_style", "reference_assets") if key in args})
+                body = dict(args)
+                key = body.pop("selection_id", None)
+                if body.get("reference_assets"):
+                    body["reference_mode"] = "guided"
+                result = self._submit_with_receipt("lab", "/api/lab/rare-style-explorer/sessions", body, key)
             elif name == "alchemy_lab_get_session":
-                result = self._request("GET", f"/api/lab/rare-style-explorer/sessions/{args['session_id']}")
+                if len(args) != 1:
+                    raise VersionedToolError("versioned_tool_invalid_arguments")
+                resource = ("submissions/" + args["selection_id"].lower() if "selection_id" in args
+                            else "sessions/" + args["session_id"])
+                result = self._request("GET", "/api/lab/rare-style-explorer/" + resource)
             elif name == "alchemy_lab_list_history":
                 query = {"limit": args.get("limit", 50)}
                 if "offset" in args:

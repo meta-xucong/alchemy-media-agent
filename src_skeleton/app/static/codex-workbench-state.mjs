@@ -1,7 +1,7 @@
 export const labPath = "/api/lab/rare-style-explorer";
 export const v3ProjectsPath = "/api/v3/creative-agent/workbench-projects";
 export const products = ["v1", "v2", "v3", "lab"];
-export const ratios = ["", "1:1", "2:3", "4:5", "3:2", "9:16", "16:9"];
+export const ratios = ["", "1:1", "2:3", "3:4", "4:5", "9:16", "3:2", "4:3", "5:4", "16:9"];
 export const formats = ["png", "jpeg", "webp"];
 export const qualities = ["high", "medium", "low", "auto"];
 export const labQualities = ["auto", "off", "balanced", "curated"];
@@ -13,14 +13,13 @@ export const labFamilies = ["", "film", "fashion", "product", "photography", "il
 export const labFreshness = ["high", "normal"];
 export const labIntent = ["auto", "off"];
 export const countLimits = { v1: 10, v2: 4, v3: 4 };
-const nativeRatios = ["", "2:3", "1:1", "3:2"];
 const idPattern = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
 
 export function isCatalog(product) {
   return product === "v2" || product === "lab";
 }
 export function supportsRatio(product, ratio) {
-  return nativeRatios.includes(ratio) && (product !== "lab" || ratio !== "");
+  return ratios.includes(ratio) && (product !== "lab" || ratio !== "");
 }
 export function initialDraft(product = "v2") {
   return { product, ratio: product === "lab" ? "1:1" : "", count: product === "v3" ? 2 : 1,
@@ -35,7 +34,12 @@ export function initialDraft(product = "v2") {
 export function v3ProjectSettings(project) {
   const saved = project?.generation_preferences || {};
   const count = Number(saved.requested_image_count);
-  const ratio = { "1024x1536": "2:3", "1024x1024": "1:1", "1536x1024": "3:2" }[saved.requested_image_size];
+  const size = /^([1-9]\d{0,4})[x:×]([1-9]\d{0,4})$/i.exec(saved.requested_image_size);
+  const ratio = size && ratios.find(value => {
+    if (!value) return false;
+    const [w, h] = value.split(":").map(Number);
+    return w * Number(size[2]) === h * Number(size[1]);
+  });
   return {
     count: Number.isInteger(count) && count >= 1 && count <= countLimits.v3 ? count : 2,
     ratio: ratio || "",

@@ -213,7 +213,7 @@ class WorkbenchMediaTests(unittest.TestCase):
         with patch.object(self.opener, "open", return_value=MediaResponse(json.dumps(run).encode(), "application/json")) as fetch:
             summary = self.tools.call("alchemy_get_workbench_run", {"product": "v2", "run_id": "run_original"})
             self.assertEqual(fetch.call_args.args[0].get_method(), "GET")
-            self.assertTrue(fetch.call_args.args[0].full_url.endswith("/api/v2/creative/runs/run_original?view=full"))
+            self.assertTrue(fetch.call_args.args[0].full_url.endswith("/api/v2/creative/runs/run_original?view=compact"))
             self.assertEqual(summary["outputs"], [{"output_id": "out_x", "review": {"decision": "needs_review"}}])
         with patch.object(self.opener, "open", return_value=MediaResponse(json.dumps(run).encode(), "application/json")) as fetch:
             self.tools.call("alchemy_v2_get_creative_run", {"run_id": "run_original"})

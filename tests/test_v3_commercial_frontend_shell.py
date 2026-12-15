@@ -92,6 +92,12 @@ def test_public_alchemy_download_starts_local_mcp_without_repo_checkout(tmp_path
     install_dir = tmp_path / "Alchemy MCP"
     with zipfile.ZipFile(BytesIO(bundle.content)) as archive:
         assert archive.read("README.md").decode("utf-8").splitlines() == guide.text.splitlines()
+        english = client.get("/mcp-download/guide.md?lang=en")
+        assert english.status_code == 200
+        assert archive.read("README.en.md").decode("utf-8").splitlines() == english.text.splitlines()
+        for text in (guide.text, english.text):
+            for term in ("asset_intents", "style_only", "reference_assets", "selection_id", "alchemy_lab_get_session", "9:16"):
+                assert term in text
         archive.extractall(install_dir)
 
     messages = [
@@ -111,7 +117,14 @@ def test_public_alchemy_download_starts_local_mcp_without_repo_checkout(tmp_path
     )
     responses = {message["id"]: message for message in map(json.loads, process.stdout.splitlines())}
     assert responses[1]["result"]["serverInfo"]["name"]
-    assert "alchemy_list_capabilities" in {tool["name"] for tool in responses[2]["result"]["tools"]}
+    assert responses[1]["result"]["serverInfo"]["version"] == "1.1.0"
+    tools = {tool["name"]: tool["inputSchema"]["properties"] for tool in responses[2]["result"]["tools"]}
+    assert "alchemy_list_capabilities" in tools
+    assert "assets" in tools["alchemy_v2_create_creative_run"]
+    assert "asset_intents" in tools["alchemy_v1_create_image_job"]
+    assert "selection_id" in tools["alchemy_lab_get_session"]
+    assert "asset_id" in tools["alchemy_lab_create_session"]["reference_assets"]["items"]["properties"]
+    assert "3:4" in tools["alchemy_generate_workbench"]["selection"]["properties"]["parameters"]["properties"]["aspect_ratio"]["enum"]
 
 
 @pytest.mark.parametrize("shell", ["/?desktop=1", "/h5", "/api-access", "/admin/billing", "/mcp-download"])

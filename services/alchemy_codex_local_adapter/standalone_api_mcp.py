@@ -30,6 +30,7 @@ TOOL_SCHEMAS = [
 SERVER_CAPABILITIES = {"tools": {"listChanged": False}, "resources": {"listChanged": False}}
 SUPPORTED_HANDSHAKE_VERSIONS = frozenset({"2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25"})
 LATEST_HANDSHAKE_VERSION = "2025-11-25"
+SERVER_VERSION = "1.1.0"
 MODERN_PROTOCOL_VERSION = "2026-07-28"
 SERVER_INFO_META_KEY = "io.modelcontextprotocol/serverInfo"
 PROTOCOL_VERSION_META_KEY = "io.modelcontextprotocol/protocolVersion"
@@ -53,7 +54,7 @@ def _response(request_id: Any, result: dict[str, Any], *, modern: bool) -> dict[
         result["resultType"] = "complete"
         if "tools" in result and "ttlMs" not in result:
             result.update({"ttlMs": 0, "cacheScope": "public"})
-        result.setdefault("_meta", {SERVER_INFO_META_KEY: {"name": "alchemy-api-mcp", "version": "1.0.0"}})
+        result.setdefault("_meta", {SERVER_INFO_META_KEY: {"name": "alchemy-api-mcp", "version": SERVER_VERSION}})
         return {"jsonrpc": "2.0", "id": request_id, "result": result}
     return {"jsonrpc": "2.0", "id": request_id, "result": result}
 
@@ -101,7 +102,7 @@ def dispatch(request: dict[str, Any]) -> dict[str, Any] | None:
         result = {
             "protocolVersion": negotiated_version,
             "capabilities": SERVER_CAPABILITIES,
-            "serverInfo": {"name": "alchemy-api-mcp", "version": "1.0.0"},
+            "serverInfo": {"name": "alchemy-api-mcp", "version": SERVER_VERSION},
         }
     elif method == "tools/list":
         result = {"tools": TOOL_SCHEMAS}
