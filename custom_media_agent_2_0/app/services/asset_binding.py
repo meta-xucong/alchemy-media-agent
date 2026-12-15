@@ -19,8 +19,10 @@ from app.schemas import (
 from app.services.case_intelligence import get_prompt_case
 from app.services.ids import new_id
 from app.services.reference_delivery import build_reference_delivery_contract
+from app.services.source_copy import source_copy_ids
 from app.services.typography_design import is_local_typography_edit, local_typography_edit_requested
-from app.services.uploaded_assets import get_uploaded_asset
+from app.services.uploaded_assets import get_uploaded_asset, uploaded_asset_path
+from app.services.uploaded_asset_vision import analyze_uploaded_asset
 
 
 LOCKED_TEMPLATE_ELEMENTS = [
@@ -115,6 +117,31 @@ def build_asset_context(request: CreateCreativeRunRequest) -> dict[str, Any]:
         request.edit_source_asset_id if local_typography_edit and request.edit_source_asset_id in asset_by_id else None
     )
     brief_by_id = {item.asset_id: _brief_for(item) for item in uploaded_assets}
+    copy_ids, excluded_ids = source_copy_ids(request.user_prompt, asset_inputs, brief_by_id) if not local_typography_source_id else ([], [])
+    # Old uploads predate the OCR runtime. Re-read only the authorized source
+    # for this request, without rewriting the upload or historical jobs.
+    for key in copy_ids:
+        brief = brief_by_id[key]
+        if not brief.detected_text and (brief.image.get("text_evidence") or {}).get("status") != "no_text_detected":
+            path = uploaded_asset_path(key)
+            if path and path.is_file():
+                brief_by_id[key] = analyze_uploaded_asset(asset_by_id[key], path)
+    if len(copy_ids) > 1:
+        copy_ids, excluded_ids = source_copy_ids(request.user_prompt, asset_inputs, brief_by_id)
+    # Both the binding prompt and the creative brief must describe the same
+    # effective role. Never mutate the stored upload or the client's request.
+    for key in copy_ids:
+        brief_by_id[key] = brief_by_id[key].model_copy(update={
+            "role": "subject_reference", "constraint_strength": "required",
+            "visual_summary": "Original document with readable information groups.",
+            "identity_requirements": ["Reproduce the source entries and their associations."],
+            "style_signals": [], "provider_input_required": True,
+        })
+        inputs_by_id[key] = [
+            item.model_copy(update={"role": "subject_reference", "constraint_strength": "required"})
+            if item.role in {None, "subject_reference", "composition_reference", "style_reference", "color_reference"}
+            else item for item in inputs_by_id[key]
+        ]
     template_lock = _template_lock_contract(request.template_case_id)
     uploaded_asset_contexts = [
         _asset_for_context(asset, brief_by_id.get(asset.asset_id), inputs_by_id.get(asset.asset_id, []))
@@ -125,6 +152,8 @@ def build_asset_context(request: CreateCreativeRunRequest) -> dict[str, Any]:
         uploaded_assets=uploaded_asset_contexts,
         asset_inputs=asset_inputs,
         template_locked=template_lock is not None,
+        copy_ids=copy_ids,
+        excluded_ids=excluded_ids,
     )
     if local_typography_source_id:
         task_relationship_model.update(
@@ -174,6 +203,13 @@ def build_asset_context(request: CreateCreativeRunRequest) -> dict[str, Any]:
         "warnings": _warnings(asset_inputs, uploaded_assets),
     }
     context["reference_delivery"] = build_reference_delivery_contract(context)
+    if copy_ids:
+        evidence = context["reference_delivery"]["source_evidence"]
+        amounts = sum(1 for entry in evidence if entry["kind"] == "price" and entry["required"])
+        if amounts:
+            task_relationship_model["prompt_directive"] = (
+                f"Allow room for {amounts} source price or offer fields. " + task_relationship_model["prompt_directive"]
+            )
     return context
 
 
@@ -195,6 +231,21 @@ def apply_orchestrator_task_intent(asset_context: dict[str, Any] | None, task_in
         return {**asset_context, "orchestrator_task_intent": payload}
     updated = deepcopy(asset_context)
     relationship = _relationship_from_context(updated)
+    # A global creative decision cannot reassign the per-image content scope.
+    # Keep Claude's layout choices, but retain the canonical bindings, native
+    # inputs and evidence for each reference, including separate brand marks.
+    if relationship.get("source_copy_asset_ids") or relationship.get("style_only_asset_ids"):
+        plan = _task_intent_visual_grammar_plan(payload)
+        if plan:
+            relationship["template_visual_grammar_plan"] = plan
+            updated["template_visual_grammar_plan"] = plan
+        updated["orchestrator_task_intent"] = {
+            **payload,
+            "primary_relationship": relationship["primary_relationship"],
+            "content_extraction": relationship["content_extraction"],
+            "prompt_directive": relationship["prompt_directive"],
+        }
+        return updated
     uploaded_count = _relationship_uploaded_count(relationship) or len(updated.get("uploaded_assets") or [])
     target_surface, target_label, uploaded_role, fusion_mode = _task_intent_targets(
         primary_relationship,
@@ -561,6 +612,8 @@ def _task_relationship_model(
     uploaded_assets: list[dict[str, Any]],
     asset_inputs: list[CreativeRunAssetInput],
     template_locked: bool,
+    copy_ids: list[str] | None = None,
+    excluded_ids: list[str] | None = None,
 ) -> dict[str, Any]:
     asset_ids = _strategy_asset_ids(uploaded_assets)
     text = _relationship_source_text(
@@ -572,7 +625,11 @@ def _task_relationship_model(
     explicit_extraction = _relationship_explicit_extraction_requested(text) or _relationship_content_evidence_requested(text)
     if explicit_extraction and _hard_single_subject_requested(text) and not _layout_rejection_requested(text):
         explicit_extraction = False
+    if copy_ids or excluded_ids:
+        explicit_extraction = bool(copy_ids)
     replacement_requested = _relationship_replacement_requested(text)
+    if excluded_ids and set(asset_ids).issubset(excluded_ids):
+        replacement_requested = False
     food_requested = _relationship_food_requested(text)
     subject_requested = food_requested or _relationship_subject_requested(text)
     primary_relationship = "no_uploaded_assets"
@@ -622,13 +679,20 @@ def _task_relationship_model(
             uploaded_asset_count=len(asset_ids),
         ),
     }
+    if copy_ids:
+        relationship["source_copy_asset_ids"] = copy_ids
+        relationship["prompt_directive"] = (
+            "Use the attached document as the factual source. Reflow its readable entries within the chosen frame."
+        )
+    if excluded_ids:
+        relationship["style_only_asset_ids"] = excluded_ids
     if asset_ids:
         relationship["asset_relationships"] = [
             {
                 "asset_id": asset_id,
-                "relationship": primary_relationship,
-                "target_surface": target_surface,
-                "target_label": target_label,
+                "relationship": primary_relationship if not copy_ids or asset_id in copy_ids else "free_reference",
+                "target_surface": target_surface if not copy_ids or asset_id in copy_ids else None,
+                "target_label": target_label if not copy_ids or asset_id in copy_ids else None,
             }
             for asset_id in asset_ids[:8]
         ]
@@ -1733,6 +1797,14 @@ def _role_for_prompt_intent(
     task_relationship_model: dict[str, Any] | None = None,
 ) -> tuple[str, ConstraintStrength, str | None]:
     source_text, _ = _intent_source_text(user_prompt=user_prompt, notes=notes, brief=brief)
+    relationship = task_relationship_model or {}
+    if brief.asset_id in relationship.get("style_only_asset_ids", []):
+        return role, strength, None
+    if relationship.get("source_copy_asset_ids"):
+        if (brief.asset_id in relationship["source_copy_asset_ids"]
+                and role in {"subject_reference", "composition_reference", "style_reference", "color_reference"}):
+            return "subject_reference", "required", "The original entries must remain readable when reflowed."
+        return role, strength, None
     if _task_relationship_replaces_template_subject(task_relationship_model):
         if role in {"logo_reference", "face_reference", "background_reference", "negative_reference"}:
             return role, strength, None
@@ -1786,6 +1858,12 @@ def _fusion_policy(
             "provider_input_required": True,
         }
     source_text, source = _intent_source_text(user_prompt=user_prompt, notes=notes, brief=brief)
+    relationship = task_relationship_model or {}
+    copy_ids = relationship.get("source_copy_asset_ids")
+    if (copy_ids and brief.asset_id not in copy_ids) or brief.asset_id in relationship.get("style_only_asset_ids", []):
+        # The global document action does not apply to a separate product or style input.
+        if role == "subject_reference":
+            source_text = notes or ""
     placement = _placement_intent(
         role=role,
         text=source_text,
@@ -1793,6 +1871,12 @@ def _fusion_policy(
         template_locked=template_locked,
         task_relationship_model=task_relationship_model,
     )
+    if role == "subject_reference" and copy_ids and brief.asset_id in copy_ids:
+        placement = {
+            "mode": "content_evidence", "target_surface": "semantic_content_slots",
+            "target_label": "the original entries and their corresponding details",
+            "source": "user_prompt", "instruction": relationship["prompt_directive"],
+        }
     fusion_mode = _fusion_mode(
         role=role,
         placement=placement,

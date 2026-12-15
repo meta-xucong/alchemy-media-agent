@@ -11,6 +11,8 @@ from hashlib import sha256
 import re
 from typing import Any
 
+from app.services.source_copy import SOURCE_COPY_GUIDANCE
+
 
 HARD_REFERENCE_ROLES = {"subject_reference", "logo_reference", "face_reference", "background_reference"}
 _DENSE_SOURCE_PATTERN = re.compile(
@@ -38,6 +40,10 @@ def build_reference_delivery_contract(asset_context: dict[str, Any] | None) -> d
     bindings = [item for item in binding_plan.get("bindings", []) if isinstance(item, dict)]
     template_locked = bool(context.get("template_lock_contract"))
     contracts = [_reference_intent_contract(binding, template_locked=template_locked) for binding in bindings]
+    indices = {item["asset_id"]: index for index, item in enumerate(context.get("provider_input_images") or [], 1)
+               if isinstance(item, dict) and item.get("asset_id")}
+    for intent in contracts:
+        intent["reference_index"] = indices.get(intent["asset_id"], intent["reference_index"])
     evidence = _source_evidence(context, contracts)
     composite_source = any(item["usage_mode"] == "composite_content" for item in contracts)
     dense_source = composite_source or _is_information_dense(context, evidence)
@@ -54,6 +60,9 @@ def build_reference_delivery_contract(asset_context: dict[str, Any] | None) -> d
         item["asset_id"] for item in contracts if item["provider_input_required"]
     )
     critical_field_ids = [item["field_id"] for item in evidence if item["required"]]
+    text_assets = {item["asset_id"] for item in contracts if item["usage_mode"] == "composite_content"}
+    ready = bool(critical_field_ids) and text_assets.issubset({item["asset_id"] for item in evidence if item["required"]})
+    reflow = bool(relationship.get("source_copy_asset_ids"))
     return {
         "contract_version": 1,
         "contract_id": _stable_id("rdc", context, contracts),
@@ -65,15 +74,15 @@ def build_reference_delivery_contract(asset_context: dict[str, Any] | None) -> d
         "requires_image_reference": bool(required_reference_ids),
         "information_dense": dense_source,
         "text_rendering": {
-            "mode": "deterministic_overlay" if source_text_evidence_required else "generative",
+            "mode": "deterministic_overlay" if source_text_evidence_required and not reflow else "generative",
             "required_field_ids": critical_field_ids,
-            "overlay_slots_required": bool(dense_source and critical_field_ids),
+            "overlay_slots_required": bool(dense_source and critical_field_ids and not reflow),
         },
         "acceptance": {
             "requires_pixel_review": bool(required_reference_ids or dense_source),
             "requires_source_text_evidence": source_text_evidence_required,
-            "source_text_evidence_ready": bool(evidence) if source_text_evidence_required else None,
-            "block_automatic_delivery": bool(source_text_evidence_required and not evidence),
+            "source_text_evidence_ready": ready if source_text_evidence_required else None,
+            "block_automatic_delivery": bool(source_text_evidence_required and not ready),
             "required_field_ids": critical_field_ids,
             "minimum_text_coverage": 1.0 if dense_source and critical_field_ids else None,
             "template_layout_policy": "selected_template" if template_locked else "creative_run",
@@ -120,10 +129,9 @@ def reference_delivery_prompt_section(contract: dict[str, Any] | None) -> str:
         # intent and makes the model overfit to an arbitrary extracted order.
         # The native input image remains the visual source; exact copy is used
         # only by the renderer/reviewer through the delivery contract.
-        parts.append(
-            "A private V2 source-evidence record exists for this reference. Preserve its visible business facts and source-to-item relationships; "
-            "use V2 deterministic typography when exact source copy must be rendered."
-        )
+        parts.append("A private V2 source-evidence record exists for this reference. Preserve its visible business facts and source-to-item relationships.")
+        if contract.get("text_rendering", {}).get("mode") == "generative":
+            parts.append(SOURCE_COPY_GUIDANCE)
     if contract.get("information_dense"):
         parts.append(
             "For information-dense source material, do not invent, reorder, or garble dates, prices, offer rules, CTA, or source-to-item relationships. "
@@ -247,7 +255,9 @@ def _source_evidence(context: dict[str, Any], contracts: list[dict[str, Any]]) -
             continue
         asset_id = str(asset.get("asset_id") or "")
         asset_contracts = contracts_by_asset.get(asset_id) or []
-        if not asset_contracts:
+        # A genuine style-only reference has no text authority. OCR availability
+        # on a brand mark or photo must not satisfy another image's requirement.
+        if not any(item["usage_mode"] == "composite_content" for item in asset_contracts):
             continue
         brief = _mapping(asset.get("brief"))
         detected = brief.get("detected_text") if isinstance(brief.get("detected_text"), list) else []
@@ -263,6 +273,7 @@ def _source_evidence(context: dict[str, Any], contracts: list[dict[str, Any]]) -
                     "value": value,
                     "value_hash": _hash(value),
                     "value_length": len(value),
+                    **({"box": item["box"]} if isinstance(item, dict) and item.get("box") else {}),
                     "confidence": confidence,
                     "required": any(
                         contract.get("usage_mode") == "composite_content" for contract in asset_contracts

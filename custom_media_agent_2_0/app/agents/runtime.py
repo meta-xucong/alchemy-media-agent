@@ -19,6 +19,7 @@ from app.schemas import (
 from app.services.case_intelligence import build_case_profile, get_prompt_case, search_prompt_cases
 from app.services.claude_orchestrator import orchestrate_creative_request
 from app.services.asset_binding import apply_orchestrator_task_intent, build_asset_context, provider_input_images_from_context
+from app.services.source_copy import source_copy_problem
 from app.services.generation import create_image_job, create_running_image_job
 from app.services.ids import new_id
 from app.services.poster_layout import poster_layout_requirements
@@ -238,6 +239,11 @@ class CreativeManagerRuntime:
                 selected_cases=[],
                 next_actions=[asset_binding_error],
             )
+        if problem := source_copy_problem(asset_context):
+            return self._save_run_stage(
+                request, run_id=run_id, trace_id=trace_id, created_at=created, status="waiting_for_user",
+                mode=fallback_mode, selected_cases=[], next_actions=[problem],
+            )
         fallback_retrieval_plan = self._build_retrieval_plan(request, fallback_mode, asset_context=asset_context)
         self._save_run_stage(
             request,
@@ -330,6 +336,12 @@ class CreativeManagerRuntime:
         if template_locked and orchestrator_decision.mode != "template_customize":
             orchestrator_decision = orchestrator_decision.model_copy(update={"mode": "template_customize"})
         asset_context = apply_orchestrator_task_intent(asset_context, orchestrator_decision.task_intent) or asset_context
+        if problem := source_copy_problem(asset_context, orchestrator_decision):
+            return self._save_run_stage(
+                request, run_id=run_id, trace_id=trace_id, created_at=created, status="waiting_for_user",
+                mode=fallback_mode, selected_cases=orchestrator_candidate_summaries, next_actions=[problem],
+                orchestrator_decision=orchestrator_decision,
+            )
         mode = orchestrator_decision.mode
         retrieval_plan = orchestrator_decision.case_retrieval_plan
         selected_cases = []

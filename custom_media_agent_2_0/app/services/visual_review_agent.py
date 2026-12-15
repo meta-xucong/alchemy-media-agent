@@ -150,8 +150,16 @@ def _review_content(output: ImageOutput, job: ImageJob) -> list[dict]:
             {"type": "image_url", "image_url": {"url": _local_image(path, reference=True)}},
         ])
     contract = variables.get("reference_delivery") or {}
-    source_facts = [{key: item[key] for key in ("field_id", "value", "required") if key in item}
+    source_facts = [{key: item[key] for key in ("field_id", "value", "required", "box") if key in item}
                     for item in contract.get("source_evidence", []) if isinstance(item, dict)]
+    source_check = (
+        "Match each required entry to the original pixels and its own group, amount and unit. "
+        "The box is the normalized source position [left,top,right,bottom], not a target layout. "
+        "Adjacent OCR fields may belong to different columns. Verify repeated values individually. "
+        "A resized list must still be readable. Placeholders, blur, missing rows or wrong pairings "
+        "fail even if generation_context requested them. Report missing or mismatched entries in issues. "
+        if source_facts else ""
+    )
     layout_regions = _locked_layout_regions(job)
     grammar = variables.get("visual_grammar_contract")
     process_cues = grammar.get("template_process_cues", "") if isinstance(grammar, dict) else ""
@@ -203,7 +211,7 @@ def _review_content(output: ImageOutput, job: ImageJob) -> list[dict]:
         "Only list a source field ID after checking its exact supplied value is visibly and legibly preserved in the generated image. "
         "Use at most 5 short notes/issues each, in Chinese for the user. references_match is false when required supplied references cannot be verified. "
         "A pass must have no issues. "
-        + poster_checks + layout_checks + typography_check
+        + source_check + poster_checks + layout_checks + typography_check
         + "\n"
         + json.dumps({"user_request": user_request,
                       "generation_context": variables.get("generation_prompt") or job.prompt_plan.prompt,
@@ -374,6 +382,11 @@ async def review_generated_job(job: ImageJob) -> ImageJob:
             verified_ids = supplied_ids.intersection(verdict.verified_source_fields)
             if acceptance.get("source_text_evidence_ready") and required_ids and required_ids.issubset(verified_ids):
                 risks = [risk for risk in risks if risk not in {"required_source_text_unverified", "reference_pixel_review_unavailable"}]
+            elif required_ids - verified_ids:
+                if "required_source_text_unverified" not in risks:
+                    risks.append("required_source_text_unverified")
+                if not issues:
+                    issues.append("原图明细未全部核实，请对照原图检查各项文字、数值和对应关系。")
             # A broad vision pass cannot certify missing source/file evidence.
             hard_risks = {
                 "reference_delivery_output_unreadable", "source_text_evidence_unavailable",

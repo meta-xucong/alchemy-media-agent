@@ -56,6 +56,21 @@ def verify_bridge_install(paths: RuntimePaths) -> None:
          cwd=paths.v2_root)
 
 
+def verify_source_ocr(paths: RuntimePaths) -> None:
+    # Run real inference once on the candidate, never during routine restarts.
+    # A successful import doesn't prove that native libraries and models load.
+    _run([str(paths.python), "-B", "-c", """
+from PIL import Image, ImageDraw, ImageFont
+from app.services.source_text_evidence import extract_source_text_evidence
+image = Image.new("RGB", (400, 100), "white")
+ImageDraw.Draw(image).text((20, 16), "LATTE 28", fill="black", font=ImageFont.load_default(size=48))
+lines, receipt = extract_source_text_evidence(image)
+text = "".join(row["text"] for row in lines).replace(" ", "").upper()
+if receipt.get("engine") != "rapidocr_onnxruntime" or "LATTE28" not in text:
+    raise RuntimeError("V2 OCR inference failed: " + str(receipt.get("status")))
+"""], cwd=paths.v2_root)
+
+
 def build_manifest(paths: RuntimePaths) -> dict[str, object]:
     return {
         "schema_version": SCHEMA_VERSION,
@@ -108,6 +123,7 @@ def write_manifest(paths: RuntimePaths) -> None:
     _run([str(paths.python), "-m", "pip", "check"], cwd=paths.v2_root)
     _run([str(paths.python), "-c", "import app.main; import httpx, httpcore"], cwd=paths.v2_root)
     verify_bridge_install(paths)
+    verify_source_ocr(paths)
     paths.manifest.write_text(
         json.dumps(build_manifest(paths), ensure_ascii=True, sort_keys=True, separators=(",", ":")) + "\n",
         encoding="utf-8",

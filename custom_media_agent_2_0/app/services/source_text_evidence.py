@@ -15,7 +15,11 @@ import os
 from pathlib import Path
 import shutil
 from functools import lru_cache
+from threading import Lock
 from typing import Any
+
+
+_engine_lock = Lock()
 
 
 def extract_source_text_evidence(image: Any) -> tuple[list[dict[str, Any]], dict[str, Any]]:
@@ -25,9 +29,12 @@ def extract_source_text_evidence(image: Any) -> tuple[list[dict[str, Any]], dict
     It never contains extracted text itself.
     """
 
-    rapidocr = _rapidocr_backend()
-    if rapidocr is not None:
-        return _extract_with_rapidocr(rapidocr, image)
+    # RapidOCR shares mutable detection buffers. Bound process memory during
+    # concurrent uploads, including the first load of the native sessions.
+    with _engine_lock:
+        rapidocr = _rapidocr_backend()
+        if rapidocr is not None:
+            return _extract_with_rapidocr(rapidocr, image)
     backend = _tesseract_backend()
     if backend is None:
         return [], {
@@ -64,7 +71,7 @@ def _rapidocr_backend() -> Any | None:
     try:
         from rapidocr_onnxruntime import RapidOCR
 
-        return RapidOCR()
+        return RapidOCR(intra_op_num_threads=1, inter_op_num_threads=1)
     except Exception:
         return None
 
@@ -92,7 +99,14 @@ def _extract_with_rapidocr(engine: Any, image: Any) -> tuple[list[dict[str, Any]
         except (TypeError, ValueError):
             confidence = 0.0
         if text and confidence >= 0.35:
-            evidence.append({"text": text, "confidence": round(confidence, 3), "source": "local_ocr"})
+            field = {"text": text, "confidence": round(confidence, 3), "source": "local_ocr"}
+            # OCR reading order interleaves columns. Preserve the source location
+            # so repeated prices can be checked against the correct item.
+            if item[0] is not None:
+                x, y = zip(*item[0])
+                field["box"] = [round(float(v) / extent, 4) for v, extent in
+                                zip((min(x), min(y), max(x), max(y)), image.size * 2)]
+            evidence.append(field)
     return evidence[:80], {
         "status": "extracted" if evidence else "no_text_detected",
         "engine": "rapidocr_onnxruntime",

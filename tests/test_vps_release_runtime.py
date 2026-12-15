@@ -159,6 +159,19 @@ def test_runtime_preflight_imports_lazy_bridge_dependency(tmp_path, monkeypatch)
     assert calls[0][1]["cwd"] == paths.v2_root
 
 
+def test_v2_candidate_requires_real_source_ocr_before_writing_manifest(tmp_path, monkeypatch):
+    _, paths = _prepared_release(tmp_path)
+    calls = []
+    monkeypatch.setattr(_MODULE, "_run", lambda args, **kwargs: calls.append((args, kwargs)))
+    _MODULE.write_manifest(paths)
+    command, kwargs = next((args, kw) for args, kw in calls if "extract_source_text_evidence" in args[-1])
+    assert command[0] == str(paths.python) and kwargs["cwd"] == paths.v2_root
+    assert "LATTE28" in command[-1] and "rapidocr_onnxruntime" in command[-1]
+    for filename in ("requirements.txt", "pyproject.toml"):
+        manifest = Path(__file__).parents[1] / "custom_media_agent_2_0" / filename
+        assert "rapidocr-onnxruntime==" in manifest.read_text(encoding="utf-8")
+
+
 def test_actual_workflows_install_bridge_before_manifest():
     root = Path(__file__).parents[1]
     for name in ("candidate", "activate"):

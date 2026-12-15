@@ -50,6 +50,7 @@ from app.services.typography_design import (
 from app.services import task_queue
 from app.services.task_queue import StaleTaskClaim
 from app.services.asset_binding import build_asset_context
+from app.services.source_copy import copy_instruction
 from app.services.uploaded_assets import get_uploaded_asset
 from app.services.visual_signals import build_case_visual_signals, template_prompt_evidence
 from app.services.visual_grammar_lock import TEMPLATE_COLOR_LAYOUT_GUIDANCE, TEMPLATE_LAYOUT_RULE, build_visual_grammar_contract
@@ -2021,6 +2022,8 @@ def _build_checkpoint_stage_prompt(
         payload.pop("visual_grammar_contract", None)
     if stage_name.startswith("generation_decision"):
         payload["rules"] += " Write one provider prompt. No variants."
+    if copy_rule := copy_instruction(task_relationship_model):
+        payload["rules"] += " " + copy_rule
     if template_case_id:
         payload["rules"] += " " + TEMPLATE_COLOR_LAYOUT_GUIDANCE
     if layout_regions:
@@ -3216,6 +3219,7 @@ def _build_workspace(
         CLAUDE_LOCAL_TYPOGRAPHY_GUIDANCE if local_typography_edit else "\n".join(
             [
                 "# Claude Image Creative Orchestrator Mission",
+                copy_instruction(asset_context.get("task_relationship_model") or {}),
                 "",
                 "- 你是 Custom Media Agent 2.0 的最高层中枢大脑，不是普通检索器。",
                 "- 你的任务是审美判断、案例取舍、提示词策略、生成调度和质量门禁。",
@@ -3429,6 +3433,8 @@ def _build_inline_json_prompt(workspace: Path) -> str:
     asset_instructions = _user_asset_instructions(context)
     if asset_instructions:
         payload["user_asset_instructions"] = asset_instructions
+    if copy_rule := copy_instruction(task_relationship_model):
+        payload["rules"] += " " + copy_rule
     if template_case_id:
         payload["rules"] += " " + TEMPLATE_COLOR_LAYOUT_GUIDANCE
     if visual_grammar_contract.get("template_layout_regions"):
@@ -4013,7 +4019,7 @@ def _decision_cache_schema(request: CreateCreativeRunRequest) -> str:
     suffix = "_locked_layout" if request.template_case_id else ""
     if _local_typography_request(request.model_dump()):
         suffix = "_source_typography"
-    return _CLAUDE_DECISION_CACHE_SCHEMA + suffix
+    return _CLAUDE_DECISION_CACHE_SCHEMA + suffix + ("_source_copy_v1" if request.assets else "")
 
 
 def _local_typography_request(request: dict[str, Any]) -> bool:

@@ -99,6 +99,12 @@ def compose_prompt_plan(
     blank_qr_reserve = not (asset_context or {}).get("uploaded_assets") and requests_blank_poster_qr_space(user_prompt)
     task_intent_payload = {} if local_typography_edit else _task_intent_payload(orchestrator_decision, asset_context=asset_context)
     language_lock = _language_lock_from_task_intent(task_intent_payload)
+    source_copy = ((asset_context or {}).get("task_relationship_model") or {}).get("source_copy_asset_ids")
+    if source_copy and language_lock.get("locked"):
+        language_lock["prompt_instruction"] = (
+            f"Use {language_lock.get('language') or 'the requested language'} for new copy. "
+            "Retain original spelling and bilingual labels unless the user asks to translate them."
+        )
     information_integrity = (
         visual_grammar_contract.get("information_integrity")
         if isinstance(visual_grammar_contract, dict) and isinstance(visual_grammar_contract.get("information_integrity"), dict)
@@ -147,11 +153,16 @@ def compose_prompt_plan(
             negative_prompt,
             [
                 "English template copy",
-                "foreign-language visible text",
+                *([] if source_copy else ["foreign-language visible text"]),
                 "untranslated template labels",
                 "placeholder recipe text",
             ],
         )
+    if source_copy:
+        negative_prompt = _remove_negative_terms(negative_prompt, {
+            "text", "words", "readable text", "legible text", "prices", "foreign-language visible text",
+            "文字", "文字信息", "可读文字", "价格", "明细", "英文", "英文文字",
+        })
     provider_parameters = _build_provider_parameters(
         output,
         orchestrator_decision,

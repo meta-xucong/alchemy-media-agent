@@ -14665,8 +14665,9 @@ async function runV2SimpleMode() {
       finishSimpleProgress("v2", "completed", notice.message, notice.type);
       updateSimpleNotice("v2", notice.message, notice.type);
     } else if (run) {
-      finishSimpleProgress("v2", v2StatusStageMap[run.status] || "failed", `V2 Agent 链路已返回：${v2SimpleRunStatusLabel(run.status)}。`, run.status === "failed" ? "error" : "warning");
-      updateSimpleNotice("v2", `V2 Agent 链路已返回：${v2SimpleRunStatusLabel(run.status)}。`, run.status === "failed" ? "error" : "warning");
+      const notice = v2RunNotice(run);
+      finishSimpleProgress("v2", v2StatusStageMap[run.status] || "failed", notice.message, notice.type);
+      updateSimpleNotice("v2", notice.message, notice.type);
     } else {
       finishSimpleProgress("v2", "failed", "V2 Agent 未完成，请查看结果区错误提示。", "error");
       updateSimpleNotice("v2", "V2 Agent 未完成，请查看结果区错误提示。", "error");
@@ -16510,8 +16511,12 @@ async function runV2Creative(options = {}) {
     if (shouldShowV2ProfessionalProgress(options)) {
       finishV2Progress(v2StatusStageMap[run.status] || "completed", notice.message, notice.type);
     }
-    showGlobalToast("V2.0 Agent 已完成出图流程。");
-    scrollV2HomeResultsIntoView(run);
+    if (run.status === "completed" && notice.type === "success") {
+      showGlobalToast("V2.0 Agent 已完成出图流程。");
+    } else {
+      showGlobalToast(notice.message, notice.type);
+    }
+    if (run.generation_jobs?.some(job => job.outputs?.length)) scrollV2HomeResultsIntoView(run);
     await loadV2History({ silent: true, invalidate: true });
     await refreshVeyraAccountPanelAfterHistoryChange();
     return run;
@@ -16693,8 +16698,9 @@ function v2RunNotice(run) {
     return { message: "V2.0 已根据安全策略阻断本次请求。", type: "warning" };
   }
   if (run?.status === "waiting_for_user") {
-    return { message: "V2.0 需要用户确认后才能继续生成。", type: "warning" };
+    return { message: run.next_actions?.[0] || "V2.0 需要用户确认后才能继续生成。", type: "warning" };
   }
+  if (run?.status === "cancelled") return { message: "任务已取消。", type: "warning" };
   const job = run?.generation_jobs?.[0];
   if (job?.status === "failed") {
     return { message: `V2.0 Agent 失败：${job.error?.message || "真实出图未完成"}。`, type: "error" };

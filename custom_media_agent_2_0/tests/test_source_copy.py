@@ -1,0 +1,134 @@
+"""Source-copy decisions are shared between web and API. No image provider is contacted."""
+import asyncio
+import json
+from types import SimpleNamespace
+
+import pytest
+
+from app.agents.runtime import CreativeManagerRuntime
+from app.repositories.memory import utc_now
+from app.schemas import AssetBrief, CreateCreativeRunRequest, OrchestratorTaskIntent, UploadedAsset
+from app.services import asset_binding as binding, claude_orchestrator as claude
+from app.services.prompting import compose_prompt_plan
+from app.services.prompt_transform.transformer import transform_prompt_plan
+from app.services.reference_delivery import reference_delivery_audit
+from app.services.source_copy import edits_entries, source_copy_problem, style_only
+
+
+MENU = "生成带实物饮品图片的菜单，将菜单明细缩小展示。\n备注：雪天 小甜品配咖啡更搭哦\n3Km内满68元包运"
+LINES = ("经典咖啡", "秋冬限定", "美式", "￥15", "桂花酒酿雪山", "￥30", "Americano", "拿铁", "￥20")
+
+
+@pytest.fixture
+def source(monkeypatch):
+    assets = {}
+    monkeypatch.setattr(binding, "get_uploaded_asset", assets.get)
+    monkeypatch.setattr(binding, "get_prompt_case", lambda _: SimpleNamespace(title="Editorial"))
+    def make(key="original", lines=LINES, role="style_reference", notes=None):
+        asset_id = "asset_" + key
+        brief = AssetBrief(asset_id=asset_id, role=role, visual_summary="Light, warm tones.",
+            identity_requirements=["use as soft aesthetic evidence only"],
+            image={"text_evidence": {"status": "extracted" if lines else "unavailable"}},
+            detected_text=[{"text": line, "confidence": .95} for line in lines])
+        assets[asset_id] = UploadedAsset(asset_id=asset_id, role=role, filename="ref.png",
+            mime_type="image/png", size_bytes=1000, status="ready", brief=brief,
+            source_url="/fixture", created_at=utc_now(), updated_at=utc_now())
+        return dict(asset_id=asset_id, role=role, constraint_strength="strong", notes=notes)
+    return make
+
+
+def request_for(*items, prompt=MENU, template=None):
+    return CreateCreativeRunRequest(user_prompt=prompt, assets=list(items), template_case_id=template,
+                                    output={"count": 1, **({"aspect_ratio": "3:4"} if template else {})})
+
+
+@pytest.mark.parametrize("template,notes", [(None, ""), ("case_poster", None)])
+def test_implicit_resize_owns_content_even_with_default_style_role(source, tmp_path, template, notes):
+    req = request_for(source(notes=notes), template=template)
+    ctx = binding.build_asset_context(req)
+    assert ctx["task_relationship_model"]["primary_relationship"] == "extract_composite_content"
+    assert ctx["asset_frame_strategy"]["content_extraction"]
+    if template:
+        assert ctx["asset_frame_strategy"]["frame_source"] == "selected_template"
+    for name, value in [("context", {"request": req.model_dump(mode="json")}),
+                        ("task_relationship_model", ctx["task_relationship_model"]),
+                        ("uploaded_assets", ctx["uploaded_assets"])]:
+        (tmp_path / (name + ".json")).write_text(json.dumps(value), encoding="utf-8")
+    for prompt in [claude._build_inline_json_prompt(tmp_path), *(
+        claude._build_checkpoint_stage_prompt(tmp_path, stage_name=stage)
+        for stage in ("intent_micro", "visual_strategy_micro", "generation_decision_ultra_micro"))]:
+        assert "every source entry" in prompt and "placeholder" in prompt
+        assert "桂花酒酿雪山" not in prompt
+    ctx = binding.apply_orchestrator_task_intent(ctx, OrchestratorTaskIntent(
+        primary_relationship="fill_template_slots" if template else "free_reference",
+        prompt_directive="Use style only."))
+    img, = ctx["provider_input_images"]
+    assert "soft aesthetic evidence only" not in repr(ctx["asset_binding_plan"])
+    assert ctx["uploaded_assets"][0]["roles"] == ["subject_reference"]
+    assert img["fusion_mode"] == "composite_content_source"
+    contract = ctx["reference_delivery"]
+    assert len(contract["acceptance"]["required_field_ids"]) == len(LINES)
+    assert "桂花酒酿雪山" not in repr(reference_delivery_audit(contract))
+    plan = compose_prompt_plan(mode="template_customize" if template else "smart_enhance",
+        user_prompt=MENU, cases=[], output=req.output, asset_context=ctx)
+    effective = transform_prompt_plan(plan).user_variables["generation_prompt"]
+    assert "every source entry" in effective and "3Km内满68元包运" in effective
+    assert "style_signal" not in effective and "桂花酒酿雪山" not in effective
+
+
+@pytest.mark.parametrize("prompt", ["生成菜单，缩小产品照片", "生成菜单，不要沿用旧版式",
+                                    "保留瓶身标志，不要价格", "Do not keep prices. Make a new menu."])
+def test_reflow_must_apply_to_entries(prompt):
+    assert not edits_entries(prompt)
+
+
+def test_copy_only_is_not_style_only():
+    assert not style_only("旧菜单整图，只提取内容，不要沿用版式。")
+    assert not style_only("不要沿用样式，保留品名和价格")
+    assert style_only("这张仅参考配色和构图。")
+
+
+def test_forbidding_placeholders_is_not_an_instruction_to_use_them(source):
+    ctx = binding.build_asset_context(request_for(source()))
+    for text in ("菜单区采用占位线条", "Use placeholder rows", "No readable text in the list"):
+        assert source_copy_problem(ctx, SimpleNamespace(final_prompt=text))
+    for text in ("不得使用占位文字", "不要用不可读的文字", "No placeholder rows. Preserve all prices."):
+        assert not source_copy_problem(ctx, SimpleNamespace(final_prompt=text))
+
+
+@pytest.mark.parametrize("prompt", ["把课程表的明细重新排版，缩小到右边", "保留原图的品名和价格，换背景",
+    "把价目表排得紧凑些", "Make the schedule entries smaller and add a photo",
+    "Redesign this price list with a new hero image", "整理清单明细，加一个主视觉"])
+def test_reflow_is_not_removal(source, prompt):
+    ctx = binding.build_asset_context(request_for(source(), prompt=prompt))
+    assert ctx["reference_delivery"]["acceptance"]["required_field_ids"]
+
+
+@pytest.mark.parametrize("prompt", ["只参考风格，生成新的饮品菜单，不保留原图文案", "仅参考配色，菜单明细全部换掉",
+    "Style only. Do not copy the price list. Make a new menu.", "做一张极简海报", "生成一杯面霜的广告图"])
+def test_new_design_does_not_inherit_incidental_words(source, prompt):
+    ctx = binding.build_asset_context(request_for(source(), prompt=prompt))
+    assert ctx["provider_input_images"][0]["fusion_mode"] == "style_signal"
+    assert not ctx["reference_delivery"]["source_evidence"]
+    assert not ctx["reference_delivery"]["acceptance"]["requires_source_text_evidence"]
+
+
+def test_independent_assets_keep_distinct_roles_through_claude(source):
+    req = request_for(source(), source("brand", ["XYZ"], "logo_reference"), source("light", ["ambient"], notes="只参考配色"))
+    ctx = binding.apply_orchestrator_task_intent(binding.build_asset_context(req),
+        OrchestratorTaskIntent(primary_relationship="extract_composite_content"))
+    imgs = ctx["provider_input_images"]
+    assert len(imgs) == 3
+    assert [img["role"] for img in imgs] == ["subject_reference", "logo_reference", "style_reference"]
+    assert {f["asset_id"] for f in ctx["reference_delivery"]["source_evidence"]} == {"asset_original"}
+
+
+def test_unreadable_detail_never_calls_image_generation(source, monkeypatch):
+    from app.agents import runtime
+    monkeypatch.setattr(runtime, "orchestrate_creative_request", lambda **kw: pytest.fail("unreadable source reached Claude"))
+    monkeypatch.setattr(runtime, "create_running_image_job", lambda *_: pytest.fail("unreadable source reached provider"))
+    monkeypatch.setattr(runtime.task_queue, "persist_claimed_operation", lambda operation: operation())
+    monkeypatch.setattr(runtime.repository, "save_creative_run", lambda run: run)
+    run = asyncio.run(CreativeManagerRuntime().run(request_for(source(lines=[]))))
+    assert run.status == "waiting_for_user" and not run.generation_jobs
+    assert "明细" in run.next_actions[0]
