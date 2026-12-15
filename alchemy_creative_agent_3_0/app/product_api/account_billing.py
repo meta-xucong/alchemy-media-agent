@@ -31,5 +31,12 @@ class V3AccountImageBillingCheckpoint(BaseModel):
     auto_retry_exhausted: bool = False
 
     @property
+    def settlement_paused(self) -> bool:
+        return bool(self.output_ids and not self.charged and (
+            self.code == "insufficient_balance"
+            or (self.code == "wallet_unavailable" and self.auto_retry_exhausted)
+        ))
+
+    @property
     def amount(self) -> Decimal:
         return (self.unit_price or Decimal("0")) * len(self.output_ids)

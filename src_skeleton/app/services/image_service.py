@@ -691,6 +691,7 @@ async def _run_image_request(
     *,
     edit: bool,
     allow_terminal_bridge_reconciliation: bool = False,
+    settlement_owner: int | None = None,
 ) -> GenerationJob:
     # Serialise product checkpoint/billing/ACK, including simultaneous GET polls.
     with _primary_job_locks_guard:
@@ -701,7 +702,14 @@ async def _run_image_request(
         if not acquired:
             await asyncio.sleep(0.05)
     try:
+        from app.services.image_recovery import settlement_paused
         current = repository.get_job(job.id)
+        if current and settlement_paused(current):
+            debit = current.raw_response_summary["primary_image_transport"]["debit"]
+            if not settlement_owner or settlement_owner != debit.get("user_id"):
+                return current
+        elif settlement_owner is not None:
+            return current or job
         reconciliation_task_ids = {}
         if allow_terminal_bridge_reconciliation and current:
             from app.services.primary_image_transport import overdue_bridge_task_ids
@@ -863,6 +871,9 @@ async def _run_image_request_owned(
             if primary_handled:
                 from render_bridge_primary.recovery import retry_wallet_error
                 job.error.retryable = retry_wallet_error(exc, resuming=bool(frozen_debit))
+                if not job.error.retryable:
+                    job.error.detail = {**(job.error.detail or {}), "state": "billing_finalization_paused"}
+                    job.error.message = "图片已保留，请在原任务上继续结算。"
             job.updated_at = now_iso()
             saved = repository.save_job(job, primary_reconciliation_task_ids=existing_task_ids)
             _emit_image_events(saved)

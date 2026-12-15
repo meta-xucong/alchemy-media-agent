@@ -55,3 +55,29 @@ For the stand-alone V2 process a maintenance pass with zero successes can
 mean a registration outage. The durable pending queue, not the success count,
 is authoritative for the next wakeup. Keep maintenance outside the generation
 slot budget.
+
+After automatic settlement stops, the old client still promises an automatic
+debit on status refresh. That would either strand the owner or encourage a new
+submission. Only an owner click on a held task may continue its original
+settlement. Both clients use the product's existing job or session ID.
+A preflight refusal, a transient automatic retry, a delivered task or a missing
+original must not present this action. A stale action cannot create a job.
+
+Two callbacks can observe the same pending state before either gets the
+execution lock. The second callback was able to retry an already paused
+wallet. Re-read under the existing lock. Only an explicit, matching settlement
+owner may cross a held debit. Queue fencing continues to own queue claims.
+
+## Offline acceptance
+
+The recovery checks passed on V1, V2 direct and queued, V3 and Lab in
+isolated stores. The Python suites passed 552 tests and skipped the invalid
+Windows filename case. All 335 JavaScript tests passed. The settlement
+control was exercised in offline Chrome in Chinese and English at 320, 390
+and 1440 CSS pixels. Each click used one simulated resume request.
+
+The storage version is a local change detector. It does not authenticate a
+file that was replaced while preserving all recorded filesystem attributes.
+Pre-existing records without a version retain their previous evidence rules.
+Wallet tests use simulated idempotent receipts. No production changes,
+historical replays or external image generation were part of this phase.

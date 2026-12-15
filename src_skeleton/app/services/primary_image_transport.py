@@ -471,7 +471,7 @@ async def finish_primary(job, request):
             repository.complete_primary_delivery(job.id, [o.id for o in durable.outputs])
 
 
-async def resume_primary_job(job_id):
+async def resume_primary_job(job_id, *, settlement_owner=None):
     from app.services.image_service import _run_image_request
     job = repository.get_job(job_id)
     if not job or not frozen_request(job):
@@ -498,7 +498,8 @@ async def resume_primary_job(job_id):
         )
     if job.status in {JobStatus.failed, JobStatus.canceled, JobStatus.rejected}:
         return job
-    return await _run_image_request(job, frozen_request(job), edit=bool(job.raw_response_summary[KEY].get("edit")))
+    return await _run_image_request(job, frozen_request(job), edit=bool(job.raw_response_summary[KEY].get("edit")),
+                                    settlement_owner=settlement_owner)
 
 
 async def cancel_primary_job(job_id):

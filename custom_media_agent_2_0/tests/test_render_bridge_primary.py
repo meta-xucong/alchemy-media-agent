@@ -1660,6 +1660,7 @@ def test_wallet_hold_is_bounded_across_restart(isolated, monkeypatch, declined, 
             ticks.append(queue_worker.process_next_task_once(CreativeManagerRuntime(), "after-restart"))
         assert ticks == [True, not declined, False]
         assert task_queue.get_run_snapshot(req.run_id).status == "failed"
+        assert task_queue.get_run_snapshot(req.run_id).generation_jobs[0].error["detail"]["state"] == "billing_finalization_paused"
         assert len(calls) == (1 if declined else 2)
         funded = True
         task_queue.resume_bridge_owned_task(task_id=claim.task_id, run_id=req.run_id, job_id=job.job_id)
@@ -1669,6 +1670,15 @@ def test_wallet_hold_is_bounded_across_restart(isolated, monkeypatch, declined, 
         job = repository.get_image_job(job.job_id)
     else:
         first = asyncio.run(generation.create_image_job(req, job_id="settle"))
+        async def admitted(callback):
+            return await callback()
+        monkeypatch.setattr(main, "run_with_generation_capacity", admitted)
+        async def competing_workers():
+            async with main._direct_resume_locks.setdefault(first.job_id, asyncio.Lock()):
+                ticks = [asyncio.create_task(main._recover_direct_job(first.job_id)) for _ in range(2)]
+                await asyncio.sleep(0)
+            await asyncio.gather(*ticks)
+        asyncio.run(competing_workers())
         for _ in range(3):
             asyncio.run(main._recover_direct_job(first.job_id))
         assert len(calls) == (1 if declined else 2)

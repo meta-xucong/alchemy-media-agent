@@ -1331,9 +1331,13 @@ def _bridge_job_request(job_id: str, request: Request, authorization: str, *, al
     return record
 
 
-async def _continue_direct_job(job_id, request):
+async def _continue_direct_job(job_id, request, *, unattended=False):
     # The direct resume endpoint and the lifespan worker share one executor.
     async with _direct_resume_locks.setdefault(job_id, asyncio.Lock()):
+        if unattended:
+            current = repository.get_image_job(job_id)
+            if not current or current.status not in {"queued", "running"}:
+                return current
         job = await create_image_job(request, job_id=job_id, _resume_only=True)
         run = repository.get_creative_run(job.run_id) if job.run_id else None
         if run is not None:
@@ -1354,8 +1358,8 @@ async def _recover_direct_job(job_id: str) -> bool:
         request = render_bridge_primary.frozen_request(record)
         if request.veyra_user_id != job.veyra_user_id or request.run_id != job.run_id:
             return False
-        result = await _continue_direct_job(job_id, request)
-        return result.status == "queued" and (result.error or {}).get("retryable") is True
+        result = await _continue_direct_job(job_id, request, unattended=True)
+        return bool(result and result.status == "queued" and (result.error or {}).get("retryable") is True)
 
     try:
         return await run_with_generation_capacity(resume)

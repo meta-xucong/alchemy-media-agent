@@ -301,7 +301,7 @@ async def create_image_job(
         try:
             billing_result = await VeyraSub2APIClient().debit(**debit_arguments)
         except (VeyraInsufficientBalance, VeyraAuthError) as exc:
-            error = _billing_provider_error(exc)
+            error = _billing_provider_error(exc, settlement=bool(frozen))
             if frozen:
                 from render_bridge_primary.recovery import retry_wallet_error
                 error.retryable = retry_wallet_error(exc, resuming=bool(finalization.get("resuming")))
@@ -701,17 +701,17 @@ def _billing_metadata(result) -> dict | None:
     }
 
 
-def _billing_provider_error(error: Exception) -> V2ImageProviderError:
+def _billing_provider_error(error: Exception, *, settlement: bool = False) -> V2ImageProviderError:
     if isinstance(error, VeyraInsufficientBalance):
         return VeyraBillingProviderError(
-            "账户余额不足，请先充值后再生成。",
+            "图片已保留，请补足积分后在原任务上继续结算。" if settlement else "账户余额不足，请先充值后再生成。",
             provider="veyra_billing",
             code="veyra_insufficient_balance",
             retryable=False,
             detail={"reason": "user_balance_insufficient"},
         )
     return VeyraBillingProviderError(
-        "Veyra billing failed.",
+        "图片已保留，等待确认原任务的结算结果。" if settlement else "Veyra billing failed.",
         provider="veyra_billing",
         code=getattr(error, "code", "veyra_billing_error"),
         retryable=True,

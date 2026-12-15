@@ -315,6 +315,25 @@ def test_live_settlement_after_partial_review_never_reopens_generation(offline_w
     assert w.debits == [(41, Decimal("1.00"), w.job)] * (1 if failure == "insufficient_balance" else 2)
     assert record.account_image_billing.charged == (failure == "response_lost")
     assert wallet == ({w.job: Decimal("1.00")} if failure == "response_lost" else {})
+    if failure != "response_lost":
+        assert w.service.get_job(w.job).metadata["image_billing"]["resume_required"] is True
+        before = list(w.debits)
+        monkeypatch.setattr(main, "_require_v3_job_visible", lambda *a: 42)
+        with pytest.raises(main.HTTPException):
+            asyncio.run(main.v3_resume_settlement(w.job, None, ""))
+        assert w.debits == before
+        monkeypatch.setattr(main, "_require_v3_job_visible", lambda *a: 41)
+        def funded(user, amount, job):
+            w.debits.append((user, amount, job))
+            wallet.setdefault(job, amount)
+        monkeypatch.setattr(w.service.account_image_billing, "debit", funded)
+        asyncio.run(main.v3_resume_settlement(w.job, None, ""))
+        with pytest.raises(main.HTTPException) as stale:
+            asyncio.run(main.v3_resume_settlement(w.job, None, ""))
+        assert stale.value.status_code == 409
+        assert w.debits == before + [before[0]]
+        assert wallet == {w.job: Decimal("1.00")} and len(w.calls) == 2
+        assert w.service.job_store.get(w.job).status.value == "generated"
 
 
 def test_unknown_api_acceptance_does_not_create_a_replacement(offline_worker, monkeypatch):

@@ -1,6 +1,9 @@
 // English UI copy keyed by the Chinese text used in the Alchemy frontend.
 // Keep user-entered content and API values out of this catalog.
 window.AlchemyUiEnglish = Object.freeze({
+  "图片已保留，请在原任务上继续结算。": "Your images are saved. Resume payment for this task.",
+  "图片已保留，请补足积分后在原任务上继续结算。": "Your images are saved. Top up, then resume payment for this task.",
+  "图片已保留，等待确认原任务的结算结果。": "Your images are saved. Payment confirmation is pending.",
   "0 个": "0 items",
   "0 张": "0 images",
   "01 / 创建": "01 / Create",

@@ -4090,11 +4090,7 @@ class V3ProductApiService:
                 _trusted_body_refresh_analysis_context=_trusted_body_refresh_analysis_context,
                 _trusted_generate_continuation=_trusted_generate_continuation,
             )
-        with self._billing_job_locks_guard:
-            job_lock = self._billing_job_locks.get(job_id)
-            if job_lock is None:
-                job_lock = Lock()
-                self._billing_job_locks[job_id] = job_lock
+        job_lock = self._billing_lock_for(job_id)
         if not job_lock.acquire(blocking=False):
             return self.get_job(job_id)
         try:
@@ -4553,6 +4549,32 @@ class V3ProductApiService:
             and record.account_image_billing
             and record.account_image_billing.output_ids
         )
+
+    def _billing_lock_for(self, job_id: str):
+        with self._billing_job_locks_guard:
+            job_lock = self._billing_job_locks.get(job_id)
+            if job_lock is None:
+                job_lock = Lock()
+                self._billing_job_locks[job_id] = job_lock
+            return job_lock
+
+    def resume_account_settlement(self, job_id: str, owner: int) -> bool:
+        # Recheck under the generator's lock. Even a stale button can only
+        # settle an existing reviewed set, never open a new execution.
+        lock = self._billing_lock_for(job_id)
+        if not lock.acquire(blocking=False):
+            return False
+        try:
+            record = self.job_store.get(job_id)
+            if (not record or not self._billing_owns_finalization(record)
+                    or record.generation_result is None or record.request.metadata.get("veyra_user_id") != owner
+                    or record.account_image_billing.user_id != owner
+                    or not record.account_image_billing.settlement_paused):
+                return False
+            self._finalize_reviewed_image_delivery(record)
+            return True
+        finally:
+            lock.release()
 
     def account_image_billing_retry_owner(self, job_id: str) -> int | None:
         record = self.job_store.get(job_id)
@@ -13561,6 +13583,7 @@ class V3ProductApiService:
             "status": state, "amount": format(bill.amount, "f"),
             **({"unit_price": format(bill.unit_price, "f")} if bill.unit_price is not None else {}),
             **({"code": bill.code} if bill.code else {}),
+            **({"resume_required": True} if state == "pending" and bill.settlement_paused else {}),
         }
         return status
 

@@ -758,12 +758,19 @@ def test_wallet_hold_survives_ticks_and_owner_can_resume(runtime, monkeypatch, p
             tick = recovery._resume_image
         for _ in range(3):
             await tick(target.id)
+        # Simulate a stale continuation that read 'generating' before the pause.
+        if product == "lab":
+            await lab.run_exploration_session(target.id)
+        else:
+            await primary.resume_primary_job(target.id)
         assert len(calls) == (1 if declined else 2)
         funded = True
         if product == "lab":
-            await main.get_rare_style_explorer_session(target.id, None, "")
+            payload = await main.get_rare_style_explorer_session(target.id, None, "")
+            assert payload["session"]["variants"][0]["error"]["detail"]["state"] == "billing_finalization_paused"
         else:
-            await main.get_image_job(target.id, None, "")
+            held = await main.get_image_job(target.id, None, "")
+            assert held.error.detail["state"] == "billing_finalization_paused"
         assert len(calls) == (1 if declined else 2)
         if product == "lab":
             await main.resume_lab_settlement(target.id, None, "")
@@ -771,6 +778,10 @@ def test_wallet_hold_survives_ticks_and_owner_can_resume(runtime, monkeypatch, p
         else:
             await main.resume_image_settlement(target.id, None, "")
             assert repository.get_job(target.id).status == JobStatus.ready
+        repeat = main.resume_lab_settlement if product == "lab" else main.resume_image_settlement
+        with pytest.raises(main.HTTPException) as stale:
+            await repeat(target.id, None, "")
+        assert stale.value.status_code == 409
         assert not await tick(target.id)
         assert len(calls) == (2 if declined else 3) and all(p == calls[0] for p in calls)
         assert runtime[0].creates == (1 if product == "lab" else 2)

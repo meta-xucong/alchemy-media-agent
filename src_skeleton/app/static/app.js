@@ -11577,6 +11577,7 @@ async function recoverV3GeneratedJob(
         throw new Error("v3_project_recovery_replaced");
       }
       if (followToTerminal && job?.job_id !== jobId) continue;
+      globalThis.syncAlchemySettlement?.("V3", job, (path, options) => request(`${v3ApiBase}${path}`, options));
       outputProjectionSignature = v3JobOutputProjectionSignature(job);
       outputProjectionChanged = Boolean(
         outputProjectionSignature
@@ -11716,7 +11717,13 @@ function v3ImageBillingNotice(job) {
   const billing = job?.metadata?.image_billing;
   if (billing?.status === "checking" && !billing.unit_price) return "正在核对账户余额。";
   if (billing?.status === "pending") {
-    if (billing.code === "insufficient_balance") return "图片已生成。请前往账户补足积分，页面会继续核对原任务的扣费结果。";
+    if (billing.resume_required || billing.code === "insufficient_balance") {
+      const en = globalThis.document?.documentElement?.lang === "en";
+      if (billing.code === "insufficient_balance") return en
+        ? "Your images are saved. Top up, then resume settlement for this task."
+        : "图片已保留。请补足积分后，在原任务上继续结算。";
+      return en ? "Your images are saved. Resume settlement for this task." : "图片已保留。请在原任务上继续结算。";
+    }
     if (billing.code === "delivery_unavailable") return "图片已生成，但交付文件暂时不可用。项目已保留，请稍后查看原任务。";
     return "图片已生成，正在确认本次扣费。页面会继续核对原任务。";
   }
@@ -13491,6 +13498,7 @@ function scheduleLabPolling() {
       const payload = await readWithTimeout(request, `/api/lab/rare-style-explorer/sessions/${encodeURIComponent(sessionId)}`);
       if (labState.currentSession?.id !== sessionId) return;
       labState.currentSession = payload.session;
+      globalThis.syncAlchemySettlement?.("Lab", payload.session, request);
       labState.currentBoard = payload.board;
       renderLabIntentSummary(payload.session?.intent_plan);
       renderLabBoard(payload.board);
@@ -16493,7 +16501,8 @@ async function runV2Creative(options = {}) {
     if (shouldShowV2ProfessionalProgress(options)) {
       setV2Progress("planning", "任务已创建，Claude Code 中枢开始规划。", "info", { forceNotice: true });
     }
-    const run = v2IsTerminalRun(queuedRun) ? queuedRun : await pollV2Run(queuedRun.run_id, options);
+    const paused = globalThis.syncAlchemySettlement?.("V2", queuedRun, v2Request);
+    const run = v2IsTerminalRun(queuedRun) && !paused ? queuedRun : await pollV2Run(queuedRun.run_id, options);
     v2State.currentRun = run;
     renderV2Run(run);
     const notice = v2RunNotice(run);
@@ -16566,6 +16575,7 @@ async function pollV2Run(runId, options = {}) {
     }
 
     v2State.currentRun = run;
+    if (globalThis.syncAlchemySettlement?.("V2", run, v2Request)) continue;
     els.v2TraceId.textContent = run.trace_id || run.run_id || "planning";
     options.onRunUpdate?.(run);
     if (showProfessionalProgress) {
@@ -19608,6 +19618,7 @@ async function waitForV1ImageJob(initialJob, { actionLabel = "生成", onJobUpda
   for (let attempt = 0; ; attempt += 1) {
     state.currentJob = job;
     onJobUpdate?.(job);
+    globalThis.syncAlchemySettlement?.("V1", job, request);
     const bridgeTimedOut = job?.error?.code === "bridge_codex_turn_timed_out";
     const bridgeTimeoutUnconfirmed = job?.error?.code === "bridge_codex_turn_timeout_unconfirmed";
     setStatus(bridgeTimedOut ? "Codex 超时，名额已释放" : bridgeTimeoutUnconfirmed ? "Codex 超时，名额待对账" : job?.status || "生成中", job?.outputs?.length || 0, job?.trace_id || "-");

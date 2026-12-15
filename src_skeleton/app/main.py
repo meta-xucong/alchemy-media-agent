@@ -448,6 +448,7 @@ def _shell_versioned_assets() -> dict[str, Path]:
         "__CONTINUITY_ANCHOR_VERSION__": STATIC_DIR / "continuity-anchor.js",
         "__ASSET_CONSENT_JS_VERSION__": STATIC_DIR / "asset-consent.js",
         "__TASK_SUBMISSION_JS_VERSION__": STATIC_DIR / "task-submission.js",
+        "__SETTLEMENT_JS_VERSION__": STATIC_DIR / "settlement.js",
         "__LAB_QUANTITY_JS_VERSION__": STATIC_DIR / "lab-quantity.js",
         "__V2_STRUCTURED_JS_VERSION__": STATIC_DIR / "v2-structured-library.js",
         "__V2_STRUCTURED_CSS_VERSION__": STATIC_DIR / "v2-structured-library.css",
@@ -2710,6 +2711,14 @@ async def v3_get_job_endpoint(job_id: str, request: Request, authorization: str 
     return status
 
 
+@app.post("/api/v3/creative-agent/jobs/{job_id}/resume")
+async def v3_resume_settlement(job_id: str, request: Request, authorization: str = Header(default="")):
+    owner = _require_v3_job_visible(request, job_id, authorization)
+    if not owner or not await run_in_threadpool(v3_route_handlers.service.resume_account_settlement, job_id, owner):
+        raise HTTPException(409, detail={"code": "settlement_not_paused"})
+    return await _run_v3_handler_threaded(v3_route_handlers.get_job, job_id)
+
+
 @app.get("/api/v3/creative-agent/jobs/{job_id}/export")
 async def v3_export_job_endpoint(job_id: str, request: Request, authorization: str = Header(default="")):
     await _require_v3_job_read_visible(request, job_id, authorization)
@@ -2911,6 +2920,8 @@ async def resume_lab_settlement(session_id: str, request: Request, authorization
             or not str(job.idempotency_key).startswith(f"lab:{session_id}:{current.id}:attempt:")
             or job.raw_response_summary["primary_image_transport"]["debit"]["user_id"] != owner):
         raise HTTPException(409, detail={"code": "settlement_not_paused"})
+    from app.services.primary_image_transport import resume_primary_job
+    await resume_primary_job(job.id, settlement_owner=owner)
     session = await run_exploration_session(session_id, veyra_user_id=owner)
     return {"session": await public_exploration_session_with_bridge_status(session), "board": comparison_board(session)}
 
@@ -3915,7 +3926,7 @@ async def resume_image_settlement(job_id: str, request: Request, authorization: 
     if (not owner or not settlement_paused(job) or product_for(job) != "v1"
             or job.raw_response_summary[KEY]["debit"]["user_id"] != owner):
         raise HTTPException(409, detail={"code": "settlement_not_paused"})
-    return public_image_job(await resume_primary_job(job_id))
+    return public_image_job(await resume_primary_job(job_id, settlement_owner=owner))
 
 
 @app.post("/v1/image/jobs/{job_id}/cancel")
