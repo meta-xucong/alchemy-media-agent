@@ -65,7 +65,8 @@ def source_copy_ids(prompt, inputs, briefs) -> tuple[list[str], list[str]]:
         if not brief or (item.role or brief.role) not in _COPY_ROLES:
             continue
         notes = item.notes or ""
-        if style_only(notes) or (style_only(prompt) and not edits_entries(notes)):
+        if (item.reference_mode in {"style_only", "avoid"} or style_only(notes)
+                or (style_only(prompt) and not edits_entries(notes))):
             excluded.append(item.asset_id)
         elif edits_entries(prompt) or edits_entries(notes):
             candidates.append(item.asset_id)

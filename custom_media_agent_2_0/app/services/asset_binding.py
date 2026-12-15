@@ -138,6 +138,10 @@ def build_asset_context(request: CreateCreativeRunRequest) -> dict[str, Any]:
         copy_ids, excluded_ids = source_copy_ids(request.user_prompt, asset_inputs, brief_by_id)
     # Both the binding prompt and the creative brief must describe the same
     # effective role. Never mutate the stored upload or the client's request.
+    for key in excluded_ids:
+        # An explicitly excluded reference can inform style, but its OCR rows
+        # must not become a second source of business copy in the planner.
+        brief_by_id[key] = brief_by_id[key].model_copy(update={"detected_text": []})
     for key in copy_ids:
         brief_by_id[key] = brief_by_id[key].model_copy(update={
             "role": "subject_reference", "constraint_strength": "required",

@@ -114,6 +114,21 @@ def test_long_documents_keep_all_evidence_and_verification_ids(source):
     assert verdict.verified_source_fields == ids
 
 
+@pytest.mark.parametrize("template", [None, "case_poster"])
+@pytest.mark.parametrize("mode", ["style_only", "avoid"])
+def test_explicit_scope_excludes_secondary_text_even_without_notes(source, template, mode):
+    menu = dict(source("menu"), reference_mode="extract_content")
+    poster = dict(source("poster", lines=["Wrong heading", "Wrong price", "¥900"]), reference_mode=mode)
+    ctx = binding.build_asset_context(request_for(menu, poster, template=template))
+    relationship = ctx["task_relationship_model"]
+    assert relationship["source_copy_asset_ids"] == ["asset_menu"]
+    assert "asset_poster" in relationship["style_only_asset_ids"]
+    assert "Wrong price" not in repr(ctx)
+    assert "桂花酒酿雪山" in repr(ctx)
+    if template:
+        assert ctx["asset_frame_strategy"]["frame_source"] == "selected_template"
+
+
 def test_copy_only_is_not_style_only():
     assert not style_only("旧菜单整图，只提取内容，不要沿用版式。")
     assert not style_only("不要沿用样式，保留品名和价格")
