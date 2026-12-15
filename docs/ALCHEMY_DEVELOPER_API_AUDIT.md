@@ -18,3 +18,31 @@ The unchanged baseline failed both H5 cold-page checks under a slow V3 read. Thr
 ## Diagnostic compatibility review
 
 The first diagnostic pass overwrote the workbench grant's exact no-store header. Preserve that response contract. Treat user-supplied validation locations and provider reasons as untrusted as well as messages. Keep the error code and safe state needed by legacy recovery clients. Handle nested Lab board/progress errors and V3 operation failures, while leaving a completed image with an unfavorable review available. Check all four settlement states without invoking workers.
+
+## Downloadable examples
+
+Two UI entry points formerly built separate programs and one followed the last project job. They now share one source. The original standalone recovery fixture read JavaScript source directly from HTML, mocked only response.json(), and expected the confirmed project POST to repeat. The fixture must execute the actual composed examples with Fetch Response semantics. Keep the original saved-key and exact-body assertions for lost acknowledgements, require zero repeated writes after confirmation, and check that no secret is copied into example code or persisted. Timeouts should be reported by category without printing arbitrary transport exceptions.
+
+## Public code fidelity
+
+A final check against real schema definitions found that template_requires_creative_run is a Pydantic list entry and the older workbench reads a specific V2 attention code. A generic conversion would obscure the corrective endpoint and the difference between not submitted and execution unknown. Map those service-defined values explicitly, preserve native fields and never infer a safe automatic retry from a transport error. Retain the original V3 planning failure category when available.
+
+## Delegated references
+
+Authenticated key traffic should accept references only when their source product can confirm the owner and upload state. The old browser compatibility path admits legacy unowned uploads, and V2 resolves creative references after admission. For delegated reads and new writes, verify account ownership, readiness and array index before capacity, queue, or provider work. Keep the established browser/public gallery behavior separate. For a keyed replay, the original receipt must win before checking mutable upload state. Never trust an external URL in place of the stored asset. Use stubbed entry points and temporary queues to verify no new provider work or admission on invalid input.
+
+A valid Lab fixture reached the existing permission check with no consent method. Tracing the service showed that an extra upload validator was redundant. Keep the existing reference policy authoritative, move its admission check just after original receipt recovery, and require an attributed upload for delegated requests there. Check ownership before readiness and use a typed upload with real consent in the fixture. The planner keeps its own check at time of use.
+
+## Response handoff
+
+The original generic failure followed a successful HTTP read. An error-only log cannot correlate that case. At the key gateway log the response status, byte count and time sent for task operations at INFO with the generated request ID. Preserve the body byte for byte. Do not record the request path, query, credential, prompt or raw payload. The client reports its received bytes independently. A completed server send does not prove the proxy or client received the body.
+
+## Offline acceptance and release boundary
+
+- V2 isolated suite, 307 passed. Includes queued and direct requests, owner agreement across jobs and outputs, ACK recovery, compact status, invalid uploads, and a single retained receipt even after the source was removed.
+- Combined application suite, 486 passed and 30 subtests passed. Includes service and account boundaries, the real portal UI against local HTTP fixtures on phone and desktop sizes, workbench compatibility, product adapters, isolated admission, recovery, billing and smoke cases.
+- Subsequent gateway, frontend and shell suite after adding response-size logging, 193 passed and 30 subtests passed. This overlaps the combined suite and adds the 174 KB correlation fixture. Counts should not be added together.
+- Node suites, 98 passed. Tests run the composed public examples, inject response interruptions and validate read-only recovery, persisted keys and bodies, operation binding and ordinary UI behavior. The static troubleshooting guide and recovery schema are exercised by the HTTP suite.
+- No production cutover, provider generation or real debit. A live third-party client still needs to preserve diagnostic details in its catch handler. Historic response loss cannot be attributed more precisely without that client's gateway or transport evidence.
+
+Release the V2 service and gateway together before advertising the new receipt lookup. Key clients using internal management paths or unowned legacy uploads should move to the authorized operations and upload using their own account. Keep older clients on the original detail and task paths. Check successful handoff telemetry with the app.developer_api logger enabled at INFO. Large successful task responses over 1 MiB bypass the additive JSON diagnostic projection, so integrations must keep their native task-state checks. The client can always diagnose its own HTTP response without raw body logging.

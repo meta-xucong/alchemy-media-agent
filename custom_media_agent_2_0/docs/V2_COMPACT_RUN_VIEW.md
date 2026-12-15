@@ -28,7 +28,12 @@ Authorization: Bearer YOUR_API_KEY
   read. Unknown, empty and repeated values return HTTP 422.
 - Without an override the gateway uses the authenticated key's V2 preference.
   Existing keys stay full. New V2 keys default to compact. Browser sessions
-  default to full. The official MCP requests full explicitly.
+  default to full. MCP 1.1 workbench polling requests compact with a read-only
+  full fallback for older compatible servers. A standalone full read is still available.
+- If the async acknowledgement is lost, GET
+  `/api/v2/creative/submissions/{original_uuid_v4}` with the original account.
+  A 200 returns the existing run_id only. A 404 is not proof the POST never arrived.
+  For key integrations see `/api-access#developer-guide` for request diagnostics.
 - The owner can change the default without rotating the key. Choose full if
   the application needs creative prompts, case profiles or detailed traces.
 - A compact response retains `run_id`, `status`, `mode`, timestamps, `trace_id`,

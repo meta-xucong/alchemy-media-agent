@@ -4,17 +4,24 @@ from __future__ import annotations
 import json
 import logging
 import re
+from time import monotonic
 from uuid import uuid4
 
 from starlette.datastructures import Headers, MutableHeaders
 from starlette.responses import JSONResponse
 
-from app.integrations.render_bridge.attention import MESSAGES as ATTENTION
+from app.integrations.render_bridge.attention import MESSAGES as BRIDGE_MESSAGES
 
 log = logging.getLogger(__name__)
 _SURFACES = {"/api/v2/": "v2", "/v1/": "v1", "/api/v3/": "v3", "/api/lab/": "lab", "/api/access/": "access"}
 _WRITE_HINT = "先查原任务或历史记录。未确认提交结果前不要换键重发或另建任务。"
 _UUID_HINT = "新任务用 crypto.randomUUID() 生成一次 UUID v4。重试同一任务须复用原键和原请求体。"
+ATTENTION = {
+    **BRIDGE_MESSAGES,
+    "codex_image_tool_arguments_rejected": "Codex 图片工具拒绝了不支持的参数，生图请求未发送。",
+    "api_not_submitted": "生图请求未发往 API，请检查生图服务配置。",
+    "api_execution_unknown": "上游可能已收到生图请求，执行结果未确认。请核对原任务，避免重复出图或扣费。",
+}
 # Only service-owned descriptions are public. Provider prose, exception strings
 # and validation inputs must never be copied into a downstream error view.
 _CODES = {
@@ -36,6 +43,13 @@ _CODES = {
     "image_submission_conflict": "图片任务编号已绑定不同的请求。",
     "exploration_submission_not_found": "当前账户暂未查到该 Lab 提交，请核对原账户和提交编号。",
     "lab_submission_conflict": "该 Lab 提交编号已绑定其他请求。",
+    "provider_not_configured": "当前生图服务尚未配置，请联系管理员并提供任务编号。",
+    "lab_reference_count_exceeded": "参考图片数量超过了 Lab 支持的上限。",
+    "lab_reference_not_ready": "请先完成 Lab 参考图上传和确认，状态应为 ready。",
+    "lab_reference_forbidden": "Lab 参考图不属于当前账户。",
+    "lab_reference_content_missing": "Lab 参考图文件缺失，请检查上传状态。",
+    "lab_reference_not_found": "当前账户找不到该 Lab 参考图。",
+    "asset_consent_required": "请核对参考图用途以及上传时确认的使用授权。",
     "lab_asset_not_found": "当前账户查不到该 Lab 素材。",
     "lab_asset_content_not_found": "未找到 Lab 上传文件，请检查上传内容和完成确认。",
     "lab_asset_forbidden": "当前账户无权使用该 Lab 素材。",
@@ -52,9 +66,14 @@ _CODES = {
     "job_not_found": "当前账户查不到该任务，请核对原任务编号。",
     "v3_resource_not_found": "当前账户查不到该 V3 资源，请核对项目、操作和任务编号。",
     "ambiguous_run_view": "查询中重复指定了 view，请只传一次 compact 或 full。",
+    "planning_request_invalid": "V3 规划请求参数有误，请核对所选模板和上传素材。",
+    "planning_unavailable": "V3 规划暂时不可用，请核对原操作状态。",
+    "session_not_found": "当前账户查不到对应会话，请核对原 session_id。",
     "invalid_v3_request": "V3 请求与项目或模板的参数要求不符。",
     "template_case_unavailable": "模板不可用，请重新读取模板列表并核对 template_case_id。",
-    "template_requires_creative_run": "请用 V2 creative/runs 接口提交手选模板。",
+    "template_requires_creative_run": "请用 POST /api/v2/creative/runs/async 提交 template_case_id。",
+    "asset_not_ready": "素材还没有上传完成，请完成文件上传和确认并检查状态为 ready。",
+    "invalid_exploration_request": "Lab 参数不符合要求，请核对风格、数量和参考图。",
     "asset_not_found": "找不到该素材，请核对上传账号、产品和素材编号。",
     "asset_content_not_found": "未找到素材文件，请检查上传内容和完成确认。",
     "invalid_asset_content": "素材内容无效，请核对图片格式、大小和完整性。",
@@ -102,6 +121,10 @@ _HTTP = {
     504: ("gateway_timeout", "网关等待上游超时。"),
 }
 _FIELD_RULES = {
+    **{name: _CODES[name] for name in ("asset_not_ready", "asset_not_found", "veyra_asset_forbidden",
+                                        "lab_asset_forbidden", "lab_asset_not_found", "template_requires_creative_run",
+                                        "lab_reference_not_found", "lab_reference_not_ready", "lab_reference_forbidden",
+                                        "lab_reference_content_missing", "asset_consent_required")},
     "missing": "缺少必填字段", "extra_forbidden": "不支持此字段",
     "json_invalid": "JSON 语法有误，请检查标点和引号", "literal_error": "不在允许的选项内",
     "enum": "不在允许的选项内", "string_type": "应为字符串", "int_type": "应为整数",
@@ -157,6 +180,8 @@ def _action(status, code, read):
         return "check_settlement", "只处理原任务结算，不要重新生图。"
     if status < 300 or status == 409 or code in {"submission_not_found", "exploration_submission_not_found"}:
         return "check_original", _WRITE_HINT
+    if code in ("lab_asset_forbidden", "lab_reference_forbidden", "veyra_asset_forbidden", "veyra_output_forbidden"):
+        return "check_access", "请使用该产品原上传账户授权的素材或结果，不要尝试切换到其他账户的资源。"
     if status in (401, 403):
         return "check_access", "核对密钥是否有效、产品授权和请求路径，仅在自己的服务端配置密钥。"
     if status == 402:
@@ -164,7 +189,7 @@ def _action(status, code, read):
     if status == 404:
         return "check_resource", "请核对产品、账户和原资源编号，不要自动新建任务。"
     if status in (400, 405, 413, 415, 422):
-        return "fix_request", _UUID_HINT if code == "invalid_submission_id" else "核对接口文档及下列字段，修正参数后再操作。"
+        return "fix_request", _UUID_HINT if code == "invalid_submission_id" else "核对接口文档和请求参数，修正后再操作。"
     if read:
         return "retry_read", "等待后只重试原查询，保留原任务编号。"
     return "check_original", _WRITE_HINT
@@ -172,6 +197,9 @@ def _action(status, code, read):
 
 def _code(error):
     raw = error.get("error_code") or error.get("code")
+    attention = _obj(error.get("detail")).get("attention_code")
+    if raw == "bridge_terminal" and isinstance(attention, str) and attention in ATTENTION:
+        return "bridge_" + attention
     return raw if isinstance(raw, str) and raw in _CODES else None
 
 
@@ -182,6 +210,8 @@ def _http_error(data, status):
         code = "invalid_submission_id"
     if status == 409 and isinstance(detail, str) and "Idempotency-Key" in detail:
         code = "idempotency_conflict"
+    if status == 422 and any(v.get("type") == "template_requires_creative_run" for v in _rows(detail)):
+        code = "template_requires_creative_run"
     default, message = _HTTP.get(status, ("request_failed", "请求失败，请凭请求编号核对。"))
     message = _CODES.get(code, message)
     code = code or default
@@ -208,6 +238,7 @@ _TASK_ROUTES = re.compile(
 _FAILED = {
     "failed": "task_failed", "error": "task_failed", "rejected": "task_blocked", "blocked": "task_blocked",
     "blocked_by_policy": "task_blocked", "waiting_for_user": "task_waiting",
+    "provider_not_configured": "provider_not_configured",
     "partial": "task_partial", "partial_success": "task_partial", "partially_failed": "task_partial",
     "cancelled": "task_cancelled", "canceled": "task_cancelled",
 }
@@ -231,7 +262,10 @@ def _task_issue(data):
         state = str(row.get("status") or row.get("state") or "")
         err = _obj(row.get("error"))
         paused |= _obj(err.get("detail")).get("state") == "billing_finalization_paused"
-        if state in _FAILED:
+        failure = row.get("failure_code")
+        if row.get("terminal") and failure in ("planning_request_invalid", "planning_unavailable"):
+            issue = failure
+        elif state in _FAILED:
             issue = issue or _FAILED[state]
         if err:
             errors.append(err)
@@ -280,7 +314,7 @@ def _phase(status, code, path):
         return "gateway"
     if status == 429:
         return "capacity"
-    if "/planning-operations/" in path:
+    if "/planning-operations/" in path or code.startswith("planning_"):
         return "planning"
     if status < 300:
         return "generation"
@@ -344,11 +378,32 @@ class DeveloperDiagnostics:
         key = any(re.search(r"(?:^|[ ,\t])(?:alk_|awb_)", value) for value in auths)
         invalid = (len(auths) > 1 or "x-api-key" in request or
                    key and not re.fullmatch(r"(?i:bearer) +(?:alk_live_|alk_v3_|awb_)[^ ,\s]+", auths[0]))
-        anonymous = product and not auths and "cookie" not in request and not invalid
+        # A missing or unrecognized credential should get guidance on a 401,
+        # without changing successful browser sessions.
+        anonymous = product and not key and "cookie" not in request and not invalid
         if not (key or product and invalid or anonymous):
             return await self.app(scope, receive, send)
         request_id = uuid4().hex
         scope.setdefault("state", {})["developer_request_id"] = request_id
+        task_route = bool(_TASK_ROUTES.search(scope["path"]))
+        if key and task_route and log.isEnabledFor(logging.INFO):
+            # The client can fail to parse an otherwise successful task read.
+            # Count bytes handed to ASGI, never infer delivery or charge from it.
+            original_send, began, size, result_status = send, monotonic(), 0, 0
+
+            async def measured_send(event):
+                nonlocal size, result_status
+                await original_send(event)
+                if event["type"] == "http.response.start":
+                    result_status = event["status"]
+                elif event["type"] == "http.response.body":
+                    size += len(event.get("body", b""))
+                    if not event.get("more_body"):
+                        log.info("api request_id=%s product=%s method=%s status=%d bytes=%d elapsed_ms=%d",
+                                 request_id, product, scope["method"], result_status, size,
+                                 round((monotonic() - began) * 1000))
+
+            send = measured_send
         started = False
         start = None
         body = bytearray()
@@ -364,7 +419,7 @@ class DeveloperDiagnostics:
                 h["Cache-Control"] = "no-store" if product == "access" else "private, no-store"
                 if "set-cookie" in h:
                     del h["set-cookie"]
-                is_task = _TASK_ROUTES.search(scope["path"]) and event["status"] in (200, 201, 202)
+                is_task = task_route and event["status"] in (200, 201, 202)
                 if event["status"] >= 400 or is_task:
                     start = event
                     return
@@ -395,7 +450,7 @@ class DeveloperDiagnostics:
             if invalid:
                 error = JSONResponse({"detail": {"code": "invalid_authorization"}}, 401)
                 return await error(scope, receive, respond)
-            if len(request.getlist("idempotency-key")) > 1:
+            if key and len(request.getlist("idempotency-key")) > 1:
                 error = JSONResponse({"detail": {"code": "invalid_submission_id"}}, 422)
                 return await error(scope, receive, respond)
             await self.app(scope, receive, respond)

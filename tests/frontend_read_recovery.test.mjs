@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { pathToFileURL } from "node:url";
 import vm from "node:vm";
+import { apiGenerationExample, loadGuideExample } from "./developer_api_example.mjs";
 
 function extract(source, name) {
   const start = source.search(new RegExp("^(?:async )?function " + name + "\\(", "m"));
@@ -107,14 +108,6 @@ test("V3 desktop startup leaves the catalog to the normal login flow when cookie
   assert.equal(requests.length, 2);
 });
 
-async function loadGuideExample(id) {
-  const guide = readFileSync(new URL("../src_skeleton/app/static/api-access.html", import.meta.url), "utf8");
-  const example = guide.match(new RegExp('<code id="' + id + '">([\\s\\S]+?)</code>'));
-  assert.ok(example);
-  const moduleUrl = "data:text/javascript;base64," + Buffer.from(example[1]).toString("base64");
-  return import(moduleUrl);
-}
-
 test("official V2 API example reuses the saved UUID and body after a lost response", async () => {
   const { prepareV2Task, submitV2Task } = await loadGuideExample("v2-api-submit-example");
   const task = prepareV2Task("case_example", "Example prompt");
@@ -124,12 +117,12 @@ test("official V2 API example reuses the saved UUID and body after a lost respon
   const originalFetch = globalThis.fetch;
   const requests = [];
   globalThis.fetch = async (url, options) => {
-    requests.push({ url: String(url), options });
+    requests.push({ url: String(url), options: { ...options, signal: undefined } });
     if (requests.length === 1) throw new Error("response lost");
-    return { ok: true, json: async () => ({ run_id: "original-run" }) };
+    return Response.json({ run_id: "original-run" });
   };
   try {
-    await assert.rejects(submitV2Task("https://alchemy.example", "test-key", task), /response lost/);
+    await assert.rejects(submitV2Task("https://alchemy.example", "test-key", task), /network_error/);
     const saved = JSON.parse(JSON.stringify(task));
     assert.equal(await submitV2Task("https://alchemy.example", "test-key", saved), "original-run");
     assert.equal(requests.length, 2);
@@ -157,8 +150,8 @@ test("official V1 and LAB examples submit saved tasks using the correct idempote
   const originalFetch = globalThis.fetch;
   const requests = [];
   globalThis.fetch = async (url, options) => {
-    requests.push({ path: url.pathname, options });
-    return { ok: true, json: async () => ({ id: "original" }) };
+    requests.push({ path: url.pathname, options: { ...options, signal: undefined } });
+    return Response.json(url.pathname.includes("/lab/") ? { session: { id: "original" } } : { id: "original" });
   };
   try {
     for (const saved of [savedSession, savedImage, savedLab]) {
@@ -177,10 +170,7 @@ test("official V1 and LAB examples submit saved tasks using the correct idempote
 });
 
 test("copied V3 script restarts with the saved project and job keys after losing the job receipt", async () => {
-  const page = readFileSync(new URL("../src_skeleton/app/static/api-access.js", import.meta.url), "utf8")
-    .replaceAll("\r\n", "\n");
-  const snippet = page.slice(page.indexOf("  function apiGenerationExample("), page.indexOf("\n  async function start("));
-  const copyExample = vm.runInNewContext(snippet + "\napiGenerationExample");
+  const originalKey = process.env.ALCHEMY_API_KEY;
   const directory = mkdtempSync(join(tmpdir(), "alchemy-v3-api-"));
   const script = join(directory, "example.mjs");
   const taskFile = join(directory, "alchemy-v3-task.json");
@@ -193,12 +183,14 @@ test("copied V3 script restarts with the saved project and job keys after losing
   const jobs = new Set();
   let loseReceipt = true;
   try {
-    writeFileSync(script, copyExample("https://alchemy.example", "test-key"));
+    process.env.ALCHEMY_API_KEY = "test-key";
+    writeFileSync(script, apiGenerationExample("https://alchemy.example"));
     process.argv = [process.execPath, script];
     console.log = () => {};
     globalThis.fetch = async (url, options) => {
       const path = new URL(url).pathname;
-      const json = content => ({ ok: true, json: async () => content });
+      const json = content => Response.json(content);
+      if (path === "/api/access/capabilities") return json({ user_id: 101, surfaces: ["v3"] });
       if (options.method === "POST") {
         const key = options.headers["Idempotency-Key"];
         requests.push({ path, key, body: options.body });
@@ -216,14 +208,16 @@ test("copied V3 script restarts with the saved project and job keys after losing
       if (path.endsWith("/export")) {
         return json({ manifest: { generated_assets: [{ download_url: "/original.png" }] } });
       }
-      return json({ status: "generated" });
+      return json({ job_id: "original_job", status: "generated" });
     };
-    await assert.rejects(import(moduleUrl + "?first"), /lost job receipt/);
+    await assert.rejects(import(moduleUrl + "?first"), /network_error/);
     const saved = readFileSync(taskFile, "utf8");
     assert.equal(saved.includes("test-key"), false);
     await import(moduleUrl + "?retry");
     assert.equal(readFileSync(taskFile, "utf8"), saved);
-    assert.deepEqual(requests.slice(0, 2), requests.slice(2));
+    assert.equal(requests.length, 3);
+    assert.deepEqual(requests[1], requests[2]);
+    assert.equal(requests.filter(x => x.path.endsWith("/projects")).length, 1);
     assert.equal(projects.size, 1);
     assert.equal(jobs.size, 1);
     assert.notEqual(requests[0].key, requests[1].key);
@@ -231,7 +225,11 @@ test("copied V3 script restarts with the saved project and job keys after losing
     globalThis.fetch = originalFetch;
     console.log = originalLog;
     process.argv = originalArgv;
-    for (const file of [script, taskFile]) if (existsSync(file)) unlinkSync(file);
+    if (originalKey === undefined) delete process.env.ALCHEMY_API_KEY;
+    else process.env.ALCHEMY_API_KEY = originalKey;
+    for (const file of [script, taskFile, taskFile + ".project", taskFile + ".job"]) {
+      if (existsSync(file)) unlinkSync(file);
+    }
     rmdirSync(directory);
   }
 });

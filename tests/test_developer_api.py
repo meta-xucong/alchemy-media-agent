@@ -188,3 +188,153 @@ def test_non_key_browser_keeps_native_shape(native, monkeypatch):
     res = native.client.get(RUN + "/r", headers=headers())
     assert res.json() == {"detail": "browser"}
     assert "x-request-id" not in res.headers
+
+
+def test_public_guide_and_recovery_spec_are_reachable(native):
+    from pathlib import Path
+    import yaml
+    key = create(native)["secret"]
+    capabilities = native.client.get("/api/access/capabilities", headers=headers(key)).json()
+    link = capabilities["developer_guide"]
+    guide = native.client.get(link)
+    assert guide.status_code == 200
+    assert "X-Request-ID" in guide.text and "ALCHEMY_API_KEY" in guide.text
+    assert link in native.client.get("/api-access").text
+    path = Path(__file__).resolve().parents[1] / "custom_media_agent_2_0_docs/specs/openapi.yaml"
+    spec = yaml.safe_load(path.read_text(encoding="utf-8"))
+    recovery = spec["paths"]["/creative/submissions/{submission_id}"]
+    assert list(recovery) == ["get"]
+    assert set(recovery["get"]["responses"]) == {"200", "401", "404", "422"}
+
+
+def test_template_rule_preserves_the_public_type_and_correct_entry_point(proxy):
+    detail = [{"type": "template_requires_creative_run", "loc": ["body"], "input": PRIVATE}]
+    res = proxy(httpx.Response(422, json={"detail": detail}), "POST", "/api/v2/image/jobs", json={})
+    assert res.json()["detail"][0]["type"] == detail[0]["type"]
+    d = res.json()["diagnostic"]
+    assert d["code"] == detail[0]["type"]
+    assert "POST /api/v2/creative/runs/async" in d["message"]
+
+
+def test_auth_failure_without_key_and_retry_after_read(native, proxy):
+    res = native.client.get("/api/access/capabilities")
+    assert res.status_code == 401 and res.json()["diagnostic"]["action"] == "check_access"
+    busy = proxy(httpx.Response(503, json={"detail": {"error_code": "local_database_busy"}},
+                                headers={"Retry-After": "5"}))
+    assert busy.json()["diagnostic"]["action"] == "retry_read"
+    assert busy.headers["retry-after"] == "5"
+
+
+@pytest.mark.parametrize("reason", ["codex_image_tool_arguments_rejected", "api_not_submitted", "api_execution_unknown"])
+def test_preserve_legacy_v2_workbench_attention(proxy, reason):
+    job = {"status": "failed", "error": {"error_code": "bridge_terminal", "message": PRIVATE,
+                                          "detail": {"attention_code": reason}}}
+    data = {"run_id": "run_a", "status": "failed", "generation_jobs": [job]}
+    result = proxy(httpx.Response(200, json=data)).json()
+    err = result["generation_jobs"][0]["error"]
+    assert err["error_code"] == "bridge_terminal"
+    assert err["detail"]["attention_code"] == reason
+    assert result["diagnostic"]["code"] == "bridge_" + reason
+    assert result["diagnostic"]["message"] == err["message"]
+
+
+def test_v3_terminal_planning_preserves_code():
+    from app.developer_api import _task_issue
+    op = {"terminal": True, "state": "failed", "operation_id": "op_x", "failure_code": "planning_request_invalid"}
+    assert _task_issue(op) == ("planning_request_invalid", "op_x")
+
+
+@pytest.mark.parametrize("getter,route", [("get_asset", "/v1/assets/a"), ("get_lab_upload", "/api/lab/uploads/a")])
+def test_api_key_cannot_claim_unattributed_browser_upload(native, monkeypatch, getter, route):
+    from types import SimpleNamespace
+    asset = SimpleNamespace(asset_id="a", veyra_user_id=None)
+    monkeypatch.setattr(native.main, getter, lambda name: asset)
+    auth = headers(create(native)["secret"])
+    assert native.client.get(route, headers=auth).status_code == 403
+    assert native.client.get(route, headers=headers()).status_code == 200
+    asset.veyra_user_id = 101
+    assert native.client.get(route, headers=auth).status_code == 200
+    asset.veyra_user_id = 202
+    assert native.client.get(route, headers=auth).status_code == 403
+
+
+def test_lab_reference_rejected_before_admission(native, monkeypatch):
+    from app.services import alchemy_lab as lab
+    from app.services import alchemy_lab_reference_policy as policy
+    from types import SimpleNamespace
+
+    def unexpected(*args, **kwargs):
+        pytest.fail("No Lab work should be admitted")
+
+    monkeypatch.setattr(lab, "_LAB_SESSION_CAPACITY", SimpleNamespace(acquire=unexpected))
+    monkeypatch.setattr(policy, "get_lab_upload", lambda _: SimpleNamespace(veyra_user_id=101, status="stored"))
+    result = native.client.post("/api/lab/rare-style-explorer/sessions", headers=headers(create(native)["secret"]),
+                                json={"idea": "test", "reference_assets": [{"asset_id": "a"}]})
+    assert result.status_code == 422
+    assert result.json()["diagnostic"]["fields"][0]["path"] == "body.reference_assets[0].asset_id"
+
+
+def test_missing_reference_index_is_reported_by_gateway(proxy):
+    detail = {"error_code": "asset_not_ready", "fields": [
+        {"loc": ["body", "input_images", 1, "asset_id"], "type": "asset_not_ready"}
+    ]}
+    result = proxy(httpx.Response(422, json={"detail": detail}), "POST", "/api/v2/image/jobs", json={})
+    d = result.json()["diagnostic"]
+    assert d["code"] == "asset_not_ready"
+    assert d["fields"][0]["path"] == "body.input_images[1].asset_id"
+
+
+def test_lab_valid_reference_checked_only_before_first_admission(monkeypatch, tmp_path):
+    import asyncio
+    from app.services.alchemy_lab_uploads_models import LabAssetConsent, LabUploadedAsset
+    from threading import BoundedSemaphore
+    from app.services import alchemy_lab as lab
+    from app.services import alchemy_lab_reference_policy as policy
+
+    scheduled = []
+    reads = []
+    store = lab.AlchemyLabStore(tmp_path / "lab.sqlite3")
+    capacity = BoundedSemaphore(1)
+    monkeypatch.setattr(lab, "lab_store", store)
+    monkeypatch.setattr(lab, "_LAB_SESSION_CAPACITY", capacity)
+    monkeypatch.setattr(lab, "_should_run_inline", lambda _: False)
+
+    def schedule(session_id, **kwargs):
+        scheduled.append(session_id)
+        capacity.release()
+
+    def upload(asset_id):
+        reads.append(asset_id)
+        return LabUploadedAsset(asset_id=asset_id, filename="test.png", size_bytes=10, mime_type="image/png",
+                                status="ready", veyra_user_id=101, created_at="t", updated_at="t",
+                                role="subject_reference", consent=LabAssetConsent(user_confirmed_rights=True))
+
+    monkeypatch.setattr(policy, "lab_uploaded_asset_path", lambda _: tmp_path / "test.png")
+    monkeypatch.setattr(lab, "_schedule_exploration_session", schedule)
+    monkeypatch.setattr(policy, "get_lab_upload", upload)
+    body = lab.ExplorationRequest(idea="test", reference_assets=[{"asset_id": "a"}], target_count=1)
+    options = dict(veyra_user_id=101, submission_id="12345678-1234-4123-a123-1234567890ab", require_owned_references=True)
+
+    async def exercise():
+        first = await lab.create_exploration_session(body, **options)
+        monkeypatch.setattr(policy, "get_lab_upload", lambda _: pytest.fail("A replay cannot revalidate an old upload"))
+        assert (await lab.create_exploration_session(body, **options)).id == first.id
+        assert scheduled == [first.id] and reads == ["a"]
+
+    asyncio.run(exercise())
+
+
+def test_v1_unavailable_provider_is_a_terminal_diagnostic():
+    from app.developer_api import _task_issue
+    assert _task_issue({"id": "job_a", "status": "provider_not_configured"}) == ("provider_not_configured", "job_a")
+
+
+def test_successful_task_read_correlates_size_without_logging_input(proxy, caplog):
+    import logging
+    with caplog.at_level(logging.INFO, logger="app.developer_api"):
+        result = proxy(httpx.Response(200, json={"status": "completed", "run_id": "run_a", "full": "x" * 174000}),
+                       path=RUN + "/run_a?test=" + PRIVATE)
+    logs = "\n".join(r.getMessage() for r in caplog.records if r.name == "app.developer_api")
+    assert result.headers["x-request-id"] in logs
+    assert f"bytes={len(result.content)}" in logs and "elapsed_ms=" in logs and "status=200" in logs
+    assert PRIVATE not in logs and "alk_live_" not in logs and "run_a" not in logs

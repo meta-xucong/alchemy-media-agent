@@ -10,9 +10,10 @@
     <script src="/static/alchemy-appearance.js?v=__ALCHEMY_APPEARANCE_JS_VERSION__"></script>
   <script src="/static/mcp-setup.js?v=__MCP_SETUP_JS_VERSION__" defer></script>
   <script src="/static/v2-response-mode.js?v=__V2_RESPONSE_MODE_VERSION__" defer></script>
+  <script src="/static/developer-api.js?v=__DEVELOPER_API_VERSION__" defer></script>
   <script src="/static/api-access.js?v=__API_ACCESS_JS_VERSION__" defer></script>
   <link rel="stylesheet" href="/static/alchemy-locale.css?v=4">
-  <script src="/static/alchemy-locale-en.js?v=7" defer></script>
+  <script src="/static/alchemy-locale-en.js?v=8" defer></script>
   <script src="/static/alchemy-locale.js?v=4" defer></script>
 </head>
 <body class="access-body">
@@ -57,6 +58,19 @@
       <div id="keyPagination" class="access-pagination" hidden><button id="prevKeys" class="access-button secondary" type="button">上一页</button><span id="pageCount"></span><button id="nextKeys" class="access-button secondary" type="button">下一页</button></div>
     </section>
     <details id="usageHelp" class="access-card access-help"><summary>第一次使用？只需两步</summary><p>① 创建后保存密钥。② 在调用工具中填入本页的服务地址和密钥。</p><p>首次连接 Codex 时，请打开 <a href="/mcp-download">MCP 下载与安装</a>。已安装的用户可将「本机连接配置」填入已有 MCP 服务的环境变量。</p><p>API 密钥可调用授权范围内的产品接口，V2 案例示例见下方。密钥停用后，新请求立即被拒绝；已受理任务沿用原任务流程。</p><label for="serviceAddress">服务地址</label><input id="serviceAddress" readonly><button id="copyAddress" class="access-button secondary" type="button">复制地址</button></details>
+    <details id="developer-guide" class="access-card access-help">
+      <summary>二开接入与错误排查</summary>
+      <p>请在服务端配置密钥。错误时展示具体字段和处理建议，保留请求编号供排查。提交结果不明时先查原任务。</p>
+      <pre class="access-code"><code>try {
+  const runId = await submitV2Task(baseUrl, apiKey, savedTask);
+  await saveReceipt(runId);
+} catch (error) {
+  showAsPlainText(error.message);
+  const requestId = error.diagnostic?.request_id;
+}</code></pre>
+      <p>此处的保存回执和显示文本函数由接入方实现。下方示例包含完整请求和错误处理函数。</p>
+      <a href="/static/downloads/ALCHEMY_DEVELOPER_API.md" download>下载 API 接入和故障排查指南</a>
+    </details>
     <details id="v2-template-guide" class="access-card access-help">
       <summary>V2 API 指定案例模板</summary>
       <p>示例使用有 V2 权限的 API 密钥。将下面的 <code>YOUR_API_KEY</code> 换成自己的密钥。<a href="https://github.com/meta-xucong/alchemy-media-agent/blob/main/custom_media_agent_2_0_docs/specs/openapi.yaml">V2 OpenAPI 规范</a></p>
@@ -84,39 +98,47 @@ export function prepareV2Task(caseId, prompt) {
 }
 
 export async function submitV2Task(baseUrl, apiKey, task) {
-  const url = new URL("/api/v2/creative/runs/async", baseUrl);
-  const response = await fetch(url, {
+  const result = await alchemyJson(baseUrl, apiKey, "/api/v2/creative/runs/async", {
     method: "POST",
-    headers: {
-      Authorization: "Bearer " + apiKey,
-      "Content-Type": "application/json",
-      "Idempotency-Key": task.key,
-    },
+    headers: { "Idempotency-Key": task.key },
     body: task.body,
-  });
-  const result = await response.json();
-  if (!response.ok) throw new Error(JSON.stringify(result.detail ?? result));
+  }, d => typeof d.run_id === "string" &amp;&amp; d.run_id ? "" : "run_id");
   return result.run_id;
+}
+
+export async function recoverV2Task(baseUrl, apiKey, task) {
+  const receipt = await alchemyJson(baseUrl, apiKey,
+    "/api/v2/creative/submissions/" + encodeURIComponent(task.key), { stage: "receipt" },
+    d => typeof d.run_id === "string" &amp;&amp; d.run_id ? "" : "run_id");
+  return receipt.run_id;
+}
+
+export async function readV2Task(baseUrl, apiKey, runId) {
+  return alchemyJson(baseUrl, apiKey,
+    "/api/v2/creative/runs/" + encodeURIComponent(runId) + "?view=compact", { taskId: runId },
+    d => d.run_id !== runId ? "run_id" : !d.status ? "status" :
+      d.status === "completed" &amp;&amp; !d.generation_jobs?.some(j => j.outputs?.some(o => o.url))
+        ? "generation_jobs[].outputs[].url" : "");
 }</code></pre>
         </li>
         <li>把响应里的 <code>run_id</code> 填入查询路径。任务完成后，核对 <code>selected_cases[0].case_id</code> 与提交时的 <code>template_case_id</code> 一致。
-          <pre class="access-code"><code>GET /api/v2/creative/runs/RUN_ID
+          <pre class="access-code"><code>GET /api/v2/creative/runs/RUN_ID?view=compact
 Authorization: Bearer YOUR_API_KEY</code></pre>
           <p>轻量模式适合二次开发，保留进度、图片地址、审核结论和错误信息。需要完整提示词和执行记录时，请切换到完整模式。切换后仍可用原密钥查询已有任务。</p>
           <p>仅覆盖本次查询时，在地址末尾加 <code>?view=compact</code> 或 <code>?view=full</code>。下载图片时，请从 <code>generation_jobs[].outputs[].url</code> 获取图片地址，用同一密钥下载。</p>
         </li>
       </ol>
-      <p>提交超时后，读取已保存的 <code>task</code>，直接再次调用 <code>submitV2Task</code>。同一编号和请求内容会得到原 <code>run_id</code>，同一编号用于不同内容时返回 <code>409</code>。</p>
+      <p>提交超时后，读取已保存的 <code>task</code>，先调用 <code>recoverV2Task</code> 查原回执。已拿到任务编号时，用 <code>readV2Task</code> 只读查询。同一编号和请求内容会得到原 <code>run_id</code>，同一编号用于不同内容时返回 <code>409</code>。</p>
       <p>请求头填 UUID v4 的实际返回值。浏览器可使用 <code>crypto.randomUUID()</code>。业务订单号可单独保存关联。编号格式错误会在入队前返回 <code>422</code>。无需重试保证的接入可以省略整个请求头。</p>
       <p>案例无效或已下架时返回 <code>404 template_case_unavailable</code>。直接生图接口 <code>POST /api/v2/image/jobs</code> 收到 <code>template_case_id</code> 时返回 <code>422 template_requires_creative_run</code>，并指向创意任务入口。</p>
     </details>
     <details id="api-retry-guide" class="access-card access-help">
       <summary>V1、V3 和 LAB 提交超时后如何重试</summary>
-      <p>新操作先准备并保存 <code>task</code>，再提交。遇到超时，读回原对象继续提交。拿到回执后按原编号查询。</p>
+      <p>新操作先准备并保存 <code>task</code>，再提交。超时时先查原回执，拿到编号后只查询原任务。</p>
       <ul>
         <li><strong>V1</strong> 先保存并提交 <code>prepareV1Session(projectId)</code>，再用返回的会话 <code>id</code> 准备生图任务。生图编号随原 <code>session_id</code> 存在 JSON 的 <code>idempotency_key</code> 字段里。</li>
         <li><strong>V3</strong> 使用密钥弹窗中的 V3 示例。项目创建和带 <code>auto_generate</code> 的生图提交使用各自保存的请求编号。按 <code>operation_id</code> 续查，取得 <code>job_id</code> 后继续跟踪。旧版同步规划接口按返回的 <code>job_id</code> 继续。</li>
-        <li><strong>LAB</strong> 准备 <code>prepareLabSession(idea, styleId)</code> 并提交，按返回的 <code>session.id</code> 查询。</li>
+        <li><strong>LAB</strong> 准备 <code>prepareLabSession(idea, styleId)</code> 并提交，按返回的 <code>session.id</code> 查询。丢失回执时调用 <code>recoverLabTask</code>。</li>
       </ul>
       <pre class="access-code"><code id="v1-lab-api-submit-example">import { randomUUID } from "node:crypto";
 
@@ -153,18 +175,17 @@ export function prepareLabSession(idea, styleId) {
 }
 
 export async function submitSavedTask(baseUrl, apiKey, task) {
-  const response = await fetch(new URL(task.path, baseUrl), {
-    method: "POST",
-    headers: {
-      ...task.headers,
-      Authorization: "Bearer " + apiKey,
-      "Content-Type": "application/json",
-    },
-    body: task.body,
-  });
-  const result = await response.json();
-  if (!response.ok) throw new Error(JSON.stringify(result.detail ?? result));
-  return result;
+  const lab = task.path === "/api/lab/rare-style-explorer/sessions";
+  if (!lab &amp;&amp; !["/v1/sessions", "/v1/image/jobs"].includes(task.path)) throw new Error("Unexpected task path");
+  return alchemyJson(baseUrl, apiKey, task.path, {
+    method: "POST", headers: task.headers, body: task.body,
+  }, d => lab ? (d.session?.id ? "" : "session.id") : (d.id ? "" : "id"));
+}
+
+export async function recoverLabTask(baseUrl, apiKey, task) {
+  return alchemyJson(baseUrl, apiKey, "/api/lab/rare-style-explorer/submissions/" +
+    encodeURIComponent(task.headers["Idempotency-Key"]), { stage: "receipt" },
+    d => d.session?.id ? "" : "session.id");
 }</code></pre>
     </details>
   </main>
@@ -173,7 +194,7 @@ export async function submitSavedTask(baseUrl, apiKey, task) {
       <label for="newSecret">完整密钥</label><textarea id="newSecret" class="access-code" readonly rows="2" spellcheck="false"></textarea>
       <p>首次安装时，把安装指令粘贴到 Codex 会话。密钥请填在本机 MCP 设置中。</p>
       <div class="access-actions"><button id="copySecret" class="access-button secondary" type="button">复制密钥</button><button id="copyMcp" class="access-button" type="button">复制给 Codex 安装</button></div>
-      <details class="access-help"><summary>API 示例和本机连接配置</summary><p>首次运行 API 示例会提交一笔 V3 生图。重试时请沿用原任务文件。</p><div class="access-actions"><button id="copyApi" class="access-button secondary" type="button">复制 V3 API 生图示例</button><button id="copyMcpEnv" class="access-button secondary" type="button">复制本机连接配置</button></div><p>示例和本机连接配置含密钥，请保存在本机。</p></details>
+      <details class="access-help"><summary>API 示例和本机连接配置</summary><p>示例不含密钥。请配置服务端环境变量 ALCHEMY_API_KEY。首次运行会提交一笔 V3 生图，请保留任务和回执文件。</p><div class="access-actions"><button id="copyApi" class="access-button secondary" type="button">复制 V3 API 生图示例</button><button id="copyMcpEnv" class="access-button secondary" type="button">复制本机连接配置</button></div><p>示例和本机连接配置含密钥，请保存在本机。</p></details>
       <p id="secretFeedback" role="status" aria-live="polite"></p><textarea id="manualCopy" class="access-code" aria-label="请手动复制以下内容" readonly rows="5" hidden></textarea>
       <button id="closeSecret" class="access-button secondary access-wide" type="button">我已保存，关闭</button>
     </div>

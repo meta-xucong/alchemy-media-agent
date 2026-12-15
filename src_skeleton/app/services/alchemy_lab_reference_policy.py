@@ -46,6 +46,7 @@ def build_lab_reference_plan(
     *,
     user_prompt: str,
     veyra_user_id: int | None = None,
+    require_owned: bool = False,
     intent_plan: dict[str, Any] | None = None,
 ) -> dict[str, Any] | None:
     if not reference_assets:
@@ -58,28 +59,28 @@ def build_lab_reference_plan(
         )
     planned_assets: list[dict[str, Any]] = []
     seen: set[str] = set()
-    for item in reference_assets:
+    for index, item in enumerate(reference_assets):
         asset_id = item.asset_id.strip()
         if asset_id in seen:
             continue
         seen.add(asset_id)
         asset = get_lab_upload(asset_id)
         if not asset:
-            raise LabReferencePolicyError("lab_reference_not_found", "参考图片不存在。", detail={"asset_id": asset_id})
+            raise LabReferencePolicyError("lab_reference_not_found", "参考图片不存在。", detail={"asset_id": asset_id, "index": index})
+        if asset.veyra_user_id != veyra_user_id and (require_owned or asset.veyra_user_id is not None):
+            raise LabReferencePolicyError("lab_reference_forbidden", "参考图片不属于当前账户。", detail={"index": index})
         if asset.status != "ready":
             raise LabReferencePolicyError(
                 "lab_reference_not_ready",
                 "参考图片还没有处理完成。",
-                detail={"asset_id": asset_id, "status": asset.status},
+                detail={"asset_id": asset_id, "status": asset.status, "index": index},
             )
-        if asset.veyra_user_id not in {None, veyra_user_id}:
-            raise LabReferencePolicyError("lab_reference_forbidden", "参考图片不属于当前账户。", detail={"asset_id": asset_id})
         permissions = asset.permissions()
         if error := permissions.permission_error(item.role or asset.role):
-            raise LabReferencePolicyError("asset_consent_required", error)
+            raise LabReferencePolicyError("asset_consent_required", error, detail={"index": index})
         path = lab_uploaded_asset_path(asset_id)
         if not path:
-            raise LabReferencePolicyError("lab_reference_content_missing", "参考图片文件缺失。", detail={"asset_id": asset_id})
+            raise LabReferencePolicyError("lab_reference_content_missing", "参考图片文件缺失。", detail={"asset_id": asset_id, "index": index})
         directive = reference_directive_for_asset(intent_plan, asset_id) or {}
         asset_brief = asset.brief if isinstance(asset.brief, dict) else {}
         # Recommendations cannot promote an ordinary reference to a brand asset.

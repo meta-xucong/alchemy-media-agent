@@ -1,0 +1,153 @@
+import { test, afterEach } from "node:test";
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { readFile, mkdtemp, writeFile, unlink, rmdir } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { pathToFileURL } from "node:url";
+import { join } from "node:path";
+
+const base = "https://ui.test", key = "alk_live_privateExample";
+import { loadGuideExample as example, alchemyJson, apiGenerationExample } from "./developer_api_example.mjs";
+const v2 = await example("v2-api-submit-example"), mixed = await example("v1-lab-api-submit-example");
+const original = globalThis.fetch;
+afterEach(() => { globalThis.fetch = original; });
+const uuid = "abcdef1234567890abcdef1234567890";
+const json = body => Response.json(body);
+
+for (const [code, reply, status] of [
+  ["html_response", () => new Response("<html>" + key, { status: 502 }), 502],
+  ["empty_response", () => new Response(""), 200],
+  ["invalid_json", () => new Response('{"run_'), 200],
+  ["timeout", () => { throw new DOMException(key, "TimeoutError"); }, null],
+  ["network_error", () => { throw new Error(key); }, null],
+  ["body_interrupted", () => ({ status: 202, headers: new Headers(), text: () => { throw new Error(key); } }), 202],
+  ["invalid_schema", () => json({ status: "ok" }), 200],
+  ["http_error", () => Response.json({ detail: "Idempotency-Key must be a UUIDv4. " + key }, { status: 422 }), 422],
+  ["task_failed", () => json({ status: "failed", next_actions: [key] }), 200],
+  ["provider_timeout", () => json({ diagnostic: { code: "provider_timeout", message: "Timeout", request_id: uuid },
+    status: "failed", outputs: ["retained"] }), 200],
+]) {
+  test("copied V2 submit " + code + " is diagnostic and never auto-reposts", async () => {
+    let attempts = 0;
+    globalThis.fetch = async () => { attempts++; return reply(); };
+    await assert.rejects(v2.submitV2Task(base, key, v2.prepareV2Task("case", "sample")), error => {
+      assert.equal(error.diagnostic.code, code);
+      assert.equal(error.diagnostic.http_status, status);
+      assert(!error.message.includes(key));
+      if (code === "provider_timeout") assert.deepEqual(error.result.outputs, ["retained"]);
+      return true;
+    });
+    assert.equal(attempts, 1);
+  });
+}
+
+test("display field constraints and request reference, reject foreign origins", async () => {
+  globalThis.fetch = () => Response.json({ diagnostic: { stage: "validation", code: "request_validation_error",
+    message: "Invalid", fields: [{ path: "body.assets[0].note", reason: "max 80" }], hint: "Edit the note" }},
+    { status: 422, headers: { "X-Request-ID": uuid } });
+  await assert.rejects(alchemyJson(base, key, "/example"), e => {
+    for (const s of [uuid, "max 80", "body.assets[0].note", "422", "Edit the note"]) assert(e.message.includes(s));
+    return true;
+  });
+  await assert.rejects(alchemyJson(base, key, "//external.invalid/test"), /HTTPS/);
+});
+
+test("V2 lost response, lookup and compact read use one POST with the saved body", async () => {
+  const task = v2.prepareV2Task("case_a", "sample");
+  const calls = [];
+  globalThis.fetch = async (url, options) => {
+    calls.push(options.method + " " + url.pathname + url.search);
+    if (options.method === "POST") {
+      assert.equal(options.headers["Idempotency-Key"], task.key);
+      assert.equal(options.body, task.body);
+      throw new Error("lost acknowledgement");
+    }
+    return json({ run_id: "r_a", status: "completed", generation_jobs: [{ outputs: [{ url: "/a" }] }] });
+  };
+  await assert.rejects(v2.submitV2Task(base, key, task));
+  const run = await v2.recoverV2Task(base, key, task);
+  assert.equal((await v2.readV2Task(base, key, run)).run_id, run);
+  assert.deepEqual(calls, ["POST /api/v2/creative/runs/async","GET /api/v2/creative/submissions/" + task.key,
+    "GET /api/v2/creative/runs/r_a?view=compact"]);
+});
+
+test("V1 and Lab use distinct durable keys and Lab recovery is read-only", async () => {
+  const session = mixed.prepareV1Session("p1"), lab = mixed.prepareLabSession("idea", "style");
+  const steps = [];
+  globalThis.fetch = (url, options) => {
+    steps.push(options.method);
+    if (url.pathname.includes("/submissions/")) assert(url.pathname.endsWith(lab.headers["Idempotency-Key"]));
+    return json(url.pathname.startsWith("/v1/") ? { id: "a" } : { session: { id: "b" } });
+  };
+  const created = await mixed.submitSavedTask(base, key, session);
+  const image = mixed.prepareV1Image(created.id, "prompt");
+  assert.notEqual(JSON.parse(image.body).idempotency_key, session.headers["Idempotency-Key"]);
+  await mixed.submitSavedTask(base, key, image);
+  await mixed.submitSavedTask(base, key, lab);
+  await mixed.recoverLabTask(base, key, lab);
+  assert.deepEqual(steps, ["POST","POST","POST","GET"]);
+});
+
+test("V3 copied example reopened after interruption follows saved operation only", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "alchemy-example-"));
+  const script = join(dir, "example.mjs"), task = join(dir, "saved.json");
+  const source = apiGenerationExample(base);
+  const prev = process.env.ALCHEMY_API_KEY, prevArg = process.argv[2];
+  const calls = [];
+  let offline = true;
+  try {
+    assert(!source.includes(key));
+    await writeFile(script, source, { flag: "wx" });
+    process.env.ALCHEMY_API_KEY = key;
+    process.argv[2] = task;
+    globalThis.fetch = async (url, options) => {
+      const path = url.pathname;
+      calls.push([options.method, path]);
+      if (path.endsWith("/capabilities")) return json({ user_id: 101, surfaces: ["v3"] });
+      if (path.endsWith("/projects")) return json({ project: { project_id: "p1" } });
+      if (path.endsWith("/p1/jobs")) return json({ metadata: { current_operation: { operation_id: "op1" }}});
+      if (path.endsWith("/p1/planning-operations/op1")) {
+        if (offline) throw new Error("disconnected");
+        return json({ job_id: "j1", terminal: true });
+      }
+      if (path.endsWith("/jobs/j1")) return json({ job_id: "j1", status: "generated" });
+      if (path.endsWith("/jobs/j1/export")) return json({ manifest: { generated_assets: [{ download_url: "/download" }] } });
+      throw new Error("Unexpected path");
+    };
+    const run = () => import(pathToFileURL(script).href + "?" + randomUUID());
+    await assert.rejects(run(), /network_error/);
+    offline = false;
+    await run();
+    assert.equal(calls.filter(([verb]) => verb === "POST").length, 2);
+    assert.equal(calls.filter(([,p]) => p.endsWith("/p1/jobs")).length, 1);
+    assert(!calls.some(([,p]) => p.endsWith("/projects/p1")));
+    assert(!(await readFile(task, "utf8")).includes(key));
+  } finally {
+    if (prev === undefined) delete process.env.ALCHEMY_API_KEY;
+    else process.env.ALCHEMY_API_KEY = prev;
+    if (prevArg === undefined) delete process.argv[2];
+    else process.argv[2] = prevArg;
+    for (const f of [script, task, task + ".project", task + ".job"]) {
+      await unlink(f).catch(e => { if (e.code !== "ENOENT") throw e; });
+    }
+    await rmdir(dir);
+  }
+});
+
+test("a truncated final read identifies the original task without another POST", async () => {
+  let reads = 0;
+  globalThis.fetch = (url, opts) => {
+    assert.equal(opts.method, "GET");
+    reads++;
+    return new Response('{"status":', { headers: { "X-Request-ID": uuid } });
+  };
+  await assert.rejects(v2.readV2Task(base, key, "run_a"), error => {
+    assert.equal(error.diagnostic.code, "invalid_json");
+    assert.equal(error.diagnostic.action, "retry_read");
+    assert.equal(error.diagnostic.task_id, "run_a");
+    assert.equal(error.diagnostic.request_id, uuid);
+    assert.equal(error.diagnostic.bytes, 10);
+    return true;
+  });
+  assert.equal(reads, 1);
+});

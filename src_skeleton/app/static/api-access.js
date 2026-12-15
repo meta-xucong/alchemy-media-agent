@@ -169,95 +169,8 @@
       showCopyFeedback(button, false);
     }
   }
-  function apiGenerationExample(origin, apiKey) {
-    const en = globalThis.document?.documentElement?.lang === "en";
-    return `// ${en ? "Node.js 18+. This generates a real image. Your account will be charged according to your plan." : "Node.js 18+。运行前请确认这次调用需要真实生图（会按账户规则计费）。"}
-// ${en ? "Save as a UTF-8 .mjs file and run with Node.js. By default, alchemy-v3-task.json is saved next to this script." : "保存为 UTF-8 的 .mjs 文件，再用 node 运行。默认在脚本旁保存 alchemy-v3-task.json。"}
-// ${en ? "Reuse the same task file for retries. For a new task, run node example.mjs another-task.json." : "重试时使用同一个任务文件。新任务可运行 node example.mjs another-task.json。"}
-import { randomUUID } from "node:crypto";
-import { readFile, writeFile } from "node:fs/promises";
-
-const BASE_URL = ${JSON.stringify(origin)};
-const API_KEY = ${JSON.stringify(apiKey)};
-const PROMPT = "A clean studio product image of a red apple on a white ceramic plate";
-const headers = { Authorization: \`Bearer \${API_KEY}\`, "Content-Type": "application/json" };
-
-async function call(path, options = {}) {
-  const response = await fetch(BASE_URL + path, { ...options, headers: { ...headers, ...(options.headers || {}) } });
-  const data = await response.json();
-  if (!response.ok) throw new Error(JSON.stringify(data));
-  return data;
-}
-const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-
-const taskFile = process.argv[2] || new URL("./alchemy-v3-task.json", import.meta.url);
-let task;
-try {
-  task = JSON.parse(await readFile(taskFile, "utf8"));
-} catch (error) {
-  if (error.code !== "ENOENT") throw error;
-  task = {
-    baseUrl: BASE_URL,
-    projectKey: randomUUID(),
-    projectBody: JSON.stringify({
-      user_goal: PROMPT,
-      title: "${en ? "API image example" : "API \\u751f\\u56fe\\u793a\\u4f8b"}",
-      primary_template_id: "general_template",
-    }),
-    jobKey: randomUUID(),
-    jobBody: JSON.stringify({
-      user_input: PROMPT,
-      template_id: "general_template",
-      metadata: { require_real_images: true, requested_image_count: 1, requested_image_size: "1024x1024" },
-      auto_generate: { quality_mode: "standard", metadata: { require_real_images: true, requested_image_count: 1, requested_image_size: "1024x1024" } }
-    }),
-  };
-  await writeFile(taskFile, JSON.stringify(task, null, 2), { flag: "wx", mode: 0o600 });
-}
-if (task.baseUrl !== BASE_URL) throw new Error("${en ? "Use the original service URL and task file" : "请使用原服务地址和任务文件"}");
-
-// 1. ${en ? "Create or resume the project" : "创建或恢复项目"}
-const projectResponse = await call("/api/v3/creative-agent/projects", {
-  method: "POST",
-  headers: { "Idempotency-Key": task.projectKey },
-  body: task.projectBody,
-});
-const projectId = projectResponse.project.project_id;
-// 2. ${en ? "Submit or resume the image task" : "提交或恢复生图任务"}
-const accepted = await call(
-  \`/api/v3/creative-agent/projects/\${projectId}/jobs\`,
-  {
-    method: "POST",
-    headers: { "Idempotency-Key": task.jobKey },
-    body: task.jobBody,
-  },
-);
-const operationId = accepted.metadata?.current_operation?.operation_id;
-console.log("${en ? "Submitted. Project ID:" : "已提交，项目 ID："}", projectId, "${en ? "Operation ID:" : "操作 ID："}", operationId || accepted.job_id);
-
-// 3. ${en ? "Poll for the task and get the export URL" : "查询任务并拿到导出地址"}
-let jobId = accepted.job_id;
-if (!jobId && !operationId) throw new Error("${en ? "Missing job or planning operation ID" : "未收到任务或规划操作编号"}");
-while (!jobId) {
-  const operation = await call(\`/api/v3/creative-agent/projects/\${projectId}/planning-operations/\${operationId}\`);
-  jobId = operation.job_id;
-  if (jobId) break;
-  if (operation.terminal) throw new Error(JSON.stringify(operation));
-  await wait(5000);
-}
-for (;;) {
-  const job = await call(\`/api/v3/creative-agent/jobs/\${jobId}\`);
-  console.log("${en ? "Task status:" : "任务状态："}", job.status);
-  if (["generated", "failed", "blocked", "cancelled"].includes(job.status)) {
-    if (job.status !== "generated") throw new Error(JSON.stringify(job));
-    const exported = await call(\`/api/v3/creative-agent/jobs/\${jobId}/export\`);
-    const downloadUrl = exported.manifest.generated_assets?.[0]?.download_url;
-    console.log("${en ? "Image download URL:" : "图片下载地址："}", new URL(downloadUrl, BASE_URL).href);
-    break;
-  }
-  await wait(5000);
-}`;
-  }
+  const guide = $("developer-guide");
+  if (guide && location.hash === "#developer-guide") guide.open = true;
   async function start() {
     const epoch = sessionEpoch;
     if (overview) {
@@ -299,7 +212,7 @@ for (;;) {
     $("revokeDialog").addEventListener("close", () => { revokeTarget = null; });
     $("confirmRevoke").addEventListener("click", revoke);
     $("copySecret").addEventListener("click", (event) => selectForCopy(secret, event.currentTarget));
-    $("copyApi").addEventListener("click", (event) => { if (secret) selectForCopy(apiGenerationExample(location.origin, secret), event.currentTarget); });
+    $("copyApi").addEventListener("click", (event) => { if (secret) selectForCopy(globalThis.AlchemyDeveloper.apiGenerationExample(location.origin), event.currentTarget); });
     $("copyMcp").addEventListener("click", (event) => selectForCopy(window.alchemyMcpInstallInstructions(location.origin), event.currentTarget));
     $("copyMcpEnv").addEventListener("click", (event) => { if (secret) selectForCopy(JSON.stringify({ env: { ALCHEMY_PRODUCT_API_BASE_URL: location.origin, ALCHEMY_PRODUCT_SESSION_TOKEN: secret } }, null, 2), event.currentTarget); });
     $("copyAddress").addEventListener("click", async (event) => {

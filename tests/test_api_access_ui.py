@@ -51,6 +51,9 @@ def test_user_create_native_copy_revoke_and_responsive_layout(native,browser,wid
         expect(page.locator("#keyList .access-key")).to_have_count(0)
         page.locator("#v2-template-guide summary").click()
         example = page.locator("#v2-api-submit-example")
+        expect(example).to_contain_text("async function alchemyJson")
+        expect(example).to_contain_text("recoverV2Task")
+        expect(example).to_contain_text("?view=compact")
         expect(example).to_contain_text('key: randomUUID()')
         expect(example).to_contain_text('"Idempotency-Key": task.key')
         page.locator("#api-retry-guide summary").click()
@@ -74,6 +77,9 @@ def test_user_create_native_copy_revoke_and_responsive_layout(native,browser,wid
         assert "/api/v3/creative-agent/projects" in api_example
         assert r'title: "API \u751f\u56fe\u793a\u4f8b"' in api_example
         assert "/jobs" in api_example
+        assert secret not in api_example
+        assert "process.env.ALCHEMY_API_KEY" in api_example
+        assert "body_interrupted" in api_example and "request_id" in api_example
         assert "auto_generate" in api_example
         assert api_example.count('headers: { "Idempotency-Key":') == 2
         assert "randomUUID()" in api_example
@@ -164,6 +170,11 @@ def test_v2_mode_roundtrip_and_english_ui(native, browser, width):
         page.reload()
         expect(row.locator("select")).to_have_value("compact")
         expect(row.locator("option:checked")).to_have_attribute("label", "Compact")
+        expect(page.locator("#developer-guide summary")).to_have_text("Developer setup and troubleshooting")
+        page.locator("#developer-guide summary").click()
+        expect(page.locator("#developer-guide a")).to_have_attribute("href", "/static/downloads/ALCHEMY_DEVELOPER_API.md")
+        assert "recoverV2Task" in page.locator("#v2-api-submit-example").text_content()
+        assert "async function alchemyJson" in page.locator("#v1-lab-api-submit-example").text_content()
         expect(row.locator(".v2-mode-note")).to_be_visible()
         assert row.evaluate("el => el.scrollWidth <= el.clientWidth + 1")
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth + 1")

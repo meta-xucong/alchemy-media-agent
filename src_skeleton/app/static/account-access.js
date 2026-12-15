@@ -260,27 +260,6 @@
     showCopyFeedback(button, false);
   }
 
-  function apiGenerationExample(origin, apiKey) {
-    const en = globalThis.document?.documentElement?.lang === "en";
-    return `// ${en ? "Node.js 18+. Creates a project, submits one real generation request and polls for results. Charges may apply." : "Node.js 18+。本示例会创建项目、提交一次真实生图并轮询结果。"}
-// ${en ? "Save as a UTF-8 .mjs file and run it with Node.js." : "含中文的自定义文案请保存为 UTF-8 的 .mjs 文件，再用 node 运行该文件。"}
-const BASE_URL = ${JSON.stringify(origin)};
-const API_KEY = ${JSON.stringify(apiKey)};
-const PROMPT = "A clean studio product image of a red apple on a white ceramic plate";
-const headers = { Authorization: \`Bearer \${API_KEY}\`, "Content-Type": "application/json" };
-async function call(path, options = {}) {
-  const response = await fetch(BASE_URL + path, { ...options, headers: { ...headers, ...(options.headers || {}) } });
-  const data = await response.json();
-  if (!response.ok) throw new Error(JSON.stringify(data));
-  return data;
-}
-const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-const projectResponse = await call("/api/v3/creative-agent/projects", { method: "POST", body: JSON.stringify({ user_goal: PROMPT, title: "${en ? "API image example" : "API \\u751f\\u56fe\\u793a\\u4f8b"}", primary_template_id: "general_template" }) });
-const projectId = projectResponse.project.project_id;
-await call(\`/api/v3/creative-agent/projects/\${projectId}/jobs\`, { method: "POST", body: JSON.stringify({ user_input: PROMPT, template_id: "general_template", metadata: { require_real_images: true, requested_image_count: 1, requested_image_size: "1024x1024" }, auto_generate: { quality_mode: "standard", metadata: { require_real_images: true, requested_image_count: 1, requested_image_size: "1024x1024" } } }) });
-for (;;) { const project = await call(\`/api/v3/creative-agent/projects/\${projectId}\`); const jobId = project.project?.job_ids?.at(-1); if (!jobId) { await wait(5000); continue; } for (;;) { const job = await call(\`/api/v3/creative-agent/jobs/\${jobId}\`); if (["generated", "failed", "blocked", "cancelled"].includes(job.status)) { if (job.status !== "generated") throw new Error(JSON.stringify(job)); const exported = await call(\`/api/v3/creative-agent/jobs/\${jobId}/export\`); console.log(new URL(exported.manifest.generated_assets?.[0]?.download_url, BASE_URL).href); break; } await wait(5000); } break; }`;
-  }
-
   function mcpConfig(origin, apiKey) {
     return JSON.stringify({ env: { ALCHEMY_PRODUCT_API_BASE_URL: origin, ALCHEMY_PRODUCT_SESSION_TOKEN: apiKey } }, null, 2);
   }
@@ -369,7 +348,7 @@ for (;;) { const project = await call(\`/api/v3/creative-agent/projects/\${proje
     $("#accountAccessSecretDialog")?.addEventListener("close", clearSecret);
     $("#accountAccessRevokeDialog")?.addEventListener("close", () => { state.revokeTarget = null; });
     $("[data-account-access-copy-secret]")?.addEventListener("click", (event) => selectForCopy(state.secret, event.currentTarget));
-    $("[data-account-access-copy-api]")?.addEventListener("click", (event) => selectForCopy(apiGenerationExample(location.origin, state.secret), event.currentTarget));
+    $("[data-account-access-copy-api]")?.addEventListener("click", (event) => selectForCopy(globalThis.AlchemyDeveloper.apiGenerationExample(location.origin), event.currentTarget));
     $("[data-account-access-copy-mcp]")?.addEventListener("click", (event) => selectForCopy(
       window.alchemyMcpInstallInstructions(location.origin), event.currentTarget, "安装指令已复制。请粘贴到 Codex 会话。",
     ));

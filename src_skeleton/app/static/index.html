@@ -112,7 +112,7 @@
     <script src="/static/alchemy-appearance.js?v=__ALCHEMY_APPEARANCE_JS_VERSION__"></script>
     <script src="/static/alchemy-logo.js?v=__ALCHEMY_LOGO_JS_VERSION__" defer></script>
     <link rel="stylesheet" href="/static/alchemy-locale.css?v=5">
-    <script src="/static/alchemy-locale-en.js?v=7" defer></script>
+    <script src="/static/alchemy-locale-en.js?v=8" defer></script>
     <script src="/static/alchemy-locale.js?v=8" defer></script>
   </head>
   <body data-active-module="image">
@@ -1275,7 +1275,7 @@
                   <span id="accountAccessState" class="state-pill">正在验证</span>
                 </div>
                 <div class="account-access-explain">
-                  <article><strong>API 直接调用</strong><span>适合你的脚本、网站或自动化程序，包含创建项目、提交生图和获取结果。</span></article>
+                  <article><strong>API 直接调用</strong><span>适合你的脚本、网站或自动化程序，包含创建项目、提交生图和获取结果。  <a href="/api-access#developer-guide">二开接入与错误排查</a></span></article>
                   <article><strong>MCP 连接工具</strong><span>在 Codex 中调用 Alchemy。<a href="/mcp-download">下载安装包和配置指南</a></span></article>
                 </div>
                 <div id="accountAccessNotice" class="account-data-notice" role="status" aria-live="polite" hidden></div>
@@ -1304,7 +1304,7 @@
             <p>完整密钥只显示这一次。请先保存；关闭后无法从系统找回。</p>
             <input id="accountAccessSecretInput" class="account-access-secret" readonly aria-label="新建 API 密钥" />
             <p>首次安装时，把安装指令粘贴到 Codex 会话。密钥和含密钥的配置请留在本机 MCP 设置中。</p>
-            <div class="account-access-dialog-actions"><button data-account-access-copy-secret class="button secondary" type="button">复制密钥</button><button data-account-access-copy-mcp class="button secondary" type="button">复制给 Codex 安装</button><button data-account-access-copy-mcp-env class="button secondary" type="button">复制本机连接配置</button><button data-account-access-copy-api class="button secondary" type="button">复制 API 示例</button></div>
+            <div class="account-access-dialog-actions"><button data-account-access-copy-secret class="button secondary" type="button">复制密钥</button><button data-account-access-copy-mcp class="button secondary" type="button">复制给 Codex 安装</button><button data-account-access-copy-mcp-env class="button secondary" type="button">复制本机连接配置</button><button data-account-access-copy-api class="button secondary" type="button">复制示例（不含密钥）</button></div>
             <textarea id="accountAccessManualCopy" class="account-access-manual-copy" hidden readonly></textarea>
             <p id="accountAccessSecretFeedback" class="account-access-feedback" role="status" aria-live="polite"></p>
             <button data-account-access-close-secret class="button primary" type="button">我已保存，关闭</button>
@@ -2373,6 +2373,7 @@
     <script src="/static/app.js?v=__STATIC_APP_VERSION__" defer></script>
     <script src="/static/mcp-setup.js?v=__MCP_SETUP_JS_VERSION__" defer></script>
     <script src="/static/v2-response-mode.js?v=__V2_RESPONSE_MODE_VERSION__" defer></script>
+  <script src="/static/developer-api.js?v=__DEVELOPER_API_VERSION__" defer></script>
     <script src="/static/account-access.js?v=__ACCOUNT_ACCESS_VERSION__" defer></script><script src="/static/node-rewards.js?v=__NODE_REWARDS_VERSION__" defer></script>
   </body>
 </html>

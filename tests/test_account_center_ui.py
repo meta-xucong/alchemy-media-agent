@@ -93,7 +93,9 @@ def test_account_center_opens_and_contains_api_mcp(native, account_browser, mobi
         api_example = page.locator("#accountAccessManualCopy").input_value()
         assert "/api/v3/creative-agent/projects" in api_example
         assert r'title: "API \u751f\u56fe\u793a\u4f8b"' in api_example
-        assert "/jobs" in api_example
+        assert "/jobs" in api_example and "/planning-operations/" in api_example
+        assert secret not in api_example and "process.env.ALCHEMY_API_KEY" in api_example
+        assert "job_ids?.at(-1)" not in api_example
         expect(page.locator("#accountAccessSecretFeedback")).to_have_text("已复制到剪贴板。")
         assert "/api/v3/creative-agent/projects" in page.evaluate("window.__clipboardValue")
         page.locator("[data-account-access-copy-mcp]").click()

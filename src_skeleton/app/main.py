@@ -87,6 +87,7 @@ from app.services.history_projection import (
     _job_requested_provider, _job_requested_model,
 )
 from app.services.asset_service import complete_asset_upload, create_asset_mask, create_asset_upload, get_asset, store_asset_content, store_asset_content_bytes
+from app.services.alchemy_lab_reference_policy import LabReferencePolicyError
 from app.services.alchemy_lab import (
     LAB_PROJECT_ID,
     LAB_STYLE_SAMPLE_DIRECTORY,
@@ -456,6 +457,7 @@ def _shell_versioned_assets() -> dict[str, Path]:
         "__V2_STRUCTURED_CSS_VERSION__": STATIC_DIR / "v2-structured-library.css",
         "__STATIC_APP_VERSION__": STATIC_DIR / "app.js",
         "__STATIC_BILLING_ADMIN_VERSION__": STATIC_DIR / "billing-admin.js",
+        "__DEVELOPER_API_VERSION__": STATIC_DIR / "developer-api.js",
         "__API_ACCESS_JS_VERSION__": STATIC_DIR / "api-access.js",
         "__API_ACCESS_CSS_VERSION__": STATIC_DIR / "api-access.css",
         "__V2_RESPONSE_MODE_VERSION__": STATIC_DIR / "v2-response-mode.js",
@@ -2883,10 +2885,17 @@ async def create_rare_style_explorer_session(
     user_id = _veyra_user_id_from_request(request, authorization)
     submission_id = _workbench_submission_id(idempotency_key)
     try:
-        if submission_id is None:
-            session = await create_exploration_session(body, veyra_user_id=user_id)
-        else:
-            session = await create_exploration_session(body, veyra_user_id=user_id, submission_id=submission_id)
+        options = {}
+        if submission_id is not None:
+            options["submission_id"] = submission_id
+        if body.reference_assets and getattr(request.state, "alchemy_api_key_id", None):
+            options["require_owned_references"] = True
+        session = await create_exploration_session(body, veyra_user_id=user_id, **options)
+    except LabReferencePolicyError as exc:
+        status = {"lab_reference_not_found": 404, "lab_reference_forbidden": 403}.get(exc.code, 422)
+        index = exc.detail.get("index")
+        loc = ["body", "reference_assets"] + ([index, "asset_id"] if type(index) is int else [])
+        raise HTTPException(status, detail={"code": exc.code, "fields": [{"type": exc.code, "loc": loc}]}) from exc
     except LabSubmissionConflict as exc:
         raise HTTPException(409, detail={"code": "lab_submission_conflict"}) from exc
     except ValueError as exc:
@@ -3225,7 +3234,8 @@ def _require_asset_visible(request: Request, asset_id: str, authorization: str =
         return {"authenticated": False, "user_id": None, "is_admin": False, "owner_id": _asset_owner_id(asset_id)}
     context = _veyra_asset_context(request, authorization)
     owner_id = _asset_owner_id(asset_id)
-    if context.get("is_admin") or owner_id == context.get("user_id") or owner_id is None:
+    legacy = owner_id is None and getattr(request.state, "alchemy_api_user_id", None) is None
+    if context.get("is_admin") or owner_id == context.get("user_id") or legacy:
         return {**context, "owner_id": owner_id}
     raise HTTPException(status_code=403, detail={"error_code": "veyra_asset_forbidden", "message": "Asset is not visible to this account."})
 
@@ -3238,7 +3248,8 @@ def _require_lab_upload_visible(request: Request, asset_id: str, authorization: 
     if not settings.veyra_auth_enabled:
         return {"authenticated": False, "user_id": None, "is_admin": False, "owner_id": owner_id}
     context = _veyra_asset_context(request, authorization)
-    if context.get("is_admin") or owner_id == context.get("user_id") or owner_id is None:
+    legacy = owner_id is None and getattr(request.state, "alchemy_api_user_id", None) is None
+    if context.get("is_admin") or owner_id == context.get("user_id") or legacy:
         return {**context, "owner_id": owner_id}
     raise HTTPException(status_code=403, detail={"error_code": "lab_asset_forbidden", "message": "Reference image is not visible to this account."})
 

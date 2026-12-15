@@ -263,6 +263,7 @@ def install_api_access(app, *, session_user, account_loader, admin_resolver):
         return {
             "user_id": user_id,
             "surfaces": surfaces,
+            "developer_guide": "/static/downloads/ALCHEMY_DEVELOPER_API.md",
             "available_lifetime_days": list(AVAILABLE_LIFETIME_DAYS),
             "default_lifetime_days": DEFAULT_LIFETIME_DAYS,
             "api": {

@@ -704,6 +704,7 @@ def _same_lab_submission(session: ExplorationSession, request: ExplorationReques
 
 async def create_exploration_session(
     request: ExplorationRequest, *, veyra_user_id: int | None = None, submission_id: str | None = None,
+    require_owned_references: bool = False,
 ) -> ExplorationSession:
     session_id = None
     if submission_id:
@@ -716,6 +717,11 @@ async def create_exploration_session(
         existing = await _run_lab_sqlite_call(lab_store.get, session_id)
         if existing is not None:
             return _same_lab_submission(existing, request, veyra_user_id)
+    # Recover the original receipt first. Only validate new work, before planning or admission.
+    if request.reference_assets and (require_owned_references or (session_id and not _should_run_inline(request))):
+        await _run_lab_sqlite_call(
+            _build_reference_plan_for_request, request, veyra_user_id=veyra_user_id, require_owned=require_owned_references
+        )
     if not _LAB_SESSION_CAPACITY.acquire(blocking=False):
         raise SQLiteStorageBusy("Lab session capacity is busy; retry shortly.")
     operation = _create_admitted_exploration_session(request, veyra_user_id=veyra_user_id, session_id=session_id)
@@ -794,8 +800,6 @@ def _manual_styles(request: ExplorationRequest) -> list[StylePreset] | None:
 def _submission_receipt(request: ExplorationRequest, owner: int | None, session_id: str) -> ExplorationSession:
     from app.services.primary_image_transport import primary_enabled
     selected = _manual_styles(request)
-    # Reject missing, inaccessible or unauthorized references before admission.
-    _build_reference_plan_for_request(request, veyra_user_id=owner)
     total = _target_total_for_request(request, selected)
     timestamp = now_iso()
     return ExplorationSession(
@@ -1729,6 +1733,7 @@ def _build_reference_plan_for_request(
     *,
     veyra_user_id: int | None = None,
     intent_plan: dict[str, Any] | None = None,
+    require_owned: bool = False,
 ) -> dict[str, Any] | None:
     if request.reference_mode == "off" or not request.reference_assets:
         return None
@@ -1738,8 +1743,11 @@ def _build_reference_plan_for_request(
             user_prompt=request.idea,
             veyra_user_id=veyra_user_id,
             intent_plan=intent_plan,
+            require_owned=require_owned,
         )
     except LabReferencePolicyError as exc:
+        if require_owned:
+            raise
         raise ValueError(str(exc)) from exc
 
 
