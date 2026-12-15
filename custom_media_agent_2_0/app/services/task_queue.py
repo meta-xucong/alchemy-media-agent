@@ -141,6 +141,21 @@ def get_creative_submission(task_id: str, payload: dict[str, Any]) -> CreativeRu
         return _creative_submission(conn, task_id, payload)
 
 
+def lookup_submission_run(task_id: str, owner: int) -> str | None:
+    """Return only an existing admission ID. No queue creation, claim or retry."""
+    if not settings.task_queue_db_path.is_file():
+        return None
+    with _connect() as conn:
+        row = conn.execute(
+            "SELECT run_id, payload_json FROM v2_tasks WHERE task_id=? AND kind='creative_run'", (task_id,)
+        ).fetchone()
+    if row is not None:
+        stored = _json_loads(row["payload_json"]).get("veyra_user_id")
+        if type(stored) is int and stored == owner:
+            return row["run_id"]
+    return None
+
+
 def enqueue_creative_task(
     *, kind: str, request_payload: dict[str, Any], queued_run: CreativeRun, submission_task_id: str | None = None
 ) -> str:
@@ -802,7 +817,7 @@ def get_run_snapshot(run_id: str) -> CreativeRun | None:
     with _connect() as conn:
         row = conn.execute(
             """
-            SELECT status, queued_run_json, result_json, success_checkpoint_json, error_json
+            SELECT status, queued_run_json, result_json, success_checkpoint_json, error_json, payload_json
             FROM v2_tasks WHERE run_id = ? ORDER BY created_at DESC LIMIT 1
             """,
             (run_id,),
@@ -839,7 +854,9 @@ def get_run_snapshot(run_id: str) -> CreativeRun | None:
             "updated_at": utc_now().isoformat(),
         }
     try:
-        return CreativeRun.model_validate(payload)
+        # Recover the server-stamped account even for older receipts with no jobs.
+        owner = _json_loads(row["payload_json"]).get("veyra_user_id")
+        return CreativeRun.model_validate({**payload, "veyra_user_id": owner})
     except Exception:
         return None
 

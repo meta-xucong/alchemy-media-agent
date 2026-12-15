@@ -71,6 +71,7 @@ class CreativeManagerRuntime:
         now = utc_now()
         mode = request.mode_hint or ("template_customize" if request.template_case_id else "smart_enhance")
         run = CreativeRun(
+            veyra_user_id=request.veyra_user_id,
             run_id=new_id("run"),
             status="planning",
             mode=mode,  # type: ignore[arg-type]
@@ -110,6 +111,7 @@ class CreativeManagerRuntime:
         except Exception as exc:
             now = utc_now()
             fallback = existing or CreativeRun(
+                veyra_user_id=request.veyra_user_id,
                 run_id=run_id,
                 status="planning",
                 mode=request.mode_hint or ("template_customize" if request.template_case_id else "smart_enhance"),  # type: ignore[arg-type]
@@ -487,6 +489,7 @@ class CreativeManagerRuntime:
 
         final_prompt_plan = generation_jobs[0].prompt_plan if generation_jobs else prompt_plan
         run = CreativeRun(
+            veyra_user_id=request.veyra_user_id,
             run_id=run_id,
             status=status,  # type: ignore[arg-type]
             mode=mode,  # type: ignore[arg-type]
@@ -526,6 +529,7 @@ class CreativeManagerRuntime:
         progress_summary: dict[str, Any] | None = None,
     ) -> CreativeRun:
         run = CreativeRun(
+            veyra_user_id=request.veyra_user_id,
             run_id=run_id,
             status=status,  # type: ignore[arg-type]
             mode=mode,  # type: ignore[arg-type]

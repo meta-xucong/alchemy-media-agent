@@ -170,7 +170,10 @@ class InMemoryV2Repository:
         return decision
 
     def save_creative_run(self, run: CreativeRun) -> CreativeRun:
-        self.creative_runs[run.run_id] = run
+        # This identity belongs in the same durable row, never the HTTP projection.
+        data = run.model_dump(mode="json")
+        data["veyra_user_id"] = run.veyra_user_id
+        self.creative_runs[run.run_id] = data
         return run
 
     def get_creative_run(self, run_id: str) -> CreativeRun | None:

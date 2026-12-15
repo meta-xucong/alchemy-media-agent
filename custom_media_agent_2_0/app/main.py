@@ -86,6 +86,7 @@ from app.services.task_queue import (
     QueueStorageBusy,
     enqueue_creative_task,
     get_creative_submission,
+    lookup_submission_run,
     run_with_generation_capacity,
     get_run_snapshot,
     initialize_task_queue_async,
@@ -509,6 +510,7 @@ def _veyra_user_id_from_request(request: Request, authorization: str = "") -> in
             secret=settings.alchemy_access_bridge_secret or "",
         )
         if bridged and "v2" in set(bridged.get("surfaces") or ()):
+            request.state.delegated_access = True
             return int(bridged["user_id"])
         if bridge_header_present:
             raise HTTPException(
@@ -541,7 +543,8 @@ async def _veyra_request_context(request: Request, authorization: str = "") -> d
     except VeyraAuthError as exc:
         _log_veyra_bridge_failure("account_read", exc)
         raise HTTPException(status_code=502, detail={"error_code": exc.code, "message": "Veyra bridge request failed."}) from exc
-    return {"user_id": user_id, "account": account, "is_admin": str(account.role).lower() == "admin"}
+    admin = not getattr(request.state, "delegated_access", False) and str(account.role).lower() == "admin"
+    return {"user_id": user_id, "account": account, "is_admin": admin}
 
 
 def _log_veyra_bridge_failure(operation: str, exc: VeyraAuthError) -> None:
@@ -556,7 +559,7 @@ def _log_veyra_bridge_failure(operation: str, exc: VeyraAuthError) -> None:
 async def _require_veyra_admin(request: Request, authorization: str = ""):
     context = await _veyra_request_context(request, authorization)
     account = context["account"]
-    if str(account.role).lower() != "admin":
+    if not context["is_admin"]:
         raise HTTPException(status_code=403, detail={"error_code": "veyra_admin_required", "message": "Veyra admin role is required."})
     return account
 
@@ -784,21 +787,7 @@ async def create_creative_run_async(
     if idempotency_key is None:
         await _require_active_creative_template(body.template_case_id)
         return await _enqueue_creative_run(run_request, kind="creative_run")
-    try:
-        submission_id = UUID(idempotency_key)
-        if submission_id.version != 4 or str(submission_id) != idempotency_key.lower():
-            raise ValueError
-    except ValueError:
-        raise HTTPException(
-            status_code=422,
-            detail=(
-                "Idempotency-Key must be a UUIDv4. Generate it once for a new task with crypto.randomUUID() "
-                "or randomUUID() from node:crypto. "
-                "Reuse the same Idempotency-Key and request body when retrying that task."
-            ),
-        ) from None
-    scoped_key = f"{run_request.veyra_user_id}:{submission_id}".encode()
-    task_id = "submission_" + hashlib.sha256(scoped_key).hexdigest()
+    task_id = _submission_task_id(idempotency_key, run_request.veyra_user_id)
     payload = _creative_run_payload(run_request)
     try:
         receipt = await _run_sqlite_api_call(get_creative_submission, task_id, payload)
@@ -808,6 +797,32 @@ async def create_creative_run_async(
         return await _enqueue_creative_run(run_request, kind="creative_run", submission_task_id=task_id)
     except CreativeSubmissionConflict:
         raise HTTPException(status_code=409, detail="This Idempotency-Key already belongs to a different request.") from None
+
+
+def _submission_task_id(key: str, owner: int | None) -> str:
+    try:
+        submission_id = UUID(key)
+        if submission_id.version != 4 or str(submission_id) != key.lower():
+            raise ValueError
+    except ValueError:
+        raise HTTPException(422, detail=(
+            "Idempotency-Key must be a UUIDv4. Generate it once for a new task with crypto.randomUUID() "
+            "or randomUUID() from node:crypto. "
+            "Reuse the same Idempotency-Key and request body when retrying that task."
+        )) from None
+    return "submission_" + hashlib.sha256(f"{owner}:{submission_id}".encode()).hexdigest()
+
+
+@app.get("/api/v2/creative/submissions/{submission_id}")
+async def read_submission(submission_id: str, request: Request, authorization: str = Header(default="")):
+    owner = _require_veyra_user_if_enabled(request, authorization)
+    if not owner:
+        raise HTTPException(401, detail={"error_code": "veyra_session_required"})
+    task_id = _submission_task_id(submission_id, owner)
+    run_id = await _run_sqlite_read_api_call(lookup_submission_run, task_id, owner)
+    if not run_id:
+        raise HTTPException(404, detail={"error_code": "submission_not_found"})
+    return JSONResponse({"run_id": run_id}, headers={"Cache-Control": "private, no-store"})
 
 
 def _creative_run_payload(request: CreateCreativeRunRequest) -> dict:
@@ -955,11 +970,11 @@ def get_creative_run(
         description="Override the API key default for this read. Compact keeps status, outputs and review verdicts.",
     )] = "full",
 ):
-    _require_veyra_user_if_enabled(request, authorization)
+    user_id = _require_veyra_user_if_enabled(request, authorization)
     if len(request.query_params.getlist("view")) > 1:
         raise HTTPException(status_code=422, detail={"error_code": "ambiguous_run_view"})
     run = get_run_snapshot(run_id) or repository.get_creative_run(run_id)
-    if not run:
+    if not run or run.run_id != run_id or (settings.veyra_auth_enabled and not _run_owned_by(run, user_id)):
         raise HTTPException(status_code=404, detail={"error_code": "run_not_found", "message": "Creative run not found."})
     response.headers["Cache-Control"] = "private, no-store"
     return compact_run_view(run) if view == "compact" else run
@@ -1314,6 +1329,21 @@ def _require_image_job_owner(job, user_id: int | None, *, frozen_record=None) ->
         # A frozen request is also the future billing identity; a job owner
         # must not make an ownerless frozen request safe to execute.
         owners.append(frozen_owner if frozen_owner is not None else False)
+    if not _consistent_owner(owners, user_id):
+        raise HTTPException(status_code=404, detail={"error_code": "job_not_found", "message": "Image job not found."})
+
+
+def _run_owned_by(run: CreativeRun, user_id: int | None) -> bool:
+    owners = [run.veyra_user_id]
+    for job in run.generation_jobs:
+        if job.run_id and job.run_id != run.run_id:
+            return False
+        owners.append(job.veyra_user_id)
+        owners.extend(output.metadata.get("veyra_user_id") for output in job.outputs)
+    return _consistent_owner(owners, user_id)
+
+
+def _consistent_owner(owners, user_id: int | None) -> bool:
     resolved = set()
     for owner in owners:
         if owner is None:
@@ -1326,8 +1356,7 @@ def _require_image_job_owner(job, user_id: int | None, *, frozen_record=None) ->
             resolved.add(int(owner))
         else:
             resolved.add(None)
-    if resolved != {user_id} or user_id is None:
-        raise HTTPException(status_code=404, detail={"error_code": "job_not_found", "message": "Image job not found."})
+    return type(user_id) is int and user_id > 0 and resolved == {user_id}
 
 
 def _bridge_job_request(job_id: str, request: Request, authorization: str, *, allow_completed: bool = False, allow_queue_cancel: bool = False, allow_queue_resume: bool = False):

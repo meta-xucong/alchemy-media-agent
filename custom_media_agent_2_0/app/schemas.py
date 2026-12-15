@@ -664,6 +664,8 @@ class ImageJob(BaseModel):
 
 
 class CreativeRun(BaseModel):
+    # Server attribution, including planning failures that have no image job yet.
+    veyra_user_id: int | None = Field(default=None, strict=True, gt=0, exclude=True)
     run_id: str
     status: RunStatus
     mode: Literal["template_customize", "smart_enhance", "revision", "batch"]
