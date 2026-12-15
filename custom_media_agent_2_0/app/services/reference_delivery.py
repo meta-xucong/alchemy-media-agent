@@ -261,13 +261,15 @@ def _source_evidence(context: dict[str, Any], contracts: list[dict[str, Any]]) -
             continue
         brief = _mapping(asset.get("brief"))
         detected = brief.get("detected_text") if isinstance(brief.get("detected_text"), list) else []
-        for index, item in enumerate(detected):
+        for item in detected:
             value, confidence = _detected_text_value(item)
             if not value:
                 continue
             fields.append(
                 {
-                    "field_id": f"evidence_{asset_id}_{index + 1}",
+                    # Scoped to one frozen contract. Repeated prices need distinct
+                    # receipts, without spending the verdict budget on storage IDs.
+                    "field_id": f"f{len(fields) + 1}",
                     "asset_id": asset_id,
                     "kind": _text_kind(value),
                     "value": value,

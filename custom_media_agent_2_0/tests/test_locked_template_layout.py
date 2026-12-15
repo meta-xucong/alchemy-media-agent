@@ -219,7 +219,7 @@ def test_review_checks_locked_regions_in_same_call_and_keeps_image(plan, tmp_pat
                    prompt_plan=plan, outputs=[output], created_at=now, updated_at=now)
     calls = []
 
-    async def fake_verdict(content, model, *, timeout):
+    async def fake_verdict(content, model, *, timeout, field_count=0):
         calls.append(content)
         values = {"decision": "needs_review" if issues else "pass", "references_match": True,
                   "notes": [], "issues": issues}

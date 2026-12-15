@@ -215,7 +215,7 @@ def test_review_candidates_share_one_budget(job, monkeypatch, spent):
     now = [100.0]
     monkeypatch.setattr(vision.time, 'perf_counter', lambda: now[0])
     calls = []
-    async def request(content, model, *, timeout):
+    async def request(content, model, *, timeout, field_count=0):
         calls.append((model, timeout))
         if len(calls) == 1:
             now[0] += spent
@@ -233,7 +233,7 @@ def test_total_deadline_records_inflight_model_without_calling_next(job, monkeyp
     original_timeout = asyncio.timeout
     monkeypatch.setattr(vision.asyncio, 'timeout', lambda seconds: original_timeout(0.01))
     calls = []
-    async def request(content, model, *, timeout):
+    async def request(content, model, *, timeout, field_count=0):
         calls.append(model)
         await asyncio.sleep(2)
     monkeypatch.setattr(vision, '_request_verdict', request)

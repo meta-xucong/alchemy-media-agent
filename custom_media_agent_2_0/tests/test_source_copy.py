@@ -82,6 +82,38 @@ def test_reflow_must_apply_to_entries(prompt):
     assert not edits_entries(prompt)
 
 
+def test_reopen_historical_partial_receipt_without_rewriting_the_upload(source, monkeypatch, tmp_path):
+    req = request_for(source(lines=["old entry"] * 80))
+    asset = binding.get_uploaded_asset("asset_original")
+    asset.brief.image["text_evidence"].update(engine="rapidocr_onnxruntime", line_count=96)
+    original = tmp_path / "original.png"
+    original.touch()
+    monkeypatch.setattr(binding, "uploaded_asset_path", lambda _: original)
+    refreshed = asset.brief.model_copy(update={"detected_text": [{"text": "full", "confidence": .99}] * 96})
+    monkeypatch.setattr(binding, "analyze_uploaded_asset", lambda *_: refreshed)
+    ctx = binding.build_asset_context(req)
+    assert len(ctx["reference_delivery"]["source_evidence"]) == 96
+    assert len(asset.brief.detected_text) == 80
+
+
+def test_long_documents_keep_all_evidence_and_verification_ids(source):
+    from PIL import Image
+    from app.services import source_text_evidence as ocr
+    from app.services.visual_review_agent import VisionVerdict
+    lines = [f"entry {i}" for i in range(145)]
+    rows = [[None, s, .95] for s in lines]
+    result, receipt = ocr._extract_with_rapidocr(lambda _: rows, Image.new("RGB", (4, 4)))
+    fallback = ocr._line_evidence({"text": lines, "line_num": list(range(len(lines))),
+                                   "conf": [95] * len(lines)})
+    assert len(result) == receipt["line_count"] == len(fallback) == len(lines)
+    ctx = binding.build_asset_context(request_for(source(lines=lines)))
+    ids = ctx["reference_delivery"]["acceptance"]["required_field_ids"]
+    assert len(set(ids)) == len(lines)
+    verdict = VisionVerdict(decision="pass", references_match=True, notes=[], issues=[],
+                            verified_source_fields=ids)
+    assert verdict.verified_source_fields == ids
+
+
 def test_copy_only_is_not_style_only():
     assert not style_only("旧菜单整图，只提取内容，不要沿用版式。")
     assert not style_only("不要沿用样式，保留品名和价格")

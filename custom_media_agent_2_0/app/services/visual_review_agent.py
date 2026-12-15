@@ -29,7 +29,7 @@ class VisionVerdict(BaseModel):
     references_match: bool
     notes: list[str] = Field(max_length=5)
     issues: list[str] = Field(max_length=5)
-    verified_source_fields: list[str] = Field(default_factory=list, max_length=128)
+    verified_source_fields: list[str] = Field(default_factory=list)
     template_layout_matches: bool | None = None
     typography_design_matches: bool | None = None
 
@@ -226,7 +226,7 @@ def _review_content(output: ImageOutput, job: ImageJob) -> list[dict]:
             *reference_parts]
 
 
-async def _request_verdict(content: list[dict], model: str, *, timeout: float) -> VisionVerdict:
+async def _request_verdict(content: list[dict], model: str, *, timeout: float, field_count: int = 0) -> VisionVerdict:
     base = str(settings.llm_gateway_base_url or "").rstrip("/")
     if not base or not settings.llm_gateway_api_key:
         raise ReviewModelError("review_gateway_unavailable")
@@ -245,11 +245,11 @@ async def _request_verdict(content: list[dict], model: str, *, timeout: float) -
                 blocks.append({"type": "image", "source": {"type": "base64", "media_type": prefix[5:].split(";")[0], "data": encoded}})
         # The previous 1024-token cap was reached by Claude before it completed
         # the compact verdict; Kimi's independently verified OpenAI route stays at 1024.
-        payload = {"model": model, "max_tokens": 2048, "messages": [{"role": "user", "content": blocks}]}
+        payload = {"model": model, "max_tokens": max(2048, 512 + 6 * field_count), "messages": [{"role": "user", "content": blocks}]}
         headers.update({"x-api-key": settings.llm_gateway_api_key, "anthropic-version": "2023-06-01"})
         endpoint = base + "/messages"
     else:
-        payload = {"model": model, "max_tokens": 1024, "response_format": {"type": "json_object"},
+        payload = {"model": model, "max_tokens": max(1024, 512 + 6 * field_count), "response_format": {"type": "json_object"},
                    "messages": [{"role": "user", "content": content}]}
         endpoint = base + "/chat/completions"
     # Each candidate is called once, using only the remaining shared budget.
@@ -325,6 +325,8 @@ async def review_generated_job(job: ImageJob) -> ImageJob:
             if not settings.output_review_agent_enabled:
                 raise ValueError("review_disabled")
             content = _review_content(output, job)
+            delivery = job.prompt_plan.user_variables.get("reference_delivery") or {}
+            field_count = len(delivery.get("source_evidence") or [])
             if not models:
                 raise ValueError("review_model_unconfigured")
             budget = max(1.0, min(300.0, settings.output_review_timeout_seconds))
@@ -338,7 +340,7 @@ async def review_generated_job(job: ImageJob) -> ImageJob:
                     model = candidate
                     attempt_started = time.perf_counter()
                     try:
-                        verdict = await _request_verdict(content, model, timeout=remaining)
+                        verdict = await _request_verdict(content, model, timeout=remaining, field_count=field_count)
                     except (httpx.HTTPError, TimeoutError, ValueError, KeyError, IndexError, TypeError, AttributeError) as error:
                         attempts.append({"model": model, "outcome": "failed", "failure_class": type(error).__name__,
                                          **_failure_diagnostics(error),

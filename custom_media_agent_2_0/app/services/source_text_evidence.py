@@ -107,7 +107,7 @@ def _extract_with_rapidocr(engine: Any, image: Any) -> tuple[list[dict[str, Any]
                 field["box"] = [round(float(v) / extent, 4) for v, extent in
                                 zip((min(x), min(y), max(x), max(y)), image.size * 2)]
             evidence.append(field)
-    return evidence[:80], {
+    return evidence, {
         "status": "extracted" if evidence else "no_text_detected",
         "engine": "rapidocr_onnxruntime",
         "language": "chinese_english",
@@ -187,7 +187,7 @@ def _line_evidence(data: dict[str, Any]) -> list[dict[str, Any]]:
             continue
         confidence = sum(item[1] for item in words_with_confidence) / len(words_with_confidence)
         result.append({"text": text, "confidence": round(confidence, 3), "source": "local_ocr"})
-    return result[:80]
+    return result
 
 
 def _line_key(data: dict[str, Any], index: int) -> tuple[int, int, int, int]:

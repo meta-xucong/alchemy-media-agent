@@ -122,10 +122,18 @@ def build_asset_context(request: CreateCreativeRunRequest) -> dict[str, Any]:
     # for this request, without rewriting the upload or historical jobs.
     for key in copy_ids:
         brief = brief_by_id[key]
-        if not brief.detected_text and (brief.image.get("text_evidence") or {}).get("status") != "no_text_detected":
+        receipt = brief.image.get("text_evidence") or {}
+        # Older RapidOCR receipts counted all rows but only retained the first 80.
+        # Tesseract counted the truncated list, so its old boundary is ambiguous.
+        truncated = (receipt.get("line_count") or 0) > len(brief.detected_text) or (
+            len(brief.detected_text) == 80 and receipt.get("engine") == "tesseract"
+        )
+        if truncated or (not brief.detected_text and receipt.get("status") != "no_text_detected"):
             path = uploaded_asset_path(key)
             if path and path.is_file():
                 brief_by_id[key] = analyze_uploaded_asset(asset_by_id[key], path)
+            elif truncated:
+                brief_by_id[key] = brief.model_copy(update={"detected_text": []})
     if len(copy_ids) > 1:
         copy_ids, excluded_ids = source_copy_ids(request.user_prompt, asset_inputs, brief_by_id)
     # Both the binding prompt and the creative brief must describe the same
