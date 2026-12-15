@@ -1475,8 +1475,12 @@ class V3LLMBrainAdapter:
         if isinstance(approved_literal_copy, str) and approved_literal_copy.strip():
             provider_native_text_requirements = list(
                 dict.fromkeys([*provider_native_text_requirements, approved_literal_copy.strip()])
-            )[:8]
+            )
         capability_hints = scenario_parameters.get("capabilities")
+        normalized = as_dict(metadata.get("normalized_v3_job_intent"))
+        text_policy = normalized.get("visible_text_policy") or metadata.get("visible_text_policy") or scenario_parameters.get("visible_text_policy")
+        if text_policy == "forbidden":
+            provider_native_text_requirements = []
         if not isinstance(capability_hints, list):
             capability_hints = []
         specialized_plan = metadata.get("specialized_scenario_plan")
@@ -1513,6 +1517,8 @@ class V3LLMBrainAdapter:
             ),
             "capability_hints": [clean_text(item, 100) for item in capability_hints if clean_text(item, 100)],
             "provider_native_text_requirements": provider_native_text_requirements,
+            **({"source_documents": metadata["source_documents"]}
+               if text_policy != "forbidden" and metadata.get("source_documents") else {}),
             "specialized_scenario_plan_present": specialized_plan_present,
         }
         raw_variation_contract = metadata.get("variation_execution_contract")
@@ -1966,18 +1972,24 @@ class V3LLMBrainAdapter:
 def _provider_native_text_requirements(metadata: dict[str, Any], scenario_parameters: dict[str, Any]) -> list[str]:
     """Flatten approved literal copy without leaking template geometry or roles."""
 
-    raw = (
-        metadata.get("provider_native_text_requirements")
-        or scenario_parameters.get("provider_native_text")
-        or scenario_parameters.get("approved_copy")
-    )
-    if isinstance(raw, dict):
-        values = list(raw.values())
-    elif isinstance(raw, list):
-        values = raw
-    else:
-        values = [raw]
-    return list(dict.fromkeys(str(value).strip() for value in values if str(value or "").strip()))[:8]
+    def literals(value):
+        if isinstance(value, dict):
+            # A typed role can have its own placement and typography fields.
+            for field in ("content", "text", "literal", "copy"):
+                if field in value:
+                    yield from literals(value[field])
+                    return
+            for entry in value.values():
+                yield from literals(entry)
+        elif isinstance(value, list):
+            for entry in value:
+                yield from literals(entry)
+        elif isinstance(value, str) and value.strip():
+            yield value.strip()
+
+    keys = ("provider_native_text_requirements", "approved_literal_copy", "provider_native_text", "approved_copy")
+    return list(dict.fromkeys(text for scope in (metadata, scenario_parameters) for key in keys
+                              for text in literals(scope.get(key))))
 
 
 def _remote_contract_rejected_sections(result: BrainRunResult) -> list[str]:

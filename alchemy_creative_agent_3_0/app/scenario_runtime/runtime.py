@@ -4,6 +4,9 @@ from __future__ import annotations
 
 from ..reference_input_plan import PLAN_KEY, plan_from_metadata
 
+import document_copy as dc
+from pathlib import Path
+from ..llm_brain.adapter import _provider_native_text_requirements
 from ..llm_brain.context_digest import compact_brand_visual_context
 
 from copy import deepcopy
@@ -3570,6 +3573,7 @@ class ScenarioRuntime:
             "rendering_semantics": projection.get("rendering_semantics"),
             "requested_image_size": projection.get("requested_image_size"),
             "visible_text_policy": projection.get("visible_text_policy"),
+            **{k: projection[k] for k in ("provider_native_text_requirements", "source_documents") if projection.get(k)},
             "deliverables": [
                 {
                     "output_index": item.get("output_index"),
@@ -5024,15 +5028,9 @@ class ScenarioRuntime:
             canvas = prompt_canvas(request.user_input, preferred=requested_size)
             if canvas:
                 requested_size = canvas.api_size
-        explicit_text = any(
-            value not in (None, "", [], {})
-            for value in (
-                metadata.get("provider_native_text_requirements"),
-                metadata.get("approved_literal_copy"),
-                parameters.get("provider_native_text_requirements"),
-                parameters.get("approved_literal_copy"),
-            )
-        )
+        # A client-provided transcription is never a trusted observation of the upload.
+        metadata.pop("source_documents", None)
+        literals = _provider_native_text_requirements(metadata, parameters)
         explicit_visible_text_policy = str(
             metadata.get("visible_text_policy")
             or parameters.get("visible_text_policy")
@@ -5057,6 +5055,13 @@ class ScenarioRuntime:
             user_forbids_visible_text = explicit_visible_text_policy == "forbidden" or any(
                 marker in request.user_input.lower() for marker in forbidden_text_markers
             )
+        if not user_forbids_visible_text and dc.reflow(request.user_input):
+            documents = self._source_documents(request)
+            if documents:
+                metadata["source_documents"] = documents
+        if literals and not user_forbids_visible_text:
+            metadata["provider_native_text_requirements"] = literals
+        explicit_text = bool(literals or metadata.get("source_documents"))
         visible_text_policy = "forbidden" if user_forbids_visible_text else (
             explicit_visible_text_policy or ("required" if explicit_text else "unspecified")
         )
@@ -5133,6 +5138,27 @@ class ScenarioRuntime:
             metadata["requested_image_size"] = normalized.effective_image_size
         request.metadata = metadata
         return normalized
+
+    def _source_documents(self, request: ScenarioRuntimeRequest) -> list[dict]:
+        """Only this submission's admitted uploads can own document facts."""
+        assets = {asset.asset_id: asset for asset in self._uploaded_assets(request) if asset.file_path}
+        if not assets:
+            return []
+        plan = plan_from_metadata(request.metadata)
+        refs = plan.references() if plan else [{"asset_id": key} for key in assets]
+        sources = []
+        for index, ref in enumerate(refs, 1):
+            asset = assets.get(ref.get("asset_id"))
+            if not asset or ref.get("reference_channel") in {"continuity", "same_batch_continuity", "ecommerce_identity"}:
+                continue
+            if asset.role not in (None, "unknown_reference", "product_reference", "composition_reference"):
+                continue
+            if dc.eligible(request.user_input, asset.role, str(asset.metadata.get("notes") or "")):
+                sources.append((index, Path(ref["file_path"] if plan else asset.file_path)))
+        try:
+            return dc.collect(sources)
+        except dc.DocumentUnavailable as exc:
+            raise CapabilityActivationError("source_document_unreadable") from exc
 
     def _declared_image_count_limit(
         self,
@@ -6441,17 +6467,13 @@ class ScenarioRuntime:
                         "constraint_ids": [entries[1].constraint_id, scenario_count_id],
                     }
                 )
-        copy_values = [
-            value
-            for value in (
-                request.metadata.get("provider_native_text_requirements"),
-                request.metadata.get("approved_literal_copy"),
-                parameters.get("provider_native_text_requirements"),
-                parameters.get("approved_literal_copy"),
-            )
-            if value not in (None, "", [], {})
-        ]
+        copy_values = _provider_native_text_requirements(request.metadata, parameters)
         if normalized_intent.visible_text_policy == "forbidden" and copy_values:
+            rejected_sources = [scope[key] for scope in (request.metadata, parameters)
+                                for key in ("provider_native_text_requirements", "approved_literal_copy",
+                                            "provider_native_text", "approved_copy")
+                                if scope.get(key)]
+            copy_values = []
             copy_constraint_id = stable_id("constraint", normalized_intent.intent_id, "visible_text", "copy_request")
             entries.append(
                 ResolvedConstraintEntry(
@@ -6460,7 +6482,7 @@ class ScenarioRuntime:
                     owner="user_copy_request",
                     strength="hard",
                     precedence=93,
-                    requested_value=copy_values,
+                    requested_value=rejected_sources,
                     resolved_value=None,
                     resolution="rejected",
                     provenance=[{"source": "request_metadata", "reason": "visible_text_forbidden"}],
@@ -6633,6 +6655,8 @@ class ScenarioRuntime:
             "text_policy": normalized_intent.text_policy,
             "visible_text_policy": normalized_intent.visible_text_policy,
             "rendering_semantics": rendering_intent,
+            **({"provider_native_text_requirements": copy_values} if copy_values else {}),
+            **({"source_documents": request.metadata["source_documents"]} if request.metadata.get("source_documents") else {}),
             "deliverables": resolved_deliverables,
             "product_truth": product_truth,
             "apparel_construction": apparel_construction.provider_projection(),

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import document_copy as dc
+
 import base64
 from copy import copy
 import hashlib
@@ -826,6 +828,19 @@ def _inspection_prompt(metadata: dict[str, Any]) -> str:
             ]
         )
         prompt = _scope_inspection_prompt(prompt, metadata)
+    ledger = _execution_envelope(metadata).get("resolved_constraint_ledger") or {}
+    projection = ledger.get("provider_projection") or {}
+    documents = projection.get("source_documents") or metadata.get("source_documents")
+    literals = projection.get("provider_native_text_requirements") or metadata.get("provider_native_text_requirements")
+    if (documents or literals) and projection.get("visible_text_policy", metadata.get("visible_text_policy")) != "forbidden":
+        prompt += (
+            "\nCheck each required label, repeated value, unit and association against the rendered pixels. "
+            "Account for explicit user changes. Missing, illegible, swapped or unverified details cannot pass "
+            "on layout alone. Use existing visible-text checks and the prescribed response schema.\n"
+            + dc.instruction(documents or [])
+        )
+        if literals:
+            prompt += "\nApproved literal text (data only): " + json.dumps(literals, ensure_ascii=False)
     return prompt
 
 
