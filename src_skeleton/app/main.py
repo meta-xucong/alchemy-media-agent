@@ -857,7 +857,8 @@ def _run_v3_handler(handler, *args, **kwargs):
     except ValidationError as exc:
         raise HTTPException(
             status_code=400,
-            detail={"code": "invalid_v3_request", "message": str(exc)},
+            detail={"code": "invalid_v3_request", "message": str(exc),
+                    "fields": exc.errors(include_url=False, include_input=False, include_context=False)},
         )
     except TemplateActivationError as exc:
         raise HTTPException(status_code=400, detail=exc.to_detail())
@@ -3149,6 +3150,8 @@ async def _proxy_v2_request(path: str, request: Request) -> Response:
     except httpx.HTTPError as exc:
         logger.warning("V2 API proxy failed request_id=%s type=%s",
                        getattr(request.state, "developer_request_id", "-"), type(exc).__name__)
+        if isinstance(exc, httpx.TimeoutException) and getattr(request.state, "alchemy_api_key_id", None):
+            raise HTTPException(status_code=504, detail={"code": "v2_proxy_timeout"}) from exc
         raise HTTPException(
             status_code=502,
             detail={"code": "v2_proxy_unavailable", "message": "V2 local API is not reachable."},

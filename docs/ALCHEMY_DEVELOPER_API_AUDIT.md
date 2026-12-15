@@ -14,3 +14,7 @@ The goal is actionable integration failures, account isolation and safe recovery
 ## Concurrent verification finding
 
 The unchanged baseline failed both H5 cold-page checks under a slow V3 read. Thread sampling pointed at serial stat/open/read/hash calls for each referenced asset while a CPU-heavy API read held the interpreter. This is a shell loading issue. Keep the two-second requirement, the exact content hashes, and mtime invalidation. Use a small separate pool for independent cold reads only, without taking any generation, planning or history workers. A local in-memory trial passed both original tests.
+
+## Diagnostic compatibility review
+
+The first diagnostic pass overwrote the workbench grant's exact no-store header. Preserve that response contract. Treat user-supplied validation locations and provider reasons as untrusted as well as messages. Keep the error code and safe state needed by legacy recovery clients. Handle nested Lab board/progress errors and V3 operation failures, while leaving a completed image with an unfavorable review available. Check all four settlement states without invoking workers.

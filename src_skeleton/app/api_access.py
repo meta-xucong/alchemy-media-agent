@@ -7,6 +7,7 @@ from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from app.config import settings
+from app.developer_api import DeveloperDiagnostics
 from app.storage import media_store
 from app.services.api_keys import (
     ALL_SURFACES,
@@ -356,3 +357,4 @@ def install_api_access(app, *, session_user, account_loader, admin_resolver):
             raise HTTPException(exc.status, detail={"code": exc.code}) from exc
 
     app.include_router(router)
+    app.add_middleware(DeveloperDiagnostics)
