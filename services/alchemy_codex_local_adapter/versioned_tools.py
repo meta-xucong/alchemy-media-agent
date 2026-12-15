@@ -599,6 +599,10 @@ class VersionedTools:
                     break
         return result
 
+    def _read_v2_run(self, run_id: str) -> dict[str, Any]:
+        # Keep MCP's original contract even if this key also serves a compact client.
+        return self._request("GET", f"/api/v2/creative/runs/{run_id}?view=full")
+
     def call(self, name: str, arguments: Any) -> dict[str, Any]:
         schema = next((item["inputSchema"] for item in VERSIONED_TOOL_SCHEMAS if item["name"] == name), None)
         if schema is None:
@@ -620,8 +624,10 @@ class VersionedTools:
                 product, run_id = args["product"], args["run_id"]
                 if product == "v3":
                     result = self._read_v3_workbench_run(args.get("project_id"), run_id)
+                elif product == "v2":
+                    result = self._workbench_run(product, self._read_v2_run(run_id), run_id)
                 else:
-                    prefix = {"v1": "/v1/image/jobs/", "v2": "/api/v2/creative/runs/",
+                    prefix = {"v1": "/v1/image/jobs/",
                               "lab": "/api/lab/rare-style-explorer/sessions/"}[product]
                     result = self._workbench_run(product, self._request("GET", prefix + run_id), run_id)
             elif name == "alchemy_list_capabilities":
@@ -642,7 +648,7 @@ class VersionedTools:
                 output = {"count": args.get("count", 1)}
                 result = self._request("POST", "/api/v2/creative/runs", {"user_prompt": args["user_prompt"], "template_case_id": args.get("template_case_id"), "output": output})
             elif name == "alchemy_v2_get_creative_run":
-                result = self._request("GET", f"/api/v2/creative/runs/{args['run_id']}")
+                result = self._read_v2_run(args["run_id"])
             elif name == "alchemy_v2_upload_asset":
                 result = self._upload(path="/api/v2/uploads", args=args)
             elif name == "alchemy_v2_create_image_job":

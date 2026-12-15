@@ -16,6 +16,7 @@ from app.services.api_keys import (
     KeyAccessError,
     LIVE_PREFIX,
     PREFIX,
+    V2ResponseMode,
 )
 
 
@@ -24,6 +25,7 @@ class CreateAccessKey(BaseModel):
     name: str = Field(default="", max_length=50)
     surfaces: list[str] = Field(default_factory=lambda: list(ALL_SURFACES), min_length=1, max_length=4)
     expires_in_days: int | None = Field(default=DEFAULT_LIFETIME_DAYS)
+    v2_response_mode: V2ResponseMode = "compact"
 
     @field_validator("surfaces")
     @classmethod
@@ -39,6 +41,11 @@ class CreateAccessKey(BaseModel):
         if value is not None and value not in AVAILABLE_LIFETIME_DAYS:
             raise ValueError("invalid key lifetime")
         return value
+
+
+class UpdateV2ResponseMode(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    mode: V2ResponseMode
 
 
 class ExchangeWorkbenchTicket(BaseModel):
@@ -185,6 +192,7 @@ def install_api_access(app, *, session_user, account_loader, admin_resolver):
                 request.state.alchemy_api_key_surfaces = surfaces
                 if not workbench_access:
                     request.state.alchemy_api_key_id = identity["id"]
+                    request.state.alchemy_v2_response_mode = identity["v2_response_mode"]
                     request.state.alchemy_api_key_token = token
             except KeyAccessError as exc:
                 return _error(exc.code, exc.status)
@@ -278,7 +286,17 @@ def install_api_access(app, *, session_user, account_loader, admin_resolver):
                 body.name,
                 body.surfaces,
                 expires_in_days=body.expires_in_days,
+                v2_response_mode=body.v2_response_mode,
             )
+        except KeyAccessError as exc:
+            raise HTTPException(exc.status, detail={"code": exc.code}) from exc
+
+    @router.put("/keys/{key_id}/v2-response-mode")
+    async def update_v2_response_mode(key_id: str, body: UpdateV2ResponseMode, request: Request):
+        _ui_write(request)
+        account = await account_for(request)
+        try:
+            return {"key": key_store().set_v2_response_mode(key_id, body.mode, owner_id=account.user_id)}
         except KeyAccessError as exc:
             raise HTTPException(exc.status, detail={"code": exc.code}) from exc
 

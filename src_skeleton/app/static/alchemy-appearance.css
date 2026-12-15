@@ -360,6 +360,68 @@ html.alchemy-web[data-alchemy-theme="dark"] body::before {
   border: 1px solid var(--ui-edge);
   border-radius: 8px;
 }
+.alchemy-web .account-access-create-form { flex-wrap: wrap; }
+.alchemy-web .account-access-create-form :is(input, select) {
+  box-sizing: border-box;
+  min-height: 42px;
+  padding-block: 6px;
+}
+.alchemy-web .account-access-create-form .field { gap: 6px; }
+.alchemy-web :is(.access-card, .account-access-panel) .v2-mode-help {
+  grid-column: 1 / -1;
+  margin: 0;
+  color: var(--ui-muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.alchemy-web .access-create:has(.v2-mode-help) { row-gap: 12px; }
+.alchemy-web .account-access-create-form > :is(.field, .v2-key-mode) {
+  min-width: 0;
+  flex: 1 1 155px;
+}
+.alchemy-web .v2-key-mode {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  min-width: 0;
+  font-size: 13px;
+  line-height: 1.4;
+}
+.alchemy-web .v2-key-mode .v2-mode-label {
+  margin: 0;
+  font: inherit;
+  color: var(--ui-muted);
+}
+.alchemy-web .v2-key-mode .v2-mode-note {
+  border-radius: 5px;
+  background: var(--ui-selected);
+  color: var(--ui-accent);
+  padding: 2px 6px;
+  font-size: 11px;
+  line-height: 1.45;
+}
+.alchemy-web .v2-key-mode select {
+  box-sizing: border-box;
+  min-width: 0;
+  min-height: 36px;
+  width: auto;
+  max-width: 100%;
+  padding: 6px 10px;
+  border: 1px solid var(--ui-edge);
+  border-radius: 8px;
+  font: inherit;
+  color: var(--ui-ink);
+  background-color: var(--ui-field);
+}
+.alchemy-web form .v2-key-mode select { flex-basis: 100%; min-height: 40px; font-size: 14px; }
+.alchemy-web :is(.account-access-key-info, .access-key-info) .v2-key-mode { margin-top: 6px; }
+.alchemy-web :is(.account-access-key-info, .access-key-info) .v2-mode-note { order: 1; }
+.alchemy-web .v2-mode-feedback { order: 2; color: var(--ui-muted); font-size: 12px; }
+.alchemy-web .v2-mode-feedback:empty { display: none; }
+@media (max-width: 640px) {
+  .alchemy-web .v2-key-mode select { min-height: 42px; }
+}
 .alchemy-web #veyraAccountEmail { font-size: clamp(15px, 1.45vw, 19px); }
 .alchemy-web .account-kpi strong { font-size: clamp(16px, 1.8vw, 22px); font-weight: 600; }
 .alchemy-web .balance-kpi strong {

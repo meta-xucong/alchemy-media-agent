@@ -169,6 +169,7 @@
       info.append(title, text("code", item.masked || "alk_…"));
       info.append(text("p", `创建 ${date(item.created_at)} · ${item.expires_at ? `到期 ${date(item.expires_at)}` : "永久有效"}`));
       info.append(text("p", `最近使用：${date(item.last_used_at)} · 已认证请求 ${Number(item.request_count || 0).toLocaleString()}`));
+      window.AlchemyV2Mode?.appendToKey(info, item, (path, body) => request(path, { method: "PUT", body }));
       const revoke = text("button", "停用", "button compact secondary");
       revoke.type = "button";
       revoke.disabled = item.status !== "active";
@@ -296,7 +297,10 @@ for (;;) { const project = await call(\`/api/v3/creative-agent/projects/\${proje
       const lifetimeValue = $("#accountAccessKeyLifetime")?.value ?? "";
       const payload = await request("/api/access/keys", {
         method: "POST",
-        body: { name, expires_in_days: lifetimeValue ? Number(lifetimeValue) : null },
+        body: {
+          name, expires_in_days: lifetimeValue ? Number(lifetimeValue) : null,
+          v2_response_mode: $("#accountAccessKeyForm").elements.v2_response_mode?.value || "full",
+        },
       });
       if (epoch !== state.epoch || !secretPattern.test(payload?.secret || "")) throw new Error("invalid_response");
       state.secret = payload.secret;
@@ -355,6 +359,7 @@ for (;;) { const project = await call(\`/api/v3/creative-agent/projects/\${proje
   function bind() {
     const serviceAddress = $("#accountAccessServiceAddress");
     if (serviceAddress) serviceAddress.value = location.origin;
+    window.AlchemyV2Mode?.createBefore($("#accountAccessCreateBtn"));
     $("#accountAccessKeyForm")?.addEventListener("submit", createKey);
     $("#accountAccessRefreshBtn")?.addEventListener("click", () => refresh());
     $("#accountAccessConfirmRevoke")?.addEventListener("click", revoke);

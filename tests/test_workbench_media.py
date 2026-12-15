@@ -213,7 +213,11 @@ class WorkbenchMediaTests(unittest.TestCase):
         with patch.object(self.opener, "open", return_value=MediaResponse(json.dumps(run).encode(), "application/json")) as fetch:
             summary = self.tools.call("alchemy_get_workbench_run", {"product": "v2", "run_id": "run_original"})
             self.assertEqual(fetch.call_args.args[0].get_method(), "GET")
+            self.assertTrue(fetch.call_args.args[0].full_url.endswith("/api/v2/creative/runs/run_original?view=full"))
             self.assertEqual(summary["outputs"], [{"output_id": "out_x", "review": {"decision": "needs_review"}}])
+        with patch.object(self.opener, "open", return_value=MediaResponse(json.dumps(run).encode(), "application/json")) as fetch:
+            self.tools.call("alchemy_v2_get_creative_run", {"run_id": "run_original"})
+            self.assertTrue(fetch.call_args.args[0].full_url.endswith("/api/v2/creative/runs/run_original?view=full"))
         both = self.tools.call(WORKBENCH_IMAGE_TOOL, {"product": "v2", "output_id": "out_x", "rendition": "both"})
         self.assertEqual([value["type"] for value in both["content"]], ["text", "image", "resource"])
         self.assertEqual(base64.b64decode(both["content"][2]["resource"]["blob"]), PNG)

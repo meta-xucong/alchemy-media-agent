@@ -1,6 +1,18 @@
 // English UI copy keyed by the Chinese text used in the Alchemy frontend.
 // Keep user-entered content and API values out of this catalog.
 window.AlchemyUiEnglish = Object.freeze({
+  "V2 响应模式": "V2 response",
+  "仅影响 V2 任务查询。查看完整提示词和执行记录时，请选完整模式。": "Only V2 task lookups are affected. Choose Full for prompts and detailed execution records.",
+  "二次开发专用": "For custom integrations only",
+  "轻量模式": "Compact",
+  "完整模式": "Full",
+  "保存中…": "Saving…",
+  "更改未确认，请刷新列表。": "Change unconfirmed. Refresh the list.",
+  "轻量模式适合二次开发，保留进度、图片地址、审核结论和错误信息。需要完整提示词和执行记录时，请切换到完整模式。切换后仍可用原密钥查询已有任务。": "Compact responses include progress, image URLs, review decisions and errors. Switch to Full for prompts and detailed execution records. You can keep using the same key to look up existing tasks.",
+  "仅覆盖本次查询时，在地址末尾加": "To override the setting for one request, append",
+  "或": "or",
+  "。下载图片时，请从": ". Read the image URL from",
+  "获取图片地址，用同一密钥下载。": "and use the same key to download it.",
   "图片已保留，请在原任务上继续结算。": "Your images are saved. Resume payment for this task.",
   "图片已保留，请补足积分后在原任务上继续结算。": "Your images are saved. Top up, then resume payment for this task.",
   "图片已保留，等待确认原任务的结算结果。": "Your images are saved. Payment confirmation is pending.",

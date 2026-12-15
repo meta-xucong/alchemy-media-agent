@@ -122,6 +122,9 @@ def test_admin_listing_search_revoke_and_no_plaintext(native,browser,width):
     page,calls,errors=open_ui(native,browser,admin=True,width=width)
     try:
         expect(page.locator(".access-key")).to_have_count(2)
+        expect(page.locator("#keyList .v2-mode-note")).to_have_count(2)
+        expect(page.locator("#keyList .v2-mode-note").first).to_have_text("二次开发专用")
+        expect(page.locator("#keyList .v2-key-mode select")).to_have_count(0)
         expect(page.locator("#createPanel")).not_to_be_visible()
         assert page.locator("#keyList img").count()==0
         assert result["secret"] not in page.content()
@@ -135,6 +138,61 @@ def test_admin_listing_search_revoke_and_no_plaintext(native,browser,width):
         assert native.store.list(owner_id=101)["summary"]["active"]==0
         assert not errors,errors
     finally:page.close()
+
+
+@pytest.mark.parametrize("width", [360, 1280])
+def test_v2_mode_roundtrip_and_english_ui(native, browser, width):
+    page, calls, errors = open_ui(native, browser, width=width)
+    try:
+        form = page.locator("#createKeyForm .v2-key-mode")
+        expect(form.locator("select")).to_have_value("compact")
+        expect(form.locator(".v2-mode-note")).to_have_text("二次开发专用")
+        form.locator("select").select_option("full")
+        expect(form.locator(".v2-mode-note")).not_to_be_visible()
+        page.locator("#createKeyButton").click()
+        expect(page.locator("#secretDialog")).to_be_visible()
+        secret = page.locator("#newSecret").input_value()
+        assert native.store.resolve(secret)["v2_response_mode"] == "full"
+        page.keyboard.press("Escape")
+        row = page.locator("#keyList .v2-key-mode")
+        expect(row.locator("select")).to_have_value("full")
+        page.locator("[data-alchemy-language]").select_option("en")
+        row.locator("select").select_option("compact")
+        expect(row.get_by_role("status")).to_have_text("Saved")
+        expect(row.locator(".v2-mode-note")).to_have_text("For custom integrations only")
+        assert native.store.resolve(secret)["v2_response_mode"] == "compact"
+        page.reload()
+        expect(row.locator("select")).to_have_value("compact")
+        expect(row.locator("option:checked")).to_have_attribute("label", "Compact")
+        expect(row.locator(".v2-mode-note")).to_be_visible()
+        assert row.evaluate("el => el.scrollWidth <= el.clientWidth + 1")
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth + 1")
+        EVIDENCE.mkdir(parents=True, exist_ok=True)
+        page.locator("#keyList").screenshot(path=str(EVIDENCE / f"mode-en-{width}.png"))
+        assert len([p for m, p in calls if m == "PUT" and p.endswith("/v2-response-mode")]) == 1
+        assert not errors, errors
+    finally:
+        page.close()
+
+
+def test_failed_mode_change_restores_last_confirmed_value(native, browser):
+    result = create(native)
+    def reject(route, page):
+        if route.request.method == "PUT":
+            route.fulfill(status=503, json={"detail": {"code": "key_service_unavailable"}})
+            return True
+    page, calls, errors = open_ui(native, browser, failure=reject)
+    try:
+        row = page.locator("#keyList .v2-key-mode")
+        row.locator("select").select_option("full")
+        expect(row.get_by_role("status")).to_have_text("更改未确认，请刷新列表。")
+        expect(row.locator("select")).to_have_value("compact")
+        expect(row.locator(".v2-mode-note")).to_be_visible()
+        assert native.store.resolve(result["secret"])["v2_response_mode"] == "compact"
+        assert sum(m == "PUT" for m, p in calls) == 1
+        assert not errors, errors
+    finally:
+        page.close()
 
 
 def test_expired_login_blocks_creation_with_clear_login_action(native,browser):

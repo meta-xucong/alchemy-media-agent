@@ -76,6 +76,10 @@ def test_account_center_opens_and_contains_api_mcp(native, account_browser, mobi
         expect(page.locator("#accountAccessPanel")).to_be_visible()
         expect(page.locator("#accountAccessState")).to_have_text("已接入")
         expect(page.locator("#accountAccessCreateBtn")).to_be_enabled()
+        creation = page.locator("#accountAccessKeyForm .v2-key-mode")
+        expect(creation.locator("select")).to_have_value("compact")
+        expect(creation.locator(".v2-mode-note")).to_have_text("二次开发专用")
+        expect(creation.locator(".v2-mode-note")).to_be_visible()
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth + 1")
         page.screenshot(path=str(EVIDENCE / f"{'h5' if mobile else 'desktop'}-{theme}-api-mcp.png"), full_page=True)
 
@@ -109,11 +113,21 @@ def test_account_center_opens_and_contains_api_mcp(native, account_browser, mobi
         assert page.locator("#accountAccessSecretInput").input_value() == ""
         assert secret not in page.content()
 
+        row = page.locator("#accountAccessKeyList .v2-key-mode")
+        expect(row.locator(".v2-mode-note")).to_be_visible()
+        assert native.store.resolve(secret)["v2_response_mode"] == "compact"
+        page.locator("#accountAccessKeyList").screenshot(path=str(EVIDENCE / f"keys-{mobile}-{theme}.png"))
+        row.locator("select").select_option("full")
+        expect(row.get_by_role("status")).to_have_text("已保存")
+        expect(row.locator(".v2-mode-note")).not_to_be_visible()
+        assert native.store.resolve(secret)["v2_response_mode"] == "full"
+        creation.locator("select").select_option("full")
         page.select_option("#accountAccessKeyLifetime", "90")
         page.locator("#accountAccessKeyForm").evaluate("form => form.requestSubmit()")
         expect(page.locator("#accountAccessSecretDialog")).to_be_visible()
         listed_keys = native.store.list(owner_id=101)["items"]
         assert any(item["expires_at"] is not None for item in listed_keys)
+        assert len(listed_keys) == 2 and all(item["v2_response_mode"] == "full" for item in listed_keys)
         page.locator("[data-account-access-close-secret]").first.click()
         assert not errors, errors
     finally:
@@ -306,6 +320,7 @@ def test_frontend_language_switch_preserves_draft_and_option_values(native, acco
 @pytest.mark.parametrize("mobile", [False, True])
 def test_account_access_accepts_existing_session_cookie(native, account_browser, mobile):
     page = account_browser.new_page(viewport={"width": 390 if mobile else 1280, "height": 900})
+    key = native.store.create(101, "App")
     page.context.add_cookies([{"name": "alchemy_veyra_session", "value": "session-a", "domain": "ui.test", "path": "/"}])
 
     def route_handler(route):
@@ -326,5 +341,23 @@ def test_account_access_accepts_existing_session_cookie(native, account_browser,
         page.locator("#accountOpenAccessBtn").click()
         expect(page.locator("#accountAccessState")).to_have_text("已接入")
         expect(page.locator("#accountAccessCreateBtn")).to_be_enabled()
+        page.locator("[data-alchemy-language]").select_option("en", force=True)
+        form = page.locator("#accountAccessKeyForm")
+        expect(form.locator(".v2-mode-note")).to_have_text("For custom integrations only")
+        expect(form.locator(".v2-key-mode select")).to_have_accessible_name("V2 response")
+        expect(page.locator("#accountAccessPanel .v2-mode-help")).to_contain_text("Choose Full")
+        EVIDENCE.mkdir(parents=True, exist_ok=True)
+        form.screenshot(path=str(EVIDENCE / f"key-form-en-{mobile}.png"))
+        assert form.locator("select").evaluate_all("""controls => controls.every(el => {
+            const css = getComputedStyle(el);
+            const space = el.clientHeight - parseFloat(css.paddingBlockStart) - parseFloat(css.paddingBlockEnd);
+            return space >= parseFloat(css.fontSize) * 1.2;
+        })""")
+        row = page.locator("#accountAccessKeyList .v2-key-mode")
+        expect(row.locator(".v2-mode-note")).to_have_text("For custom integrations only")
+        row.locator("select").select_option("full")
+        expect(row.get_by_role("status")).to_have_text("Saved")
+        assert native.store.resolve(key["secret"])["v2_response_mode"] == "full"
+        assert form.evaluate("el => el.scrollWidth <= el.clientWidth + 1")
     finally:
         page.close()

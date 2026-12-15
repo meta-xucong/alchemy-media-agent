@@ -81,6 +81,8 @@
       info.append(title, text("code", item.masked));
       info.append(text("p", `${admin ? `账户 #${item.owner_id} · ` : ""}创建 ${date(item.created_at)} · ${item.expires_at ? `到期 ${date(item.expires_at)}` : "永久有效"}`));
       info.append(text("p", `最近使用：${date(item.last_used_at)} · 已认证请求 ${item.request_count}`));
+      window.AlchemyV2Mode?.appendToKey(info, item, admin ? null :
+        (path, body) => request(path, { method: "PUT", body: JSON.stringify(body) }));
       const button = text("button", "停用", "access-button secondary"); button.type = "button"; button.disabled = item.status !== "active";
       button.setAttribute("aria-label", `停用 ${item.name}`); button.addEventListener("click", () => openRevoke(item)); row.append(info, button); list.append(row);
     }
@@ -107,6 +109,7 @@
       const payload = await request("/api/access/keys", { method: "POST", body: JSON.stringify({
         name: $("keyName").value.trim() || "我的 API",
         expires_in_days: lifetimeValue ? Number(lifetimeValue) : null,
+        v2_response_mode: $("createKeyForm").elements.v2_response_mode?.value || "full",
       }) });
       if (!ready || epoch !== sessionEpoch) return;
       if (!/^alk_(?:v3|live)_[A-Za-z0-9_-]{43}$/.test(payload.secret || "")) throw new Error("invalid_response");
@@ -283,6 +286,7 @@ for (;;) {
     } catch (error) { signedOut(error); }
   }
   if (app) {
+    window.AlchemyV2Mode?.createBefore($("createKeyButton"));
     $("createKeyForm").addEventListener("submit", createKey);
     $("refreshKeys").addEventListener("click", () => { notice(""); loadKeys(); });
     $("adminSearch").addEventListener("submit", (event) => { event.preventDefault(); if (loading) return; query = $("keySearch").value.trim(); offset = 0; loadKeys(); });

@@ -456,6 +456,7 @@ def _shell_versioned_assets() -> dict[str, Path]:
         "__STATIC_BILLING_ADMIN_VERSION__": STATIC_DIR / "billing-admin.js",
         "__API_ACCESS_JS_VERSION__": STATIC_DIR / "api-access.js",
         "__API_ACCESS_CSS_VERSION__": STATIC_DIR / "api-access.css",
+        "__V2_RESPONSE_MODE_VERSION__": STATIC_DIR / "v2-response-mode.js",
         "__ACCOUNT_ACCESS_VERSION__": STATIC_DIR / "account-access.js",
         "__MCP_SETUP_JS_VERSION__": STATIC_DIR / "mcp-setup.js",
         "__NODE_REWARDS_VERSION__": STATIC_DIR / "node-rewards.js",
@@ -3086,11 +3087,18 @@ async def _require_veyra_admin(request: Request, authorization: str = ""):
 
 
 async def _proxy_v2_request(path: str, request: Request) -> Response:
-    target_url = _v2_proxy_target_url(path, str(request.url.query))
+    query = str(request.url.query)
     headers = _v2_proxy_request_headers(request)
     api_user_id = getattr(getattr(request, "state", None), "alchemy_api_user_id", None)
     api_surfaces = getattr(getattr(request, "state", None), "alchemy_api_key_surfaces", None)
     if type(api_user_id) is int and "v2" in set(api_surfaces or ()):
+        if (
+            request.method == "GET"
+            and request.url.path.rpartition("/")[0] == "/api/v2/creative/runs"
+            and getattr(request.state, "alchemy_v2_response_mode", None) == "compact"
+            and "view" not in request.query_params
+        ):
+            query = (query + "&" if query else "") + "view=compact"
         bridge_secret = str(os.getenv("ALCHEMY_ACCESS_BRIDGE_SECRET") or "")
         if not bridge_secret:
             raise HTTPException(status_code=503, detail={"code": "access_bridge_not_configured", "message": "V2 access bridge is not configured."})
@@ -3104,6 +3112,7 @@ async def _proxy_v2_request(path: str, request: Request) -> Response:
                 secret=bridge_secret,
             )
         )
+    target_url = _v2_proxy_target_url(path, query)
     body = await request.body()
     timeout = httpx.Timeout(settings.v2_api_proxy_timeout_seconds, connect=8.0)
     try:

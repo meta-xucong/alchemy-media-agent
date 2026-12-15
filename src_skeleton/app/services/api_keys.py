@@ -13,7 +13,9 @@ import sqlite3
 import time
 from contextlib import contextmanager
 from datetime import datetime, timezone
+from typing import Literal
 
+V2ResponseMode = Literal["full", "compact"]
 PREFIX = "alk_v3_"
 LIVE_PREFIX = "alk_live_"
 _TOKEN = re.compile(r"^alk_(?:v3|live)_[A-Za-z0-9_-]{43}$")
@@ -55,10 +57,17 @@ class ApiKeyStore:
                 created_at REAL NOT NULL, expires_at REAL NOT NULL,
                 revoked_at REAL, revoked_by INTEGER, last_used_at REAL,
                 request_count INTEGER NOT NULL DEFAULT 0,
-                surfaces TEXT NOT NULL DEFAULT '[\"v3\"]')""")
-            columns = {row[1] for row in connection.execute("PRAGMA table_info(access_keys)").fetchall()}
-            if "surfaces" not in columns:
-                connection.execute("ALTER TABLE access_keys ADD COLUMN surfaces TEXT NOT NULL DEFAULT '[\"v3\"]'")
+                surfaces TEXT NOT NULL DEFAULT '[\"v3\"]',
+                v2_response_mode TEXT NOT NULL DEFAULT 'full')""")
+            columns = {row[1] for row in connection.execute("PRAGMA table_info(access_keys)")}
+            if not {"surfaces", "v2_response_mode"} <= columns:
+                # Another worker may finish migrating while we wait for the lock.
+                connection.execute("BEGIN IMMEDIATE")
+                columns = {row[1] for row in connection.execute("PRAGMA table_info(access_keys)")}
+                if "surfaces" not in columns:
+                    connection.execute("ALTER TABLE access_keys ADD COLUMN surfaces TEXT NOT NULL DEFAULT '[\"v3\"]'")
+                if "v2_response_mode" not in columns:
+                    connection.execute("ALTER TABLE access_keys ADD COLUMN v2_response_mode TEXT NOT NULL DEFAULT 'full'")
             connection.execute("CREATE INDEX IF NOT EXISTS access_keys_owner ON access_keys(owner_id)")
             connection.commit()
             with connection:
@@ -72,12 +81,18 @@ class ApiKeyStore:
         result["expires_at"] = None if row["expires_at"] == NEVER_EXPIRES else _iso(row["expires_at"])
         result["status"] = "revoked" if row["revoked_at"] is not None else (
             "expired" if row["expires_at"] != NEVER_EXPIRES and row["expires_at"] <= self.clock() else "active")
+        result.update(self._options(row))
+        return result
+
+    @staticmethod
+    def _options(row):
         try:
             surfaces = json.loads(row["surfaces"] or "[\"v3\"]")
-        except (TypeError, ValueError, json.JSONDecodeError):
+        except (TypeError, ValueError):
             surfaces = ["v3"]
-        result["surfaces"] = [item for item in surfaces if item in ALL_SURFACES]
-        return result
+        allowed = [item for item in surfaces if item in ALL_SURFACES]
+        compact = "v2" in allowed and row["v2_response_mode"] == "compact"
+        return {"surfaces": allowed, "v2_response_mode": "compact" if compact else "full"}
 
     def create(
         self,
@@ -85,6 +100,7 @@ class ApiKeyStore:
         name: str,
         surfaces: list[str] | tuple[str, ...] | None = None,
         expires_in_days: int | None = DEFAULT_LIFETIME_DAYS,
+        v2_response_mode: V2ResponseMode = "compact",
     ):
         if type(owner_id) is not int or owner_id <= 0:
             raise KeyAccessError("account_required")
@@ -94,6 +110,8 @@ class ApiKeyStore:
         selected = tuple(sorted({str(item).strip().lower() for item in (surfaces or ALL_SURFACES) if str(item).strip()}))
         if not selected or any(item not in ALL_SURFACES for item in selected):
             raise KeyAccessError("invalid_key_surfaces", 400)
+        if v2_response_mode not in ("full", "compact"):
+            raise KeyAccessError("invalid_v2_response_mode", 400)
         if expires_in_days is not None and (
             type(expires_in_days) is not int or expires_in_days not in AVAILABLE_LIFETIME_DAYS
         ):
@@ -107,23 +125,35 @@ class ApiKeyStore:
             active = db.execute("SELECT COUNT(*) FROM access_keys WHERE owner_id=? AND revoked_at IS NULL AND (expires_at=? OR expires_at>?)", (owner_id, NEVER_EXPIRES, now)).fetchone()[0]
             if active >= MAX_ACTIVE_KEYS:
                 raise KeyAccessError("active_key_limit", 409)
-            db.execute("INSERT INTO access_keys (id,owner_id,name,digest,masked,created_at,expires_at,surfaces) VALUES (?,?,?,?,?,?,?,?)",
+            db.execute("""INSERT INTO access_keys
+                (id,owner_id,name,digest,masked,created_at,expires_at,surfaces,v2_response_mode)
+                VALUES (?,?,?,?,?,?,?,?,?)""",
                 (key_id, owner_id, name, hashlib.sha256(token.encode()).hexdigest(),
                  LIVE_PREFIX + token[len(LIVE_PREFIX):len(LIVE_PREFIX)+4] + "..." + token[-4:], now, expires_at,
-                 json.dumps(selected, separators=(",", ":"))))
+                 json.dumps(selected, separators=(",", ":")), v2_response_mode if "v2" in selected else "full"))
             row = db.execute("SELECT * FROM access_keys WHERE id=?", (key_id,)).fetchone()
         return {"key": self._public(row), "secret": token}
+
+    def set_v2_response_mode(self, key_id: str, mode: V2ResponseMode, *, owner_id: int):
+        if mode not in ("full", "compact"):
+            raise KeyAccessError("invalid_v2_response_mode", 400)
+        with self._db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT * FROM access_keys WHERE id=? AND owner_id=?", (key_id, owner_id)).fetchone()
+            if row is None:
+                raise KeyAccessError("key_not_found", 404)
+            public = self._public(row)
+            if public["status"] != "active" or "v2" not in public["surfaces"]:
+                raise KeyAccessError("key_mode_unavailable", 409)
+            db.execute("UPDATE access_keys SET v2_response_mode=? WHERE id=? AND owner_id=?", (mode, key_id, owner_id))
+        return {**public, "v2_response_mode": mode}
 
     def _identity(self, row):
         if row is None or row["revoked_at"] is not None or (
             row["expires_at"] != NEVER_EXPIRES and row["expires_at"] <= self.clock()
         ):
             raise KeyAccessError("api_key_invalid")
-        try:
-            surfaces = json.loads(row["surfaces"] or "[\"v3\"]")
-        except (TypeError, ValueError, json.JSONDecodeError):
-            surfaces = ["v3"]
-        return {"id": row["id"], "owner_id": row["owner_id"], "surfaces": [item for item in surfaces if item in ALL_SURFACES]}
+        return {"id": row["id"], "owner_id": row["owner_id"], **self._options(row)}
 
     def resolve(self, token: str):
         if not isinstance(token, str) or not _TOKEN.fullmatch(token):
