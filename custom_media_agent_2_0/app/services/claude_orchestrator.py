@@ -4019,7 +4019,7 @@ def _decision_cache_schema(request: CreateCreativeRunRequest) -> str:
     suffix = "_locked_layout" if request.template_case_id else ""
     if _local_typography_request(request.model_dump()):
         suffix = "_source_typography"
-    return _CLAUDE_DECISION_CACHE_SCHEMA + suffix + ("_source_copy_v1" if request.assets else "")
+    return _CLAUDE_DECISION_CACHE_SCHEMA + suffix + ("_source_copy_v2" if request.assets else "")
 
 
 def _local_typography_request(request: dict[str, Any]) -> bool:

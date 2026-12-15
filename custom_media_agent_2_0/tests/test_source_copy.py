@@ -88,6 +88,31 @@ def test_copy_only_is_not_style_only():
     assert style_only("这张仅参考配色和构图。")
 
 
+@pytest.mark.parametrize("prompt,template", [
+    (MENU, None),
+    ("将课程表重新排版，备注写在标题下方", "case_poster"),
+    ("Reflow the catalog entries and replace the title with Autumn", None),
+])
+def test_document_headings_are_not_free_copy_slots(source, prompt, template, tmp_path):
+    req = request_for(source(lines=("SPRINGEDITION", *LINES)), prompt=prompt, template=template)
+    ctx = binding.build_asset_context(req)
+    for name, data in (("context", {"request": req.model_dump(mode="json")}),
+                       ("task_relationship_model", ctx["task_relationship_model"]),
+                       ("uploaded_assets", ctx["uploaded_assets"])):
+        (tmp_path / (name + ".json")).write_text(json.dumps(data), encoding="utf-8")
+    plan = compose_prompt_plan(mode="template_customize" if template else "smart_enhance",
+                               user_prompt=prompt, cases=[], output=req.output, asset_context=ctx)
+    for instruction in (claude._build_inline_json_prompt(tmp_path),
+                        claude._build_checkpoint_stage_prompt(tmp_path, stage_name="generation_decision_micro"),
+                        transform_prompt_plan(plan).user_variables["generation_prompt"]):
+        assert "source title" in instruction and "decorative lettering" in instruction
+        assert "unless the user explicitly" in instruction
+        assert "SPRINGEDITION" not in instruction
+    # The request retains line breaks. The provider's compact section folds whitespace.
+    assert plan.user_variables["user_prompt"] == prompt
+    assert " ".join(prompt.split()) in plan.prompt
+
+
 def test_forbidding_placeholders_is_not_an_instruction_to_use_them(source):
     ctx = binding.build_asset_context(request_for(source()))
     for text in ("菜单区采用占位线条", "Use placeholder rows", "No readable text in the list"):
