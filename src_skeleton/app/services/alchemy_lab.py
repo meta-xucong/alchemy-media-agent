@@ -350,6 +350,24 @@ class AlchemyLabStore:
             self.sessions.put_on(connection, session.id, session)
             return session, True
 
+    def finish_preparation(self, prepared: ExplorationSession) -> tuple[ExplorationSession, bool]:
+        # Only the first planner may establish variant IDs. A late planner
+        # cannot replace a cancellation or a recovered runner's billing keys.
+        with closing(connect(self.database_path)) as connection, connection:
+            connection.execute("BEGIN IMMEDIATE")
+            raw = self.sessions.get_record_json_on(connection, prepared.id)
+            if raw is None:
+                raise KeyError(prepared.id)
+            current = ExplorationSession.model_validate_json(raw)
+            if not _awaiting_preparation(current):
+                return current, False
+            _same_lab_submission(current, prepared.request, prepared.veyra_user_id)
+            prepared.created_at = current.created_at
+            prepared.primary_transport = current.primary_transport
+            prepared.favorites = current.favorites
+            self.sessions.put_on(connection, prepared.id, prepared)
+            return prepared, True
+
     def save_runner_state(self, session: ExplorationSession) -> ExplorationSession:
         connection = connect(self.database_path)
         try:
@@ -664,8 +682,22 @@ class LabSubmissionConflict(ValueError):
     pass
 
 
+def _lab_submission_session_id(owner: int | None, key: str) -> str:
+    return "lab_" + sha256(f"{owner}:{key}".encode()).hexdigest()[:32]
+
+
+def get_lab_submission(key: str, owner: int | None) -> ExplorationSession | None:
+    session = lab_store.get(_lab_submission_session_id(owner, key))
+    return session if session and session.veyra_user_id == owner else None
+
+
 def _same_lab_submission(session: ExplorationSession, request: ExplorationRequest, owner: int | None):
-    if session.veyra_user_id != owner or session.request != request:
+    stored = session.request
+    # Older manually selected batches serialized the default 4 even when the
+    # caller omitted the field. Their persisted variant count is authoritative.
+    if _has_manual_style_selection(stored) and session.variants:
+        stored = stored.model_copy(update={"target_count": len(session.variants)})
+    if session.veyra_user_id != owner or stored != request:
         raise LabSubmissionConflict("LAB submission key already belongs to a different request.")
     return session
 
@@ -676,7 +708,11 @@ async def create_exploration_session(
     session_id = None
     if submission_id:
         request = _normalize_request(request)
-        session_id = "lab_" + sha256(f"{veyra_user_id}:{submission_id}".encode()).hexdigest()[:32]
+        if _has_manual_style_selection(request) and "target_count" not in request.model_fields_set:
+            # Resolve the implicit quantity before fields_set is lost to JSON.
+            total = _target_total_for_request(request, _manual_styles(request))
+            request = request.model_copy(update={"target_count": total})
+        session_id = _lab_submission_session_id(veyra_user_id, submission_id)
         existing = await _run_lab_sqlite_call(lab_store.get, session_id)
         if existing is not None:
             return _same_lab_submission(existing, request, veyra_user_id)
@@ -723,7 +759,11 @@ async def _create_admitted_exploration_session(
         if session_id is None:
             session = await prepare_exploration_session(request, veyra_user_id=veyra_user_id)
         else:
-            candidate = await _build_exploration_session(request, veyra_user_id=veyra_user_id, session_id=session_id)
+            if _should_run_inline(request):
+                candidate = await _build_exploration_session(request, veyra_user_id=veyra_user_id, session_id=session_id)
+            else:
+                # Persist the acknowledgement before any remote planning or OCR.
+                candidate = await _run_lab_sqlite_call(_submission_receipt, request, veyra_user_id, session_id)
             session, admitted = await _run_lab_sqlite_call(lab_store.admit_submission, candidate)
             if not admitted:
                 return session
@@ -742,15 +782,56 @@ async def prepare_exploration_session(request: ExplorationRequest, *, veyra_user
     return await _run_lab_sqlite_call(lab_store.save, session)
 
 
-async def _build_exploration_session(
-    request: ExplorationRequest, *, veyra_user_id: int | None = None, session_id: str | None = None,
-) -> ExplorationSession:
-    request = _normalize_request(request)
+def _manual_styles(request: ExplorationRequest) -> list[StylePreset] | None:
     _validate_requested_style_count(request)
     # Resolve aliases and duplicates before spending a planning call on a manual batch.
     selected = _resolve_styles(request) if _has_manual_style_selection(request) else None
     if selected is not None:
         _validate_batch(request, selected)
+    return selected
+
+
+def _submission_receipt(request: ExplorationRequest, owner: int | None, session_id: str) -> ExplorationSession:
+    from app.services.primary_image_transport import primary_enabled
+    selected = _manual_styles(request)
+    # Reject missing, inaccessible or unauthorized references before admission.
+    _build_reference_plan_for_request(request, veyra_user_id=owner)
+    total = _target_total_for_request(request, selected)
+    timestamp = now_iso()
+    return ExplorationSession(
+        id=session_id, request=request, veyra_user_id=owner, status="queued", primary_transport=primary_enabled("lab"),
+        created_at=timestamp, updated_at=timestamp,
+        progress={**_progress_payload(total=total, status="queued", message="正在准备素材和风格。"), "stage": "preparing"},
+    )
+
+
+def _awaiting_preparation(session: ExplorationSession) -> bool:
+    return session.status == "queued" and session.progress.get("stage") == "preparing" and not session.variants
+
+
+async def _prepare_admitted_session(session: ExplorationSession) -> tuple[ExplorationSession, bool]:
+    try:
+        prepared = await _build_exploration_session(
+            session.request, veyra_user_id=session.veyra_user_id, session_id=session.id,
+        )
+    except Exception:
+        # Startup recovery enters the runner directly. Persist the same failure
+        # there and in the live runner, without reopening a cancelled session.
+        logger.exception("Lab submission preparation failed for %s", session.id)
+        error = ExplorationError(code="session_preparation_failed", message="素材或风格准备失败，尚未提交生图。", retryable=False)
+        total = session.progress["total"]
+        prepared = session.model_copy(update={
+            "status": "failed", "updated_at": now_iso(), "errors": [error],
+            "progress": _progress_payload(total=total, failed=total, status="failed", message=error.message),
+        })
+    return await _run_lab_checkpoint_call(lab_store.finish_preparation, prepared)
+
+
+async def _build_exploration_session(
+    request: ExplorationRequest, *, veyra_user_id: int | None = None, session_id: str | None = None,
+) -> ExplorationSession:
+    request = _normalize_request(request)
+    selected = _manual_styles(request)
     intent_plan = await plan_lab_intent(request=request, veyra_user_id=veyra_user_id)
     reference_plan = _build_reference_plan_for_request(request, veyra_user_id=veyra_user_id, intent_plan=intent_plan)
     if reference_plan:
@@ -836,6 +917,11 @@ async def _run_exploration_session_owned(session_id: str, *, veyra_user_id: int 
     effective_user_id = session.veyra_user_id if session.veyra_user_id is not None else veyra_user_id
     if session.status in TERMINAL_SESSION_STATUSES:
         return session
+
+    if _awaiting_preparation(session):
+        session, prepared = await _prepare_admitted_session(session)
+        if not prepared or session.status in TERMINAL_SESSION_STATUSES:
+            return session
 
     from app.services.primary_image_transport import primary_enabled
     from app.config import settings as image_settings
@@ -1106,9 +1192,42 @@ def _lab_bridge_wait_message(job: GenerationJob | None) -> str:
     }.get(state, "")
 
 
+def _review_summary(output) -> dict[str, Any] | None:
+    review = getattr(output, "visual_review", None)
+    if review is None:
+        return None
+    return review.model_dump(mode="json", include={
+        "review_status": True, "overall_score": True,
+        "checks": {"__all__": {"score", "message"}},
+        "issues": {"__all__": {"severity", "code", "message"}},
+    })
+
+
+def _historic_reviews(session_id: str, owner: int | None, variants: list[dict]) -> None:
+    # Older variants stored only a job/output pair. Read the existing review,
+    # without touching history or running a check again.
+    media_id = f"ses_{session_id}"
+    media = repository.get_session(media_id)
+    if not media or media.veyra_user_id != owner:
+        return
+    jobs = {job.id: job for job in repository.list_jobs(session_id=media_id)}
+    for variant in variants:
+        asset = variant["asset"]
+        job = jobs.get(asset["job_id"])
+        if (job and job.session_id == media_id and job.status == JobStatus.ready
+                and str(job.idempotency_key).startswith(f"lab:{session_id}:{variant['id']}:attempt:")
+                and len(job.outputs) == 1 and job.outputs[0].id == asset["output_id"]):
+            asset["review"] = _review_summary(job.outputs[0])
+
+
 async def public_exploration_session_with_bridge_status(session: ExplorationSession) -> dict[str, Any]:
     """Project Bridge reconciliation state into the existing public progress field."""
     payload = public_exploration_session(session)
+    historic = [variant for variant in payload["variants"] if variant["status"] == "succeeded"
+                and (asset := variant.get("asset")) and asset.get("job_id") and asset.get("output_id")
+                and "review" not in asset]
+    if historic:
+        await _run_lab_sqlite_call(_historic_reviews, session.id, session.veyra_user_id, historic)
     if not session.primary_transport:
         return payload
     for variant in session.variants:
@@ -1921,6 +2040,7 @@ def _variant_from_job(variant: GenerationVariant, job: GenerationJob, *, attempt
                 "asset": {
                     "output_id": output.id,
                     "job_id": job.id,
+                    "review": _review_summary(output),
                     "url": output.url,
                     "thumbnail_url": output.thumbnail_url,
                     "preview_url": output.preview_url,

@@ -4,6 +4,7 @@ import base64
 import io
 import json
 import sqlite3
+from threading import BoundedSemaphore
 from types import SimpleNamespace
 
 import pytest
@@ -533,6 +534,60 @@ def test_lab_real_entry_high_quality_uses_versioned_native_defaults(runtime):
     assert row['state'] == 'acked' and row['image'] is None
     asyncio.run(lab.run_exploration_session(session.id))
     assert api.calls == 0 and bridge.creates == 1
+
+
+def test_lab_keyed_ack_loss_restart_and_replay_have_one_execution_and_debit(runtime, monkeypatch):
+    from app import main
+    from starlette.requests import Request
+    bridge, api = runtime
+    scheduled, plans, debits = [], [], []
+    key = '0f241ba0-26bd-495d-812e-8871fad9e521'
+    req = Request({'type': 'http', 'method': 'GET', 'path': '/', 'headers': [], 'query_string': b''})
+    req.state.alchemy_api_user_id = 41
+    body = lab.ExplorationRequest(idea='A quiet landscape', selected_style_ids=['M002'], target_count=1,
+                                  provider_preference='fixture_api', generation_interval_seconds=0)
+    async def plan(**kw):
+        plans.append(kw['request'].idea)
+        return None
+    async def rule(key): return SimpleNamespace(enabled=True, charge_amount=2, key='test', source='test')
+    async def balance(**kw): pass
+    async def debit(**kw):
+        debits.append(kw['idempotency_key'])
+        return SimpleNamespace(**kw, balance_after=5, replayed=False)
+    monkeypatch.setattr(lab, 'plan_lab_intent', plan)
+    monkeypatch.setattr(lab, '_schedule_exploration_session', lambda sid, **kw: scheduled.append(sid))
+    monkeypatch.setattr(lab, '_LAB_SESSION_CAPACITY', BoundedSemaphore(2))
+    monkeypatch.setattr(images, '_should_check_veyra_billing', lambda request: True)
+    monkeypatch.setattr(images, '_should_bill_veyra', lambda *args: True)
+    monkeypatch.setattr(images, 'load_billing_rule', rule)
+    monkeypatch.setattr(images, 'ensure_sufficient_balance', balance)
+    monkeypatch.setattr(images, 'debit_balance', debit)
+    monkeypatch.setattr(images, 'record_veyra_usage', lambda record: None)
+    async def run():
+        receipt = await main.create_rare_style_explorer_session(body, req, '', key)
+        _assert_lab_response_schema(receipt)
+        assert receipt['async'] and not plans and not debits
+        sid = receipt['session']['id']
+        assert scheduled == [sid]
+        recovered = await main.get_rare_style_submission(key, req, '')
+        assert recovered['session']['id'] == sid
+        assert not plans and not bridge.creates
+        # A process died before the scheduled worker got CPU. Race the recovery
+        # runner with a late original runner and a replay of the same request.
+        a, b, replay = await asyncio.gather(lab.run_exploration_session(sid), lab.run_exploration_session(sid),
+                                           main.create_rare_style_explorer_session(body, req, '', key))
+        assert a.status == b.status == 'completed'
+        assert replay['session']['id'] == sid and a.variants[0].asset == b.variants[0].asset
+        final = await main.get_rare_style_submission(key, req, '')
+        _assert_lab_response_schema(final)
+        assert final['session']['status'] == 'completed'
+        req.state.alchemy_api_user_id = 42
+        with pytest.raises(main.HTTPException) as exc:
+            await main.get_rare_style_submission(key, req, '')
+        assert exc.value.status_code == 404
+        assert len(debits) == len(plans) == len(scheduled) == len(repository.list_jobs()) == bridge.creates == 1
+        assert not api.calls
+    asyncio.run(run())
 
 
 def test_lab_real_entry_pending_restart_keeps_variant_job(runtime, monkeypatch):

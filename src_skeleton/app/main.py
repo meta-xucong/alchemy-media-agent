@@ -94,6 +94,7 @@ from app.services.alchemy_lab import (
     ExplorationRequest,
     FavoriteSelection,
     LabSubmissionConflict,
+    get_lab_submission,
     comparison_board,
     create_exploration_session,
     get_exploration_session,
@@ -2887,6 +2888,17 @@ async def create_rare_style_explorer_session(
             headers={"Retry-After": "1"},
         ) from exc
     return {"session": await public_exploration_session_with_bridge_status(session), "board": comparison_board(session), "async": session.status not in {"completed", "partial_success", "failed"}}
+
+
+@app.get("/api/lab/rare-style-explorer/submissions/{submission_id}")
+async def get_rare_style_submission(submission_id: str, request: Request, authorization: str = Header(default="")):
+    """Read a lost acknowledgement without creating a session or scheduling work."""
+    owner = _veyra_user_id_from_request(request, authorization)
+    key = _workbench_submission_id(submission_id)
+    session = await _run_sqlite_api_call(get_lab_submission, key, owner)
+    if not session:
+        raise HTTPException(status_code=404, detail={"code": "exploration_submission_not_found"})
+    return {"session": await public_exploration_session_with_bridge_status(session), "board": comparison_board(session)}
 
 
 @app.get("/api/lab/rare-style-explorer/sessions/{session_id}")
