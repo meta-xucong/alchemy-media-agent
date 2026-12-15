@@ -8,7 +8,7 @@ import sqlite3
 from collections import OrderedDict
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
-from typing import Annotated
+from typing import Annotated, Literal
 from uuid import UUID
 from weakref import WeakValueDictionary
 
@@ -45,6 +45,7 @@ from app.schemas import (
 )
 from app.services.bootstrap import bootstrap_v2_repository
 from app.services.access_bridge import verify_access_headers
+from app.services.run_view import compact_run_view
 from app.services.case_assets import read_case_asset, read_case_thumbnail
 from app.services import case_intelligence
 from app.services.evolink_search import CaseSearchCursorError, prewarm_evolink_search_index, search_evolink_cases
@@ -945,12 +946,23 @@ def update_model_settings(body: V2RuntimeModelSettingsRequest, request: Request,
 
 
 @app.get("/api/v2/creative/runs/{run_id}")
-def get_creative_run(run_id: str, request: Request, authorization: str = Header(default="")):
+def get_creative_run(
+    run_id: str,
+    request: Request,
+    response: Response,
+    authorization: str = Header(default=""),
+    view: Annotated[Literal["full", "compact"], Query(
+        description="Override the API key default for this read. Compact keeps status, outputs and review verdicts.",
+    )] = "full",
+):
     _require_veyra_user_if_enabled(request, authorization)
+    if len(request.query_params.getlist("view")) > 1:
+        raise HTTPException(status_code=422, detail={"error_code": "ambiguous_run_view"})
     run = get_run_snapshot(run_id) or repository.get_creative_run(run_id)
     if not run:
         raise HTTPException(status_code=404, detail={"error_code": "run_not_found", "message": "Creative run not found."})
-    return run
+    response.headers["Cache-Control"] = "private, no-store"
+    return compact_run_view(run) if view == "compact" else run
 
 
 @app.post("/api/v2/prompt-cases/search", response_model=EvolinkCaseSearchResponse)

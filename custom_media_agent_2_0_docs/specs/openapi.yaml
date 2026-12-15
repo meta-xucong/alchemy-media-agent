@@ -89,13 +89,24 @@ paths:
       operationId: getCreativeRun
       parameters:
         - $ref: "#/components/parameters/RunId"
+        - name: view
+          in: query
+          description: >
+            Override the API key preference for this read only. Existing keys and
+            browser sessions default to full. New V2 keys default to compact.
+            Specify full to retrieve the prompt plan and detailed diagnostics.
+          schema: {type: string, enum: [full, compact]}
       responses:
         "200":
           description: Creative run
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/CreativeRun"
+                anyOf:
+                  - $ref: "#/components/schemas/CreativeRun"
+                  - $ref: "#/components/schemas/CompactCreativeRun"
+        "422":
+          description: Invalid or repeated view parameter
   /orchestrator/status:
     get:
       tags: [orchestration]
@@ -437,6 +448,60 @@ components:
               type: integer
               minimum: 1
               maximum: 8
+    CompactCreativeRun:
+      type: object
+      required: [run_id, status, mode, trace_id, created_at, updated_at, progress_summary, next_actions, selected_cases, generation_jobs]
+      properties:
+        run_id: {type: string}
+        status: {type: string}
+        mode: {type: string}
+        trace_id: {type: string}
+        created_at: {type: string, format: date-time}
+        updated_at: {type: string, format: date-time}
+        progress_summary: {type: object}
+        next_actions: {type: array, items: {type: string}}
+        safety_decision:
+          type: [object, "null"]
+          properties:
+            decision: {type: string}
+            user_confirmation_required: {type: boolean}
+        selected_cases:
+          type: array
+          items:
+            type: object
+            properties:
+              case_id: {type: string}
+              title: {type: string}
+        generation_jobs:
+          type: array
+          items:
+            type: object
+            required: [job_id, status, outputs]
+            properties:
+              job_id: {type: string}
+              run_id: {type: [string, "null"]}
+              status: {type: string}
+              created_at: {type: string, format: date-time}
+              updated_at: {type: string, format: date-time}
+              error: {type: [object, "null"]}
+              outputs:
+                type: array
+                items:
+                  type: object
+                  required: [output_id, job_id, url, created_at]
+                  properties:
+                    output_id: {type: string}
+                    job_id: {type: string}
+                    url: {type: string, description: Resolve against the service origin and send the same bearer token.}
+                    created_at: {type: string, format: date-time}
+                    metadata: {type: object}
+                    review:
+                      type: [object, "null"]
+                      properties:
+                        decision: {type: string, enum: [pass, needs_review, retry_recommended, failed]}
+                        score: {type: [number, "null"]}
+                        analysis_mode: {type: string}
+                        failure_code: {type: [string, "null"]}
     CreativeRun:
       type: object
       required: [run_id, status, mode, created_at]
