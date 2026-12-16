@@ -60,7 +60,7 @@ export async function simulate(product, execute) {
       }
       if (product === "v3") {
         assert.deepEqual(body.uploaded_asset_ids, ["asset1"]);
-        return reply({metadata:{current_operation:{operation_id:"op1"}}});
+        return reply({status:"planning",job_id:"",metadata:{current_operation:{operation_id:"op1",state:"planning"}}});
       }
       if (product === "v2") {
         assert.equal(body.template_case_id, "case1");

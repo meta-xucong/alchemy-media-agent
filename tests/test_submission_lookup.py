@@ -67,6 +67,11 @@ def test_lookup_replay_after_restart_with_expired_inputs(scope, monkeypatch, v3)
     result = s.client.post(order,headers=key,json=data)
     assert result.status_code==200, result.text[:300]
     original = result.json()["metadata"]["current_operation"]["operation_id"] if v3 else result.json()["id"]
+    if v3:
+        # Keyed clients deployed before the fix reject empty-string identifiers.
+        assert result.json()["status"] == "planning" and "job_id" not in result.json()
+        replay = s.client.post(order, headers=key, json=data).json()
+        assert "job_id" not in replay and replay["metadata"]["current_operation"]["operation_id"] == original
     assert s.scheduled == [original]
     s.reopen()
     monkeypatch.setattr(s.main,validator,deny)

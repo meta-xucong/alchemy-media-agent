@@ -443,6 +443,12 @@ export async function runV3({ mode, taskFile, apiKey: API_KEY, prompt: PROMPT = 
   // 2. ${en ? "Submit or resume one generation" : "提交或恢复生图任务"}
   const root = "/api/v3/creative-agent";
   const project = root + "/projects/" + projectId;
+  // Older servers and .job files use "" before the planner assigns a job.
+  // Never trim, coerce or discard a malformed nonempty ID.
+  const pending = value => value == null || value === "";
+  const jobReceipt = (operationId, jobId) => ({
+    projectId, operationId, ...(!pending(jobId) ? { jobId } : {}),
+  });
   function mismatch(data, operationId, jobId) {
     for (const source of [data, data?.metadata]) {
       if (source?.project_id != null && source.project_id !== projectId) return "project_id";
@@ -453,7 +459,7 @@ export async function runV3({ mode, taskFile, apiKey: API_KEY, prompt: PROMPT = 
   }
   const lookup = (operationId, jobId) => call(project + "/job-submissions/" + encodeURIComponent(task.jobKey),
     { stage: "receipt" }, d => d.project_id === projectId && id(d.operation_id)
-      && (d.job_id == null || id(d.job_id)) && (!operationId || d.operation_id === operationId)
+      && (pending(d.job_id) || id(d.job_id)) && (!operationId || d.operation_id === operationId)
       && (!jobId || d.job_id === jobId) ? "" : "project_id / operation_id / job_id");
   let paused;
   const accepted = await receipt(".job", task.jobKey, async () => {
@@ -470,12 +476,12 @@ export async function runV3({ mode, taskFile, apiKey: API_KEY, prompt: PROMPT = 
         paused = error;
         return error.result;
       });
-    return { projectId, operationId: result.metadata?.current_operation?.operation_id, jobId: result.job_id };
+    return jobReceipt(result.metadata?.current_operation?.operation_id, result.job_id);
   }, async () => {
     const result = await lookup();
-    return { projectId, operationId: result.operation_id, jobId: result.job_id };
+    return jobReceipt(result.operation_id, result.job_id);
   }, r => r?.projectId === projectId && (id(r.jobId) || id(r.operationId))
-    && (r.jobId == null || id(r.jobId)) && (r.operationId == null || id(r.operationId)));
+    && (pending(r.jobId) || id(r.jobId)) && (r.operationId == null || id(r.operationId)));
   if (paused) throw paused;
   let jobId = id(accepted.jobId) ? accepted.jobId : null;
   console.log("project", projectId, "operation", accepted.operationId || "-", "job", jobId || "-");
@@ -485,7 +491,7 @@ export async function runV3({ mode, taskFile, apiKey: API_KEY, prompt: PROMPT = 
     if (!jobId) {
       const op = await call(project + "/planning-operations/" + accepted.operationId, { stage: "planning", taskId: accepted.operationId },
         d => mismatch(d, accepted.operationId)
-          || (!id(d.job_id) && (d.terminal || !d.state || d.job_id != null) ? "operation.job_id / state" : ""));
+          || (!id(d.job_id) && (d.terminal || d.state !== "planning" || !pending(d.job_id)) ? "operation.job_id / state" : ""));
       // A legacy operation without its ID must be corroborated by the original key.
       const verified = op.operation_id == null ? await lookup(accepted.operationId, op.job_id) : op;
       if (!id(verified.job_id)) { await wait(5000); continue; }

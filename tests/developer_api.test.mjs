@@ -184,7 +184,8 @@ test("V3 copied example reopened after interruption follows saved operation only
       calls.push([options.method, path]);
       if (path.endsWith("/capabilities")) return json({ user_id: 101, surfaces: ["v3"] });
       if (path.endsWith("/projects")) return json({ project: { project_id: "p1" } });
-      if (path.endsWith("/p1/jobs")) return json({ metadata: { current_operation: { operation_id: "op1" }}});
+      if (path.endsWith("/p1/jobs")) return json({ status: "planning", job_id: "",
+        metadata: { current_operation: { operation_id: "op1", state: "planning" }}});
       if (path.endsWith("/p1/planning-operations/op1")) {
         if (offline) throw new Error("disconnected");
         return json({ job_id: "j1", terminal: true });

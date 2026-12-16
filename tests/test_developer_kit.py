@@ -228,6 +228,30 @@ def test_recover_missing_receipts_and_follow_original_only(tmp_path, run_kit, pr
     assert (order / ("v3.json.job" if product == "v3" else "receipt.json")).exists()
 
 
+def test_v3_pending_receipt_survives_disconnect_and_old_job_files(tmp_path, run_kit):
+    output, calls = run_kit("run.mjs", "v3", "--generate", "order", "--prompt", "example", scenario="pending")
+    assert "timeout" in output
+    assert [c for c in calls if c.startswith("POST ")] == [
+        "POST /api/v3/creative-agent/projects", "POST /api/v3/creative-agent/projects/p1/jobs",
+    ]
+    path = tmp_path / "order/v3.json.job"
+    receipt = json.loads(path.read_text(encoding="utf-8"))
+    assert receipt["data"] == {"projectId": "p1", "operationId": "op1"}
+    for extra, valid in [
+        ({}, True), ({"jobId": ""}, True), ({"jobId": None}, True),
+        ({"jobId": "", "operationId": ""}, False), ({"jobId": " "}, False),
+        ({"jobId": "", "projectId": "other"}, False),
+    ]:
+        saved = {**receipt, "data": {**receipt["data"], **extra}}
+        path.write_text(json.dumps(saved), encoding="utf-8")
+        before = path.read_bytes()
+        _, reads = run_kit("run.mjs", "v3", "--resume", "order", success=valid)
+        assert all(c.startswith("GET ") for c in reads)
+        assert any(c.endswith("/planning-operations/op1") for c in reads) == valid
+        assert any(c.endswith("/jobs/job1/export") for c in reads) == valid
+        assert path.read_bytes() == before
+
+
 def test_retrieve_session_without_original_v1_image_never_starts_a_job(tmp_path, run_kit):
     run_kit("run.mjs", "v1", "--generate", "order", "--prompt", "example")
     (tmp_path / "order/image.json").unlink()

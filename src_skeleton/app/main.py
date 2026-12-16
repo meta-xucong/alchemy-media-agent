@@ -2529,8 +2529,9 @@ async def v3_create_project_job_endpoint(
         planning_payload,
         generate_payload,
     )
-    return {
-        "job_id": operation.get("job_id", ""),
+    # Keyed submissions use the same optional job ID as lookup_project_job_submission.
+    # The original unkeyed MCP response has always included the empty string.
+    receipt = {
         "status": "planning" if not operation.get("terminal") else operation["state"],
         "api_namespace": API_NAMESPACE,
         "ui_entry_route": f"{API_NAMESPACE}/projects/{project_id}",
@@ -2540,6 +2541,9 @@ async def v3_create_project_job_endpoint(
             "background_planning_pending": not operation.get("terminal"),
         },
     }
+    if not submission or operation.get("job_id"):
+        receipt["job_id"] = operation.get("job_id", "")
+    return receipt
 
 
 @app.post("/api/v3/creative-agent/projects/{project_id}/jobs/{parent_job_id}/ecommerce-slots/{slot_id}/continuations")

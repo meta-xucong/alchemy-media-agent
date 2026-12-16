@@ -114,6 +114,8 @@ node run.mjs v3 --generate order-v3 --prompt "A travel poster with a mountain la
 
 First call `POST /api/v3/creative-agent/projects` for `project.project_id`. Then call `POST /api/v3/creative-agent/projects/{project_id}/jobs` with `auto_generate`. Keep a separate idempotency header for each step. If only `metadata.current_operation.operation_id` is available, poll `GET /api/v3/creative-agent/projects/{project_id}/planning-operations/{operation_id}` for this operation’s `job_id`. Then use `GET /api/v3/creative-agent/jobs/{job_id}`. At `generated`, `selected` or `completed`, append `/export` and download `manifest.generated_assets[].download_url`. Never guess from the latest project or job.
 
+A valid operation ID during `planning` confirms acceptance. The job ID may be absent, an empty string or null. Keep the original directory and `.job` file. After a disconnect, use `--resume` with the updated kit. Do not resubmit. If both IDs are missing, look up the original submission key first.
+
 ### Lab · Selected style
 
 ```text

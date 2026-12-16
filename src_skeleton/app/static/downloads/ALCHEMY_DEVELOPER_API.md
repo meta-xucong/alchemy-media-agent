@@ -114,6 +114,8 @@ node run.mjs v3 --generate order-v3 --prompt "A travel poster with a mountain la
 
 先 `POST /api/v3/creative-agent/projects` 取得 `project.project_id`。再 `POST /api/v3/creative-agent/projects/{project_id}/jobs` 并带 `auto_generate`，两个步骤分别保存各自的幂等请求头。若只有 `metadata.current_operation.operation_id`，用 `GET /api/v3/creative-agent/projects/{project_id}/planning-operations/{operation_id}` 等待本次操作的 `job_id`。有编号后用 `GET /api/v3/creative-agent/jobs/{job_id}`。到 `generated`、`selected` 或 `completed` 后查询同路径的 `/export`，下载 `manifest.generated_assets[].download_url`。不要猜测最新项目或任务。
 
+处于 `planning` 时，有效的规划编号表示已受理。`job_id` 可能尚未返回，旧版也可能返回空字符串或 null。保留原目录和 `.job` 文件，断线后用新版资料包执行 `--resume`。不要重新提交。若规划编号和任务编号都缺失，请先按原提交键找回。
+
 ### Lab · 指定风格
 
 ```text

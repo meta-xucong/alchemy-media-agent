@@ -113,6 +113,10 @@ globalThis.fetch = async (uri, opts) => {
   if (route.startsWith("GET /api/v2/creative/submissions/") ||
       route.startsWith("GET /api/lab/rare-style-explorer/submissions/")) return reply({}, 404);
   const v3 = "/api/v3/creative-agent";
+  if (scenario === "pending" && route === "POST " + v3 + "/projects/p1/jobs")
+    return reply({job_id:"", status:"planning", metadata:{current_operation:{state:"planning", operation_id:"op1"}}});
+  if (scenario === "pending" && route === "GET " + v3 + "/projects/p1/planning-operations/op1")
+    throw new DOMException("lost planning read", "TimeoutError");
   if (scenario?.startsWith("chain-")) {
     const mode = scenario.slice(6);
     if (route === "POST " + v3 + "/projects/p1/jobs")

@@ -317,7 +317,7 @@
         const row = await get(project + "/job-submissions/" + key);
         verify(row.project_id === context);
         bind("operation_id", row.operation_id);
-        if (row.job_id != null) bind("job_id", row.job_id);
+        if (row.job_id != null && row.job_id !== "") bind("job_id", row.job_id);
       } else {
         bind("operation_id", key);
       }
