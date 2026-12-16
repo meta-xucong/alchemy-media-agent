@@ -108,14 +108,16 @@ _SELECTION = _tool("", "", ["selection_id", "parameters"], selection_id=_SUBMISS
                    parameters=_SELECTION_PARAMETERS)["inputSchema"]
 _SURFACES = {
     "v1": [
-        _tool("alchemy_v1_create_session", "Create one V1 orchestration session.", ["project_id"], project_id=_ID_SCHEMA, title=_TEXT),
+        _tool("alchemy_v1_create_session", "Create a V1 session. Save a UUID v4 selection_id first for receipt recovery.", ["project_id"], project_id=_ID_SCHEMA, title=_TEXT, selection_id=_SUBMISSION_ID),
         _tool("alchemy_v1_upload_asset", "Upload one explicitly selected local image to V1.", ["file_path", "user_confirmed_rights"], file_path=_TEXT, user_confirmed_rights={"type": "boolean"}, role={"type": "string"}),
-        _tool("alchemy_v1_create_image_job", "Create one V1 job. Use asset_ids or per-image asset_intents with role and notes. Never infer rights.",
+        _tool("alchemy_v1_create_image_job", "May charge. Save a UUID v4 selection_id before submitting once. Use asset_ids or per-image asset_intents with role and notes. Never infer rights.",
               ["session_id", "prompt"], session_id=_ID_SCHEMA, prompt=_TEXT, asset_ids=_IDS, asset_intents=_V1_INTENTS,
-              count={"type": "integer", "minimum": 1, "maximum": 10}, size={"type": "string"}, aspect_ratio=_RATIO),
-        _tool("alchemy_v1_get_image_job", "Read exactly one V1 image job.", ["job_id"], job_id=_ID_SCHEMA),
+              count={"type": "integer", "minimum": 1, "maximum": 10}, size={"type": "string"}, aspect_ratio=_RATIO, selection_id=_SUBMISSION_ID),
+        _tool("alchemy_v1_get_image_job", "Read only. Pass job_id, or session_id and the original image selection_id. For an edit use source_job_id and selection_id. To recover only the original session pass session_selection_id alone.",
+              [], job_id=_ID_SCHEMA, session_id=_ID_SCHEMA, source_job_id=_ID_SCHEMA,
+              selection_id=_SUBMISSION_ID, session_selection_id=_SUBMISSION_ID),
         _tool("alchemy_v1_list_history", "List account-scoped V1 image history.", [], limit={"type": "integer", "minimum": 1, "maximum": 200}, offset={"type": "integer", "minimum": 0}),
-        _tool("alchemy_v1_revise_image", "Create one V1 revision from an explicit output; never retries an unknown write.", ["job_id", "output_id", "feedback"], job_id=_ID_SCHEMA, output_id=_ID_SCHEMA, feedback=_TEXT),
+        _tool("alchemy_v1_revise_image", "May charge. Save a new UUID v4 selection_id for this revision. On timeout look up source_job_id and this key. Never resubmit.", ["job_id", "output_id", "feedback"], job_id=_ID_SCHEMA, output_id=_ID_SCHEMA, feedback=_TEXT, selection_id=_SUBMISSION_ID),
     ],
     "v2": [
         _tool("alchemy_v2_create_creative_run", "For V2 uploads, templates or document reflow use this tool. "
@@ -178,7 +180,7 @@ VERSIONED_TOOL_SCHEMAS.extend([
           "and original attachment to the user, including when the result needs review. "
           "Use run_id OR recover a lost receipt with the original selection_id (GET only). "
           "For V3 supply project_id when using an existing project or polling by run_id.",
-          ["product"], product=_WORKBENCH_PRODUCT, run_id=_ID_SCHEMA, project_id=_ID_SCHEMA, selection_id=_SUBMISSION_ID),
+          ["product"], product=_WORKBENCH_PRODUCT, run_id=_ID_SCHEMA, project_id=_ID_SCHEMA, session_id=_ID_SCHEMA, selection_id=_SUBMISSION_ID),
 ])
 VERSIONED_TOOL_SCHEMAS.append(_tool(
     WORKBENCH_IMAGE_TOOL,
@@ -209,6 +211,11 @@ class VersionedToolError(ValueError):
             if self.context.get("product") == "lab" and "selection_id" in self.context:
                 instruction = ("Use alchemy_lab_get_session with the same selection_id to recover the receipt. "
                                "A missing receipt is not proof of failure. Do not submit again.")
+            elif self.context.get("product") == "v1" and "session_selection_id" in self.context:
+                instruction = "Use alchemy_v1_get_image_job with only session_selection_id. This confirms the session only."
+            elif self.context.get("product") == "v1" and "selection_id" in self.context and (
+                    "session_id" in self.context or "source_job_id" in self.context):
+                instruction = "Use alchemy_v1_get_image_job with this selection_id and session_id or source_job_id. Do not resubmit."
             elif "selection_id" in self.context:
                 instruction = ("Use alchemy_get_workbench_run with product and the same selection_id. "
                                "Include the original project_id for an existing V3 project. Do not submit again.")
@@ -675,18 +682,46 @@ class VersionedTools:
         return {"product": "v3", "project_id": project_id, "run_id": run_id,
                 "status": operation.get("state"), "terminal": False, "outputs": []}
 
-    def _recover_workbench(self, product, key, project_id=None):
+    def _read_v1_job(self, job_id, session_id=None):
+        job = self._request("GET", f"/v1/image/jobs/{job_id}?read_only=true")
+        if job.get("id") != job_id or (session_id and job.get("session_id") not in (None, session_id)):
+            raise VersionedToolError("workbench_run_id_mismatch")
+        return job
+
+    def _lookup_v1(self, args):
+        fields = set(args)
+        if fields == {"session_selection_id"}:
+            session = self._request("GET", "/v1/session-submissions/" + args["session_selection_id"].lower())
+            return {"session_id": self._receipt_id(session.get("session_id"))}
+        if fields == {"job_id"}:
+            return self._read_v1_job(args["job_id"])
+        if fields == {"source_job_id", "selection_id"}:
+            source = self._read_v1_job(args["source_job_id"])
+            parent = self._receipt_id(source.get("session_id"))
+        elif fields == {"session_id", "selection_id"}:
+            parent = args["session_id"]
+        else:
+            raise VersionedToolError("versioned_tool_invalid_arguments")
+        key = args["selection_id"].lower()
+        record = self._request("GET", f"/v1/sessions/{parent}/image-submissions/{key}")
+        if record.get("session_id") != parent:
+            raise VersionedToolError("workbench_run_id_mismatch")
+        job = self._read_v1_job(self._receipt_id(record.get("job_id")), parent)
+        if "source_job_id" in args:
+            output_id = job.get("version_parent_id")
+            if not output_id or not any(isinstance(output, dict) and output.get("id") == output_id
+                                        for output in source.get("outputs") or []):
+                raise VersionedToolError("workbench_run_id_mismatch")
+        return job
+
+    def _recover_workbench(self, product, key, project_id=None, session_id=None):
         if product == "lab":
             payload = self._request("GET", "/api/lab/rare-style-explorer/submissions/" + key)
             return self._workbench_run(product, payload)
         if product == "v1":
-            session = self._request("GET", "/v1/session-submissions/" + key)
-            parent = self._receipt_id(session.get("session_id"))
-            record = self._request("GET", f"/v1/sessions/{parent}/image-submissions/{key}")
-            if record.get("session_id") != parent:
-                raise VersionedToolError("workbench_run_id_mismatch")
-            job_id = self._receipt_id(record.get("job_id"))
-            return self._workbench_run(product, self._request("GET", "/v1/image/jobs/" + job_id), job_id)
+            parent = session_id or self._lookup_v1({"session_selection_id":key})["session_id"]
+            job = self._lookup_v1({"session_id":parent, "selection_id":key})
+            return self._workbench_run(product, job, job["id"])
         if product == "v2":
             record = self._request("GET", "/api/v2/creative/submissions/" + key)
             if record.get("job_id") and not record.get("run_id"):
@@ -827,6 +862,8 @@ class VersionedTools:
                   "outputs": [item for item in outputs if re.fullmatch(_ID, item.get("output_id") or "")]}
         if product == "lab" and item_errors:
             result["item_errors"] = item_errors
+        if product == "v2" and status == "pending_confirmation":
+            result.update(polling_paused=True, follow_up="Keep this original ID for manual confirmation. Do not resubmit.")
         if product == "v2" and status == "failed":
             for job in payload.get("generation_jobs", []):
                 error = job.get("error") or {}
@@ -856,6 +893,7 @@ class VersionedTools:
             raise VersionedToolError("versioned_tool_unknown")
         _validate(arguments, schema)
         args = dict(arguments)
+        v1_key = args.get("selection_id", "").lower() if name.startswith("alchemy_v1_") else ""
         if args.get("size") and args.get("aspect_ratio"):
             raise VersionedToolError("ambiguous_canvas_request")
         try:
@@ -871,22 +909,25 @@ class VersionedTools:
                 result = self._generate_workbench(args)
             elif name == "alchemy_get_workbench_run":
                 product, run_id = args["product"], args.get("run_id")
-                if ("run_id" in args) == ("selection_id" in args):
+                if (("run_id" in args) == ("selection_id" in args) or
+                        ("session_id" in args and (product != "v1" or not args.get("selection_id"))) or
+                        ("project_id" in args and product != "v3")):
                     raise VersionedToolError("versioned_tool_invalid_arguments")
                 if "selection_id" in args:
-                    result = self._recover_workbench(product, args["selection_id"].lower(), args.get("project_id"))
+                    result = self._recover_workbench(product, args["selection_id"].lower(), args.get("project_id"), args.get("session_id"))
                 elif product == "v3":
                     result = self._read_v3_workbench_run(args.get("project_id"), run_id)
                 elif product == "v2":
                     result = self._workbench_run(product, self._read_v2_run(run_id, compact=True), run_id)
+                elif product == "v1":
+                    result = self._workbench_run(product, self._read_v1_job(run_id), run_id)
                 else:
-                    prefix = {"v1": "/v1/image/jobs/",
-                              "lab": "/api/lab/rare-style-explorer/sessions/"}[product]
-                    result = self._workbench_run(product, self._request("GET", prefix + run_id), run_id)
+                    result = self._workbench_run(product, self._request("GET", "/api/lab/rare-style-explorer/sessions/" + run_id), run_id)
             elif name == "alchemy_list_capabilities":
                 result = self._request("GET", "/api/access/capabilities")
             elif name == "alchemy_v1_create_session":
-                result = self._request("POST", "/v1/sessions", {key: args[key] for key in ("project_id", "title") if key in args})
+                result = self._request("POST", "/v1/sessions", {key: args[key] for key in ("project_id", "title") if key in args},
+                                       submission_id=v1_key or None)
             elif name == "alchemy_v1_upload_asset":
                 result = self._upload(path="/v1/assets", args=args, consent_key="user_confirmed_rights")
             elif name == "alchemy_v1_create_image_job":
@@ -897,13 +938,18 @@ class VersionedTools:
                     body.update(asset_mode="advanced", asset_intents=args["asset_intents"])
                 if args.get("aspect_ratio"):
                     body.update(size=_PRESET_SIZE[args["aspect_ratio"]], size_mode="aspect")
+                if v1_key:
+                    body["idempotency_key"] = v1_key
                 result = self._request("POST", "/v1/image/jobs", body)
             elif name == "alchemy_v1_get_image_job":
-                result = self._request("GET", f"/v1/image/jobs/{args['job_id']}")
+                result = self._lookup_v1(args)
             elif name == "alchemy_v1_list_history":
                 result = self._request("GET", "/v1/image/history?" + urlencode({key: args[key] for key in ("limit", "offset") if key in args}))
             elif name == "alchemy_v1_revise_image":
-                result = self._request("POST", f"/v1/image/jobs/{args['job_id']}/revise", {key: args[key] for key in ("output_id", "feedback") if key in args})
+                body = {key: args[key] for key in ("output_id", "feedback")}
+                if v1_key:
+                    body["idempotency_key"] = v1_key
+                result = self._request("POST", f"/v1/image/jobs/{args['job_id']}/revise", body)
             elif name == "alchemy_v2_create_creative_run":
                 _check_references("v2", args)
                 output = {"count": args.get("count", 1)}
@@ -969,10 +1015,17 @@ class VersionedTools:
                 result = self._request("GET", "/api/lab/history?" + urlencode(query))
             else:
                 result = self._request("POST", f"/api/lab/rare-style-explorer/sessions/{args['session_id']}/favorites", {"variant_ids": args["variant_ids"]})
+            if v1_key and name != "alchemy_v1_get_image_job":
+                self._receipt_id(result.get("id"))
+                result = {**result, "selection_id": v1_key}
         except VersionedToolError as exc:
-            for key in ("job_id", "run_id", "session_id", "case_id", "asset_id"):
+            if v1_key:
+                field = "session_selection_id" if name == "alchemy_v1_create_session" else "selection_id"
+                exc.context.update(product="v1", **{field:v1_key})
+            for key in ("job_id", "run_id", "session_id", "case_id", "asset_id", "source_job_id"):
                 if key in args:
-                    exc.context[key] = str(args[key])
+                    field = "source_job_id" if name == "alchemy_v1_revise_image" and key == "job_id" else key
+                    exc.context[field] = str(args[key])
             raise
         public = _compact(result)
         if isinstance(result, dict) and name.startswith(("alchemy_v1_", "alchemy_v2_", "alchemy_lab_")):

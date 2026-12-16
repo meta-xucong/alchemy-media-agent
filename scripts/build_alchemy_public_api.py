@@ -103,6 +103,7 @@ WAIT = ("Respect Retry-After or diagnostic.retry_after_seconds. Back off on 429,
 RECOVERY = {
     "v1": {
         "lookup": ["GET /v1/session-submissions/{key}", "GET /v1/sessions/{session_id}/image-submissions/{key}",
+                   "GET /v1/sessions/{session_id}/image-submissions",
                    "GET /v1/image/jobs/{job_id}?read_only=true"],
         "resume": "Session and image keys differ. A normal job read may reconcile the original. Resume only the same eligible job.",
     },
@@ -200,7 +201,7 @@ def response_content(method, product, route):
                 key: {"type": "string"}}} for key in ("run_id", "job_id")]})
         if route == "session-submissions/{key}":
             return json_content(record("session_id"))
-        if "/image-submissions/" in route:
+        if "/image-submissions/" in route or route.endswith("/image-submissions"):
             return json_content(record("session_id", "job_id"))
         if route == "project-submissions/{key}":
             return json_content(record("project_id"))
@@ -255,6 +256,10 @@ def operation(method, path, product, source, schemas):
         location = "body.idempotency_key"
     cost = billing(method, product, route)
     notes = []
+    if product == "v1" and route.endswith("/image-submissions"):
+        notes.append("Legacy V1 only. Send the exact original body idempotency_key as UTF-8, unpadded base64url in X-Alchemy-Image-Key. Do not trim or normalize.")
+    if method == "GET" and product == "v3" and route == "projects/{project_id}":
+        notes.append("Use read_only=true to inspect the project without starting an existing handoff.")
     if cost == "generation":
         notes.append("May incur charges. Do not repeat to recover a lost response.")
     if product == "v1" and route == "sessions/{session_id}/messages":

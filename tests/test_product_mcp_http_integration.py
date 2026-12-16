@@ -86,6 +86,28 @@ def test_v1_mcp_upload_compatibility_uses_the_same_owner_guard(native, monkeypat
     assert not native.pending
 
 
+def test_old_generation_names_accept_explicit_keys_and_never_wake_on_lookup(native, monkeypatch):
+    from uuid import uuid4
+    parent_key, key = str(uuid4()), str(uuid4())
+    project = native.tools.call("alchemy_create_project", {"user_goal":"Fixture", "selection_id":parent_key})
+    project_id = project["project"]["project_id"]
+    assert native.tools.call("alchemy_get_generation", {"selection_id":parent_key})["project_id"] == project_id
+    args = {"project_id":project_id, "user_input":"Poster", "selection_id":key}
+    created = native.tools.call("alchemy_create_generation", args)
+    operation = created["metadata"]["current_operation"]["operation_id"]
+    assert native.opener.calls[-1].get_header("Idempotency-key") == key
+    assert native.tools.call("alchemy_create_generation", args)["metadata"]["current_operation"]["operation_id"] == operation
+    assert len(native.pending) == 1
+    monkeypatch.setattr(native.main, "_read_full_v3_project", lambda *a: pytest.fail("active full read"))
+    start = len(native.opener.calls)
+    other = ProductTools("https://testserver", "session-a", opener=native.opener)
+    found = other.call("alchemy_get_generation", {"project_id":project_id, "selection_id":key})
+    assert found["operation_id"] == operation and found["project_id"] == project_id
+    other.call("alchemy_get_generation", {"project_id":project_id})
+    assert all(req.method == "GET" for req in native.opener.calls[start:])
+    assert len(native.pending) == 1
+
+
 def test_native_upload_project_and_planning_roundtrip(native):
     path = native.tmp / "reference.png"
     Image.new("RGB", (32, 32), (80, 110, 140)).save(path)

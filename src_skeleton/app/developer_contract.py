@@ -31,6 +31,7 @@ GET providers
 GET session-submissions/{key}
 GET sessions/{session_id}/events
 GET sessions/{session_id}/image-submissions/{key}
+GET sessions/{session_id}/image-submissions
 GET veyra/usage
 POST assets/upload-url
 POST assets/upload-url/{asset_id}/complete

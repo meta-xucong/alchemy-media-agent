@@ -81,6 +81,10 @@ Codex 使用 `alchemy_get_workbench_run` 查询同一任务。V3 要同时传回
 ## 回执、查询与审核
 
 - 每个新任务只提交一次。保存完整选型、引用素材、原请求及回执。独立 Lab 会话、V2 创意任务和 V2 直出图片任务可以在首次提交前生成并保存 UUID v4 作为 `selection_id`。同一个键只对应相同的完整请求。
+- 独立调用 V1、V3 的旧工具时，也请在写入前为每个操作分别生成并保存 UUID v4，传入 `selection_id`。旧用法仍可不传键。没有原键或原编号时只核对历史，不能拿最新一条代替，也不要自动重发。
+- V1 用 `alchemy_v1_create_session` 建会话。丢失回执时给 `alchemy_v1_get_image_job` 单独传 `session_selection_id` 查会话。调用 `alchemy_v1_create_image_job` 或 `alchemy_v1_revise_image` 后，传原会话 `session_id` 和本次生图的 `selection_id` 找回。改图还可传 `source_job_id` 和改图键。拿到任务编号后只传 `job_id`。
+- V3 用 `alchemy_create_project` 建项目，再用 `alchemy_create_generation` 生图。给 `alchemy_get_generation` 单独传建项目的 `selection_id` 查项目编号，传原 `project_id` 和生图的 `selection_id` 查原操作。还在规划时保留 `operation_id`。有 `job_id` 后按该编号只读查询。
+- V2 直连若返回 `pending_confirmation`，请停止轮询并保留原编号，联系管理员核对。不要另开任务或尝试扣款。
 - V2 成功或超时时请保存返回的 `selection_id`。有 `run_id` 或 `job_id` 时先查原任务。旧客户端如果没带键，断线后先人工核对历史记录，避免再次付费。
 - Lab 先保存任务再准备素材。刚收到的 `queued` 回执可能还没有图片或风格列表。回执丢失时，用 `alchemy_lab_get_session` 单独传 `selection_id` 只读找回。已有 `session_id` 时只传它。暂时查不到也不要换键或再提交。
 - 拿到 `run_id` 后只查询这个任务。V2 工作台轮询默认使用轻量结果，完整审核和过程详情用 `alchemy_v2_get_creative_run` 读取。不要再调创建图片任务的工具。独立直出接口超时后也应先核对历史记录。

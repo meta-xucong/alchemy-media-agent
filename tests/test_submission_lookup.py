@@ -1,4 +1,5 @@
 """In-process delegated calls. No remote planner, renderer, runner, or payment."""
+import base64
 from concurrent.futures import ThreadPoolExecutor
 from unittest.mock import Mock
 from uuid import uuid4
@@ -42,6 +43,29 @@ def scope(native, monkeypatch, tmp_path):
 
 def deny(*args,**kw):
     raise HTTPException(404,"removed asset")
+
+
+@pytest.mark.parametrize("old_key", ["order:2026.001", " Order A  ", "x"*129, "订单/三?#%", "A"*400])
+def test_legacy_image_key_preserves_exact_bytes_without_expanding_path_permissions(scope, old_key):
+    s = scope
+    sid = s.client.post("/v1/sessions", headers=s.owner, json={"project_id":"legacy"}).json()["id"]
+    body = {"prompt":"original", "session_id":sid, "idempotency_key":old_key}
+    job = s.client.post("/v1/image/jobs", headers=s.owner, json=body).json()["id"]
+    s.reopen()
+    route = f"/v1/sessions/{sid}/image-submissions"
+    key = base64.urlsafe_b64encode(old_key.encode()).decode().rstrip("=")
+    header = "X-Alchemy-Image-Key"
+    response = s.client.get(route, headers={**s.owner, header:key})
+    assert response.status_code == 200 and response.json() == {"job_id":job, "session_id":sid}
+    assert s.client.get(route, headers={**s.other, header:key}).status_code in (403,404)
+    wrong = base64.urlsafe_b64encode((old_key+" ").encode()).decode().rstrip("=")
+    assert s.client.get(route, headers={**s.owner, header:wrong}).status_code == 404
+    for value in ("", "a", "/*", "abc=", "_w", "QR"):
+        assert s.client.get(route, headers={**s.owner, header:value}).status_code == 422
+    assert s.client.get(route, headers=[*s.owner.items(), (header,key), (header,key)]).status_code == 422
+    assert s.client.post("/v1/image/jobs", headers=s.owner, json=body).json()["id"] == job
+    assert s.client.post("/v1/image/jobs", headers=s.owner, json={**body,"prompt":"new"}).status_code == 409
+    assert s.scheduled == [job]
 
 
 @pytest.fixture

@@ -119,8 +119,8 @@ def test_creation_matches_web_auto_generate_and_preserves_user_text():
 
 @pytest.mark.parametrize("operation,args,url", [
     ("alchemy_create_project", {"user_goal": "goal"}, "/projects"),
-    ("alchemy_get_generation", {"project_id": "p1"}, "/projects/p1"),
-    ("alchemy_get_generation", {"job_id": "job1"}, "/jobs/job1"),
+    ("alchemy_get_generation", {"project_id": "p1"}, "/projects/p1?read_only=true"),
+    ("alchemy_get_generation", {"job_id": "job1"}, "/jobs/job1?read_only=true"),
     ("alchemy_list_outputs", {"project_id": "p1"}, "/project-outputs?project_id=p1&compact=true&limit=60"),
     ("alchemy_select_outputs", {"project_id": "p1", "job_id": "job1", "selected_output_ids": ["out1"]}, "/projects/p1/jobs/job1/select"),
 ])

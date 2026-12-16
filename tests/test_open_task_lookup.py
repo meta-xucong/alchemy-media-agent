@@ -71,6 +71,15 @@ def test_task_recovery_is_passive_bound_and_sanitized(native, browser, width, la
             "/v1/sessions/ses1/image-submissions/legacy_2": {"session_id": "ses1", "job_id": "job1"},
             "/v1/image/jobs/job1?read_only=true": {"id": "job1", "status": "ready", "prompt": "secret"},
         }, "ses1")
+        import base64
+        old_key = " Order: 订单 /" + "A"*300 + "  "
+        lookup("v1", "submission", old_key, "job1", {
+            "/v1/sessions/ses1/image-submissions": {"session_id":"ses1", "job_id":"job1"},
+            "/v1/image/jobs/job1?read_only=true": {"id":"job1", "session_id":"ses1", "status":"ready"},
+        }, "ses1")
+        assert reads[0][2]["x-alchemy-image-key"] == base64.urlsafe_b64encode(old_key.encode()).decode().rstrip("=")
+        assert "x-alchemy-image-key" not in reads[1][2] and old_key not in result.inner_text()
+        lookup("v1", "submission", "  alk_live_secret", "invalid_identifier", {}, "ses1")
         lookup("v2", "submission", KEY, "run1", {
             "/api/v2/creative/submissions/" + KEY: {"run_id": "run1"},
             "/api/v2/creative/runs/run1?view=compact": {"run_id": "run1", "status": "completed"},

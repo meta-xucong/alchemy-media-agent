@@ -30,6 +30,9 @@ globalThis.fetch = async (uri, opts) => {
   const route = opts.method + " " + url.pathname;
   if (process.argv.includes("--resume") && route === "GET /v1/image/jobs/job1")
     assert.equal(url.search, "?read_only=true");
+  if (route === "GET /v1/sessions/session1/image-submissions") {
+    assert.equal(Buffer.from(opts.headers["X-Alchemy-Image-Key"], "base64url").toString(), " Order: 订单 /" + "A".repeat(300) + "  ");
+  } else assert.equal(opts.headers["X-Alchemy-Image-Key"], undefined);
   const download = url.pathname.endsWith("/download");
   appendFileSync("calls.log", route + (download ? url.search : "") + "\n");
   assert.equal(url.origin, "https://alchemy.aiself.vip");
@@ -140,11 +143,11 @@ globalThis.fetch = async (uri, opts) => {
     }
     if (download) return originalResponse();
   }
-  if (route.includes("submissions/")) {
+  if (route.includes("submissions/") || route === "GET /v1/sessions/session1/image-submissions") {
     if (!["wrong-parent","recovered"].includes(scenario)) return reply({}, 404);
     const wrong = scenario === "wrong-parent";
     if (route.startsWith("GET /v1/session-submissions/")) return reply({session_id:"session1"});
-    if (route.startsWith("GET /v1/sessions/session1/image-submissions/"))
+    if (route.startsWith("GET /v1/sessions/session1/image-submissions"))
       return reply({session_id:wrong ? "other" : "session1",job_id:"job1"});
     if (route.startsWith("GET " + v3 + "/project-submissions/")) return reply({project_id:"p1"});
     if (route.startsWith("GET " + v3 + "/projects/p1/job-submissions/"))

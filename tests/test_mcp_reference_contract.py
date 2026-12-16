@@ -65,6 +65,63 @@ def client():
     return tools
 
 
+@pytest.mark.parametrize("revision", [False, True])
+def test_standalone_v1_key_survives_unknown_result_and_session_boundary(client, revision):
+    args = {"selection_id":KEY.upper()}
+    if revision:
+        args.update(job_id="source", output_id="out1", feedback="blue")
+    else:
+        args.update(session_id="other_session", prompt="blue")
+    client._request.side_effect = VersionedToolError("product_api_unavailable", outcome_unknown=True)
+    with pytest.raises(VersionedToolError) as exc:
+        client.call("alchemy_v1_revise_image" if revision else "alchemy_v1_create_image_job", args)
+    assert exc.value.as_dict()["selection_id"] == KEY
+    assert client._request.call_count == 1 and client._request.call_args.args[2]["idempotency_key"] == KEY
+    client._request.reset_mock()
+    receipt = {"session_id":"other_session", "job_id":"exact"}
+    job = {"session_id":"other_session", "id":"exact", "status":"ready"}
+    client._request.side_effect = [receipt, job, receipt, job]
+    lookup = {"session_id":"other_session", "selection_id":KEY}
+    assert client.call("alchemy_v1_get_image_job", lookup)["id"] == "exact"
+    assert client.call("alchemy_get_workbench_run", {"product":"v1", **lookup})["run_id"] == "exact"
+    assert [call.args for call in client._request.call_args_list] == [
+        ("GET", "/v1/sessions/other_session/image-submissions/" + KEY),
+        ("GET", "/v1/image/jobs/exact?read_only=true"),
+    ] * 2
+    client._request.side_effect = [receipt, {**job, "id":"another"}]
+    with pytest.raises(VersionedToolError, match="mismatch"):
+        client.call("alchemy_v1_get_image_job", lookup)
+    with pytest.raises(VersionedToolError):
+        client.call("alchemy_v1_get_image_job", {**lookup, "job_id":"another"})
+
+
+def test_standalone_v1_session_receipt_and_read_only_job(client):
+    client._request.side_effect = [{"id":"s"}, {"session_id":"s"}, {"id":"j","status":"ready"}]
+    assert client.call("alchemy_v1_create_session", {"project_id":"p", "selection_id":KEY})["id"] == "s"
+    assert client._request.call_args.kwargs == {"submission_id":KEY}
+    assert client.call("alchemy_v1_get_image_job", {"session_selection_id":KEY})["session_id"] == "s"
+    assert client._request.call_args.args == ("GET", "/v1/session-submissions/"+KEY)
+    client.call("alchemy_v1_get_image_job", {"job_id":"j"})
+    assert client._request.call_args.args == ("GET", "/v1/image/jobs/j?read_only=true")
+
+
+@pytest.mark.parametrize("parent", ["original_output", "unrelated"])
+def test_revision_lookup_rejects_a_key_for_another_source(client, parent):
+    client._request.side_effect = [
+        {"id":"base", "session_id":"s", "outputs":[{"id":"original_output"}]},
+        {"session_id":"s", "job_id":"revision"},
+        {"id":"revision", "session_id":"s", "version_parent_id":parent, "status":"ready"},
+    ]
+    lookup = lambda: client.call("alchemy_v1_get_image_job", {"source_job_id":"base","selection_id":KEY})
+    if parent == "unrelated":
+        with pytest.raises(VersionedToolError, match="mismatch"):
+            lookup()
+    else:
+        assert lookup()["id"] == "revision"
+    assert len(client._request.call_args_list) == 3
+    assert all(call.args[0] == "GET" for call in client._request.call_args_list)
+
+
 @pytest.mark.parametrize("workbench", [False, True])
 def test_references_keep_order_and_purpose(client, workbench):
     client._request.side_effect = ([{"id": "session"}] if workbench else []) + [

@@ -6003,7 +6003,7 @@
     },
     "/api/v3/creative-agent/projects/{project_id}": {
       "get": {
-        "description": "Keep the project and operation pair. A normal job or full project read can wake previously authorized generation. Do not call generate to poll.",
+        "description": "Use read_only=true to inspect the project without starting an existing handoff. Keep the project and operation pair. A normal job or full project read can wake previously authorized generation. Do not call generate to poll.",
         "operationId": "v3_get_projects_project_id",
         "parameters": [
           {
@@ -6014,6 +6014,16 @@
               "default": "full",
               "title": "View",
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "read_only",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Read Only",
+              "type": "boolean"
             }
           },
           {
@@ -7801,6 +7811,68 @@
         "x-alchemy-idempotency": "none"
       }
     },
+    "/v1/sessions/{session_id}/image-submissions": {
+      "get": {
+        "description": "Legacy V1 only. Send the exact original body idempotency_key as UTF-8, unpadded base64url in X-Alchemy-Image-Key. Do not trim or normalize.",
+        "operationId": "v1_get_sessions_session_id_image_submissions",
+        "parameters": [
+          {
+            "description": "Exact UTF-8 V1 body key as unpadded base64url.",
+            "in": "header",
+            "name": "X-Alchemy-Image-Key",
+            "required": true,
+            "schema": {
+              "description": "Exact UTF-8 V1 body key as unpadded base64url.",
+              "title": "X-Alchemy-Image-Key",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "2XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "job_id": {
+                      "type": "string"
+                    },
+                    "session_id": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Check task status and diagnostic even on HTTP success."
+          },
+          "default": {
+            "$ref": "#/components/responses/Failure"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "V1 Legacy Image Submission",
+        "tags": [
+          "v1"
+        ],
+        "x-alchemy-billing": "none",
+        "x-alchemy-idempotency": "none"
+      }
+    },
     "/v1/sessions/{session_id}/image-submissions/{key}": {
       "get": {
         "operationId": "v1_get_sessions_session_id_image_submissions_key",
@@ -8530,6 +8602,7 @@
       "lookup": [
         "GET /v1/session-submissions/{key}",
         "GET /v1/sessions/{session_id}/image-submissions/{key}",
+        "GET /v1/sessions/{session_id}/image-submissions",
         "GET /v1/image/jobs/{job_id}?read_only=true"
       ],
       "resume": "Session and image keys differ. A normal job read may reconcile the original. Resume only the same eligible job.",

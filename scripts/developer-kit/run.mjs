@@ -160,6 +160,7 @@ async function poll(product, id, key, call, initial, fresh) {
       if (job.status === "ready") return job.outputs.map(o => o.url);
     } else if (product === "v2") {
       const run = await readV2Task(BASE_URL, key, id);
+      requireValue(run.status !== "pending_confirmation", "Execution unconfirmed. Keep the original ID for manual verification. Do not resubmit.");
       if (run.status === "completed") return run.generation_jobs.flatMap(j => (j.outputs || []).map(o => o.url));
     } else {
       const done = ["completed", "partial_success", "failed", "cancelled", "canceled"];
@@ -226,7 +227,8 @@ async function execute(product, key, action, dir, input, query = "") {
   }
   const submission = product === "v2" ? request.key : product === "lab"
     ? request.headers["Idempotency-Key"] : JSON.parse(request.body).idempotency_key;
-  requireValue(validId(submission), "Missing original submission key.");
+  requireValue(product === "v1" && !fresh ? typeof submission === "string" && submission.length > 0 : validId(submission),
+    "Missing original submission key.");
   let receipt = await load("receipt"), initial;
   try {
     if (!receipt) {

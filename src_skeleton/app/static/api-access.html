@@ -235,9 +235,13 @@ export async function recoverV1Task(baseUrl, apiKey, task) {
       { stage: "receipt" }, d => valid(d.session_id) ? "" : "session_id");
   }
   const { session_id, idempotency_key } = JSON.parse(task.body);
-  if (task.path !== "/v1/image/jobs" || !valid(session_id) || !valid(idempotency_key)) throw new Error("Check original V1 request");
-  return alchemyJson(baseUrl, apiKey, "/v1/sessions/" + session_id + "/image-submissions/" + idempotency_key,
-    { stage: "receipt" }, d => d.session_id === session_id &amp;&amp; valid(d.job_id) ? "" : "session_id / job_id");
+  if (task.path !== "/v1/image/jobs" || !valid(session_id) || typeof idempotency_key !== "string" || !idempotency_key)
+    throw new Error("Check original V1 request");
+  const plain = valid(idempotency_key);
+  const suffix = plain ? "/" + idempotency_key : "";
+  const headers = plain ? {} : { "X-Alchemy-Image-Key": Buffer.from(idempotency_key, "utf8").toString("base64url") };
+  return alchemyJson(baseUrl, apiKey, "/v1/sessions/" + session_id + "/image-submissions" + suffix,
+    { stage: "receipt", headers }, d => d.session_id === session_id &amp;&amp; valid(d.job_id) ? "" : "session_id / job_id");
 }
 
 export async function recoverLabTask(baseUrl, apiKey, task) {

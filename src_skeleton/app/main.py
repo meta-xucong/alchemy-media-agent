@@ -7,6 +7,7 @@ from collections import deque
 from datetime import datetime, timezone
 import hashlib
 import httpx
+import base64
 import json
 import logging
 import mimetypes
@@ -2085,9 +2086,10 @@ async def v3_get_project_endpoint(
     request: Request,
     view: str = "full",
     authorization: str = Header(default=""),
+    read_only: bool = False,
 ):
     user_id = await _require_v3_project_read_visible(request, project_id, authorization)
-    if str(view or "").strip().lower() == "summary":
+    if read_only or str(view or "").strip().lower() == "summary":
         response = await _run_v3_handler_threaded(
             v3_route_handlers.get_project,
             project_id,
@@ -3899,6 +3901,25 @@ def v1_session_submission(key: str, request: Request, authorization: str = Heade
     session_id = _submission_resource_id("ses_wb_", owner, _workbench_submission_id(key))
     _require_submission_session(session_id, owner)
     return _submission_receipt(session_id=session_id)
+
+
+@app.get("/v1/sessions/{session_id}/image-submissions")
+def v1_legacy_image_submission(
+    session_id: str, request: Request,
+    encoded: str = Header(alias="X-Alchemy-Image-Key", description="Exact UTF-8 V1 body key as unpadded base64url."),
+    authorization: str = Header(default=""),
+):
+    # Keep arbitrary historical bytes out of paths, URLs and public diagnostics.
+    try:
+        if len(request.headers.getlist("X-Alchemy-Image-Key")) != 1 or not re.fullmatch(r"[A-Za-z0-9_-]+", encoded):
+            raise ValueError
+        raw = base64.urlsafe_b64decode(encoded + "=" * (-len(encoded) % 4))
+        if base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=") != encoded:
+            raise ValueError
+        key = raw.decode("utf-8")
+    except ValueError:
+        raise HTTPException(422, detail={"code": "invalid_image_submission_key"}) from None
+    return v1_image_submission(session_id, key, request, authorization)
 
 
 @app.get("/v1/sessions/{session_id}/image-submissions/{key}")

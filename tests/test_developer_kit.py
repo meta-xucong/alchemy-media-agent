@@ -252,6 +252,20 @@ def test_v3_pending_receipt_survives_disconnect_and_old_job_files(tmp_path, run_
         assert path.read_bytes() == before
 
 
+def test_legacy_v1_resume_preserves_the_exact_body_key(tmp_path, run_kit):
+    order = tmp_path / "recover"
+    run_kit("run.mjs", "v1", "--generate", order.name, "--prompt", "example")
+    path = order / "image.json"
+    request = json.loads(path.read_text(encoding="utf-8"))
+    key = " Order: 订单 /" + "A"*300 + "  "
+    request["body"] = json.dumps({**json.loads(request["body"]), "idempotency_key":key})
+    path.write_text(json.dumps(request), encoding="utf-8")
+    _, calls = run_kit("run.mjs", "v1", "--resume", order.name, scenario="recovered", success=True)
+    assert calls == ["GET /api/access/capabilities", "GET /v1/sessions/session1/image-submissions",
+                     "GET /v1/image/jobs/job1", "GET /v1/outputs/out1/download"]
+    assert json.loads((order / "receipt.json").read_text(encoding="utf-8"))["submission"] == key
+
+
 def test_retrieve_session_without_original_v1_image_never_starts_a_job(tmp_path, run_kit):
     run_kit("run.mjs", "v1", "--generate", "order", "--prompt", "example")
     (tmp_path / "order/image.json").unlink()

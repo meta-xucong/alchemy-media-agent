@@ -25,7 +25,7 @@
   const states = new Set(("created pending queued running generating finalizing ready completed generated selected " +
     "partial_success partial failed error planning planned preparing processing reviewing cancelled canceled " +
     "succeeded blocked rejected waiting_for_user blocked_by_policy partially_failed not_found " +
-    "retrieving_cases composing_prompt safety_checking planning_failed").split(" "));
+    "retrieving_cases composing_prompt safety_checking planning_failed pending_confirmation").split(" "));
   const stages = new Set(("authorization validation gateway capacity planning generation settlement upload " +
     "delivery receipt request download submit").split(" "));
   const actions = new Set(["check_settlement", "check_original", "check_access", "check_account",
@@ -56,6 +56,8 @@
   function controls() {
     clear();
     const type = kind.value, p = product.value, local = type === "diagnostic";
+    if (p === "v1" && type === "submission") value.removeAttribute("maxlength");
+    else value.maxLength = 256;
     $("productLabel").textContent = local ? t("未标明时使用", "Fallback product") : t("产品", "Product");
     const context = (type === "submission" && ["v1", "v3"].includes(p)) || type === "operation";
     $("parentControl").hidden = !context;
@@ -106,6 +108,7 @@
     partial_success: "task_partial", partial: "task_partial", partially_failed: "task_partial",
     failed: "task_failed", error: "task_failed", blocked: "task_blocked", rejected: "task_blocked",
     cancelled: "task_cancelled", canceled: "task_cancelled", waiting_for_user: "task_waiting",
+    pending_confirmation: "task_waiting",
     not_found: "job_not_found", blocked_by_policy: "task_blocked", planning_failed: "planning_unavailable",
   };
 
@@ -212,9 +215,11 @@
   }
 
   async function recover(signal, read, ids) {
-    const p = product.value, type = kind.value, key = value.value.trim(), context = parent.value.trim();
+    const p = product.value, type = kind.value, context = parent.value.trim();
+    const v1BodyKey = p === "v1" && type === "submission";
+    const key = v1BodyKey ? value.value : value.value.trim();
     const isKey = type === "submission" || type.endsWith("Key");
-    if (!id(key) || (isKey && !(p === "v1" && type === "submission") && !uuid(key))
+    if ((v1BodyKey ? !key || /^\s*(alk_|awb_|awt_|sk-|bearer|token|https?:\/\/)/i.test(key) : !id(key) || (isKey && !uuid(key)))
         || (!$("parentControl").hidden && !id(context))) return {code: "invalid_identifier"};
 
     const headers = {"Accept-Language": language(), "X-Alchemy-Diagnostics": "1"};
@@ -224,10 +229,10 @@
     } catch { /* Same-origin session cookies remain available. */ }
 
     let lastPath;
-    async function get(path, stage = "receipt") {
+    async function get(path, stage = "receipt", extra = {}) {
       lastPath = path;
       Object.assign(read, {stage, status: undefined, requestId: undefined, wait: undefined});
-      const response = await fetch(path, {method: "GET", headers, signal, mode: "same-origin",
+      const response = await fetch(path, {method: "GET", headers:{...headers,...extra}, signal, mode: "same-origin",
         credentials: "same-origin", redirect: "error", cache: "no-store"});
       read.status = response.status;
       read.requestId = response.headers.get("X-Request-ID");
@@ -276,7 +281,11 @@
       }
       let job = key;
       if (type === "submission") {
-        const row = await get("/v1/sessions/" + context + "/image-submissions/" + key);
+        const endpoint = "/v1/sessions/" + context + "/image-submissions";
+        const row = id(key) ? await get(endpoint + "/" + key) : await get(endpoint, "receipt", {
+          "X-Alchemy-Image-Key": btoa(Array.from(new TextEncoder().encode(key), byte => String.fromCharCode(byte)).join(""))
+            .replaceAll("+","-").replaceAll("/","_").replace(/=+$/, ""),
+        });
         verify(row.session_id === context);
         bind("session_id", context);
         job = row.job_id;

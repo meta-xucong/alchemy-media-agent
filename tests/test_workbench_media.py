@@ -264,7 +264,7 @@ class WorkbenchMediaTests(unittest.TestCase):
                 "quality": "medium", "output_format": "webp", "asset_ids": ["asset_ref"], "idempotency_key": key,
                 "work_intensity": "studio",
             })
-            self.assertEqual(fetch.call_args_list[2].args, ("GET", "/v1/image/jobs/job_original"))
+            self.assertEqual(fetch.call_args_list[2].args, ("GET", "/v1/image/jobs/job_original?read_only=true"))
             self.assertTrue(final["terminal"])
             self.assertEqual(final["outputs"][0]["output_id"], "out_x")
 
