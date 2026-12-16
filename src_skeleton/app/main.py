@@ -2762,20 +2762,92 @@ async def v3_resume_settlement(job_id: str, request: Request, authorization: str
     return await _run_v3_handler_threaded(v3_route_handlers.get_job, job_id)
 
 
-@app.get("/api/v3/creative-agent/jobs/{job_id}/export")
-async def v3_export_job_endpoint(job_id: str, request: Request, authorization: str = Header(default="")):
-    await _require_v3_job_read_visible(request, job_id, authorization)
-    payload = await _run_v3_handler_threaded(v3_route_handlers.get_job_export, job_id)
-    if not getattr(request.state, "alchemy_api_key_id", None):
-        return payload
-    # Old copied examples read manifest.generated_assets. Only publish deliverable
-    # identifiers and authenticated same-origin paths, never the internal manifest.
+def _v3_public_export(job_id: str, payload: dict, owner: int | None, include_review: bool) -> dict:
+    # The product export alone decides formal delivery. Review-only siblings
+    # use the existing project visibility rules and never enter generated_assets.
+    def mismatch():
+        raise HTTPException(409, detail={"code": "delivery_identity_mismatch"})
+
+    def public_asset(item):
+        output_id = item.get("output_id") if isinstance(item, dict) else None
+        if (not isinstance(output_id, str) or not re.fullmatch(r"(?!alk_|awb_)[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}", output_id)
+                or item.get("job_id") not in (None, job_id) or output_id in seen):
+            mismatch()
+        seen.add(output_id)
+        return {"output_id": output_id, "download_url": f"/api/v3/creative-agent/outputs/{output_id}/download"}
+
+    source = payload.get("manifest") or {}
+    if not isinstance(source, dict) or any(row.get("job_id") not in (None, job_id) for row in (payload, source)):
+        mismatch()
+    seen = set()
     assets = []
-    for item in (payload.get("manifest") or {}).get("generated_assets", []):
-        output_id = item.get("output_id")
-        if isinstance(output_id, str) and output_id.isascii() and output_id.replace("_", "").replace("-", "").isalnum():
-            assets.append({"output_id": output_id, "download_url": f"/api/v3/creative-agent/outputs/{output_id}/download"})
-    return {"manifest": {"job_id": job_id, "generated_assets": assets}}
+    manifest = {"job_id": job_id, "generated_assets": assets}
+    for item in source.get("generated_assets") or []:
+        public = public_asset(item)
+        if item.get("review_status") in ("pass", "warning", "manual_review", "not_evaluated"):
+            public["review_status"] = item["review_status"]
+        assets.append(public)
+    if not include_review or not source:
+        return {"manifest": manifest}
+
+    service = v3_route_handlers.service
+    record = service.get_job_record(job_id)
+    if not record:
+        return {"manifest": manifest}
+    if record.job_id != job_id:
+        mismatch()
+    if service._billing_owns_finalization(record):
+        raise HTTPException(409, detail={"code": "delivery_pending"})
+    project_id = record.request.metadata.get("project_id")
+    if not project_id:
+        return {"manifest": manifest}
+    if any(row.get("project_id") not in (None, project_id) for row in (source, payload, *source.get("generated_assets", []))):
+        mismatch()
+    manifest["project_id"] = project_id
+    projects = v3_route_handlers.project_service
+    project = projects.project_store.get_project(project_id)
+    if not project or job_id not in project.job_ids:
+        return {"manifest": manifest}
+    if project.project_id != project_id:
+        mismatch()
+    outputs = list(service.output_store.list_by_job(job_id))
+    if any(row.job_id != job_id for row in outputs):
+        mismatch()
+    if not outputs:
+        return {"manifest": manifest}
+    # Only read this job. The project gallery can reconcile unrelated operations.
+    status = service.get_job(job_id, read_only=True)
+    if status.job_id != job_id:
+        mismatch()
+    if (status.metadata.get("image_billing") or {}).get("status") == "pending" or status.metadata.get("delivery_settling"):
+        raise HTTPException(409, detail={"code": "delivery_pending"})
+    reviews = projects._project_review_output_items(
+        project.model_copy(update={"job_ids": [job_id]}), owner_user_id=owner, compact=True,
+        limit=len(outputs), output_records_by_job={job_id: outputs},
+        job_status_by_id={job_id: status}, job_record_by_id={job_id: record}, final_items=assets,
+    )
+    indexed = {row.output_id for row in outputs}
+    manifest["review_items"] = []
+    for item in reviews:
+        if item.get("job_id") != job_id or item.get("output_id") not in indexed:
+            mismatch()
+        public = public_asset(item)
+        reason = item.get("review_reason")
+        if isinstance(reason, str) and reason:
+            public["review_reason"] = reason[:500]
+        manifest["review_items"].append(public)
+    return {"manifest": manifest}
+
+
+@app.get("/api/v3/creative-agent/jobs/{job_id}/export")
+async def v3_export_job_endpoint(job_id: str, request: Request, authorization: str = Header(default=""),
+                                 include_review: bool = False):
+    owner = await _require_v3_job_read_visible(request, job_id, authorization)
+    payload = await _run_v3_handler_threaded(v3_route_handlers.get_job_export, job_id)
+    if not include_review and not getattr(request.state, "alchemy_api_key_id", None):
+        return payload
+    return await run_in_threadpool(_v3_public_export, job_id, payload, owner, include_review)
+
 
 
 @app.get("/api/v3/creative-agent/jobs/{job_id}/export/download")

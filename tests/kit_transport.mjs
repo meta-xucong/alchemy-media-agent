@@ -91,6 +91,29 @@ globalThis.fetch = async (uri, opts) => {
   if (route.startsWith("GET /api/v2/creative/submissions/") ||
       route.startsWith("GET /api/lab/rare-style-explorer/submissions/")) return reply({}, 404);
   const v3 = "/api/v3/creative-agent";
+  if (scenario?.startsWith("chain-")) {
+    const mode = scenario.slice(6);
+    if (route === "POST " + v3 + "/projects/p1/jobs")
+      return reply({metadata:{current_operation:{operation_id:"op1"}}});
+    if (route === "GET " + v3 + "/projects/p1/planning-operations/op1")
+      return reply({operation_id:mode === "wrong-op" ? "other" : ["missing-op","legacy"].includes(mode) ? undefined : "op1",
+        job_id:"job1", terminal:true, state:"completed"});
+    if (route.startsWith("GET " + v3 + "/projects/p1/job-submissions/"))
+      return reply({operation_id:"op1",project_id:"p1",job_id:mode === "legacy" ? "job1" : "other"});
+    if (route === "GET " + v3 + "/jobs/job1")
+      return reply({job_id:mode === "wrong-job" ? "other" : "job1",status:"generated",
+        metadata:{project_id:mode === "wrong-project" ? "other" : "p1"}});
+    if (route === "GET " + v3 + "/jobs/job1/export") {
+      const images = ["a","b"].map(id => ({output_id:id,download_url:v3+"/outputs/"+id+"/download"}));
+      if (mode === "wrong-item") images[1].job_id = "other";
+      if (mode === "wrong-output") images[1].output_id = "other";
+      if (mode === "duplicate") images[1] = images[0];
+      if (mode === "empty") images.length = 0;
+      if (mode === "legacy") return reply({manifest:{generated_assets:images.map(({download_url}) => ({download_url}))}});
+      return reply({manifest:{project_id:"p1",job_id:mode === "foreign-export" ? "other" : "job1",generated_assets:images}});
+    }
+    if (download) return new Response(png);
+  }
   if (route.includes("submissions/")) {
     if (!["wrong-parent","recovered"].includes(scenario)) return reply({}, 404);
     const wrong = scenario === "wrong-parent";

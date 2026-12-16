@@ -169,6 +169,7 @@ test("V3 copied example reopened after interruption follows saved operation only
         if (offline) throw new Error("disconnected");
         return json({ job_id: "j1", terminal: true });
       }
+      if (path.includes("/job-submissions/")) return json({ project_id: "p1", operation_id: "op1", job_id: "j1" });
       if (path.endsWith("/jobs/j1")) return json({ job_id: "j1", status: "generated" });
       if (path.endsWith("/jobs/j1/export")) return json({ manifest: { generated_assets: [{ download_url: "/api/v3/creative-agent/outputs/o1/download" }] } });
       if (path.endsWith("/outputs/o1/download")) {

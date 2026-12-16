@@ -59,3 +59,21 @@ The first phase covered issues 01, 02 and 13. This phase covers 03, 04 and 09. T
 The V2 suite passed 479 tests with two Linux-only checks skipped on Windows. The integrated application suite passed 407 tests and 30 subtests. All 410 Node tests and 20 browser recovery cases passed. Tests used isolated data and simulated transports and charges. These results cover local behavior only.
 
 Deploy the backend routes before distributing the updated kits. Older clients can still poll their recorded IDs. Without an original key or ID, verify history manually. The next phase covers Lab partial delivery, pending settlement across clients and V3 output matching in issues 05 through 07. Production rollout and live billing acceptance remain separate.
+
+
+## Follow-up audit of cc374221 · offline phase 3
+
+The objective for issues 05–07 is to recover what an accepted order has already delivered without triggering generation or authorizing another payment. This phase covers the public projections, clients and the existing settlement handlers. It leaves rendering, creative planning, review criteria and prices unchanged.
+
+- **05** Lab session status controls completion. A failed sibling can coexist with work in progress. Keep per-variant errors separate from session failure. The developer kit persists a recovered receipt, saves successful variants and reports partial failure without filling missing slots. The workbench retains review flags and item errors.
+- **06** A saved image awaiting a funding decision suspends polling. Preserve the original status and use the native payment state even when the gateway passes through a large body. Only a confirmed action may invoke the original settlement. The Lab action binds the active child and publishes only its result. Ordinary unattended recovery owns pending siblings. V2 exposes a settlement-only guard on the existing direct and queued resume route. The unqualified legacy reconciliation route remains available. A CLI reopen uses only reads. A missing or inconsistent identity gives no payment action.
+- **07** Resolve the original project, operation and job before consulting the authenticated job export. Project-wide recency and sibling jobs have no authority over this list. The optional review projection is scoped to the same job and kept separate from formal delivery. A client must stop on an empty or conflicting manifest before downloading any file. For legacy responses the kit can verify a missing operation ID using the original submission key and resolve a missing output ID from the canonical job-scoped export path.
+
+### Offline evidence and release boundary
+
+- V2 native regression passed 479 tests. Two local process identity tests require Linux and were skipped on Windows.
+- Transport and unattended recovery passed 148 tests. The final focused wallet run passed all six cases including the two additional multi-variant cases. Suites overlap.
+- Application, HTTP, workbench, public kit and access regressions passed 448 tests and 30 subtests. All 411 Node tests and 28 Chromium recovery scenarios passed. Browser tests exercised desktop and mobile viewports with intercepted traffic. The original zip files were rebuilt from source, checked for integrity and tested independently.
+- The tests use isolated storage, simulated providers, synthetic output records and simulated billing. They establish no additional render or duplicate charge in the covered cases. They do not verify production billing, device networks or a deployed release.
+
+Release the backend support before distributing these clients. An older deployment may lack the job-scoped review list or ignore the additional settlement guards. Existing IDs, legacy routes and the read-only CLI mode remain supported. Deployment and real generation are outside this phase. Next address 08 (new application permissions and spend controls), then 10 (file integrity), 11 (usage accounting contention) and 12 (public contract and diagnostics). Issue 09 was covered in phase 2.

@@ -160,8 +160,8 @@ VERSIONED_TOOL_SCHEMAS.extend([
     _tool("alchemy_generate_workbench",
           "Only call after the user explicitly asks to generate in chat. Read the confirmed selection using the page "
           "tool alchemy_read_selection, or use the pasted selection. Pass it unchanged with the user's brief and "
-          "user_confirmed=true. Reuse the same selection_id on receipt loss. After submission, keep checking "
-          "alchemy_get_workbench_run for the original run, then use alchemy_read_workbench_image with rendition=both "
+          "user_confirmed=true. Reuse the same selection_id on receipt loss. Stop polling on polling_paused. "
+          "Otherwise check alchemy_get_workbench_run for the original run, then use alchemy_read_workbench_image with rendition=both "
           "for each returned output and attach the native media in chat. For explicitly requested reference images, "
           "upload through the selected product's tool. Use asset_ids for V1/V2/V3, or for per-image purposes use "
           "V1 asset_intents, V2 assets (extract_content for source entries, style_only for style), LAB lab_reference_assets. "
@@ -170,7 +170,8 @@ VERSIONED_TOOL_SCHEMAS.extend([
           selection=_SELECTION, prompt=_TEXT, user_confirmed={"type": "boolean"}, asset_ids=_IDS,
           asset_intents=_V1_INTENTS, assets=_V2_ASSETS, lab_reference_assets={"type": "array", "items": _REFERENCE}),
     _tool("alchemy_get_workbench_run",
-          "Read the original workbench run. If not terminal, continue polling this same ID without resubmitting. "
+          "Read the original workbench run. Stop on polling_paused and ask the user to check the original payment. "
+          "Only poll this same ID while neither paused nor terminal. Never resubmit for a missing result. "
           "For each terminal output, call alchemy_read_workbench_image with rendition=both and return the preview "
           "and original attachment to the user, including when the result needs review. "
           "Use run_id OR recover a lost receipt with the original selection_id (GET only). "
@@ -212,6 +213,9 @@ class VersionedToolError(ValueError):
             else:
                 instruction = "Do not repeat the write; query the existing resource first."
             result.update({"outcome_unknown": True, "instruction": instruction})
+        elif self.code in {"workbench_run_id_mismatch", "workbench_delivery_unavailable"}:
+            result["instruction"] = ("Keep the original receipt. Verify the operation and delivery on this same job. "
+                                     "Do not generate again or substitute a different output.")
         elif self.http_status == 401:
             result["instruction"] = "Use a valid Alchemy API key or existing account session."
         return result
@@ -584,7 +588,7 @@ class VersionedTools:
             exc.context.update(selection_id=key, product=product)
             raise
         return {**result, "selection_id": key,
-                "follow_up": result.get("follow_up") or "Poll alchemy_get_workbench_run with this product, run_id and project_id when present. When terminal, "
+                "follow_up": result.get("follow_up") or "Poll alchemy_get_workbench_run with this product, run_id and project_id when present. Stop on polling_paused. When terminal, "
                              "send each output with alchemy_read_workbench_image, rendition=both."}
 
     @staticmethod
@@ -649,10 +653,55 @@ class VersionedTools:
         return {"product": product, "project_id": project_id, "run_id": self._receipt_id(record.get("operation_id")),
                 "terminal": False, "follow_up": "Use alchemy_get_workbench_run with this project_id and run_id for status."}
 
+    @staticmethod
+    def _check_v3_binding(record, project_id, operation_id, job_id=None):
+        if not isinstance(record, dict):
+            raise VersionedToolError("workbench_run_id_mismatch")
+        expected = {"project_id": project_id, "operation_id": operation_id, "job_id": job_id}
+        for source in (record, record.get("metadata") or {}):
+            if not isinstance(source, dict) or any(
+                value is not None and source.get(key) not in (None, value) for key, value in expected.items()
+            ):
+                raise VersionedToolError("workbench_run_id_mismatch")
+
+    def _v3_job_outputs(self, project_id, run_id, job_id):
+        # The scoped export, unlike the most recent project images, belongs to exactly one job.
+        reply = self._request("GET", f"{_V3_PATH}/jobs/{job_id}/export?include_review=true")
+        manifest = reply.get("manifest") or {}
+        for record in (reply, manifest):
+            self._check_v3_binding(record, project_id, run_id, job_id)
+        seen, outputs = set(), []
+        for field in ("generated_assets", "review_items"):
+            items = manifest.get(field, [])
+            if not isinstance(items, list):
+                raise VersionedToolError("workbench_delivery_unavailable")
+            for item in items:
+                self._check_v3_binding(item, project_id, run_id, job_id)
+                # Older authenticated exports can lack output_id. Only the exact canonical
+                # path on this job's manifest may supply it. Never follow a returned URL.
+                url = item.get("download_url")
+                match = isinstance(url, str) and re.fullmatch(rf"{_V3_PATH}/outputs/({_ID[1:-1]})/download", url)
+                if not match or item.get("output_id") not in (None, match[1]) or match[1] in seen:
+                    raise VersionedToolError("workbench_run_id_mismatch")
+                output_id = match[1]
+                seen.add(output_id)
+                review = item.get("review")
+                if review is None and item.get("review_reason"):
+                    review = {"reason": item["review_reason"]}
+                if review is None and item.get("review_status"):
+                    review = {"status": item["review_status"]}
+                needs_review = (field == "review_items" or item.get("needs_review") is True
+                                or item.get("review_only") is True or item.get("review_status") == "manual_review")
+                outputs.append({"output_id": output_id, "needs_review": needs_review, "review": review})
+        if not outputs:
+            raise VersionedToolError("workbench_delivery_unavailable")
+        return outputs
+
     def _read_v3_workbench_run(self, project_id, run_id):
         if not project_id:
             raise VersionedToolError("workbench_project_id_required")
         operation = self._request("GET", f"{_V3_PATH}/projects/{project_id}/planning-operations/{run_id}")
+        self._check_v3_binding(operation, project_id, run_id)
         if operation.get("operation_id") != run_id:
             raise VersionedToolError("workbench_run_id_mismatch")
         result = {"product": "v3", "project_id": project_id, "run_id": run_id, "status": operation.get("state"),
@@ -661,30 +710,22 @@ class VersionedTools:
             result["error"] = operation["failure_code"]
         job_id = operation.get("job_id")
         if not job_id:
+            if result["terminal"] and result["status"] == "completed":
+                raise VersionedToolError("workbench_run_id_mismatch")
             return result
         self._receipt_id(job_id)
         job = self._request("GET", f"{_V3_PATH}/jobs/{job_id}?read_only=true")
+        self._check_v3_binding(job, project_id, run_id, job_id)
         if job.get("job_id") != job_id:
             raise VersionedToolError("workbench_run_id_mismatch")
         status = job.get("status")
         metadata = job.get("metadata") or {}
-        terminal = (status in {"generated", "selected", "failed", "blocked", "not_found"}
+        terminal = (status in {"generated", "selected", "completed", "failed", "blocked", "not_found", "cancelled", "canceled"}
                     and not metadata.get("delivery_settling")
                     and (metadata.get("image_billing") or {}).get("status") != "pending")
         result.update(job_id=job_id, status=status, terminal=terminal)
-        if terminal:
-            query = urlencode({"project_id": project_id, "compact": "true", "limit": 60})
-            gallery = self._request("GET", f"{_V3_PATH}/project-outputs?{query}")
-            for field, needs_review in (("items", False), ("review_items", True)):
-                for item in gallery.get(field, []):
-                    if item.get("job_id") != job_id:
-                        continue
-                    output = item.get("output_id")
-                    if isinstance(output, str) and re.fullmatch(_ID, output):
-                        review = item.get("review") or (item.get("metadata") or {}).get("post_generation_review")
-                        if review is None and item.get("review_reason"):
-                            review = {"reason": item["review_reason"]}
-                        result["outputs"].append({"output_id": output, "needs_review": needs_review, "review": review})
+        if terminal and status in {"generated", "selected", "completed"}:
+            result["outputs"] = self._v3_job_outputs(project_id, run_id, job_id)
             if metadata.get("post_generation_review"):
                 result["review"] = metadata["post_generation_review"]
         return with_settlement("v3", job, result, workbench=True)

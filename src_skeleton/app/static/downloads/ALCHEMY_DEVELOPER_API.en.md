@@ -180,3 +180,10 @@ On `billing_finalization_paused`, keep the receipt and delivered files. Stop aut
 1. Check the original account and balance. Use GET on `settlement.status_path`. The example exposes this as `error.diagnostic.settlement`. The kit prints the paths. `--resume` only reads the original order.
 2. Only after the user confirms the original payment, send **one** authenticated POST with no body to the verified `resume_path` on the same Alchemy origin. This can charge the original order. Never create a new generation. V1 and V3 use the original job. V2 uses its image job with `?settlement_only=true`. Lab uses the session with `?job_id=` identifying the paused variant.
 3. After a timeout, 409 or success, check the original GET or use `--resume` on the same directory. Do not repeat the POST automatically. If the target cannot be verified, keep the receipt and contact support.
+
+
+## V3 delivery checks
+
+Keep the project receipt, operation ID and job ID together. Read the exact planning operation. If its ID is missing in a legacy response, verify the project, operation and job through the original job submission key. The example checks every output and download path on the authenticated job export before downloading the first image. Older exports may supply the output ID through the canonical download path. An empty list or a conflicting ID stops delivery. Keep the original files and use `--resume` after checking the task.
+
+For manual inspection, append `?include_review=true` to the original job's `/export` GET. Keep `manifest.review_items` separate from formal `manifest.generated_assets`. The kit downloads formal results only.

@@ -99,3 +99,8 @@ All four workbench products support 1:1, 2:3, 3:2, 3:4, 4:3, 4:5, 5:4, 9:16, and
 ## Paused payments
 
 When `polling_paused` is true, stop polling even if `terminal` is false. Keep the original IDs and any delivered images. Check the account and confirm the original settlement in Alchemy. A payment requires explicit user consent. Never submit another generation or automatically call a payment endpoint. After confirmation, read the same task again.
+
+
+## Looking up older V3 images
+
+Call `alchemy_get_workbench_run` with the original project ID and the operation ID as `run_id`. The workbench reads the exact job export, including images outside the latest 60. Treat `needs_review: true` as a separate review item. A missing manifest or conflicting identity stops delivery. Keep the original receipt and verify that job before trying another read. Never substitute the project's latest image.

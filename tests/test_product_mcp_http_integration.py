@@ -234,8 +234,19 @@ def test_controlled_native_job_review_outputs_and_selection_flow(native, monkeyp
     job_id = project["project"]["job_ids"][-1]
     job = native.tools.call("alchemy_get_generation", {"job_id": job_id})
     assert job["status"] == "generated", job
+    from services.alchemy_codex_local_adapter.versioned_tools import VersionedTools
+    workbench = VersionedTools("https://testserver", "session-a", opener=native.opener)
+    count = len(calls)
+    result = workbench.call("alchemy_get_workbench_run", {
+        "product":"v3", "run_id":operation_id, "project_id":project_id,
+    })
+    assert result["terminal"] and result["job_id"] == job_id
+    assert len(calls) == count
+    assert all(request.method == "GET" for request in native.opener.calls[-3:])
+    assert native.opener.calls[-1].full_url.endswith(f"/jobs/{job_id}/export?include_review=true")
     outputs = native.tools.call("alchemy_list_outputs", {"project_id": project_id})
     ids = [item["output_id"] for item in outputs["items"]]
+    assert [item["output_id"] for item in result["outputs"] if not item["needs_review"]] == ids
     assert len(ids) == 1, {"final_delivery": job.get("metadata", {}).get("final_delivery"),
         "review": job.get("metadata", {}).get("post_generation_review"), "outputs": outputs,
         "records": [{"id": r.output_id, "owner": r.metadata.get("veyra_user_id")} for r in native.service.output_store.list_by_job(job_id)]}

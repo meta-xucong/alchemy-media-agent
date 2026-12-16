@@ -384,7 +384,7 @@ export async function runV3({ mode, taskFile, apiKey: API_KEY, prompt: PROMPT = 
     if (saved.key !== key || !valid(saved.data)) throw new Error("Receipt mismatch. Check the original task.");
     return saved.data;
   }
-  const id = x => typeof x === "string" && /^[a-zA-Z0-9_-]{1,160}$/.test(x);
+  const id = x => typeof x === "string" && /^(?!alk_|awb_)[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/.test(x);
   // 1. ${en ? "Create or resume the project" : "创建或恢复项目"}
   const projectId = await receipt(".project", task.projectKey, async () => {
     const created = await call("/api/v3/creative-agent/projects", {
@@ -400,12 +400,28 @@ export async function runV3({ mode, taskFile, apiKey: API_KEY, prompt: PROMPT = 
   // 2. ${en ? "Submit or resume one generation" : "提交或恢复生图任务"}
   const root = "/api/v3/creative-agent";
   const project = root + "/projects/" + projectId;
+  function mismatch(data, operationId, jobId) {
+    for (const source of [data, data?.metadata]) {
+      if (source?.project_id != null && source.project_id !== projectId) return "project_id";
+      if (operationId && source?.operation_id != null && source.operation_id !== operationId) return "operation_id";
+      if (jobId && source?.job_id != null && source.job_id !== jobId) return "job_id";
+    }
+    return "";
+  }
+  const lookup = (operationId, jobId) => call(project + "/job-submissions/" + encodeURIComponent(task.jobKey),
+    { stage: "receipt" }, d => d.project_id === projectId && id(d.operation_id)
+      && (d.job_id == null || id(d.job_id)) && (!operationId || d.operation_id === operationId)
+      && (!jobId || d.job_id === jobId) ? "" : "project_id / operation_id / job_id");
   let paused;
   const accepted = await receipt(".job", task.jobKey, async () => {
     const result = await call(project + "/jobs", {
       method: "POST", stage: "submit",
       headers: { "Idempotency-Key": task.jobKey }, body: task.jobBody, projectId,
-    }, data => id(data.job_id) || id(data.metadata?.current_operation?.operation_id) ? "" : "job_id / operation_id")
+    }, data => {
+      const op = data.metadata?.current_operation;
+      return mismatch(data, op?.operation_id, data.job_id) || mismatch(op, op?.operation_id, data.job_id)
+        || (id(data.job_id) || id(op?.operation_id) ? "" : "job_id / operation_id");
+    })
       .catch(error => {
         if (!error.diagnostic?.settlement || !id(error.result?.job_id)) throw error;
         paused = error;
@@ -413,11 +429,10 @@ export async function runV3({ mode, taskFile, apiKey: API_KEY, prompt: PROMPT = 
       });
     return { projectId, operationId: result.metadata?.current_operation?.operation_id, jobId: result.job_id };
   }, async () => {
-    const result = await call(project + "/job-submissions/" + encodeURIComponent(task.jobKey),
-      { stage: "receipt" }, d => d.project_id === projectId && id(d.operation_id)
-        && (!d.job_id || id(d.job_id)) ? "" : "project_id / operation_id / job_id");
+    const result = await lookup();
     return { projectId, operationId: result.operation_id, jobId: result.job_id };
-  }, r => r?.projectId === projectId && (id(r.jobId) || id(r.operationId)));
+  }, r => r?.projectId === projectId && (id(r.jobId) || id(r.operationId))
+    && (r.jobId == null || id(r.jobId)) && (r.operationId == null || id(r.operationId)));
   if (paused) throw paused;
   let jobId = id(accepted.jobId) ? accepted.jobId : null;
   console.log("project", projectId, "operation", accepted.operationId || "-", "job", jobId || "-");
@@ -426,23 +441,41 @@ export async function runV3({ mode, taskFile, apiKey: API_KEY, prompt: PROMPT = 
   while (Date.now() < deadline) {
     if (!jobId) {
       const op = await call(project + "/planning-operations/" + accepted.operationId, { stage: "planning", taskId: accepted.operationId },
-        d => d.operation_id && d.operation_id !== accepted.operationId ? "operation_id" :
-          !id(d.job_id) && (d.terminal || !d.state) ? "operation.job_id / state" : "");
-      if (!id(op.job_id)) { await wait(5000); continue; }
-      jobId = op.job_id;
+        d => mismatch(d, accepted.operationId)
+          || (!id(d.job_id) && (d.terminal || !d.state || d.job_id != null) ? "operation.job_id / state" : ""));
+      // A legacy operation without its ID must be corroborated by the original key.
+      const verified = op.operation_id == null ? await lookup(accepted.operationId, op.job_id) : op;
+      if (!id(verified.job_id)) { await wait(5000); continue; }
+      jobId = verified.job_id;
     }
     const jobPath = root + "/jobs/" + jobId;
     const job = await call(fresh ? jobPath : jobPath + "?read_only=true", { stage: "generation", taskId: jobId, projectId },
-      d => d.job_id === jobId && d.status ? "" : "job_id / status");
+      d => mismatch(d, accepted.operationId, jobId) || (d.job_id === jobId && d.status ? "" : "job_id / status"));
     console.log("job", jobId, job.status);
     if (job.metadata?.delivery_settling || job.metadata?.image_billing?.status === "pending") {
       await wait(5000);
       continue;
     }
     if (["generated", "selected", "completed"].includes(job.status)) {
-      const result = await call(jobPath + "/export", { stage: "export", taskId: jobId },
-        d => d.manifest?.generated_assets?.[0]?.download_url ? "" : "manifest.generated_assets[0].download_url");
-      return saveImages(BASE_URL, API_KEY, result.manifest.generated_assets.map(a => a.download_url), taskFile + ".image", "v3", jobId);
+      const paths = [];
+      await call(jobPath + "/export", { stage: "export", taskId: jobId }, d => {
+        const conflict = mismatch(d, accepted.operationId, jobId) || mismatch(d.manifest, accepted.operationId, jobId);
+        if (conflict) return conflict;
+        const images = d.manifest?.generated_assets;
+        if (!Array.isArray(images) || !images.length) return "manifest.generated_assets[0].download_url";
+        const seen = new Set();
+        for (const asset of images) {
+          const wrong = mismatch(asset, accepted.operationId, jobId);
+          if (wrong) return wrong;
+          const { url, evidence } = originalRequest(BASE_URL, asset?.download_url, "v3", jobId);
+          if (!id(evidence.output_id) || seen.has(evidence.output_id)
+              || asset.output_id != null && asset.output_id !== evidence.output_id) return "output_id / download_url";
+          seen.add(evidence.output_id);
+          paths.push(url.href);
+        }
+        return "";
+      });
+      return saveImages(BASE_URL, API_KEY, paths, taskFile + ".image", "v3", jobId);
     }
     await wait(5000);
   }

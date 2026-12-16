@@ -282,8 +282,10 @@ class WorkbenchMediaTests(unittest.TestCase):
             {"metadata": {"current_operation": {"operation_id": "operation_once", "state": "planning"}}},
             {"operation_id": "operation_once", "state": "completed", "job_id": "job_x", "terminal": True},
             {"job_id": "job_x", "status": "generated"},
-            {"items": [{"job_id": "job_x", "output_id": "out_x"}, {"job_id": "job_old", "output_id": "older"}],
-             "review_items": [{"job_id": "job_x", "output_id": "out_review", "review": {"reason": "lighting"}}]},
+            {"manifest": {"job_id": "job_x", "generated_assets": [
+                {"output_id": "out_x", "download_url": "/api/v3/creative-agent/outputs/out_x/download"}],
+                "review_items": [{"output_id": "out_review", "review_reason": "lighting",
+                                  "download_url": "/api/v3/creative-agent/outputs/out_review/download"}]}},
         ]) as fetch:
             first = self.tools.call("alchemy_generate_workbench", args)
             self.assertEqual(first["run_id"], "operation_once")

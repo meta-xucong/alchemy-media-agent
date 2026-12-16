@@ -202,3 +202,10 @@ node run.mjs lab --resume order-lab
 1. 核对原账号和余额，用 GET 查询 `settlement.status_path`。示例可读取 `error.diagnostic.settlement`，资料包会打印路径。`--resume` 只读原单。
 2. 用户明确同意继续原结算后，才可向同一 Alchemy 主站核实过的 `resume_path` 发**一次**带原鉴权、无请求体的 POST。这可能扣除原单费用。V1 和 V3 使用原任务，V2 使用原图片任务并带 `?settlement_only=true`，Lab 使用原会话并以 `?job_id=` 锁定暂停的子任务。
 3. 无论成功、超时或返回 409，均用原 GET 或原目录的 `--resume` 再查。不要自动重复 POST，勿重新生图。无法核实结算对象时保留回执，联系支持。
+
+
+## V3 交付核对
+
+一起保留项目回执、规划操作编号和任务编号。只查原规划操作。旧回包缺少操作编号时，示例会用原提交键查证项目、操作和任务。下载第一张前会先核对原任务导出清单中所有图片编号及下载路径。旧清单可由原任务的标准下载路径补全图片编号。清单为空或编号冲突时停止交付，保留原文件，核对原单后用 `--resume` 恢复。
+
+手动检查时，可在原任务的 `/export` GET 路径后加 `?include_review=true`。待复核项 `manifest.review_items` 与正式交付 `manifest.generated_assets` 分开返回。资料包仅下载正式交付。

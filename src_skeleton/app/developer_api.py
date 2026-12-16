@@ -96,6 +96,8 @@ _CODES = {
     "primary_output_count_mismatch": "上游交付数量与请求不一致，需核对原任务。",
     "billing_finalization_paused": "原任务的结算已暂停，可能已有图片。请核对余额和结算状态。",
     "settlement_not_paused": "该任务不处于可人工恢复结算的状态。",
+    "delivery_identity_mismatch": "交付清单与原任务或图片编号不一致，已停止下载。请保留原回执。",
+    "delivery_pending": "原任务仍在结算或交付中，请稍后只查原任务。",
     "veyra_insufficient_balance": "账户余额不足。请核对余额和原任务结算情况。",
     "insufficient_balance": "账户余额不足。请核对余额和原任务结算情况。",
     "task_failed": "任务未完成，请凭原任务编号核对失败阶段和已有交付。",
