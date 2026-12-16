@@ -7,7 +7,7 @@ import { pathToFileURL } from "node:url";
 import { join } from "node:path";
 
 const base = "https://ui.test", key = "alk_live_privateExample";
-import { loadGuideExample as example, alchemyJson, apiGenerationExample } from "./developer_api_example.mjs";
+import { loadGuideExample as example, alchemyJson, apiGenerationExample } from "../scripts/developer_api_examples.mjs";
 const v2 = await example("v2-api-submit-example"), mixed = await example("v1-lab-api-submit-example");
 const original = globalThis.fetch;
 afterEach(() => { globalThis.fetch = original; });

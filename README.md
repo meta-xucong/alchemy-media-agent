@@ -1,5 +1,11 @@
 # 定制化图片生成 Agent 平台文档包
 
+## Alchemy 开放平台
+
+- **二次开发** · [中文教程与错误排查](src_skeleton/app/static/downloads/ALCHEMY_DEVELOPER_API.md) · [English guide](src_skeleton/app/static/downloads/ALCHEMY_DEVELOPER_API.en.md) · [下载 Node.js 示例包](https://github.com/meta-xucong/alchemy-media-agent/raw/refs/heads/main/src_skeleton/app/static/downloads/alchemy-developer-kit.zip)
+- **调用 API** · [管理密钥和查看示例](https://alchemy.aiself.vip/api-access) · 解压示例包后运行 `node check.mjs` 可离线验证，不会提交生图。
+- **连接 MCP** · [安装指南](docs/ALCHEMY_MCP_INSTALL.md) · [官网下载 MCP](https://alchemy.aiself.vip/mcp-download)
+
 生成日期：2026-06-02
 
 这个包是面向产品、研发、算法/模型接入、测试和安全合规的第一版开发文档。为了便于直接落地到代码仓库，正文采用 Markdown，接口采用 OpenAPI YAML，架构图采用 Mermaid，并附带一个 Python/FastAPI + OpenAI Agents SDK 风格的代码骨架。

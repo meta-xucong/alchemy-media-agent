@@ -1,6 +1,13 @@
 # Alchemy 二开 API 接入与错误排查
 
-适用于主站 API 密钥。网页的「账户 → API 直接调用」提供示例，主站 `/api-access#developer-guide` 提供 V2、V1 和 Lab 的完整 Node.js 函数。密钥创建弹窗里的 V3 脚本首次运行会提交一笔真实生图。仅检查接入时，请只做下一节的 GET。
+使用 [Alchemy 账户密钥](https://alchemy.aiself.vip/api-access) 接入自有网站、服务或自动化脚本。无需安装 MCP。[在线示例](https://alchemy.aiself.vip/api-access#developer-guide) 和 [下载示例包](https://github.com/meta-xucong/alchemy-media-agent/raw/refs/heads/main/src_skeleton/app/static/downloads/alchemy-developer-kit.zip) 使用同一套请求代码。
+
+## 解压后从这里开始
+
+1. 安装 Node.js 18 或更高版本。进入解压目录，运行 `node check.mjs`。本地模拟提交后断线并找回原任务，无需密钥或联网。
+2. 在服务端设置环境变量 `ALCHEMY_API_KEY` 后运行 `node check.mjs --live`。只读查询当前密钥可用的产品，不会创建项目或提交生图。
+3. 按产品选示例。`v2.mjs` 导出创建、提交、找回和查询函数，`v1-lab.mjs` 导出 V1 和 Lab 函数。直接执行这两个模块不会发请求。先参考 `check.mjs` 中的离线流程，在应用里持久化任务后再接入提交函数。
+4. `v3.mjs` 演示项目式生图。仅在确定要付费生成时执行 `node v3.mjs --generate`。保留任务文件和回执，重启后沿用原文件。网页密钥弹窗中复制的 V3 脚本没有命令行保护，首次运行会真实生图。
 
 ## 先验证权限
 

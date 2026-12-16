@@ -91,17 +91,15 @@ test("catalog translations contain no Han text or lost dynamic slots", () => {
   }
 });
 
-test("English API examples retain the literal URL and key without submitting a request", () => {
+test("English API examples use the shared service URL and server environment without embedding keys", () => {
+  const sandbox = { document: { documentElement: { lang: "en" }, getElementById: () => null } };
+  runInNewContext(read("src_skeleton/app/static/developer-api.js"), sandbox);
   for (const name of ["account-access", "api-access"]) {
-    const source = read("src_skeleton/app/static/" + name + ".js").replaceAll("\r\n", "\n");
-    const start = source.indexOf("  function apiGenerationExample(");
-    const end = source.indexOf("`;\n  }", start);
-    assert.ok(start > 0 && end > start, name);
-    const snippet = source.slice(start, end + 6);
-    const example = runInNewContext(snippet + "\napiGenerationExample", { document: { documentElement: { lang: "en" } } });
-    const sample = example("https://ui.test", "not-a-key");
-    assert.match(sample, /const API_KEY = "not-a-key"/);
-    assert.match(sample, /const BASE_URL = "https:\/\/ui.test"/);
-    assert.doesNotMatch(sample, /\p{Script=Han}|\\u751f/u);
+    assert.match(read("src_skeleton/app/static/" + name + ".js"), /AlchemyDeveloper\.apiGenerationExample\(location\.origin\)/);
   }
+  const sample = sandbox.AlchemyDeveloper.apiGenerationExample("https://ui.test", "not-a-key");
+  assert.match(sample, /const API_KEY = process\.env\.ALCHEMY_API_KEY/);
+  assert.match(sample, /const BASE_URL = "https:\/\/ui.test"/);
+  assert.match(sample, /will be charged/);
+  assert.doesNotMatch(sample, /not-a-key|\\u751f/u);
 });

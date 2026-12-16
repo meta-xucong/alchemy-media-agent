@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { pathToFileURL } from "node:url";
 import vm from "node:vm";
-import { apiGenerationExample, loadGuideExample } from "./developer_api_example.mjs";
+import { apiGenerationExample, loadGuideExample } from "../scripts/developer_api_examples.mjs";
 
 function extract(source, name) {
   const start = source.search(new RegExp("^(?:async )?function " + name + "\\(", "m"));
