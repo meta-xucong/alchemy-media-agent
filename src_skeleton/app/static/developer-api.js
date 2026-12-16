@@ -113,7 +113,12 @@
       fail("invalid_json", clientText.invalidJson);
     }
     const d = value?.diagnostic;
-    if (d?.code && d.message) fail(d.code, d.message, d, response.ok ? value : undefined);
+    // Older gateways could promote an individual failure to a session failure.
+    const stillRunning = response.ok && ["running","queued"].includes(value?.session?.status)
+      && value.session.variants?.some(v => v.status === "failed");
+    if (d?.code && d.message && !(stillRunning && d.code !== "billing_finalization_paused")) {
+      fail(d.code, d.message, d, response.ok ? value : undefined);
+    }
     if (!response.ok) {
       const detail = value?.detail;
       const id = detail?.code || detail?.error_code;

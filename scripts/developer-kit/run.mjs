@@ -116,17 +116,41 @@ async function prepare(product, input, call, remember) {
   return prepareLabSession(input.prompt, input.style, ref ? [ref] : []);
 }
 
-function labImages(data) {
-  const variants = new Map(data.session.variants.map(v => [v.id, v.asset]));
-  return data.board.groups.flatMap(g => g.cards).filter(c => c.image_url).map(card => {
-    const asset = variants.get(card.variant_id);
-    const id = asset?.output_id || /^\/(?:v1|api\/lab)\/outputs\/([A-Za-z0-9_-]+)\/(?:download|preview|thumbnail)$/.exec(card.image_url)?.[1];
-    requireValue(validId(id), "Missing Lab output ID.");
-    return "/api/lab/outputs/" + id + "/download";
-  });
+// Keep the original error contract of the copied example. A terminal response
+// can carry both an accepted session ID and outputs that must be delivered.
+async function labResult(promise) {
+  try { return await promise; }
+  catch (error) {
+    if (!["partial_success","failed","cancelled","canceled"].includes(error.result?.session?.status)
+        || error.diagnostic?.stage === "settlement") throw error;
+    return error.result;
+  }
 }
 
-async function poll(product, id, key, call) {
+function labImages(data) {
+  const cards = new Map((data.board?.groups || []).flatMap(g => g.cards).map(c => [c.variant_id, c]));
+  const paths = [];
+  for (const variant of data.session.variants || []) {
+    if (variant.status === "failed") {
+      const code = variant.error?.code;
+      console.error("Lab item", validId(variant.id) ? variant.id : "-",
+        /^(?!alk_|awb_)[a-z0-9_]{1,64}$/.test(code || "") ? code : "task_failed");
+      continue;
+    }
+    if (variant.status && variant.status !== "succeeded") continue;
+    const url = variant.asset?.url || cards.get(variant.id)?.image_url;
+    const id = variant.asset?.output_id || /^\/(?:v1|api\/lab)\/outputs\/([A-Za-z0-9_-]+)\/(?:download|preview|thumbnail)$/.exec(url)?.[1];
+    requireValue(validId(id), "Missing Lab output ID.");
+    paths.push("/api/lab/outputs/" + id + "/download");
+  }
+  if (data.session.status !== "completed") {
+    console.error("Lab", data.session.status, "Keep the original session. No automatic resubmission.");
+    process.exitCode = 1;
+  }
+  return paths;
+}
+
+async function poll(product, id, key, call, initial) {
   const deadline = Date.now() + 1200000;
   while (Date.now() < deadline) {
     if (product === "v1") {
@@ -137,11 +161,12 @@ async function poll(product, id, key, call) {
       const run = await readV2Task(BASE_URL, key, id);
       if (run.status === "completed") return run.generation_jobs.flatMap(j => (j.outputs || []).map(o => o.url));
     } else {
-      const data = await call(lab + "/sessions/" + id, { taskId: id });
-      const status = data.board?.status || data.session?.status;
-      requireValue(data.session?.id === id && status, "Lab session mismatch.");
-      if (status === "completed") return labImages(data);
-      requireValue(!["partial_success", "failed", "cancelled", "canceled"].includes(status), "Keep original session: " + status);
+      const done = ["completed", "partial_success", "failed", "cancelled", "canceled"];
+      const data = done.includes(initial?.session?.status) ? initial
+        : await labResult(call(lab + "/sessions/" + id, { taskId: id }));
+      const status = data.session?.status || data.board?.status;
+      requireValue(data.session?.id === id && status && (!data.board?.session_id || data.board.session_id === id), "Lab session mismatch.");
+      if (done.includes(status)) return labImages(data);
     }
     await sleep(5000);
   }
@@ -201,20 +226,24 @@ async function execute(product, key, action, dir, input, query = "") {
   const submission = product === "v2" ? request.key : product === "lab"
     ? request.headers["Idempotency-Key"] : JSON.parse(request.body).idempotency_key;
   requireValue(validId(submission), "Missing original submission key.");
-  let receipt = await load("receipt");
+  let receipt = await load("receipt"), initial;
   if (!receipt) {
     let id;
     if (!fresh) {
       // Reopening an order never authorizes a second write, including on 404.
       if (product === "v1") id = (await recoverV1Task(BASE_URL, key, request)).job_id;
       else if (product === "v2") id = await recoverV2Task(BASE_URL, key, request);
-      else id = (await recoverLabTask(BASE_URL, key, request)).session.id;
+      else {
+        initial = await labResult(recoverLabTask(BASE_URL, key, request));
+        id = initial.session.id;
+      }
     } else {
       requireValue(action === "--generate", "Only --generate can submit.");
       if (product === "v2") id = await submitV2Task(BASE_URL, key, request);
       else {
-        const result = await submitSavedTask(BASE_URL, key, request);
-        id = product === "lab" ? result.session.id : result.id;
+        const sent = submitSavedTask(BASE_URL, key, request);
+        initial = product === "lab" ? await labResult(sent) : await sent;
+        id = product === "lab" ? initial.session.id : initial.id;
       }
     }
     requireValue(validId(id), "Invalid task receipt.");
@@ -222,7 +251,7 @@ async function execute(product, key, action, dir, input, query = "") {
   }
   requireValue(receipt.submission === submission && validId(receipt.id), "Mismatched receipt.");
   console.log(product, "task", receipt.id);
-  const paths = await poll(product, receipt.id, key, call);
+  const paths = await poll(product, receipt.id, key, call, initial);
   return saveImages(BASE_URL, key, paths, join(dir, "image"), product, receipt.id);
 }
 

@@ -699,26 +699,38 @@ class VersionedTools:
             outputs = [{"output_id": image.get("output_id"), "review": image.get("review")} for image in delivered]
         else:
             session, board = payload.get("session") or {}, payload.get("board") or {}
-            run_id, status = session.get("id"), board.get("status") or session.get("status")
+            run_id, status = session.get("id"), session.get("status") or board.get("status")
+            if board.get("session_id") not in (None, run_id):
+                raise VersionedToolError("workbench_run_id_mismatch")
             terminal = {"completed", "partial_success", "failed", "cancelled", "canceled"}
             selected = [item.get("id") for item in session.get("style_presets", [])]
-            variants = {item["id"]: item for item in session.get("variants", [])}
-            outputs = []
-            for group in board.get("groups", []):
-                for card in group.get("cards", []):
-                    if not card.get("image_url"):
-                        continue
-                    asset = variants.get(card.get("variant_id"), {}).get("asset") or {}
-                    output_id = asset.get("output_id")
-                    if not output_id:
-                        match = re.fullmatch(rf"/v1/outputs/({_ID[1:-1]})/(?:download|preview|thumbnail)", card["image_url"])
-                        output_id = match.group(1) if match else None
+            cards = {c.get("variant_id"): c for g in board.get("groups", []) for c in g.get("cards", [])}
+            outputs, item_errors = [], []
+            for variant in session.get("variants", []):
+                variant_id = variant.get("id")
+                if variant.get("status") == "failed":
+                    error = variant.get("error") or {}
+                    code = error.get("code") if isinstance(error, dict) else None
+                    item_errors.append({"variant_id": variant_id, "code": code if isinstance(code, str)
+                                        and re.fullmatch(r"(?!alk_|awb_)[a-z0-9_]{1,64}", code) else "task_failed"})
+                    continue
+                if variant.get("status") not in (None, "succeeded"):
+                    continue
+                asset = variant.get("asset") or {}
+                output_id = asset.get("output_id")
+                if not output_id:
+                    url = asset.get("url") or cards.get(variant_id, {}).get("image_url") or ""
+                    match = re.fullmatch(rf"/(?:v1|api/lab)/outputs/({_ID[1:-1]})/(?:download|preview|thumbnail)", url)
+                    output_id = match.group(1) if match else None
+                if isinstance(output_id, str):
                     outputs.append(_reviewed_output(output_id, asset))
         if not isinstance(run_id, str) or not re.fullmatch(_ID, run_id) or expected_id is not None and expected_id != run_id:
             raise VersionedToolError("workbench_run_id_mismatch", outcome_unknown=expected_id is None)
         result = {"product": product, "run_id": run_id, "status": status, "terminal": status in terminal,
                   "selected_ids": [value for value in selected if value],
                   "outputs": [item for item in outputs if re.fullmatch(_ID, item.get("output_id") or "")]}
+        if product == "lab" and item_errors:
+            result["item_errors"] = item_errors
         if product == "v2" and status == "failed":
             for job in payload.get("generation_jobs", []):
                 error = job.get("error") or {}

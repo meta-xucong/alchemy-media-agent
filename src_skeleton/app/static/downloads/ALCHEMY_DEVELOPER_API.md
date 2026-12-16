@@ -122,6 +122,8 @@ node run.mjs lab --generate order-lab --prompt "A blue ceramic vase" --style STY
 
 用第 2 节风格编号替换 `STYLE_ID`。`POST /api/lab/rare-style-explorer/sessions` 带幂等请求头及 `selected_style_ids`。用 `GET /api/lab/rare-style-explorer/sessions/{session.id}` 查询。`completed` 后按 `board.groups[].cards[].variant_id` 对应 `session.variants[].id`，从 `asset.output_id` 取编号，下载 `/api/lab/outputs/{output_id}/download`。
 
+以 `session.status` 判断整单。`running` 期间某一张失败时，保留分项错误，继续查询同一会话。`partial_success` 时先保存会话编号，再按 `session.variants[]` 下载已成功的图片。资料包列出失败项编号和错误码，以非零退出码提示部分完成。若下载中断，用原目录执行 `--resume`。复制示例抛错时，`error.result` 可能仍含会话和可交付图片。不要自动补图。
+
 四个产品都以 `Saved` 和本地路径表示已下载。用同一密钥下载，只向原站 HTTPS 的产品下载接口发凭据，拒绝跨站和跳转。保留任务目录，限制访问，不要提交到 Git。目录包含提示词、编号和原图，不需要保存密钥。
 
 ## 5. 中断后只查原任务

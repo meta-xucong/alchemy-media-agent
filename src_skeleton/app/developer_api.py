@@ -252,8 +252,19 @@ def _task_issue(data):
     bill = _obj(metadata.get("image_billing"))
     op = _obj(metadata.get("current_operation"))
     rows = [task, *_rows(task.get("generation_jobs")), *_rows(task.get("variants"))]
-    if task is not data and data.get("board"):
-        rows.append(_obj(data["board"]))
+    lab = task is not data
+    failed = []
+    if lab:
+        # The session owns lifecycle. A card is a copy for display, not a vote
+        # on whether remaining variants should stop.
+        board = _obj(data.get("board"))
+        rows.append(board)
+        rows.extend(card for group in _rows(board.get("groups")) for card in _rows(group.get("cards")))
+        failed = [v for v in _rows(task.get("variants")) if v.get("status") == "failed"]
+        if failed:
+            data["item_errors"] = [
+                {"variant_id": v.get("id"), "code": _code(_obj(v.get("error"))) or "task_failed"} for v in failed
+            ]
     if op.get("terminal"):
         rows.append(op)
     paused = bill.get("status") == "pending" and bill.get("resume_required") is True
@@ -266,18 +277,23 @@ def _task_issue(data):
         failure = row.get("failure_code")
         if row.get("terminal") and failure in ("planning_request_invalid", "planning_unavailable"):
             issue = failure
-        elif state in _FAILED:
+        elif state in _FAILED and (not lab or row is task):
             issue = issue or _FAILED[state]
         if err:
             errors.append(err)
         errors.extend(_rows(row.get("errors")))
-    if not (issue or paused):
+    item_only = lab and not (issue or paused)
+    if not (issue or paused or failed):
         return None
-    code = "billing_finalization_paused" if paused else next(
-        (_code(err) for err in errors if _code(err)), issue)
+    if paused:
+        code = "billing_finalization_paused"
+    elif lab:
+        code = issue or "task_failed"
+    else:
+        code = next((_code(err) for err in errors if _code(err)), issue)
     for row in rows:
         progress = _obj(row.get("progress"))
-        if "message" in progress:
+        if "message" in progress and not item_only:
             progress["message"] = _CODES[code]
         if isinstance(row.get("error"), str):
             row["error"] = _CODES[code]
@@ -298,6 +314,8 @@ def _task_issue(data):
                 or (k in ("api_http_status", "queue_reconciliation_required") and type(v) in (bool, int))
                 or (k == "reconciliation_deadline" and re.fullmatch(r"[0-9T.:Z+-]{1,40}", str(v)))
             )}
+    if item_only:
+        return None
     if "next_actions" in task:
         task["next_actions"] = [_CODES[code]]
     identifier = task.get("run_id") or task.get("job_id") or task.get("id") or task.get("operation_id")
@@ -342,6 +360,10 @@ def _project(body, status, headers, scope, product, request_id):
     else:
         failure = _task_issue(data)
         if not failure:
+            if product == "lab" and data.get("item_errors"):
+                return JSONResponse(data, status_code=status, headers={
+                    "x-request-id": request_id, "cache-control": "private, no-store",
+                })
             return None
         code, task_id = failure
         message, fields = _CODES[code], []

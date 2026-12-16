@@ -55,6 +55,23 @@ globalThis.fetch = async (uri, opts) => {
     }
     return new Response(png);
   }
+  if (scenario.startsWith("lab-")) {
+    const receipt = route.startsWith("GET /api/lab/rare-style-explorer/submissions/");
+    const post = route === "POST /api/lab/rare-style-explorer/sessions";
+    if (post && scenario !== "lab-direct") throw new DOMException("lost", "TimeoutError");
+    if (post || receipt || route === "GET /api/lab/rare-style-explorer/sessions/lab1") {
+      const pending = scenario === "lab-late" && receipt;
+      const status = pending ? "running" : "partial_success";
+      return reply({
+        session:{id:"lab1", status, variants:[
+          {id:"one",status:"failed",error:{code:"provider_timeout",message:"private-prompt"}},
+          pending ? {id:"two",status:"running"} : {id:"two",status:"succeeded",asset:{output_id:"good"}}]},
+        board:{session_id:"lab1", status, groups:[]},
+        diagnostic:{code:pending?"task_failed":"task_partial",message:"Check delivery"}
+      });
+    }
+    if (route === "GET /api/lab/outputs/good/download") return new Response(png);
+  }
   if (route.startsWith("GET /api/v2/creative/submissions/") ||
       route.startsWith("GET /api/lab/rare-style-explorer/submissions/")) return reply({}, 404);
   const v3 = "/api/v3/creative-agent";

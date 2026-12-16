@@ -2238,7 +2238,7 @@ async function runLabExploration() {
     renderLabIntentSummary(payload.session?.intent_plan);
     renderLabBoard(payload.board);
     updateLabSessionFromPayload(payload, { submittedTotal: total });
-    if (isLabTerminalStatus(payload.board?.status)) {
+    if (isLabTerminalStatus(payload.session?.status || payload.board?.status)) {
       await finishLabPolling(payload.board);
     } else {
       scheduleLabPolling();
@@ -2278,7 +2278,7 @@ function scheduleLabPolling() {
       renderLabIntentSummary(payload.session?.intent_plan);
       renderLabBoard(payload.board);
       updateLabSessionFromPayload(payload);
-      if (isLabTerminalStatus(payload.board?.status)) {
+      if (isLabTerminalStatus(payload.session?.status || payload.board?.status)) {
         await finishLabPolling(payload.board);
         return;
       }
@@ -2328,20 +2328,20 @@ function updateLabSessionFromPayload(payload, options = {}) {
   const failedCount = countLabCards(board, "failed");
   const total = Number(progress.total || options.submittedTotal || countLabCards(board) || labState.targetCount || 0);
   const pending = Math.max(0, total - okCount - failedCount);
-  updateLabSessionState(labStatusLabel(board.status || progress.status));
+  updateLabSessionState(labStatusLabel(session.status || board.status || progress.status));
   if (els.labProgress) {
     const wait = Number(progress.next_wait_seconds || 0);
     const waitText = wait > 0 ? ` · 冷却 ${Math.ceil(wait)} 秒后继续` : "";
     els.labProgress.textContent = `${okCount}/${total} 已生成 · ${failedCount} 失败 · ${pending} 等待${waitText}`;
   }
-  if (!isLabTerminalStatus(board.status)) {
+  if (!isLabTerminalStatus(session.status || board.status)) {
     const message = progress.message || `串行生成中，已完成 ${okCount}/${total} 张。`;
     updateLabNotice(message, "info");
   }
 }
 
 function isLabTerminalStatus(status) {
-  return ["completed", "partial_success", "failed"].includes(status);
+  return ["completed", "partial_success", "failed", "cancelled", "canceled"].includes(status);
 }
 
 function inferLabMode(idea) {
