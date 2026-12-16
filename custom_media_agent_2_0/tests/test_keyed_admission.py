@@ -1,5 +1,7 @@
 """Real HTTP/admission boundaries and private SQLite files. No external provider or wallet."""
 import asyncio
+import subprocess
+import sys
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from types import SimpleNamespace
@@ -173,30 +175,136 @@ def test_pre_index_queue_and_replay_after_capacity_rejection(isolated, monkeypat
     assert f.calls == [accepted["run_id"]] and len(f.debits) == 1
 
 
-def test_caller_disconnect_during_direct_operation(isolated):
+def test_caller_disconnect_during_direct_operation(isolated, monkeypatch):
     f = isolated
 
     async def scenario():
         started, release = asyncio.Event(), asyncio.Event()
         submission = queue.Submission.from_request(main._submission_task_id(f.key, 25), 25, "image_job", {})
-        async def operation(*, job_id):
+        body = main.CreateImageJobRequest(**PLAN, veyra_user_id=25)
+        original = main.create_image_job
+        async def operation(request, *, job_id):
             started.set()
             await release.wait()
-            f.calls.append(job_id)
-            f.debits.append(job_id)
+            return await original(request, job_id=job_id)
 
-        caller = asyncio.create_task(main._run_direct(submission, operation))
+        monkeypatch.setattr(main, "create_image_job", operation)
+        caller = asyncio.create_task(main._run_direct(submission, body=body))
         await asyncio.wait_for(started.wait(), timeout=4)
         caller.cancel()
         try:
-            receipt = await main._run_direct(submission, operation)
+            receipt = await main._run_direct(submission, body=body)
             assert receipt.status_code == 202
+            assert await main._recover_direct_submission(submission.task_id)
             assert not f.calls
         finally:
             release.set()
         with pytest.raises(asyncio.CancelledError):
             await caller
-        assert (await main._replay(submission)).body == receipt.body
+        assert (await main._replay(submission)).job_id == f.calls[0]
 
     asyncio.run(asyncio.wait_for(scenario(), timeout=8))
     assert f.calls == [f.client.get(f.lookup).json()["job_id"]] and len(f.debits) == 1
+
+
+@pytest.mark.parametrize("route,body", [(RUN, REQUEST), (REV, {"feedback": "blue"}), (IMAGE, PLAN)])
+def test_reboot_before_first_snapshot_resumes_exact_admission_once(isolated, monkeypatch, route, body):
+    f = isolated
+    task_id = main._submission_task_id(f.key, 25)
+    target, name = (main, "create_image_job") if route == IMAGE else (main.creative_manager, "run")
+    original = getattr(target, name)
+    captured = []
+
+    async def interrupt(request, **kwargs):
+        captured.append((request, kwargs))
+        raise RuntimeError("simulated exit before first write")
+
+    monkeypatch.setattr(target, name, interrupt)
+    with pytest.raises(RuntimeError, match="simulated exit"):
+        f.client.post(route, headers=f.headers, json=body)
+    ids = f.client.get(f.lookup).json()
+    identifier = next(iter(ids.values()))
+    assert captured[0][1] == ids
+    resource = (IMAGE if route == IMAGE else RUN) + "/" + identifier
+    assert f.client.get(resource).status_code == 202
+    assert f.client.get(resource, headers={"Authorization": "Bearer 26"}).status_code == 404
+    assert f.client.post(route, headers=f.headers, json=body).status_code == 202
+    assert len(captured) == 1 and not f.calls
+
+    async def resume(request, **kwargs):
+        assert (request, kwargs) == captured[0]
+        await asyncio.sleep(.04)
+        return await original(request, **kwargs)
+
+    monkeypatch.setattr(target, name, resume)
+    assert queue.pending_direct_ids() == [task_id]
+
+    async def restarted():
+        await asyncio.gather(*(main._recover_direct_submission(task_id) for _ in range(2)))
+        assert not await main._recover_direct_submission(task_id)
+    asyncio.run(restarted())
+    assert queue.pending_direct_ids() == []
+    assert f.client.get(resource).json()["status"] == "completed"
+    replay = f.client.post(route if route == IMAGE else route+"/async", headers=f.headers, json=body)
+    assert replay.json()["status"] == "completed"
+    assert f.calls == [identifier] and len(f.debits) == 1
+    assert f.sources == (["out_x"] if route == REV else [])
+
+
+def test_interruption_after_handoff_and_old_receipts_never_redispatch(isolated, monkeypatch):
+    f = isolated
+    original = main.create_image_job
+
+    async def handed_off(request, **kwargs):
+        job = await original(request, **kwargs)
+        queue.persist_claimed_operation(lambda: main.repository.save_image_job(job))
+        raise RuntimeError("lost result")
+
+    monkeypatch.setattr(main, "create_image_job", handed_off)
+    with pytest.raises(RuntimeError, match="lost result"):
+        f.client.post(IMAGE, headers=f.headers, json=PLAN)
+    assert not queue.pending_direct_ids()
+    assert not asyncio.run(main._recover_direct_submission(main._submission_task_id(f.key, 25)))
+    assert f.client.post(IMAGE, headers=f.headers, json=PLAN).json()["status"] == "completed"
+    legacy = queue.Submission.from_request("legacy", 25, "image_job", {})
+    queue.admit_direct(legacy, "job_legacy")
+    assert f.client.get(IMAGE + "/job_legacy").json()["status"] == "pending_confirmation"
+    assert not asyncio.run(main._recover_direct_submission("legacy"))
+    assert len(f.calls) == len(f.debits) == 1
+
+
+def test_direct_expired_owner_cannot_write_after_takeover(isolated):
+    sub = queue.Submission.from_request("task", 25, "image_job", PLAN)
+    queue.admit_direct(sub, "job", {**PLAN, "veyra_user_id": 25}, "abandoned")
+    async def take_over():
+        queue.claim_direct_start(sub.task_id, queue.current_lease_token.get())
+    asyncio.run(queue.run_with_generation_capacity(take_over))
+    with queue.direct_start(queue.DirectStart("task", "abandoned")), pytest.raises(queue.StaleTaskClaim):
+        queue.persist_claimed_operation(lambda: isolated.calls.append("stale"))
+    assert not isolated.calls
+
+
+def test_restart_after_process_exit_without_any_client_or_http_retry(isolated):
+    task_id = main._submission_task_id(isolated.key, 25)
+    # Abrupt exit leaves both the SQLite admission and a live-looking lease.
+    subprocess.run([sys.executable, "-B", "-c", """
+from dataclasses import replace
+from pathlib import Path
+import asyncio, os, sys
+from app.services import task_queue as queue
+from app.schemas import CreateCreativeRunRequest
+queue.settings = replace(queue.settings, task_queue_db_path=Path(sys.argv[1]))
+async def stop():
+    payload = CreateCreativeRunRequest(user_prompt="fixture", veyra_user_id=25).model_dump(mode="json")
+    sub = queue.Submission.from_request(sys.argv[2], 25, "creative_run", payload)
+    queue.admit_direct(sub, "run_reboot", payload, queue.current_lease_token.get())
+    os._exit(0)
+asyncio.run(queue.run_with_generation_capacity(stop))
+""", str(queue.settings.task_queue_db_path), task_id], check=True, timeout=25)
+    queue.initialize_task_queue()
+    with queue._connect() as conn:
+        conn.execute("UPDATE resource_leases SET lease_until=0")  # portable clock advance
+    for pending in queue.pending_direct_ids():
+        assert not asyncio.run(main._recover_direct_submission(pending))
+    assert isolated.calls == ["run_reboot"] and len(isolated.debits) == 1
+    assert not queue.pending_direct_ids()

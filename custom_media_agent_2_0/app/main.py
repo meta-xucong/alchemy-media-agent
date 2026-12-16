@@ -80,6 +80,7 @@ from app.services.veyra_billing_settings import (
     update_billing_settings,
 )
 from app.services.queue_worker import QueueWorker
+from app.services import task_queue
 from app.services.task_queue import (
     CreativeSubmissionConflict,
     QueueCapacityExceeded,
@@ -205,6 +206,8 @@ async def lifespan(_: FastAPI):
         _publication_recovery.watch("v2-delivery", "startup", _recover_direct_publications, immediate=True)
     for job_id in direct_ids:
         _direct_recovery.watch("v2", job_id, _recover_direct_job, immediate=True)
+    for task_id in await asyncio.to_thread(task_queue.pending_direct_ids):
+        _direct_recovery.watch("v2-start", task_id, _recover_direct_submission, immediate=True)
     try:
         yield
     finally:
@@ -749,8 +752,19 @@ def _submission_result(receipt: Receipt, owner: int | None):
             return run
     # The admission may have committed immediately before the first snapshot.
     # An absent projection never grants permission to start another operation.
-    return JSONResponse({**receipt.identifiers(), "status": "queued"}, status_code=202,
-                        headers={"Cache-Control": "no-store"})
+    return _pending_direct(identifier, owner, receipt.kind == "image_job") or JSONResponse(
+        {**receipt.identifiers(), "status": "queued"}, status_code=202, headers={"Cache-Control": "no-store"})
+
+
+def _pending_direct(identifier, owner, image):
+    status = task_queue.direct_state(identifier, owner, image)
+    if not status:
+        return None
+    data = {"job_id" if image else "run_id": identifier, "status": status}
+    if status == "pending_confirmation":
+        data["error"] = {"error_code": "direct_outcome_unknown", "retryable": False,
+                         "message": "Original submission found. Execution is unconfirmed. Keep the original ID and do not resubmit."}
+    return JSONResponse(data, status_code=202, headers={"Cache-Control": "private, no-store"})
 
 
 async def _replay(submission: Submission | None):
@@ -762,16 +776,68 @@ async def _replay(submission: Submission | None):
     return None
 
 
-async def _run_direct(submission, operation):
+async def _execute_direct(body, **kwargs):
+    if isinstance(body, CreateImageJobRequest):
+        job = await create_image_job(body, **kwargs)
+        if job.status == "queued":
+            _direct_recovery.watch("v2", job.job_id, _recover_direct_job)
+        return job
+    run = await creative_manager.run(body, **kwargs)
+    for job in run.generation_jobs:
+        if (job.error or {}).get("error_code") == "bridge_finalization_wait":
+            _direct_recovery.watch("v2", job.job_id, _recover_direct_job)
+    return await _resume_direct_bridge_run(run)
+
+
+async def _start_direct(start, body, identifier):
+    with task_queue.direct_start(start):
+        result = await _execute_direct(body, **{"job_id" if isinstance(body, CreateImageJobRequest) else "run_id": identifier})
+        if not start.handed_off:
+            await asyncio.to_thread(start.finish)
+        return result
+
+
+async def _recover_direct_submission(task_id: str) -> bool:
+    async def recover():
+        token = task_queue.current_lease_token.get()
+        saved = await asyncio.to_thread(task_queue.claim_direct_start, task_id, token)
+        if not saved:
+            return False
+        start = task_queue.DirectStart(task_id, token)
+        identifier = saved["resource_id"]
+        image = saved["kind"] == "image_job"
+        body = (CreateImageJobRequest if image else CreateCreativeRunRequest).model_validate(saved["request"])
+        if body.veyra_user_id != saved["owner"] or saved["kind"] not in ("creative_run", "revision_run", "image_job"):
+            raise task_queue.StaleTaskClaim("Direct request does not match its admission.")
+        # Repository writes can survive a crash before the queue transaction
+        # commits. Never treat an execution or a final state as a fresh start.
+        previous = await asyncio.to_thread(repository.get_image_job if image else repository.get_creative_run, identifier)
+        if previous is not None and (image or previous.run_id != identifier or previous.veyra_user_id != saved["owner"]
+                                     or previous.generation_jobs or previous.status not in
+                                     {"planning", "retrieving_cases", "composing_prompt", "safety_checking"}):
+            await asyncio.to_thread(start.finish)
+            return False
+        await _start_direct(start, body, identifier)
+        return False
+
+    try:
+        return await run_with_generation_capacity(recover)
+    except (GenerationCapacityExceeded, GenerationCapacityStorageBusy, SQLiteStorageBusy):
+        return True
+
+
+async def _run_direct(submission, *, body):
     async def start_once():
         if submission is None:
-            return await operation()
+            return await _execute_direct(body)
         image = submission.kind == "image_job"
         identifier = new_id("job" if image else "run")
-        previous = await _run_sqlite_api_call(admit_direct, submission, identifier)
+        token = task_queue.current_lease_token.get() or task_queue.local_owner.new_token()
+        previous = await _run_sqlite_api_call(admit_direct, submission, identifier,
+                                              body.model_dump(mode="json"), token)
         if previous is not None:
             return await _run_sqlite_api_call(_submission_result, previous, submission.owner)
-        return await operation(**{"job_id" if image else "run_id": identifier})
+        return await _start_direct(task_queue.DirectStart(submission.task_id, token), body, identifier)
 
     try:
         # Reserve only inside the shielded capacity lease. A rejected request
@@ -809,14 +875,7 @@ async def create_creative_run(body: CreateCreativeRunRequest, request: Request, 
     if previous is not None:
         return _public_run(previous, view)
 
-    async def run_and_reconcile_bridge_wait(**kwargs):
-        run = await creative_manager.run(run_request, **kwargs)
-        for job in run.generation_jobs:
-            if (job.error or {}).get("error_code") == "bridge_finalization_wait":
-                _direct_recovery.watch("v2", job.job_id, _recover_direct_job)
-        return await _resume_direct_bridge_run(run)
-
-    return _public_run(await _run_direct(submission, run_and_reconcile_bridge_wait), view)
+    return _public_run(await _run_direct(submission, body=run_request), view)
 
 
 _DIRECT_BRIDGE_RESUME_BUDGET_SECONDS = 600.0
@@ -1095,6 +1154,8 @@ async def get_creative_run(
     if len(request.query_params.getlist("view")) > 1:
         raise HTTPException(status_code=422, detail={"error_code": "ambiguous_run_view"})
     run = await _run_sqlite_read_api_call(lambda: get_run_snapshot(run_id) or repository.get_creative_run(run_id))
+    if not run and (pending := await _run_sqlite_read_api_call(_pending_direct, run_id, user_id, False)):
+        return pending
     if not run or run.run_id != run_id or (settings.veyra_auth_enabled and not _run_owned_by(run, user_id)):
         raise HTTPException(status_code=404, detail={"error_code": "run_not_found", "message": "Creative run not found."})
     response.headers["Cache-Control"] = "private, no-store"
@@ -1341,13 +1402,7 @@ async def image_job(body: CreateImageJobRequest, request: Request, authorization
             item.model_copy(update={"source_url": None}) for item in job_body.input_images
         ]})
 
-    async def generate(**kwargs):
-        job = await create_image_job(job_body, **kwargs)
-        if job.status == "queued":
-            _direct_recovery.watch("v2", job.job_id, _recover_direct_job)
-        return job
-
-    return await _run_direct(submission, generate)
+    return await _run_direct(submission, body=job_body)
 
 
 @app.get("/api/v2/image/history", response_model=ImageHistoryResponse)
@@ -1607,6 +1662,8 @@ def get_image_job(job_id: str, request: Request, authorization: str = Header(def
     user_id = _require_veyra_user_if_enabled(request, authorization)
     job = repository.get_image_job(job_id)
     if not job:
+        if (pending := _pending_direct(job_id, user_id, True)):
+            return pending
         raise HTTPException(status_code=404, detail={"error_code": "job_not_found", "message": "Image job not found."})
     if settings.veyra_auth_enabled:
         from app.services import render_bridge_primary
@@ -1690,4 +1747,4 @@ async def _revision(output_id, body, request, authorization, key, *, queued):
     plan = plan.model_copy(update={"veyra_user_id": owner})
     if queued:
         return await _enqueue_creative_run(plan, kind="revision_run", submission=submission)
-    return await _run_direct(submission, lambda **kwargs: creative_manager.run(plan, **kwargs))
+    return await _run_direct(submission, body=plan)

@@ -7,6 +7,7 @@ import sqlite3
 import threading
 import time
 from contextlib import asynccontextmanager, contextmanager
+from contextvars import ContextVar
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, AsyncIterator, Awaitable, Callable, Iterator, TypeVar
@@ -16,6 +17,7 @@ from app.services import local_owner
 
 
 logger = logging.getLogger(__name__)
+current_lease_token: ContextVar[str | None] = ContextVar("v2_generation_lease", default=None)
 
 
 class GenerationCapacityExceeded(RuntimeError):
@@ -522,7 +524,11 @@ async def run_with_generation_capacity(
             current = await run_sqlite_async(before_operation)
             if not current:
                 raise GenerationCapacityExceeded("V2 queue task claim was superseded before provider start.")
-        return await run_with_existing_generation_capacity(operation)
+        token = current_lease_token.set(lease.token)
+        try:
+            return await run_with_existing_generation_capacity(operation)
+        finally:
+            current_lease_token.reset(token)
     finally:
         await lease.release_async()
 

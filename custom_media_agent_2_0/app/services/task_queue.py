@@ -16,11 +16,12 @@ from typing import Any, Callable, Iterator
 
 from app.config import settings
 from app.repositories.memory import utc_now
-from app.schemas import CreativeRun
+from app.schemas import CreativeRun, ImageJob
 from app.services import local_owner
 from app.services.generation_capacity import (
     GenerationCapacityExceeded,
     GenerationCapacityStorageBusy,
+    current_lease_token,
     generation_capacity as _generation_capacity,
     run_sqlite_async,
     run_with_generation_capacity as _run_with_generation_capacity,
@@ -114,6 +115,10 @@ def initialize_task_queue() -> int:
         _ensure_column(conn, "v2_tasks", "claim_token", "TEXT")
         _ensure_column(conn, "v2_tasks", "claim_generation", "INTEGER NOT NULL DEFAULT 0")
         _ensure_column(conn, "v2_tasks", "success_checkpoint_json", "TEXT")
+        _ensure_column(conn, "v2_submissions", "start_json", "TEXT")
+        _ensure_column(conn, "v2_submissions", "start_token", "TEXT")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_v2_receipt_resource ON v2_submissions(resource_id)")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_v2_pending_start ON v2_submissions(task_id) WHERE start_json IS NOT NULL")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_v2_tasks_run_id ON v2_tasks(run_id)")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_v2_tasks_status_created ON v2_tasks(status, created_at)")
         conn.execute(
@@ -198,12 +203,100 @@ def _admit(conn, submission: Submission, resource_id: str, *, queued: bool) -> R
     return previous
 
 
-def admit_direct(submission: Submission, resource_id: str) -> Receipt | None:
+def admit_direct(submission: Submission, resource_id: str, payload=None, token=None) -> Receipt | None:
     """Only the caller that inserted the receipt may start a direct operation."""
     initialize_task_queue()
     with _connect() as conn:
         conn.execute("BEGIN IMMEDIATE")
-        return _admit(conn, submission, resource_id, queued=False)
+        previous = _admit(conn, submission, resource_id, queued=False)
+        if previous is None and payload is not None:
+            # The validated plan may differ from the original client payload
+            # (revision source, delegated URLs). Bind both to the same receipt.
+            start = _json_dumps({"request": payload, "resource_id": resource_id, **vars(submission)})
+            conn.execute("UPDATE v2_submissions SET start_json=?, start_token=? WHERE task_id=?",
+                         (start, token, submission.task_id))
+        return previous
+
+
+def pending_direct_ids() -> list[str]:
+    with _connect(read_only=True) as conn:
+        return [row[0] for row in conn.execute("SELECT task_id FROM v2_submissions WHERE start_json IS NOT NULL")]
+
+
+def direct_state(identifier, owner, image):
+    if not settings.task_queue_db_path.is_file():
+        return None
+    with _connect(read_only=True) as conn:
+        if not conn.execute("SELECT 1 FROM sqlite_master WHERE name='v2_submissions'").fetchone():
+            return None
+        row = conn.execute("SELECT * FROM v2_submissions WHERE resource_id=? AND owner IS ? AND queued=0",
+                           (identifier, owner)).fetchone()
+        if row and (row["kind"] == "image_job") == image:
+            return "queued" if "start_json" in row.keys() and row["start_json"] else "pending_confirmation"
+    return None
+
+
+def claim_direct_start(task_id: str, token: str):
+    """Reuse the renewable capacity lease. Only an abandoned start can change hands."""
+    with _connect() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute("SELECT * FROM v2_submissions WHERE task_id=? AND queued=0 AND start_json IS NOT NULL",
+                           (task_id,)).fetchone()
+        if not row:
+            return None
+        if conn.execute("SELECT 1 FROM resource_leases WHERE owner_token=? AND lease_until>?",
+                        (row["start_token"], time.time())).fetchone() and not local_owner.exited(row["start_token"]):
+            raise GenerationCapacityExceeded("Direct admission still has an active executor.")
+        start = json.loads(row["start_json"])
+        if any(start.get(k) != row[k] for k in ("task_id", "owner", "kind", "digest", "resource_id")):
+            raise StaleTaskClaim("Direct admission binding mismatch.")
+        conn.execute("UPDATE v2_submissions SET start_token=? WHERE task_id=?", (token, task_id))
+        return start
+
+
+@dataclass
+class DirectStart:
+    task_id: str
+    token: str
+    handed_off: bool = False
+
+    def finish(self):
+        if not self.handed_off:
+            with _connect() as conn:
+                self._consume(conn)
+            self.handed_off = True
+
+    def _consume(self, conn):
+        if not conn.execute("UPDATE v2_submissions SET start_token=NULL, start_json=NULL "
+                            "WHERE task_id=? AND start_token=?", (self.task_id, self.token)).rowcount:
+            raise StaleTaskClaim("Direct admission superseded.")
+
+    def persist(self, operation):
+        # All direct generation paths persist the running image job before
+        # provider dispatch. Fence stale planners and consume the start here.
+        with _connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            if not conn.execute("SELECT 1 FROM v2_submissions WHERE task_id=? AND start_token=?",
+                                (self.task_id, self.token)).fetchone():
+                raise StaleTaskClaim("Direct admission superseded.")
+            result = operation()
+            if isinstance(result, ImageJob):
+                self._consume(conn)
+        if isinstance(result, ImageJob):
+            self.handed_off = True
+        return result
+
+
+_DIRECT_START: ContextVar[DirectStart | None] = ContextVar("v2_direct_start", default=None)
+
+
+@contextmanager
+def direct_start(start: DirectStart):
+    context = _DIRECT_START.set(start)
+    try:
+        yield
+    finally:
+        _DIRECT_START.reset(context)
 
 
 def enqueue_creative_task(
@@ -411,6 +504,9 @@ def persist_claimed_operation(
 
     claim = current_claim()
     if claim is None:
+        start = _DIRECT_START.get()
+        if start is not None and not start.handed_off:
+            return start.persist(operation)
         return operation()
     with _connect() as conn:
         conn.execute("BEGIN IMMEDIATE")
