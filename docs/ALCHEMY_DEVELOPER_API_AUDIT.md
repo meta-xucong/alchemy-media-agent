@@ -98,3 +98,28 @@ A 200 response containing only the eight PNG signature bytes can satisfy the exi
 - Update the server first and preserve both response headers through any proxy. Use a local filesystem supporting hard links for atomic, no-replace publication. Existing task IDs and earlier clients remain usable on the updated server. No live billing, real generation or production rollout was performed. Production overhead from decoding originals has not been measured.
 
 Next address issue 11, which concerns blocking usage updates during authorization. Keep the key management feature set unchanged. Issue 12 on public API documentation and diagnostics remains open.
+
+## Follow-up audit of cc374221 · offline phase 5
+
+### 11 · API key access under concurrent polling
+
+The objective is responsive API access with trustworthy usage counts. This phase covers SQLite calls from the HTTP access layer. The key management feature set, credential formats, database schema, billing, and product behavior stay unchanged.
+
+- The asynchronous middleware currently opens SQLite connections and waits for writes on the event loop. All traffic on that loop can stall behind one key even during an unrelated session read. The catalog grant and account management handlers do the same work inline. Waiting for a writer after sampling the clock can also admit a key or grant that expired during the wait.
+- The initial lookup establishes scope for the route and account check. After that check the database decides whether the request can proceed. Use current time after acquiring the write lock, include a temporary catalog grant when one was used, and commit the authenticated request counter in that same transaction. Preserve immediate counts, including authenticated requests with a later product error. Never count a rejected credential or proceed on a database failure.
+- Move complete store operations, including opening and closing their own connections, off the event loop. Bound concurrency separately from product workers. Keep a path for revocation and management while polling is busy. Avoid detached writes, stale credential caches and background flushes. There is no need to change the UI or introduce a second usage ledger.
+- Use a temporary database and synthetic accounts. Hold a real SQLite writer lock, observe a timer and unrelated requests on the same loop, expire credentials during the wait, revoke amid concurrent polling, and reconcile per-key and aggregate counts. No production calls or live generation.
+
+### Sustained lock finding
+
+An extended writer lock left the event loop responsive but exposed a second wait in the first implementation. Three concurrent polls reached the existing safe 503 response sequentially after 5.54, 11.10 and 16.66 seconds. Each request was waiting for the previous SQLite timeout before starting its own. This is an admission problem in the API adapter. Bound time waiting for worker capacity to the existing SQLite wait window. A timed-out waiter must never start later or increment a counter. Let an operation that has already acquired capacity finish its own transaction under SQLite's existing timeout. Do not cancel a running credential change, issue a retry or grant access on timeout.
+
+### Offline results and release boundary
+
+- The combined access, API, MCP, client, browser and SQLite regression run passed 537 tests and 36 subtests. Ten targeted tests cover the new access boundary, including rejection of expired keys, catalog grants and tickets, failed writes, revocation and recovery of worker capacity.
+- Five isolated runs per version compared the key modules from `5841a112` with the final patch. Each run held a real SQLite writer lock for 240 ms with 13 poll requests across three keys. The median elapsed time to a scheduled 15 ms timer fell from 265.1 ms to 19.5 ms. The unrelated account read completed after a median of 20.9 ms, down from 312.5 ms. It finished before release in all five patched runs.
+- Under a sustained lock, three simultaneous polls returned `key_service_unavailable` after 5.01, 5.05 and 5.55 seconds. No poll reached the product handler or counted as a use after timing out. The admission limit bounds the wait for capacity. An admitted operation still has its own SQLite timeout.
+- Twenty concurrent clients issued 200 read-only requests using five synthetic keys across two accounts. Four keys had 40 successes each. The fifth had four successes before revocation and 36 refusals. All 164 authenticated uses matched the durable counters. The statistics remain separate from generation and charging.
+- These timings describe the isolated test host. No live credentials, deployment, image generation or real billing were used. The change needs only a normal server release. No migration, new service, client upgrade or UI change is required.
+
+Next address issue 12 on the public API contract, allowed operations and recovery guidance.

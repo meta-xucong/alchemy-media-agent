@@ -1,8 +1,11 @@
 """Account-bound access-key UI endpoints; all product work stays in V3."""
 from __future__ import annotations
+from functools import partial
 import re
 import sqlite3
 from urllib.parse import urlsplit
+from anyio import CapacityLimiter, fail_after, to_thread
+from anyio.lowlevel import RunVar
 from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -13,6 +16,7 @@ from app.services.api_keys import (
     ALL_SURFACES,
     AVAILABLE_LIFETIME_DAYS,
     DEFAULT_LIFETIME_DAYS,
+    KEY_DB_WAIT_SECONDS,
     ApiKeyStore,
     KeyAccessError,
     LIVE_PREFIX,
@@ -56,6 +60,22 @@ class ExchangeWorkbenchTicket(BaseModel):
 
 def key_store():
     return ApiKeyStore(media_store.root / "api_access" / "keys.sqlite3")
+
+
+_key_limits = RunVar("alchemy_key_limits")
+
+
+async def _key_db(operation, /, *args, pool="management", **kwargs):
+    # SQLite has one writer. Queue poll counters asynchronously, reserving
+    # separate capacity for lookups and revocation and leaving product workers free.
+    limits = _key_limits.get(None)
+    if limits is None:
+        limits = {"read": CapacityLimiter(4), "usage": CapacityLimiter(1), "management": CapacityLimiter(1)}
+        _key_limits.set(limits)
+    # Bound the wait for a slot. Once started, run_sync shields the transaction
+    # so the caller gets its real result. Admission timeouts use the existing 503.
+    with fail_after(KEY_DB_WAIT_SECONDS):
+        return await to_thread.run_sync(partial(operation, *args, **kwargs), limiter=limits[pool])
 
 
 _ID = r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}"
@@ -201,7 +221,8 @@ def install_api_access(app, *, session_user, account_loader, admin_resolver):
                 return _error("account_login_not_configured", 503)
             try:
                 store = key_store()
-                identity = store.resolve_workbench_access(token) if workbench_access else store.resolve(token)
+                resolve = store.resolve_workbench_access if workbench_access else store.resolve
+                identity = await _key_db(resolve, token, pool="read")
             except KeyAccessError as exc:
                 return _error(exc.code, exc.status)
             except (sqlite3.Error, OSError):
@@ -218,7 +239,8 @@ def install_api_access(app, *, session_user, account_loader, admin_resolver):
                 account = await account_loader(identity["owner_id"])
                 if account.user_id != identity["owner_id"] or account.status != "active":
                     return _error("account_inactive", 403)
-                store.record_use(identity["id"])
+                await _key_db(store.record_use, identity["id"], pool="usage",
+                              workbench_token=token if workbench_access else None)
                 request.state.alchemy_api_user_id = identity["owner_id"]
                 request.state.alchemy_api_user_is_admin = False
                 request.state.alchemy_api_key_surfaces = surfaces
@@ -290,13 +312,16 @@ def install_api_access(app, *, session_user, account_loader, admin_resolver):
         scopes = _WORKBENCH_SURFACES.intersection(request.state.alchemy_api_key_surfaces)
         if not scopes:
             return _error("workbench_scope_required", 403)
-        ticket = key_store().issue_workbench_ticket(key_id)
+        try:
+            ticket = await _key_db(key_store().issue_workbench_ticket, key_id)
+        except KeyAccessError as exc:
+            return _error(exc.code, exc.status)
         return {"open_path": f"/codex-workbench#ticket={ticket}"}
 
     @router.post("/workbench/exchange")
     async def exchange_workbench(body: ExchangeWorkbenchTicket):
         try:
-            token, identity = key_store().exchange_workbench_ticket(body.ticket)
+            token, identity = await _key_db(key_store().exchange_workbench_ticket, body.ticket)
         except KeyAccessError as exc:
             return _error(exc.code, exc.status)
         scopes = _WORKBENCH_SURFACES.intersection(identity["surfaces"])
@@ -307,14 +332,15 @@ def install_api_access(app, *, session_user, account_loader, admin_resolver):
     @router.get("/keys")
     async def keys(request: Request, offset: int = Query(0, ge=0, le=100000)):
         account = await account_for(request)
-        return key_store().list(owner_id=account.user_id, offset=offset)
+        return await _key_db(key_store().list, owner_id=account.user_id, offset=offset, pool="read")
 
     @router.post("/keys")
     async def create(body: CreateAccessKey, request: Request):
         _ui_write(request)
         account = await account_for(request)
         try:
-            return key_store().create(
+            return await _key_db(
+                key_store().create,
                 account.user_id,
                 body.name,
                 body.surfaces,
@@ -329,7 +355,8 @@ def install_api_access(app, *, session_user, account_loader, admin_resolver):
         _ui_write(request)
         account = await account_for(request)
         try:
-            return {"key": key_store().set_v2_response_mode(key_id, body.mode, owner_id=account.user_id)}
+            key = await _key_db(key_store().set_v2_response_mode, key_id, body.mode, owner_id=account.user_id)
+            return {"key": key}
         except KeyAccessError as exc:
             raise HTTPException(exc.status, detail={"code": exc.code}) from exc
 
@@ -338,7 +365,8 @@ def install_api_access(app, *, session_user, account_loader, admin_resolver):
         _ui_write(request)
         account = await account_for(request)
         try:
-            return {"key": key_store().revoke(key_id, owner_id=account.user_id, actor_id=account.user_id)}
+            key = await _key_db(key_store().revoke, key_id, owner_id=account.user_id, actor_id=account.user_id)
+            return {"key": key}
         except KeyAccessError as exc:
             raise HTTPException(exc.status, detail={"code": exc.code}) from exc
 
@@ -347,7 +375,7 @@ def install_api_access(app, *, session_user, account_loader, admin_resolver):
         # Existing Veyra admin role remains the authority.
         await account_for(request)
         await admin_resolver(request, request.headers.get("authorization", ""))
-        return key_store().list(owner_id=None, query=q.strip(), offset=offset)
+        return await _key_db(key_store().list, owner_id=None, query=q.strip(), offset=offset, pool="read")
 
     @router.post("/admin/keys/{key_id}/revoke")
     async def admin_revoke(key_id: str, request: Request):
@@ -355,7 +383,8 @@ def install_api_access(app, *, session_user, account_loader, admin_resolver):
         account = await account_for(request)
         await admin_resolver(request, request.headers.get("authorization", ""))
         try:
-            return {"key": key_store().revoke(key_id, owner_id=None, actor_id=account.user_id)}
+            key = await _key_db(key_store().revoke, key_id, owner_id=None, actor_id=account.user_id)
+            return {"key": key}
         except KeyAccessError as exc:
             raise HTTPException(exc.status, detail={"code": exc.code}) from exc
 

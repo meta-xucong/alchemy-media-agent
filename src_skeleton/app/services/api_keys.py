@@ -21,6 +21,7 @@ LIVE_PREFIX = "alk_live_"
 _TOKEN = re.compile(r"^alk_(?:v3|live)_[A-Za-z0-9_-]{43}$")
 ALL_SURFACES = ("v1", "v2", "v3", "lab")
 MAX_ACTIVE_KEYS = 5
+KEY_DB_WAIT_SECONDS = 5
 DEFAULT_LIFETIME_DAYS = None
 AVAILABLE_LIFETIME_DAYS = (30, 90, 180, 365)
 # Existing SQLite databases declare expires_at NOT NULL. Zero is the stable
@@ -46,7 +47,7 @@ class ApiKeyStore:
     @contextmanager
     def _db(self):
         self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-        connection = sqlite3.connect(self.path, timeout=5)
+        connection = sqlite3.connect(self.path, timeout=KEY_DB_WAIT_SECONDS)
         connection.row_factory = sqlite3.Row
         try:
             if os.name != "nt":
@@ -116,12 +117,12 @@ class ApiKeyStore:
             type(expires_in_days) is not int or expires_in_days not in AVAILABLE_LIFETIME_DAYS
         ):
             raise KeyAccessError("invalid_key_lifetime", 400)
-        now = self.clock()
-        expires_at = NEVER_EXPIRES if expires_in_days is None else now + expires_in_days * 86400
         token = LIVE_PREFIX + secrets.token_urlsafe(32)
         key_id = "key_" + secrets.token_hex(12)
         with self._db() as db:
             db.execute("BEGIN IMMEDIATE")
+            now = self.clock()
+            expires_at = NEVER_EXPIRES if expires_in_days is None else now + expires_in_days * 86400
             active = db.execute("SELECT COUNT(*) FROM access_keys WHERE owner_id=? AND revoked_at IS NULL AND (expires_at=? OR expires_at>?)", (owner_id, NEVER_EXPIRES, now)).fetchone()[0]
             if active >= MAX_ACTIVE_KEYS:
                 raise KeyAccessError("active_key_limit", 409)
@@ -170,9 +171,11 @@ class ApiKeyStore:
 
     def issue_workbench_ticket(self, key_id: str) -> str:
         token = "awt_" + secrets.token_urlsafe(32)
-        now = self.clock()
         with self._db() as db:
             self._workbench_grants(db)
+            db.execute("BEGIN IMMEDIATE")
+            self._identity(db.execute("SELECT * FROM access_keys WHERE id=?", (key_id,)).fetchone())
+            now = self.clock()
             db.execute("DELETE FROM workbench_grants WHERE expires_at <= ?", (now,))
             db.execute("INSERT INTO workbench_grants(digest,key_id,expires_at) VALUES(?,?,?)",
                        (hashlib.sha256(token.encode()).hexdigest(), key_id, now + 120))
@@ -182,10 +185,10 @@ class ApiKeyStore:
         if not re.fullmatch(r"awt_[A-Za-z0-9_-]{43}", ticket):
             raise KeyAccessError("workbench_access_invalid")
         token = "awb_" + secrets.token_urlsafe(32)
-        now = self.clock()
         with self._db() as db:
             self._workbench_grants(db)
             db.execute("BEGIN IMMEDIATE")
+            now = self.clock()
             row = db.execute("""SELECT access_keys.* FROM access_keys
                 JOIN workbench_grants ON workbench_grants.key_id=access_keys.id
                 WHERE workbench_grants.digest=? AND workbench_grants.redeemed=0
@@ -208,11 +211,22 @@ class ApiKeyStore:
                              (hashlib.sha256(token.encode()).hexdigest(), self.clock())).fetchone()
         return self._identity(row)
 
-    def record_use(self, key_id: str):
-        # Check again after the account service call; concurrent revocation wins.
-        now = self.clock()
+    def record_use(self, key_id: str, *, workbench_token: str | None = None):
+        # The account lookup and SQLite lock wait can outlive either credential.
+        # Sample time only after admission, and count only a still-authorized use.
         with self._db() as db:
-            result = db.execute("UPDATE access_keys SET last_used_at=?,request_count=request_count+1 WHERE id=? AND revoked_at IS NULL AND (expires_at=? OR expires_at>?)", (now,key_id,NEVER_EXPIRES,now))
+            db.execute("BEGIN IMMEDIATE")
+            now = self.clock()
+            if workbench_token is not None:
+                digest = hashlib.sha256(workbench_token.encode()).hexdigest()
+                grant = db.execute("""SELECT 1 FROM workbench_grants
+                    WHERE digest=? AND key_id=? AND redeemed=1 AND expires_at>?""",
+                    (digest, key_id, now)).fetchone()
+                if grant is None:
+                    raise KeyAccessError("workbench_access_invalid")
+            result = db.execute("""UPDATE access_keys SET last_used_at=?,request_count=request_count+1
+                WHERE id=? AND revoked_at IS NULL AND (expires_at=? OR expires_at>?)""",
+                (now, key_id, NEVER_EXPIRES, now))
             if result.rowcount != 1:
                 raise KeyAccessError("api_key_invalid")
 
