@@ -332,6 +332,51 @@ def test_h5_return_from_failed_v3_lightbox_restores_known_home_cover(image_page,
     assert ORIGINAL not in requests
 
 
+def assert_generation_modes_visible(group, selector, title="生成方式"):
+    expect(group).to_be_visible()
+    assert group.evaluate("el => !el.closest('details') && !el.querySelector('summary')")
+    expect(group.get_by_text(title, exact=True)).to_be_visible()
+    options = group.locator(selector)
+    expect(options).to_have_count(5)
+    for option in options.all():
+        expect(option).to_be_visible()
+        assert option.evaluate("""el => {
+          const box = el.getBoundingClientRect();
+          return box.left >= -1 && box.right <= window.innerWidth + 1 &&
+            el.scrollWidth <= el.clientWidth + 1 &&
+            [...el.children].every(label => label.scrollHeight <= label.clientHeight + 1);
+        }""")
+
+
+def check_english_modes(page, group, selector):
+    page.evaluate("localStorage.setItem('alchemy.ui.locale', 'en')")
+    for name in ("alchemy-locale-en.js", "alchemy-locale.js"):
+        page.add_script_tag(path=APP / "static" / name)
+    assert_generation_modes_visible(group, selector, "Generation method")
+    assert not re.search(r"[\u4e00-\u9fff]", group.inner_text())
+    page.evaluate("""window.dispatchEvent(new StorageEvent('storage',
+        {key:'alchemy.ui.locale', newValue:'zh-CN'}))""")
+    assert_generation_modes_visible(group, selector)
+
+
+@pytest.mark.parametrize("width", [360, 420])
+def test_h5_generation_modes_visible_when_composer_opens(image_page, width):
+    page, _, _, _ = image_page(True, None, with_layout=True)
+    page.set_viewport_size({"width": width, "height": 840})
+    page.evaluate("""() => {
+      mobileV3State.currentProject = {project_id: "existing", primary_template_id: "general_template"};
+      openMobileSurface("v3-compose");
+      updateMobileV3ControlState();
+    }""")
+    group = page.locator("#mobileV3ComposePanel [aria-labelledby='mobileV3ModeTitle']")
+    assert_generation_modes_visible(group, "[data-mobile-v3-mode]")
+    for button in group.locator("[data-mobile-v3-mode]").all():
+        button.click()
+        expect(button).to_have_attribute("aria-pressed", "true")
+        expect(group.locator('[aria-pressed="true"]')).to_have_count(1)
+    check_english_modes(page, group, "[data-mobile-v3-mode]")
+
+
 @pytest.mark.parametrize("width", [1464, 420], ids=["desktop", "narrow-web"])
 def test_v3_workspace_does_not_use_a_photo_slot_for_the_delivery_summary(image_page, width):
     page, _, _, _ = image_page(False, None, with_layout=True)
@@ -413,10 +458,14 @@ def test_v3_workspace_does_not_use_a_photo_slot_for_the_delivery_summary(image_p
     expect(page.locator("#v3AssetList")).to_be_hidden()
     expect(page.locator("#v3PhotographyRoleBoard")).to_be_hidden()
     mode = page.locator("#v3GenerationModeDetails")
-    assert not mode.evaluate("node => node.open")
-    mode.locator("summary").click()
+    assert_generation_modes_visible(mode, "[data-v3-variation-mode]")
     mode.locator('[data-v3-variation-mode="creative_exploration"]').click()
     expect(mode.locator("#v3VariationModeSummary")).to_have_text("创意探索模式")
+    check_english_modes(page, mode, "[data-v3-variation-mode]")
+    page.evaluate("v3State.selectedScenario = 'ecommerce'; renderV3ScenarioState()")
+    expect(mode).to_be_hidden()
+    page.evaluate("v3State.selectedScenario = 'general_creative'; renderV3ScenarioState()")
+    assert_generation_modes_visible(mode, "[data-v3-variation-mode]")
     page.locator("#v3CountInput").select_option("4")
     assert page.evaluate("v3CurrentGenerationSettings().count") == 4
 

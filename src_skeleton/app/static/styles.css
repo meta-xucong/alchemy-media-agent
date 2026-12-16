@@ -9555,35 +9555,29 @@ button.v3-history-project-preview {
 }
 
 .v3-intent-details {
+  container-type: inline-size;
   margin-bottom: 12px;
   border: 1px solid var(--line);
   border-radius: var(--radius);
   background: var(--ui-inset, var(--surface));
 }
 
-.v3-intent-details summary {
+.v3-mode-heading {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: 4px 10px;
   padding: 10px 12px;
-  cursor: pointer;
-  list-style: none;
-}
-
-.v3-intent-details summary::-webkit-details-marker {
-  display: none;
-}
-
-.v3-intent-details summary span {
   color: var(--ink);
   font-size: 13px;
   font-weight: 760;
 }
 
-.v3-intent-details summary small {
+.v3-mode-heading small {
   color: var(--muted);
   font-size: 12px;
+  font-weight: 500;
 }
 
 .v3-intent-details .v3-preset-row {
@@ -10541,6 +10535,21 @@ button.v3-history-project-preview {
 .v3-variation-mode-row .v3-preset-card {
   min-width: 0;
   min-height: 0;
+  overflow-wrap: anywhere;
+}
+
+@container (max-width: 49rem) {
+  .v3-mode-selector .v3-variation-mode-row {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+  .v3-variation-mode-row .v3-preset-card {
+    padding: 10px;
+    gap: 4px;
+  }
+  .v3-variation-mode-row [data-v3-variation-mode="auto"] {
+    grid-column: 1 / -1;
+  }
 }
 
 .v3-preset-row[hidden] {
@@ -10722,7 +10731,6 @@ button.v3-history-project-preview {
   background: var(--ui-tile, var(--paper));
 }
 
-.v3-mode-selector > summary,
 .v3-reference-priority-controls > summary {
   display: flex;
   flex-wrap: wrap;
@@ -10736,7 +10744,6 @@ button.v3-history-project-preview {
   list-style: none;
   cursor: pointer;
 }
-.v3-mode-selector > summary small,
 .v3-reference-priority-controls > summary small {
   margin-inline-start: auto;
   color: var(--muted);
@@ -10746,7 +10753,6 @@ button.v3-history-project-preview {
 .v3-reference-priority-controls > summary::-webkit-details-marker {
   display: none;
 }
-.v3-mode-selector > summary::after,
 .v3-reference-priority-controls > summary::after {
   content: "";
   flex: none;
@@ -10757,7 +10763,6 @@ button.v3-history-project-preview {
   border-block-end: 1.5px solid currentColor;
   transform: rotate(45deg);
 }
-.v3-mode-selector[open] > summary::after,
 .v3-reference-priority-controls[open] > summary::after {
   transform: rotate(225deg);
 }

@@ -3107,10 +3107,7 @@ function renderV3ScenarioState() {
     els.v3AdvancedReferenceControls.hidden = selected !== "general_creative";
     if (selected !== "general_creative") els.v3AdvancedReferenceControls.open = false;
   }
-  if (els.v3GenerationModeDetails) {
-    els.v3GenerationModeDetails.hidden = selected === "ecommerce";
-    if (selected === "ecommerce") els.v3GenerationModeDetails.open = false;
-  }
+  if (els.v3GenerationModeDetails) els.v3GenerationModeDetails.hidden = selected === "ecommerce";
   if (els.v3VariationModeRow) els.v3VariationModeRow.hidden = selected !== "general_creative";
   if (els.v3GeneralPresetRow) els.v3GeneralPresetRow.hidden = selected !== "general_creative";
   if (els.v3PhotographyPresetRow) els.v3PhotographyPresetRow.hidden = selected !== "photography";
