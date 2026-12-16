@@ -141,3 +141,21 @@ The objective is one reliable integration path for V1, V2, V3 and Lab. The previ
 - Run `python scripts/build_alchemy_public_api.py --check` in the web environment with both app environments installed. To republish after an intentional change, build the MCP archive first if its tools changed, rebuild the schema without `--check`, then run `python scripts/build_alchemy_developer_kit.py`. The public file and the ZIP contain the same contract. Gateway access never depends on paths read from that file.
 - The diagnostic projection localizes safe error details and keeps legacy fields. The V1 recovery command requests a passive snapshot, as V3 already did. A regular status read remains compatible.
 - Offline checks passed for 290 access, receipt, kit and MCP tests plus 35 JavaScript example tests. Next verify the signed-in lookup and local diagnostic panel, including the integrated browser and delivery suites. No deployment or live generation in this phase.
+
+### Passive lookup and large responses
+
+A generated V3 job with a pending debit and a required confirmation appeared complete in the first browser simulation when the optional diagnostic was absent. The gateway streams successful responses larger than 1 MiB without rewriting them. The native job and billing state own the decision, and the delivery status alone cannot indicate settlement. Use the same paused-settlement interpretation as the examples and never act on its write target. Display an unpaused pending debit as finalizing. On an ambiguous target, stop at identity verification. No payment or generation action belongs in the panel.
+
+### Lost connection diagnostics
+
+An isolated browser read received headers and a request ID, then failed while reading the body. The lookup classified that as a connection failure, losing the distinction already made by the kit. Only the response reader can distinguish these cases. Keep the confirmed HTTP status and request ID, classify an interrupted body separately from a timeout or a connection failure, and never retry automatically. Reject stale responses on input or account changes.
+
+### Issue 12 · integrated offline acceptance
+
+The public API, kit and signed-in recovery panel pass offline acceptance. The scope covers API, MCP and developer integrations across all four products. The existing simple key-management design remains unchanged.
+
+- The public contract contains 102 paths and 107 distinct operations. V1 has 27 operations, V2 has 38, V3 has 22, Lab has 18 and shared access has 2. The downloadable copy and ZIP entry match byte for byte. The 118 diagnostic codes have English and Simplified Chinese descriptions. The internal V2 service document now points external readers to the public contract.
+- Both receipt and direct-ID queries use the current signed-in session and fixed same-origin GET requests. V1 and V3 job snapshots explicitly request passive reads. A missing receipt, conflicting ID, expired session, delayed response or timeout never triggers another submission or payment. Browser-local error analysis uses the public catalog, with a restricted report that excludes prompts, raw messages, resource IDs, keys and download URLs.
+- The browser followed persisted V1 and V3 receipts after reopening isolated stores. The original account saw its original task or operation, the other account received 404, and the scheduler stub recorded no additional call. Synthetic V2 run and job receipts, Lab partial results, native settlement states, missing diagnostic fields and account changes were tested separately.
+- Passed 518 main application tests plus 36 subtests, 39 platform and access browser tests, 40 browser submission and recovery tests, 181 V2 service tests and 418 JavaScript tests. The targeted 83-test recheck is included in the application count. The builder's offline check passed. FastAPI's existing internal catch-all proxy warning does not affect the generated operation IDs.
+- No deployment, live image generation or live debit. Production acceptance remains outside this phase. Release the server, static files, public specification and ZIP together. No database migration, reissued key or MCP upgrade is required.

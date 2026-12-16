@@ -2,7 +2,6 @@
 from pathlib import Path
 import json
 import re
-import sys
 import zipfile
 
 import pytest

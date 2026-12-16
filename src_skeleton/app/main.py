@@ -4962,6 +4962,8 @@ def mcp_download_page():
         "__MCP_GUIDE_EN_VERSION__": STATIC_DIR / "downloads" / "ALCHEMY_MCP_INSTALL.en.md",
         "__DEVELOPER_GUIDE_VERSION__": STATIC_DIR / "downloads" / "ALCHEMY_DEVELOPER_API.md",
         "__DEVELOPER_GUIDE_EN_VERSION__": STATIC_DIR / "downloads" / "ALCHEMY_DEVELOPER_API.en.md",
+        "__PUBLIC_SPEC_VERSION__": STATIC_DIR / "downloads" / "ALCHEMY_OPENAPI.json",
+        "__TASK_LOOKUP_VERSION__": STATIC_DIR / "task-lookup.js",
     })
     response.headers["Cache-Control"] = "no-store"
     response.headers["Referrer-Policy"] = "no-referrer"

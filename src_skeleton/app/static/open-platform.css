@@ -203,3 +203,65 @@
   .platform-links strong { font-size: 12px; }
   .platform-intro .state-pill { max-width: 32%; white-space: normal; }
 }
+
+.lookup [hidden] { display: none !important; }
+.lookup summary { color: var(--ui-ink); font-size: 16px; }
+.lookup-badge {
+  display: inline-block;
+  padding: 2px 9px;
+  margin-inline-start: 6px;
+  background: var(--ui-selected);
+  color: var(--ui-accent);
+  border-radius: 10px;
+  font-size: 12px;
+  vertical-align: middle;
+}
+.lookup-intro { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 12px; margin: 10px 0 14px; }
+.lookup-intro p { margin: 0; }
+#switchLookup {
+  padding: 4px 0;
+  color: var(--ui-accent);
+  background: none;
+  border: none;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.lookup-grid {
+  display: grid;
+  gap: 8px 14px;
+  grid-template-columns: minmax(84px, .5fr) minmax(164px, 1fr) minmax(0, 2fr);
+}
+.lookup-grid > * { min-width: 0; }
+.lookup-grid:has(#parentControl:not([hidden])) {
+  grid-template-columns: minmax(84px, .5fr) minmax(164px, 1fr) minmax(0, 1fr) minmax(0, 1.4fr);
+}
+.lookup .lookup-grid label { margin: 0 0 4px; color: var(--ui-muted); }
+.lookup-grid :is(select, input, textarea) { min-height: 46px; padding: 10px; box-sizing: border-box; }
+.lookup-grid textarea { resize: vertical; }
+.lookup #lookupHint { font-size: 13px; margin: 12px 0; color: var(--ui-muted); }
+#lookupOutput {
+  margin-top: 16px;
+  padding: 16px;
+  background: var(--ui-tile);
+  border-radius: 12px;
+  border: 1px solid var(--ui-edge);
+}
+#lookupResult strong { font-size: 15px; }
+#lookupResult p { margin: 6px 0 10px; }
+#lookupResult code { display: block; user-select: all; font-size: 13px; line-height: 1.7; }
+#copyLookup { margin-top: 14px; padding: 8px 12px; font-size: 13px; }
+@media (max-width: 860px) {
+  .lookup .lookup-grid, .lookup .lookup-grid:has(#parentControl:not([hidden])) {
+    grid-template-columns: minmax(80px, 1fr) minmax(0, 2fr);
+    gap: 12px 8px;
+  }
+  .lookup-grid > div:nth-child(n+3) { grid-column: 1 / -1; }
+  .lookup-grid :is(select, input, textarea) { font-size: 16px; }
+}
+@media (max-width: 420px) {
+  .lookup > button { width: 100%; }
+  .lookup summary { font-size: 15px; }
+}
+@media (max-width: 359px) {
+  .lookup-grid > div { grid-column: 1 / -1; }
+}

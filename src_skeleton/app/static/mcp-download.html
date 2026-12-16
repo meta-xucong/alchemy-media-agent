@@ -11,6 +11,8 @@
   <script src="/static/alchemy-appearance.js?v=__ALCHEMY_APPEARANCE_JS_VERSION__"></script>
   <script src="/static/mcp-setup.js?v=__MCP_SETUP_JS_VERSION__" defer></script>
   <script src="/static/open-platform.js?v=__PLATFORM_JS_VERSION__" defer></script>
+  <script src="/static/developer-api.js?v=__DEVELOPER_API_VERSION__" defer></script>
+  <script src="/static/task-lookup.js?v=__TASK_LOOKUP_VERSION__" defer></script>
   <link rel="stylesheet" href="/static/alchemy-locale.css?v=8">
   <script src="/static/alchemy-locale-en.js?v=__LOCALE_CATALOG_VERSION__" defer></script>
   <script src="/static/alchemy-locale.js?v=8" defer></script>
@@ -133,10 +135,43 @@ node run.mjs lab --list</code></pre>
         <h3>二次开发资料包</h3>
         <p>Node.js 18+ · V1 / V2 / V3 / Lab</p>
         <a class="access-button" href="/static/downloads/alchemy-developer-kit.zip?v=__DEVELOPER_KIT_VERSION__" download>下载示例包（ZIP）</a>
+        <a class="platform-file" id="publicSpec" href="/static/downloads/ALCHEMY_OPENAPI.json?v=__PUBLIC_SPEC_VERSION__" download><span data-alchemy-lang-only="zh-CN">下载 OpenAPI 规范（JSON）</span><span data-alchemy-lang-only="en">Download OpenAPI (JSON)</span></a>
         <a class="platform-file" data-alchemy-lang-only="zh-CN" href="/static/downloads/ALCHEMY_DEVELOPER_API.md?v=__DEVELOPER_GUIDE_VERSION__" download>下载接入教程（Markdown）</a>
         <a class="platform-file" data-alchemy-lang-only="en" href="/static/downloads/ALCHEMY_DEVELOPER_API.en.md?v=__DEVELOPER_GUIDE_EN_VERSION__" download>Download guide (Markdown)</a>
         <a class="platform-file" href="https://github.com/meta-xucong/alchemy-media-agent/tree/main/src_skeleton/app/static/downloads" target="_blank" rel="noopener noreferrer">在 GitHub 查看资料</a>
       </aside>
+      <details class="platform-more lookup" id="taskLookup" translate="no">
+        <summary>
+          <span data-alchemy-lang-only="zh-CN">找回原任务与排查错误</span><span data-alchemy-lang-only="en">Task lookup and diagnostics</span>
+          <span class="lookup-badge"><span data-alchemy-lang-only="zh-CN">只读</span><span data-alchemy-lang-only="en">Read only</span></span>
+        </summary>
+        <div class="lookup-intro">
+          <p id="lookupNote"></p>
+          <button type="button" id="switchLookup"></button>
+        </div>
+        <div class="lookup-grid">
+          <div><label for="lookupProduct" id="productLabel"></label>
+            <select id="lookupProduct"><option value="v1">V1</option><option value="v2" selected>V2</option><option value="v3">V3</option><option value="lab">Lab</option></select>
+          </div>
+          <div><label for="lookupKind" id="kindLabel"></label><select id="lookupKind"></select></div>
+          <div id="parentControl" hidden><label for="lookupParent" id="parentLabel"></label>
+            <input id="lookupParent" maxlength="256" autocapitalize="none" autocomplete="off" spellcheck="false">
+          </div>
+          <div id="valueControl"><label for="lookupValue" id="valueLabel"></label>
+            <input id="lookupValue" maxlength="256" autocapitalize="none" autocomplete="off" spellcheck="false">
+          </div>
+          <div id="errorControl" hidden><label for="lookupError" id="errorLabel"></label>
+            <textarea id="lookupError" rows="3" maxlength="32768" autocapitalize="none" autocomplete="off" spellcheck="false"></textarea>
+          </div>
+        </div>
+        <p id="lookupHint"></p>
+        <button type="button" class="access-button" id="lookupButton"></button>
+        <div id="lookupOutput" hidden>
+          <div id="lookupResult" role="status" aria-live="polite" aria-atomic="true"></div>
+          <button type="button" class="access-button secondary" id="copyLookup"></button>
+          <pre id="manualCopy" tabindex="0" hidden></pre>
+        </div>
+      </details>
       <div class="platform-more">
         <h3>在线示例与排查</h3>
         <div class="platform-resources">

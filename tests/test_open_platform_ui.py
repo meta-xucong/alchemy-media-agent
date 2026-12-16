@@ -182,7 +182,7 @@ def test_public_platform_sections_no_auth_or_generation(native, browser, width, 
             "V2 originals directly from the main site" if lang == "en" else "V2 原图由主站直接提供"
         )
         guide = "ALCHEMY_DEVELOPER_API" + (".en" if lang == "en" else "") + ".md"
-        for name in ("alchemy-developer-kit.zip", guide):
+        for name in ("alchemy-developer-kit.zip", "ALCHEMY_OPENAPI.json", guide):
             link = page.locator(f'[data-section=developer] a[href*="{name}"]:visible')
             expect(link).to_have_attribute("href", re.compile(r"\?v=[a-f0-9]+$"))
             assert link.get_attribute("download") is not None
@@ -235,7 +235,7 @@ def test_browser_downloads_match_packaged_files(native, browser):
             assert server.started
             page.goto(origin + "/open-platform")
             for name in ["alchemy-api-mcp-v1.zip", "alchemy-developer-kit.zip",
-                         "ALCHEMY_DEVELOPER_API.md", "ALCHEMY_DEVELOPER_API.en.md"]:
+                         "ALCHEMY_OPENAPI.json", "ALCHEMY_DEVELOPER_API.md", "ALCHEMY_DEVELOPER_API.en.md"]:
                 if name == "alchemy-developer-kit.zip":
                     page.locator('.platform-links [href="#developer"]').click()
                 if name.endswith(".en.md"):

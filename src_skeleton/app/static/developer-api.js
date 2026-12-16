@@ -3,7 +3,7 @@
 (() => {
   "use strict";
 
-  // Include only the active language in each self-contained example.
+  // The English page renders English only. The downloadable examples support ALCHEMY_LANGUAGE.
   const messages = {
     language: ["zh-CN", "en"],
     paused: ["图片已保存，结算暂停。先核对原任务，用户确认后才能继续原结算。","Images saved. Settlement paused. Verify the original task and obtain user confirmation before payment."],
@@ -540,7 +540,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
 }`;
   }
 
-  globalThis.AlchemyDeveloper = Object.freeze({ apiGenerationExample, alchemyJson });
+  globalThis.AlchemyDeveloper = Object.freeze({ apiGenerationExample, alchemyJson, settlementAction });
   for (const name of ["v2-api-submit-example", "v1-lab-api-submit-example"]) {
     const code = globalThis.document?.getElementById(name);
     if (!code) continue;

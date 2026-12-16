@@ -2,7 +2,10 @@ openapi: 3.1.0
 info:
   title: Custom Media Agent 2.0 API
   version: 0.1.0
-  description: Independent /api/v2 contract for the OpenAI Agents SDK based creative image system.
+  description: >-
+    Internal V2 service contract, including operations unavailable to delegated keys.
+    For public integrations use https://alchemy.aiself.vip/static/downloads/ALCHEMY_OPENAPI.json
+    and check GET /api/access/capabilities for the current key.
 servers:
   - url: /api/v2
 tags:

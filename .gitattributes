@@ -1,3 +1,4 @@
 *.sh text eol=lf
+src_skeleton/app/static/downloads/ALCHEMY_OPENAPI.json text eol=lf
 src_skeleton/.media_storage export-ignore
 src_skeleton/.media_storage/** export-ignore

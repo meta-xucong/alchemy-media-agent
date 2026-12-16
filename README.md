@@ -2,6 +2,8 @@
 
 ## Alchemy 开放平台
 
+- **公开 API 规范** · [OpenAPI 3.1（JSON）](src_skeleton/app/static/downloads/ALCHEMY_OPENAPI.json) · [原任务查询与排障](https://alchemy.aiself.vip/open-platform#developer)。当前密钥能调用的操作见 `GET /api/access/capabilities` 返回的 `operations`。
+
 - **二次开发** · [中文教程与错误排查](src_skeleton/app/static/downloads/ALCHEMY_DEVELOPER_API.md) · [English guide](src_skeleton/app/static/downloads/ALCHEMY_DEVELOPER_API.en.md) · [下载 Node.js 示例包](https://github.com/meta-xucong/alchemy-media-agent/raw/refs/heads/main/src_skeleton/app/static/downloads/alchemy-developer-kit.zip)
 - **调用 API** · [管理密钥和查看示例](https://alchemy.aiself.vip/api-access) · 解压示例包后运行 `node check.mjs` 可离线验证，不会提交生图。
 - **连接 MCP** · [安装指南](docs/ALCHEMY_MCP_INSTALL.md) · [官网下载 MCP](https://alchemy.aiself.vip/mcp-download)
