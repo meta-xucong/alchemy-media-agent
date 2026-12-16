@@ -71,13 +71,19 @@ class MemoryRepository:
             "idempotency_key": job.idempotency_key,
         }
 
-    def save_session(self, session: Session) -> Session:
+    def save_session(self, session: Session, *, create_only: bool = False) -> Session:
         connection = connect(self.database_path)
         try:
             connection.execute("BEGIN IMMEDIATE")
             existing_json = self.sessions.get_record_json_on(connection, session.id)
             if existing_json is not None:
                 existing = Session.model_validate_json(existing_json)
+                if create_only:
+                    # Sessions persist the full immutable creation request, including the owner.
+                    if existing.model_dump(exclude={"created_at"}) != session.model_dump(exclude={"created_at"}):
+                        raise ImageSubmissionConflict("session_submission_conflict")
+                    connection.commit()
+                    return existing
                 old_owner_id = self._positive_owner_id(existing.veyra_user_id)
                 new_owner_id = self._positive_owner_id(session.veyra_user_id)
                 if old_owner_id is not None and new_owner_id is None:

@@ -15,7 +15,7 @@ from pathlib import Path
 import re
 import threading
 from types import SimpleNamespace
-from typing import Any, Generator
+from typing import Any, Callable, Generator
 from uuid import uuid4
 
 from ..app_shell.routes import API_NAMESPACE
@@ -3845,14 +3845,29 @@ class V3ProjectModeService:
 
     def create_project(
         self, request: CreateProjectRequest | dict[str, Any], *, project_id: str | None = None,
+        validate_new: Callable[[], None] | None = None,
     ) -> ProjectResponse:
         if project_id is None:
+            if validate_new:
+                validate_new()
             return self._create_project(request, f"project_{uuid4().hex[:10]}")
-        with self._doc277_planning_lock:
+        canonical = self._coerce_create_project_request(request)
+        digest = self._doc277_digest(canonical.model_dump(mode="json"))
+        with self._doc277_planning_lock, self.project_store.planning_transaction(project_id):
             existing = self.project_store.get_project(project_id)
-            return self._project_response(existing) if existing else self._create_project(request, project_id)
+            if existing:
+                # Do not infer the original command from a mutable project.
+                # Older receipts without a digest are recoverable by GET only.
+                if existing.metadata.get("doc277_creation_digest") != digest:
+                    raise ValueError("workbench_submission_conflict")
+                return self._project_response(existing)
+            if validate_new:
+                validate_new()
+            return self._create_project(canonical, project_id, creation_digest=digest)
 
-    def _create_project(self, request: CreateProjectRequest | dict[str, Any], project_id: str) -> ProjectResponse:
+    def _create_project(
+        self, request: CreateProjectRequest | dict[str, Any], project_id: str, *, creation_digest: str | None = None,
+    ) -> ProjectResponse:
         create_request = self._coerce_create_project_request(request)
         corrupted_fields = [
             field for field in ("title", "user_goal")
@@ -3894,6 +3909,7 @@ class V3ProjectModeService:
                         if not str(key).startswith("doc277_")
                         and key not in _PROJECT_SOURCE_PROVENANCE_KEYS
                     },
+                **({"doc277_creation_digest": creation_digest} if creation_digest else {}),
                 "source": PROJECT_API_SOURCE,
                 "project_mode": True,
                 "imports_v1_v2_runtime": False,
@@ -4065,6 +4081,20 @@ class V3ProjectModeService:
             metadata={"v3_workspace": self._project_workspace(project)},
         )
 
+    @staticmethod
+    def _planning_operation_id(project_id: str, key: str) -> str:
+        return stable_id("doc277_project_planning", project_id, key)
+
+    def lookup_project_job_submission(self, project_id: str, key: str) -> dict[str, str]:
+        # Read the exact private receipt. Never follow the project's latest job
+        # or invoke the status endpoint's planning-to-generation handoff.
+        operation_id = self._planning_operation_id(project_id, key)
+        operation = self.get_project_planning_operation(project_id, operation_id)
+        receipt = {"project_id": project_id, "operation_id": operation_id}
+        if operation.get("job_id"):
+            receipt["job_id"] = operation["job_id"]
+        return receipt
+
     def begin_project_planning_operation(
         self,
         project_id: str,
@@ -4072,6 +4102,7 @@ class V3ProjectModeService:
         *,
         submission_id: str | None = None,
         auto_generate: dict[str, Any] | None = None,
+        validate_new: Callable[[], None] | None = None,
     ) -> dict[str, Any]:
         """Persist one pre-Job planning operation before remote Brain work."""
 
@@ -4088,11 +4119,7 @@ class V3ProjectModeService:
             }
             normalized_request = job_request.model_copy(update={"metadata": metadata})
             serialized_request = normalized_request.model_dump(mode="json", exclude_none=True)
-            operation_id = stable_id(
-                "doc277_project_planning",
-                project.project_id,
-                submission_id or uuid4().hex,
-            )
+            operation_id = self._planning_operation_id(project.project_id, submission_id or uuid4().hex)
             request_digest = self._doc277_digest(
                 {
                     "project_id": project.project_id,
@@ -4100,8 +4127,6 @@ class V3ProjectModeService:
                     "request": serialized_request,
                 }
             )
-            if submission_id and project.primary_template_id != template_manifest.template_id:
-                raise ValueError("workbench_project_template_unsupported")
             # The plan only carries a subset of auto_generate. Bind the full
             # render request privately, including references, quality and count.
             render_digest = self._doc277_digest(auto_generate or {})
@@ -4118,6 +4143,10 @@ class V3ProjectModeService:
                         return {**replay, "workbench_replayed": True}
                     if submission_id:
                         raise ValueError("workbench_submission_conflict")
+            if submission_id and project.primary_template_id != template_manifest.template_id:
+                raise ValueError("workbench_project_template_unsupported")
+            if validate_new:
+                validate_new()
             if pending:
                 raise ValueError("workbench_project_planning_in_progress")
             now = _utc_now_iso()

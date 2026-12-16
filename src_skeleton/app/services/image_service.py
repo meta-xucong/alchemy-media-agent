@@ -8,6 +8,7 @@ from weakref import WeakValueDictionary
 import logging
 import re
 from dataclasses import dataclass
+from collections.abc import Callable
 from decimal import Decimal
 
 import document_copy as dc
@@ -94,6 +95,7 @@ async def submit_image_job(
     veyra_user_id: int | None = None,
     external_asset_plan: dict | None = None,
     canvas_prompt: str | None = None,
+    validate_new: Callable[[], None] | None = None,
 ) -> PreparedImageJob:
     prompt = str(prompt or "").strip()
     if not prompt:
@@ -122,6 +124,8 @@ async def submit_image_job(
             # only the exact old fingerprint, with all original inputs intact.
             digest = _submission_digest("create", **submission)
         return PreparedImageJob(matching_submission(existing, digest))
+    if validate_new:
+        validate_new()
     advanced_asset_plan = None
     asset_error = None
     if asset_mode == "advanced":

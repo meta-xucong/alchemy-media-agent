@@ -2024,19 +2024,50 @@ async def v3_workbench_projects_endpoint(request: Request, authorization: str = 
     return {"projects": projects}
 
 
+def _submission_resource_id(prefix: str, owner: int | None, key: str) -> str:
+    return prefix + hashlib.sha256(f"{owner}:{key}".encode()).hexdigest()[:32]
+
+
+def _submission_receipt(**ids: str) -> JSONResponse:
+    return JSONResponse(ids, headers={"Cache-Control": "private, no-store"})
+
+
+def _require_submission_project(project_id: str, owner: int | None) -> None:
+    project = v3_route_handlers.project_service.project_store.get_project(project_id)
+    if project is None or _positive_int_or_none(project.metadata.get("veyra_user_id")) != owner:
+        raise HTTPException(404, detail={"code": "v3_resource_not_found"})
+
+
+@app.get("/api/v3/creative-agent/project-submissions/{key}")
+def v3_project_submission(key: str, request: Request, authorization: str = Header(default="")):
+    owner = _veyra_user_id_from_request(request, authorization)
+    project_id = _submission_resource_id("project_wb_", owner, _workbench_submission_id(key))
+    _require_submission_project(project_id, owner)
+    return _submission_receipt(project_id=project_id)
+
+
+@app.get("/api/v3/creative-agent/projects/{project_id}/job-submissions/{key}")
+def v3_job_submission(project_id: str, key: str, request: Request, authorization: str = Header(default="")):
+    _require_submission_project(project_id, _veyra_user_id_from_request(request, authorization))
+    receipt = _run_v3_handler(
+        v3_route_handlers.project_service.lookup_project_job_submission, project_id, _workbench_submission_id(key),
+    )
+    return _submission_receipt(**receipt)
+
+
 @app.post("/api/v3/creative-agent/projects")
 async def v3_create_project_endpoint(
     request: Request, authorization: str = Header(default=""), idempotency_key: SubmissionKeyHeader = None,
 ):
     user_id = _require_veyra_user_if_enabled(request, authorization)
     payload = await _v3_json_payload(request)
-    _require_v3_uploaded_assets_visible(request, payload.get("uploaded_asset_ids"), authorization)
     payload = _v3_payload_with_veyra_owner(payload, user_id)
     submission = _workbench_submission_id(idempotency_key)
-    if submission:
-        project_id = "project_wb_" + hashlib.sha256(f"{user_id}:{submission}".encode()).hexdigest()[:32]
-        return _run_v3_handler(v3_route_handlers.post_projects, payload, project_id=project_id)
-    return _run_v3_handler(v3_route_handlers.post_projects, payload)
+    return _run_v3_handler(
+        v3_route_handlers.post_projects, payload,
+        project_id=_submission_resource_id("project_wb_", user_id, submission) if submission else None,
+        validate_new=lambda: _require_v3_uploaded_assets_visible(request, payload.get("uploaded_asset_ids"), authorization),
+    )
 
 
 @app.get("/api/v3/creative-agent/projects/{project_id}")
@@ -2453,14 +2484,10 @@ async def v3_create_project_job_endpoint(
     user_id = _require_v3_project_visible(request, project_id, authorization)
     payload = await _v3_json_payload(request)
     auto_generate_payload = payload.get("auto_generate") if isinstance(payload.get("auto_generate"), dict) else {}
-    _require_v3_uploaded_assets_visible(
-        request,
-        [
-            *(payload.get("uploaded_asset_ids") if isinstance(payload.get("uploaded_asset_ids"), list) else []),
-            *(auto_generate_payload.get("uploaded_asset_ids") if isinstance(auto_generate_payload.get("uploaded_asset_ids"), list) else []),
-        ],
-        authorization,
-    )
+    asset_ids = [
+        *(payload.get("uploaded_asset_ids") if isinstance(payload.get("uploaded_asset_ids"), list) else []),
+        *(auto_generate_payload.get("uploaded_asset_ids") if isinstance(auto_generate_payload.get("uploaded_asset_ids"), list) else []),
+    ]
     payload = _v3_payload_with_veyra_owner(payload, user_id)
     auto_generate_payload = payload.pop("auto_generate", None)
     planning_payload = _v3_project_job_payload_with_auto_generate_intent(
@@ -2472,6 +2499,7 @@ async def v3_create_project_job_endpoint(
     # ``auto_generate`` and therefore receives the durable pre-Job lifecycle
     # below before it can wait on a slow remote Brain response.
     if not isinstance(auto_generate_payload, dict):
+        _require_v3_uploaded_assets_visible(request, asset_ids, authorization)
         return await _run_v3_handler_threaded(
             v3_route_handlers.post_project_job,
             project_id,
@@ -2485,6 +2513,7 @@ async def v3_create_project_job_endpoint(
         planning_payload,
         submission_id=submission,
         auto_generate=generate_payload,
+        validate_new=lambda: _require_v3_uploaded_assets_visible(request, asset_ids, authorization),
     )
     replayed = operation.pop("workbench_replayed", False)
     started = not replayed and not operation.get("terminal") and _start_v3_project_planning_background(
@@ -3740,6 +3769,31 @@ def _v3_visual_asset_owner_scope(user_id: int | None) -> str:
     return f"v3_user_{user_id}" if user_id is not None else "local_default"
 
 
+def _require_submission_session(session_id: str, owner: int | None) -> None:
+    session = repository.get_session(session_id)
+    if session is None or session.veyra_user_id != owner:
+        raise HTTPException(404, detail={"code": "session_not_found"})
+
+
+@app.get("/v1/session-submissions/{key}")
+def v1_session_submission(key: str, request: Request, authorization: str = Header(default="")):
+    owner = _veyra_user_id_from_request(request, authorization)
+    session_id = _submission_resource_id("ses_wb_", owner, _workbench_submission_id(key))
+    _require_submission_session(session_id, owner)
+    return _submission_receipt(session_id=session_id)
+
+
+@app.get("/v1/sessions/{session_id}/image-submissions/{key}")
+def v1_image_submission(session_id: str, key: str, request: Request, authorization: str = Header(default="")):
+    owner = _veyra_user_id_from_request(request, authorization)
+    _require_submission_session(session_id, owner)
+    # V1 image jobs keep the exact body key, including legacy non-UUID keys.
+    job = repository.get_job_by_idempotency_key(key, session_id=session_id, owner_id=owner)
+    if job is None:
+        raise HTTPException(404, detail={"code": "image_submission_not_found"})
+    return _submission_receipt(session_id=session_id, job_id=job.id)
+
+
 @app.post("/v1/sessions")
 def create_session_endpoint(
     body: CreateSessionRequest,
@@ -3749,7 +3803,7 @@ def create_session_endpoint(
 ):
     user_id = _require_veyra_user_if_enabled(request, authorization)
     submission = _workbench_submission_id(idempotency_key)
-    session_id = ("ses_wb_" + hashlib.sha256(f"{user_id}:{submission}".encode()).hexdigest()[:32]) if submission else None
+    session_id = _submission_resource_id("ses_wb_", user_id, submission) if submission else None
     session = create_session(body, veyra_user_id=user_id, **({"session_id": session_id} if session_id else {}))
     return session.model_dump(exclude={"veyra_user_id"})
 
@@ -3857,8 +3911,8 @@ async def create_image_job_endpoint(
 ):
     user_id = _veyra_user_id_from_request(request, authorization)
     await _require_v1_session_access(request, body.session_id, authorization, write=True)
-    _require_job_assets_visible(request, body.asset_ids, body.asset_intents, authorization)
     prepared = await submit_image_job(
+        validate_new=lambda: _require_job_assets_visible(request, body.asset_ids, body.asset_intents, authorization),
         session_id=body.session_id,
         prompt=body.prompt,
         asset_mode=body.asset_mode,

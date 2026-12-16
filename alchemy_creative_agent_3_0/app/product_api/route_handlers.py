@@ -5,7 +5,7 @@ from __future__ import annotations
 import base64
 from pathlib import Path
 import re
-from typing import Any
+from typing import Any, Callable
 from urllib.parse import quote
 
 from ..app_shell import get_scenario_hub_contract
@@ -162,8 +162,12 @@ class V3ProductRouteHandlers:
             cover_only=cover_only,
         )
 
-    def post_projects(self, payload: dict[str, Any], *, project_id: str | None = None) -> dict[str, Any]:
-        return self.project_service.create_project(payload, **({"project_id": project_id} if project_id else {})).model_dump(mode="json")
+    def post_projects(
+        self, payload: dict[str, Any], *, project_id: str | None = None, validate_new: Callable[[], None] | None = None,
+    ) -> dict[str, Any]:
+        return self.project_service.create_project(
+            payload, project_id=project_id, validate_new=validate_new,
+        ).model_dump(mode="json")
 
     def get_project(
         self,
@@ -180,9 +184,10 @@ class V3ProductRouteHandlers:
     def begin_project_planning_operation(
         self, project_id: str, payload: dict[str, Any], *, submission_id: str | None = None,
         auto_generate: dict[str, Any] | None = None,
+        validate_new: Callable[[], None] | None = None,
     ) -> dict[str, Any]:
         return self.project_service.begin_project_planning_operation(
-            project_id, payload, submission_id=submission_id, auto_generate=auto_generate,
+            project_id, payload, submission_id=submission_id, auto_generate=auto_generate, validate_new=validate_new,
         )
 
     def complete_project_planning_operation(

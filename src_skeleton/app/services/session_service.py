@@ -10,10 +10,6 @@ VIDEO_PLATFORM_MIGRATION_NOTICE = "视频生成已迁移到 aiself 首页的独�
 
 
 def create_session(request: CreateSessionRequest, *, veyra_user_id: int | None = None, session_id: str | None = None) -> Session:
-    if session_id and (existing := repository.get_session(session_id)):
-        if existing.veyra_user_id != veyra_user_id:
-            raise ValueError("session_owner_mismatch")
-        return existing
     return repository.save_session(
         Session(
             id=session_id or make_id("ses"),
@@ -22,7 +18,8 @@ def create_session(request: CreateSessionRequest, *, veyra_user_id: int | None =
             orchestration_mode=request.orchestration_mode,
             created_at=now_iso(),
             veyra_user_id=veyra_user_id,
-        )
+        ),
+        create_only=session_id is not None,
     )
 
 

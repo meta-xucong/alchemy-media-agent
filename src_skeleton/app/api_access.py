@@ -64,6 +64,7 @@ _WORKBENCH_SURFACES = {"v1", "v2", "v3", "lab"}
 _PRODUCT_PATHS = {
     "GET": [r"projects", rf"projects/{_ID}", "project-outputs", "templates", "workbench-projects",
         rf"projects/{_ID}/planning-operations/{_ID}",
+        rf"project-submissions/{_ID}", rf"projects/{_ID}/job-submissions/{_ID}",
         rf"jobs/{_ID}(?:/export)?", rf"uploads/{_ID}", rf"uploads/{_ID}/content",
         rf"outputs/{_ID}/(?:download|preview|thumbnail)"],
     "POST": ["projects", rf"jobs/{_ID}/resume", rf"projects/{_ID}/jobs", rf"projects/{_ID}/jobs/{_ID}/select",
@@ -77,6 +78,7 @@ _PRODUCT_PATHS = {
 _DELEGATED = {
     "/v1/": ("v1", {
         "GET": [rf"sessions/{_ID}/events", rf"assets/{_ID}(?:/content)?",
+                rf"session-submissions/{_ID}", rf"sessions/{_ID}/image-submissions/{_ID}",
                 rf"image/jobs/{_ID}", "image/history", "veyra/usage", "providers",
                 rf"outputs/{_ID}/(?:download|thumbnail|preview)"],
         "POST": ["sessions", rf"sessions/{_ID}/messages", "assets/upload-url",
