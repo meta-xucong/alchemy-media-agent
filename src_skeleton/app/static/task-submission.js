@@ -39,7 +39,7 @@ function alchemyTaskId() {
 }
 
 // V2 and Lab share one in-flight action per product and signed-in tab.
-// Only the UUID survives a reload. A restored page can read the receipt,
+// Only a submission UUID or accepted V2 run ID survives a reload. A restored page can read the receipt,
 // never reconstruct a paid request from whatever happens to be in the form.
 globalThis.AlchemyReceipts = (() => {
   const products = {
@@ -47,6 +47,7 @@ globalThis.AlchemyReceipts = (() => {
     v2: { button: "v2RunBtn", lookup: "/creative/submissions/" },
   };
   const active = new Map();
+  const watching = new Map();
   const memory = new Map();
   let account = "";
   let token;
@@ -93,7 +94,7 @@ globalThis.AlchemyReceipts = (() => {
     const id = pendingId(ctx);
     const name = (simple ? "v2Simple" : product) + "ReceiptActions";
     let panel = document.getElementById(name);
-    const visible = Boolean(id && !active.has(ctx.slot));
+    const visible = Boolean(id && !active.has(ctx.slot) && !watching.has(ctx.slot));
     if (!visible) {
       if (panel) {
         panel.remove();
@@ -107,7 +108,7 @@ globalThis.AlchemyReceipts = (() => {
     panel.className = actions.className + " receipt-actions";
     const label = document.createElement("span");
     label.className = "micro-copy";
-    label.textContent = "上次提交待确认，查询不会再次扣费。";
+    label.textContent = id.startsWith("run:") ? "原任务已受理，可继续查询进度。" : "上次提交待确认，查询不会再次扣费。";
     const check = document.createElement("button");
     check.type = "button";
     check.className = "button primary";
@@ -116,7 +117,7 @@ globalThis.AlchemyReceipts = (() => {
     start.type = "button";
     start.className = "button ghost";
     start.textContent = "新建另一张";
-    const valid = () => same(ctx) && id === pendingId(ctx) && !active.has(ctx.slot);
+    const valid = () => same(ctx) && id === pendingId(ctx) && !active.has(ctx.slot) && !watching.has(ctx.slot);
     check.onclick = async () => {
       if (!valid()) return;
       check.disabled = start.disabled = true;
@@ -164,7 +165,7 @@ globalThis.AlchemyReceipts = (() => {
   }
 
   async function submit(product, send, path, options, getToken) {
-    const { body, onRecover, receiptOnly, ...args } = options;
+    const { body, onRecover, receiptOnly, followRun, ...args } = options;
     const snapshot = JSON.stringify(body);
     // A quick click can beat the initial account read on a cold page. Resolve
     // the owner before looking up pending receipts or sending any paid POST.
@@ -204,6 +205,9 @@ globalThis.AlchemyReceipts = (() => {
       })));
     };
     async function recover() {
+      if (product === "v2" && previous?.startsWith("run:")) {
+        return validate({ run_id: previous.slice(4) });
+      }
       if (previous) return read();
       try {
         return await post();
@@ -230,7 +234,7 @@ globalThis.AlchemyReceipts = (() => {
     try {
       const result = await promise;
       ensureOwner();
-      remember(ctx, null);
+      remember(ctx, product === "v2" && followRun ? "run:" + result.run_id : null);
       return result;
     } catch (error) {
       if (!same(ctx)) throw changed();
@@ -241,7 +245,76 @@ globalThis.AlchemyReceipts = (() => {
       if (same(ctx)) render(product);
     }
   }
-  return { bind, pending, submit };
+  // Status reads cannot submit or resume settlement. Save the ID across
+  // refreshes until a matching terminal response or an explicit user reset.
+  async function followV2(initial, fresh, getToken, { read, delay, settlement, terminal, update, retry }) {
+    const ctx = current("v2", getToken);
+    const id = "run:" + initial.run_id;
+    const deadline = Date.now() + 20 * 60 * 1000;
+    const later = "查询已暂停，请稍后继续查询原任务。";
+    const accountNotice = "查询已暂停，请确认登录的是原账号。";
+    function pause(message) {
+      throw Object.assign(new Error(message), { pollPaused: true });
+    }
+    function checkOwner() {
+      if (!same(ctx) || pendingId(ctx) !== id || watching.get(ctx.slot) !== ctx) pause(accountNotice);
+    }
+    function finished(run) {
+      if (settlement(run)) pause("图片已保留，结算已暂停。处理后请继续查询原任务。");
+      if (!terminal(run)) return false;
+      remember(ctx, null);
+      return true;
+    }
+    if (watching.has(ctx.slot)) pause(later);
+    watching.set(ctx.slot, ctx);
+    try {
+      checkOwner();
+      render("v2");
+      if (finished(initial)) return initial;
+      let wait = fresh ? 800 : 0;
+      let errors = 0;
+      let visible = false;
+      for (let attempt = 1; ; attempt++) {
+        if (Date.now() + wait >= deadline) pause(later);
+        if (wait) await delay(wait);
+        checkOwner();
+        if (Date.now() >= deadline) pause(later);
+        let run;
+        try {
+          run = await read();
+        } catch (error) {
+          checkOwner();
+          const status = error?.status;
+          if (status === 401 || status === 403) pause(accountNotice);
+          errors++;
+          if (status === 404) {
+            // Only a just-admitted operation can still be reaching the read side.
+            if (!fresh || visible || attempt >= 3) pause("暂时找不到原任务，请核对账号，稍后继续查询。");
+          } else if (errors >= 5 || (status && status < 500 && ![408, 429].includes(status))) {
+            pause(later);
+          }
+          const header = error?.retryAfter?.trim() || "";
+          const minimum = /^\d+$/.test(header) ? Number(header) * 1000 : Date.parse(header) - Date.now();
+          wait = Math.max(2000 * 2 ** (errors - 1), minimum || 0);
+          if (Date.now() + wait >= deadline) pause(later);
+          retry(errors);
+          continue;
+        }
+        checkOwner();
+        if (run?.run_id !== initial.run_id || !run.status) pause("任务编号不匹配，已停止查询，请核对历史记录。");
+        visible = true;
+        errors = 0;
+        wait = 2000;
+        if (finished(run)) return run;
+        update(run, attempt);
+      }
+    } finally {
+      watching.delete(ctx.slot);
+      if (same(ctx)) render("v2");
+    }
+  }
+
+  return { bind, pending, submit, followV2 };
 })();
 
 // One user action owns one immutable request. Only recover a lost transport receipt.

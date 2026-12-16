@@ -14680,12 +14680,17 @@ async function runV2SimpleMode() {
       setSimpleProgress("v2", "retrieving_cases", "正在匹配案例库并提炼可复用视觉结构。");
     }
     if (token !== globalThis.getVeyraToken?.()) throw new Error("Account changed. Check the original account’s history.");
+    let pauseMessage;
     const run = await runV2Creative({
+      onPollPaused: message => { pauseMessage = message; },
       progressTarget: "simple-v2",
       onRunUpdate: updateSimpleProgressFromV2Run,
     });
     renderV2SimpleCaseSummary(run ? "selected" : "idle", run?.selected_cases || []);
-    if (run?.status === "completed") {
+    if (pauseMessage) {
+      finishSimpleProgress("v2", "queued", pauseMessage, "warning");
+      updateSimpleNotice("v2", pauseMessage, "warning");
+    } else if (run?.status === "completed") {
       const notice = v2RunNotice(run);
       finishSimpleProgress("v2", "completed", notice.message, notice.type);
       updateSimpleNotice("v2", notice.message, notice.type);
@@ -16493,7 +16498,7 @@ async function runV2Creative(options = {}) {
   try {
     let queuedRun;
     if (receiptOnly) {
-      queuedRun = await submitV2Run(null, receiptOnly);
+      queuedRun = await submitV2Run(null, receiptOnly, true);
     } else {
       const pendingUploads = v2State.pendingAssetUploads;
       while (pendingUploads.size) {
@@ -16533,7 +16538,7 @@ async function runV2Creative(options = {}) {
         assets: assetPayload,
         edit_source_asset_id: v2State.editSourceAssetId || favoriteReferenceAsset?.asset_id || null,
         output,
-      });
+      }, null, true);
     }
     v2State.currentRun = queuedRun;
     els.v2TraceId.textContent = queuedRun.trace_id || queuedRun.run_id || "planning";
@@ -16541,8 +16546,7 @@ async function runV2Creative(options = {}) {
     if (shouldShowV2ProfessionalProgress(options)) {
       setV2Progress("planning", "任务已创建，Claude Code 中枢开始规划。", "info", { forceNotice: true });
     }
-    const paused = globalThis.syncAlchemySettlement?.("V2", queuedRun, v2Request);
-    const run = v2IsTerminalRun(queuedRun) && !paused ? queuedRun : await pollV2Run(queuedRun.run_id, options);
+    const run = await pollV2Run(queuedRun.run_id, options, queuedRun, !receiptOnly);
     v2State.currentRun = run;
     renderV2Run(run);
     const notice = v2RunNotice(run);
@@ -16560,6 +16564,12 @@ async function runV2Creative(options = {}) {
     await refreshVeyraAccountPanelAfterHistoryChange();
     return run;
   } catch (error) {
+    if (error.pollPaused) {
+      if (shouldShowV2ProfessionalProgress(options)) finishV2Progress("queued", error.message, "warning");
+      options.onPollPaused?.(error.message);
+      updateV2Notice(error.message, "warning");
+      return null;
+    }
     if (error.pendingReceipt) {
       const message = "上次提交待确认，查询不会再次扣费。";
       if (shouldShowV2ProfessionalProgress(options)) finishV2Progress("queued", message, "warning");
@@ -16582,9 +16592,9 @@ async function runV2Creative(options = {}) {
   }
 }
 
-async function submitV2Run(body, receiptOnly = null) {
+async function submitV2Run(body, receiptOnly = null, followRun = false) {
   return globalThis.postAlchemyTask(v2Request, "/creative/runs/async", {
-    method: "POST", taskSubmission: "v2", body, receiptOnly,
+    method: "POST", taskSubmission: "v2", body, receiptOnly, followRun,
     onRecover: async () => {
       updateV2Notice("正在找回原任务的提交回执，请稍候。", "info");
       await v2Delay(2500);
@@ -16592,56 +16602,42 @@ async function submitV2Run(body, receiptOnly = null) {
   }, getVeyraToken);
 }
 
-async function pollV2Run(runId, options = {}) {
-  let attempt = 0;
-  let consecutiveReadErrors = 0;
+async function pollV2Run(runId, options = {}, initial = {run_id: runId}, fresh = false) {
   const showProfessionalProgress = shouldShowV2ProfessionalProgress(options);
-  while (true) {
-    await v2Delay(attempt === 0 ? 800 : 2000);
-    attempt += 1;
-    let run = null;
-    try {
-      run = await readWithTimeout(v2Request, `/creative/runs/${encodeURIComponent(runId)}`);
-      consecutiveReadErrors = 0;
-    } catch (error) {
-      consecutiveReadErrors += 1;
-      const retryDetail = `暂时读不到后台状态，正在继续刷新；已重试 ${consecutiveReadErrors} 次。`;
+  return globalThis.AlchemyReceipts.followV2(initial, fresh, getVeyraToken, {
+    read: () => readWithTimeout(v2Request, "/creative/runs/" + encodeURIComponent(runId)),
+    delay: v2Delay,
+    terminal: v2IsTerminalRun,
+    settlement: run => globalThis.syncAlchemySettlement?.("V2", run, v2Request),
+    retry: errors => {
+      const detail = "暂时读不到任务状态，稍后将自动重试。";
       if (showProfessionalProgress) {
-        setV2Progress(
-          v2State.progressStageKey || "planning",
-          retryDetail,
-          "warning",
-          { forceNotice: consecutiveReadErrors === 1 || consecutiveReadErrors % 5 === 0 }
-        );
+        setV2Progress(v2State.progressStageKey || "planning", detail, "warning", { forceNotice: errors === 1 });
       } else {
-        setSimpleProgress("v2", simpleModeState.v2.progressStageKey || "planning", retryDetail, { type: "warning" });
+        setSimpleProgress("v2", simpleModeState.v2.progressStageKey || "planning", detail, { type: "warning" });
       }
-      continue;
-    }
-
-    v2State.currentRun = run;
-    if (globalThis.syncAlchemySettlement?.("V2", run, v2Request)) continue;
-    els.v2TraceId.textContent = run.trace_id || run.run_id || "planning";
-    options.onRunUpdate?.(run);
-    if (showProfessionalProgress) {
-      updateV2ProgressFromRun(run);
-    }
-    if (attempt === v2RunLongWaitAttempt || (attempt > v2RunLongWaitAttempt && attempt % 30 === 0)) {
-      const stage = refineV2ProgressStage(v2StatusStageMap[run.status] || "planning", run);
-      const longWaitDetail = v2BridgeWaitMessage(run) || "后台仍在运行，页面会持续刷新直到任务明确完成或失败；真实出图可能需要数分钟。";
+    },
+    update: (run, attempt) => {
+      v2State.currentRun = run;
+      els.v2TraceId.textContent = run.trace_id || run.run_id || "planning";
+      options.onRunUpdate?.(run);
       if (showProfessionalProgress) {
-        setV2Progress(stage, longWaitDetail, "info", { forceNotice: true });
-      } else {
-        setSimpleProgress("v2", stage, longWaitDetail);
+        updateV2ProgressFromRun(run);
       }
-    }
-    if (run.prompt_plan || run.orchestrator_decision || run.generation_jobs?.length || run.progress_summary?.message || run.progress_events?.length) {
-      renderV2Run(run);
-    }
-    if (v2IsTerminalRun(run)) {
-      return run;
-    }
-  }
+      if (attempt === v2RunLongWaitAttempt || (attempt > v2RunLongWaitAttempt && attempt % 30 === 0)) {
+        const stage = refineV2ProgressStage(v2StatusStageMap[run.status] || "planning", run);
+        const longWaitDetail = v2BridgeWaitMessage(run) || "后台仍在运行，页面会持续刷新直到任务明确完成或失败；真实出图可能需要数分钟。";
+        if (showProfessionalProgress) {
+          setV2Progress(stage, longWaitDetail, "info", { forceNotice: true });
+        } else {
+          setSimpleProgress("v2", stage, longWaitDetail);
+        }
+      }
+      if (run.prompt_plan || run.orchestrator_decision || run.generation_jobs?.length || run.progress_summary?.message || run.progress_events?.length) {
+        renderV2Run(run);
+      }
+    },
+  });
 }
 
 function v2Delay(ms) {
@@ -19056,6 +19052,7 @@ async function v2Request(path, options = {}) {
     const buildError = (message) => {
       const error = new Error(message || `HTTP ${response.status}`);
       error.status = response.status;
+      error.retryAfter = response.headers?.get?.("Retry-After");
       return error;
     };
     try {
