@@ -44,6 +44,89 @@ def deny(*args,**kw):
     raise HTTPException(404,"removed asset")
 
 
+@pytest.fixture
+def message_session(scope, monkeypatch):
+    from app.services import session_service
+
+    # A message must never invoke the old synchronous generation path.
+    async def forbid(*args, **kwargs):
+        pytest.fail("Message dispatched a provider outside normal submission")
+
+    monkeypatch.setattr(session_service, "create_image_job", forbid, raising=False)
+    sid = scope.client.post("/v1/sessions", headers=scope.owner, json={"project_id": "example"}).json()["id"]
+    return sid, f"/v1/sessions/{sid}/messages"
+
+
+def test_message_never_infers_a_paid_action_from_text(scope, message_session):
+    sid, url = message_session
+    for text, target in [
+        ("不要生成图片，只讲解海报排版", None), ("生成 1 张电商主图", "auto"),
+        ("Generate a poster", "auto"), ("图片", "revise"), ("海报", "batch"),
+    ]:
+        payload = {"text": text, "preferences": {"target": "image", "count": 4}}
+        if target:
+            payload["target"] = target
+        response = scope.client.post(url, json=payload, headers=scope.owner)
+        assert response.status_code == 200
+        assert response.json()["job_ids"] == [] and response.json()["assistant_text"]
+    assert not scope.scheduled and not scope.main.repository.list_jobs(session_id=sid)
+
+
+def test_message_image_validates_before_admission(scope, message_session):
+    sid, url = message_session
+    for name, value in [("count", 0), ("count", 11), ("count", "many"),
+                        ("output_format", "bmp"), ("quality", "unknown"), ("output_compression", 101)]:
+        invalid = {"target": "image", "text": "Poster", "preferences": {name: value}}
+        response = scope.client.post(url, json=invalid, headers=scope.owner)
+        assert response.status_code == 422
+        assert response.json()["diagnostic"]["fields"][0]["path"] == "body.preferences." + name
+    response = scope.client.post(url, json={"target": "image", "text": " "}, headers=scope.owner)
+    assert response.status_code == 422
+    assert response.json()["diagnostic"]["fields"][0]["path"] == "body.text"
+    assert not scope.scheduled and not scope.main.repository.list_jobs(session_id=sid)
+
+
+@pytest.mark.parametrize("key", [JOB_KEY, None])
+def test_message_image_shares_original_job_and_replay_after_restart(scope, message_session, monkeypatch, key):
+    sid, path = message_session
+    fields = {"count": 2, "quality": "high", "output_format": "webp"}
+    shared = {"asset_ids": ["asset_a"]}
+    if key:
+        shared["idempotency_key"] = key
+    body = {**shared, "text": "Poster", "target": "image", "preferences": fields}
+    standard = {**shared, **fields, "session_id": sid, "prompt": "Poster"}
+    check = Mock()
+    monkeypatch.setattr(scope.main, "_require_job_assets_visible", check)
+    assert scope.client.post(path, headers=scope.other, json=body).status_code == 404
+    assert not check.called
+    first = scope.client.post(path, headers=scope.owner, json=body)
+    assert first.status_code == 200 and len(first.json()["job_ids"]) == 1
+    job_id = first.json()["job_ids"][0]
+    assert check.call_count == 1 and scope.scheduled == [job_id]
+    scope.reopen()
+    monkeypatch.setattr(scope.main, "_require_job_assets_visible", deny)
+    replay = scope.client.post(path, headers=scope.owner, json=body)
+    assert replay.json()["job_ids"] == [job_id]
+    same = scope.client.post("/v1/image/jobs", headers=scope.owner, json=standard)
+    assert same.json()["id"] == job_id
+    if key:
+        assert scope.client.get(f"/v1/sessions/{sid}/image-submissions/{key}", headers=scope.owner).json()["job_id"] == job_id
+        assert scope.client.post(path, headers=scope.owner, json={**body, "text": "other"}).status_code == 409
+    assert scope.client.post(path, headers=scope.owner, json={**body, "idempotency_key": KEY}).status_code == 404
+    assert scope.scheduled == [job_id] and len(scope.main.repository.list_jobs(session_id=sid)) == 1
+
+
+def test_concurrent_message_and_image_job_only_schedule_once(scope, message_session):
+    sid, path = message_session
+    message = {"text": "Poster", "target": "image", "idempotency_key": JOB_KEY}
+    direct = {"prompt": "Poster", "session_id": sid, "idempotency_key": JOB_KEY}
+    with ThreadPoolExecutor(max_workers=2) as workers:
+        a = workers.submit(scope.client.post, path, headers=scope.owner, json=message)
+        b = workers.submit(scope.client.post, "/v1/image/jobs", headers=scope.owner, json=direct)
+        assert a.result().json()["job_ids"] == [b.result().json()["id"]] == scope.scheduled
+    assert len(scope.main.repository.list_jobs(session_id=sid)) == 1
+
+
 @pytest.mark.parametrize("v3",[False,True])
 def test_lookup_replay_after_restart_with_expired_inputs(scope, monkeypatch, v3):
     s=scope

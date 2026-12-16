@@ -13,7 +13,6 @@ from types import SimpleNamespace
 from app import main
 from app.repositories import repository
 from app.schemas import GenerationJob, GenerationOutput, JobStatus, Session
-from app.services import session_service
 from app.storage import media_store
 
 
@@ -66,25 +65,26 @@ def test_v1_session_owner_is_server_assigned_and_enforced_for_sse_and_writes(tmp
 
     async def capture_owned_image_job(**kwargs):
         image_job_kwargs.update(kwargs)
-        return SimpleNamespace(id="job_owned_message")
+        return SimpleNamespace(job=SimpleNamespace(id="job_owned_message"), request=None)
 
-    monkeypatch.setattr(session_service, "create_image_job", capture_owned_image_job)
+    monkeypatch.setattr(main, "submit_image_job", capture_owned_image_job)
     owned_message = client.post(
         f"/v1/sessions/{session_id}/messages",
         json={"text": "create an image", "target": "image"},
         headers=owner_headers,
     )
     assert owned_message.status_code == 200
+    assert owned_message.json()["job_ids"] == ["job_owned_message"]
     assert image_job_kwargs["veyra_user_id"] == 41
 
     message_called = False
 
-    async def unexpected_handle_message(*args, **kwargs):
+    def unexpected_handle_message(*args, **kwargs):
         nonlocal message_called
         message_called = True
         raise AssertionError("foreign session message must be rejected before message handling")
 
-    monkeypatch.setattr(main, "handle_message", unexpected_handle_message)
+    monkeypatch.setattr(main, "message_image_request", unexpected_handle_message)
     denied_message = client.post(
         f"/v1/sessions/{session_id}/messages",
         json={"text": "hello", "target": "auto"},

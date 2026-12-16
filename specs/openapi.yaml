@@ -351,8 +351,13 @@ components:
           items: { type: string }
         target:
           type: string
-          description: The legacy video value is accepted only to return migration guidance and never creates a job.
+          default: auto
+          description: Only explicit image authorizes a paid job. All other targets return guidance and no job IDs. The legacy video value returns migration guidance.
           enum: [auto, image, video, revise, batch]
+        idempotency_key:
+          type: string
+          pattern: '^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$'
+          description: For image use a persistent per-order key in the body, shared with /v1/image/jobs in this session.
         preferences:
           type: object
           additionalProperties: true

@@ -3,6 +3,7 @@ from __future__ import annotations
 from enum import Enum
 from typing import Any, Literal
 from pydantic import BaseModel, Field, field_validator
+from app.developer_contract import ID as PUBLIC_ID
 
 
 class JobStatus(str, Enum):
@@ -377,7 +378,13 @@ class Session(BaseModel):
 class MessageRequest(BaseModel):
     text: str
     asset_ids: list[str] = Field(default_factory=list)
-    target: Literal["auto", "image", "video", "revise", "batch"] = "auto"
+    target: Literal["auto", "image", "video", "revise", "batch"] = Field(
+        default="auto", description="Only explicit image authorizes generation. All other targets return guidance only.",
+    )
+    idempotency_key: str | None = Field(
+        default=None, pattern=f"^{PUBLIC_ID}$",
+        description="For image, use the same body key as /v1/image/jobs. Prefer a new UUID v4 per confirmed order.",
+    )
     preferences: dict[str, Any] = Field(default_factory=dict)
 
 

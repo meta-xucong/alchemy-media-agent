@@ -25,6 +25,7 @@ from urllib.parse import parse_qs, quote, unquote, urlencode, urlsplit
 from uuid import UUID, uuid4
 
 from fastapi import BackgroundTasks, FastAPI, Header, HTTPException, Query, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import ValidationError
@@ -129,7 +130,8 @@ from app.services.image_service import (
 )
 from app.services.media_acceleration import signed_output_url as signed_v1_output_url
 from app.services.retention_settings import get_retention_settings, save_retention_settings
-from app.services.session_service import create_session, handle_message
+from app.services.session_service import create_session, message_image_request, message_response
+from app.developer_messages import wants_english
 from app.services.v3_veyra_billing import V3VeyraImageBilling
 from app.services.veyra_auth import (
     VeyraAuthDisabled,
@@ -3925,10 +3927,24 @@ def create_session_endpoint(
 
 
 @app.post("/v1/sessions/{session_id}/messages")
-async def send_message(session_id: str, body: MessageRequest, request: Request, authorization: str = Header(default="")):
+async def send_message(session_id: str, body: MessageRequest, request: Request, background_tasks: BackgroundTasks,
+                       authorization: str = Header(default="")):
     user_id = await _require_v1_session_access(request, session_id, authorization, write=True)
-    _require_job_assets_visible(request, body.asset_ids, None, authorization)
-    return await handle_message(session_id, body, veyra_user_id=user_id)
+    try:
+        image = message_image_request(session_id, body)
+    except ValidationError as exc:
+        errors = exc.errors(include_input=False, include_url=False)
+        for error in errors:
+            loc = error["loc"]
+            error["loc"] = ("body", "text") if loc == ("prompt",) else ("body", "preferences", *loc)
+        raise RequestValidationError(errors) from None
+    job_id = None
+    if image is not None:
+        job = await _admit_v1_image(image, request, background_tasks, authorization, user_id)
+        job_id = job.id
+    else:
+        _require_job_assets_visible(request, body.asset_ids, None, authorization)
+    return message_response(body, job_id, english=wants_english(request.headers.get("accept-language", "")))
 
 
 @app.get("/v1/sessions/{session_id}/events")
@@ -4027,6 +4043,14 @@ async def create_image_job_endpoint(
 ):
     user_id = _veyra_user_id_from_request(request, authorization)
     await _require_v1_session_access(request, body.session_id, authorization, write=True)
+    job = await _admit_v1_image(body, request, background_tasks, authorization, user_id)
+    from app.services.primary_image_transport import public_image_job
+    return public_image_job(job)
+
+
+async def _admit_v1_image(body: CreateImageJobRequest, request: Request, background_tasks: BackgroundTasks,
+                          authorization: str, user_id: int | None):
+    """Both V1 entry points share admission, replay and the single background dispatch."""
     prepared = await submit_image_job(
         validate_new=lambda: _require_job_assets_visible(request, body.asset_ids, body.asset_intents, authorization),
         session_id=body.session_id,
@@ -4049,8 +4073,7 @@ async def create_image_job_endpoint(
     )
     if prepared.request and prepared.job.status not in {"ready", "failed", "provider_not_configured", "rejected", "canceled"}:
         background_tasks.add_task(run_submitted_image_job, prepared.job.id, prepared.request, edit=prepared.edit)
-    from app.services.primary_image_transport import public_image_job
-    return public_image_job(prepared.job)
+    return prepared.job
 
 
 def _list_image_history_sync(

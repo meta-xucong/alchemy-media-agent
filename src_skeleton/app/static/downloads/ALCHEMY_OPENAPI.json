@@ -1892,6 +1892,19 @@
             "title": "Asset Ids",
             "type": "array"
           },
+          "idempotency_key": {
+            "anyOf": [
+              {
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "For image, use the same body key as /v1/image/jobs. Prefer a new UUID v4 per confirmed order.",
+            "title": "Idempotency Key"
+          },
           "preferences": {
             "additionalProperties": true,
             "title": "Preferences",
@@ -1899,6 +1912,7 @@
           },
           "target": {
             "default": "auto",
+            "description": "Only explicit image authorizes generation. All other targets return guidance only.",
             "enum": [
               "auto",
               "image",
@@ -7848,7 +7862,7 @@
     },
     "/v1/sessions/{session_id}/messages": {
       "post": {
-        "description": "May incur charges. Do not repeat to recover a lost response.",
+        "description": "May incur charges. Do not repeat to recover a lost response. Only target=image authorizes a paid job. All other targets return job_ids=[] with guidance. Save the body key before sending. Look up the original session and key if the response is lost. Use a new key per operation. Never change the body on retry.",
         "operationId": "v1_post_sessions_session_id_messages",
         "parameters": [
           {
@@ -7875,7 +7889,23 @@
           "2XX": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "properties": {
+                    "assistant_text": {
+                      "type": "string"
+                    },
+                    "job_ids": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
+                    "message_id": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                }
               }
             },
             "description": "Check task status and diagnostic even on HTTP success."
@@ -7894,7 +7924,7 @@
           "v1"
         ],
         "x-alchemy-billing": "generation",
-        "x-alchemy-idempotency": "none"
+        "x-alchemy-idempotency": "body.idempotency_key"
       }
     },
     "/v1/veyra/usage": {

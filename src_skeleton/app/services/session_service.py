@@ -1,8 +1,7 @@
 from __future__ import annotations
 
 from app.repositories import repository
-from app.schemas import CreateSessionRequest, MessageRequest, MessageResponse, Session
-from app.services.image_service import create_image_job
+from app.schemas import CreateImageJobRequest, CreateSessionRequest, MessageRequest, MessageResponse, Session
 from app.services.utils import make_id, now_iso
 
 
@@ -23,45 +22,33 @@ def create_session(request: CreateSessionRequest, *, veyra_user_id: int | None =
     )
 
 
-async def handle_message(
-    session_id: str,
-    request: MessageRequest,
-    *,
-    veyra_user_id: int | None = None,
-) -> MessageResponse:
-    target = _resolve_target(request)
-    job_ids: list[str] = []
-    if target == "unsupported_video":
-        assistant_text = VIDEO_PLATFORM_MIGRATION_NOTICE
-    elif target == "image":
-        job = await create_image_job(
-            session_id=session_id,
-            prompt=request.text,
-            asset_ids=request.asset_ids,
-            count=int(request.preferences.get("count", 1)),
-            size=request.preferences.get("size"),
-            quality=request.preferences.get("quality", "auto"),
-            output_format=request.preferences.get("output_format", "png"),
-            background=request.preferences.get("background"),
-            moderation=request.preferences.get("moderation"),
-            output_compression=request.preferences.get("output_compression"),
-            provider_preference=request.preferences.get("provider_preference"),
-            veyra_user_id=veyra_user_id,
-        )
-        job_ids.append(job.id)
-        assistant_text = "已创建图片生成任务。"
+def message_image_request(session_id: str, request: MessageRequest) -> CreateImageJobRequest | None:
+    """Only the caller's explicit target authorizes a paid submission."""
+    if request.target != "image":
+        return None
+    # Never allow preferences to redirect the session, change assets or replace the order key.
+    options = ("count", "size", "size_mode", "quality", "output_format", "background",
+               "moderation", "output_compression", "provider_preference", "work_intensity")
+    return CreateImageJobRequest(
+        session_id=session_id, prompt=request.text, asset_ids=request.asset_ids,
+        idempotency_key=request.idempotency_key,
+        **{name: request.preferences[name] for name in options if name in request.preferences},
+    )
+
+
+def message_response(request: MessageRequest, job_id: str | None, *, english: bool) -> MessageResponse:
+    if job_id:
+        text = "Image task accepted. Check its status using job_ids[0]." if english else "已受理图片生成任务，请按返回的任务编号查询进度。"
+    elif request.target == "video" or (request.target == "auto" and
+                                       ("视频" in request.text or "video" in request.text.lower())):
+        text = "Video generation has moved to aiself." if english else VIDEO_PLATFORM_MIGRATION_NOTICE
+    elif request.target == "revise":
+        text = ("No job created. Use /v1/image/jobs/{job_id}/revise with the original output ID."
+                if english else "未创建任务。请用原图编号调用 /v1/image/jobs/{job_id}/revise 改图。")
+    elif request.target == "batch":
+        text = ("No job created. Confirm the image count, then use /v1/image/jobs with count."
+                if english else "未创建任务。请先确认张数，再通过 /v1/image/jobs 的 count 指定数量。")
     else:
-        assistant_text = "我可以帮你创建生图任务或继续炼金。"
-    return MessageResponse(message_id=make_id("msg"), assistant_text=assistant_text, job_ids=job_ids)
-
-
-def _resolve_target(request: MessageRequest) -> str:
-    if request.target == "video":
-        return "unsupported_video"
-    if request.target != "auto":
-        return request.target
-    if "视频" in request.text or "video" in request.text.lower():
-        return "unsupported_video"
-    if any(token in request.text for token in ["生成", "图片", "海报", "主图", "封面"]):
-        return "image"
-    return "chat"
+        text = ('No job created. Only send target="image" after the user confirms paid generation.'
+                if english else '未创建任务。如需生图，请先确认付费，再明确传入 target="image"。')
+    return MessageResponse(message_id=make_id("msg"), assistant_text=text, job_ids=[job_id] if job_id else [])

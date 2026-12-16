@@ -83,6 +83,10 @@ node run.mjs v1 --generate order-v1 --prompt "A ceramic mug by a window"
 
 应用可自定 `project_id`，示例用 `randomUUID()` 生成，不必先创建 V3 项目。用 `POST /v1/sessions` 的 `id` 作为 `session_id`，再 `POST /v1/image/jobs`。会话用请求头 `Idempotency-Key`，生图用 JSON 中独立的 `idempotency_key`。按生图返回的 `id` 查询 `GET /v1/image/jobs/{id}`，`ready` 后下载 `outputs[].url`。
 
+**旧消息接口兼容说明**　`POST /v1/sessions/{session_id}/messages` 只有明确传入 `target="image"` 才能发起付费操作。省略 target 或传 auto、video、batch、revise 时只返回指引和空的 `job_ids`。原来依赖自动识别的应用应先确认用户同意付费，再明确选择 image。改图请用 `/v1/image/jobs/{job_id}/revise`。
+
+生图时把每笔订单的 `idempotency_key` 放在 JSON 顶层，图片参数放在 `preferences` 中。与标准生图入口共用同一会话、提交键和请求内容。用 `job_ids[0]` 查询进度，HTTP 200 不代表交付完成。无键旧调用仍可用，相同内容可能复用已有任务。丢失回执先按第 5 节查原单，不要换入口重新提交。
+
 ### V2 · 模板加参考图
 
 ```text

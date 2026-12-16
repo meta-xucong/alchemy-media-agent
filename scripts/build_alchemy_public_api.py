@@ -208,6 +208,8 @@ def response_content(method, product, route):
             return json_content(record("project_id", "operation_id", "job_id"))
         if "/planning-operations/" in route:
             return json_content(record("operation_id", "state", "job_id", terminal={"type": "boolean"}))
+    if product == "v1" and route == "sessions/{session_id}/messages":
+        return json_content(record("message_id", "assistant_text", job_ids={"type": "array", "items": {"type": "string"}}))
     if product == "lab" and route.startswith(("rare-style-explorer/submissions/", "rare-style-explorer/sessions")):
         return json_content(record(session=record("id", "status"), board=record("session_id")))
     if product == "v2" and (route.startswith("creative/runs") or "/revisions" in route):
@@ -249,12 +251,15 @@ def operation(method, path, product, source, schemas):
     location = "none"
     if any(p["name"] == "Idempotency-Key" for p in params):
         location = "header.Idempotency-Key"
-    if product == "v1" and method == "POST" and route in {"image/jobs", "image/jobs/{job_id}/revise"}:
+    if product == "v1" and method == "POST" and route in {"image/jobs", "image/jobs/{job_id}/revise", "sessions/{session_id}/messages"}:
         location = "body.idempotency_key"
     cost = billing(method, product, route)
     notes = []
     if cost == "generation":
         notes.append("May incur charges. Do not repeat to recover a lost response.")
+    if product == "v1" and route == "sessions/{session_id}/messages":
+        notes.append("Only target=image authorizes a paid job. All other targets return job_ids=[] with guidance. "
+                     "Save the body key before sending. Look up the original session and key if the response is lost.")
     if product == "v3" and method == "POST" and route == "projects/{project_id}/jobs":
         notes.append("Only active templates with auto_generate use the durable submission key and authorize generation. Without auto_generate this is synchronous planning.")
     if cost == "settlement":

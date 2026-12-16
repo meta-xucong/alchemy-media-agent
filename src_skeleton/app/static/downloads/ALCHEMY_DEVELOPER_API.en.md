@@ -83,6 +83,10 @@ node run.mjs v1 --generate order-v1 --prompt "A ceramic mug by a window"
 
 Your app assigns `project_id`. The example uses `randomUUID()`. No V3 project is needed. Take `id` from `POST /v1/sessions` as `session_id` for `POST /v1/image/jobs`. Use the `Idempotency-Key` header for the session and a separate JSON `idempotency_key` for generation. Poll `GET /v1/image/jobs/{id}` using the image job ID. At `ready` download `outputs[].url`.
 
+**Legacy messages**　Only an explicit `target="image"` on `POST /v1/sessions/{session_id}/messages` can start a paid task. Omitting target or using auto, video, batch or revise returns guidance and empty `job_ids`. If you relied on automatic routing, confirm payment with the user before setting image. Use `/v1/image/jobs/{job_id}/revise` for revisions.
+
+Send a per-order `idempotency_key` at the top level of the JSON body and put image options in `preferences`. This uses the same session, task key and request content as the standard image endpoint. Check `job_ids[0]` for progress. HTTP 200 alone does not confirm delivery. Legacy requests without a key still work and may reuse identical tasks. If the receipt is lost, follow section 5 before taking any other action. Do not resubmit through another endpoint.
+
 ### V2 · Template with a reference
 
 ```text

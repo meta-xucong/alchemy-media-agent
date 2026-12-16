@@ -31,6 +31,11 @@ def test_published_operations_match_policy_and_packaged_tools():
         assert op["x-alchemy-idempotency"] in {"none", "header.Idempotency-Key", "body.idempotency_key"}
         assert "default" in op["responses"]
     assert operations["POST", "/v1/image/jobs"]["x-alchemy-idempotency"] == "body.idempotency_key"
+    messages = operations["POST", "/v1/sessions/{session_id}/messages"]
+    assert messages["x-alchemy-idempotency"] == "body.idempotency_key"
+    assert messages["x-alchemy-billing"] == "generation" and "target=image" in messages["description"]
+    response = messages["responses"]["2XX"]["content"]["application/json"]["schema"]
+    assert response["properties"]["job_ids"]["items"]["type"] == "string"
     assert operations["POST", "/api/v2/creative/runs/async"]["x-alchemy-idempotency"] == "header.Idempotency-Key"
     for p in ("v1","v2","v3","lab"):
         flow = spec["x-alchemy-recovery"][p]

@@ -4791,7 +4791,7 @@ def test_openapi_paths_are_implemented():
     assert expected <= actual
 
 
-def test_send_message_auto_routes_to_image_job():
+def test_send_message_auto_never_authorizes_image_job():
     client = TestClient(app)
     session_id = client.post("/v1/sessions", json={"project_id": "proj_test"}).json()["id"]
 
@@ -4802,8 +4802,8 @@ def test_send_message_auto_routes_to_image_job():
 
     assert response.status_code == 200
     body = response.json()
-    assert body["job_ids"]
-    assert "图片生成任务" in body["assistant_text"]
+    assert body["job_ids"] == []
+    assert 'target="image"' in body["assistant_text"]
 
 
 def test_unknown_provider_returns_controlled_error_instead_of_500():

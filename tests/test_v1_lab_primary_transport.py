@@ -708,7 +708,8 @@ def test_lab_public_projection_exposes_bridge_wait_state_without_mutating_sessio
     assert '600 秒' in timed_out['progress']['message']
 
 
-def test_billing_response_loss_reuses_outputs_and_debit_key_before_ack(runtime, monkeypatch):
+@pytest.mark.parametrize("entry", ["direct", "message"])
+def test_billing_response_loss_reuses_outputs_and_debit_key_before_ack(runtime, monkeypatch, entry):
     bridge, api = runtime
     debit_keys = []; charged = set(); preflights = []; account = {"balance": 2}
     rule = SimpleNamespace(enabled=True, charge_amount=2, key='fixture_rule', source='fixture')
@@ -731,7 +732,31 @@ def test_billing_response_loss_reuses_outputs_and_debit_key_before_ack(runtime, 
     monkeypatch.setattr(images, 'ensure_sufficient_balance', balance)
     monkeypatch.setattr(images, 'debit_balance', debit)
     monkeypatch.setattr(images, 'record_veyra_usage', lambda record: None)
-    first = asyncio.run(submit(veyra_user_id=41))
+    if entry == "message":
+        from fastapi.testclient import TestClient
+        from app import main
+
+        async def owner(*args, **kwargs):
+            return 41
+
+        monkeypatch.setattr(main, "_require_v1_session_access", owner)
+        monkeypatch.setattr(main, "_veyra_user_id_from_request", lambda *_: 41)
+        sid = main.create_session(main.CreateSessionRequest(project_id="message"), veyra_user_id=41).id
+        client = TestClient(main.app)
+        path = f"/v1/sessions/{sid}/messages"
+        message = {"text": "Landscape", "target": "image", "idempotency_key": "same_order",
+                   "preferences": {"provider_preference": "fixture_api"}}
+        assert client.post(path, json={**message, "target": "auto"}).json()["job_ids"] == []
+        assert not debit_keys and bridge.creates == 0
+        job_id, = client.post(path, json=message).json()["job_ids"]
+        first = repository.get_job(job_id)
+        assert client.post(path, json=message).json()["job_ids"] == [job_id]
+        direct = {"session_id": sid, "prompt": message["text"], "idempotency_key": "same_order",
+                  **message["preferences"]}
+        assert client.post("/v1/image/jobs", json=direct).json()["id"] == job_id
+        assert len(debit_keys) == bridge.creates == 1
+    else:
+        first = asyncio.run(submit(veyra_user_id=41))
     assert first.status == JobStatus.generating and not first.outputs and not bridge.acks
     output_id = first.raw_response_summary[primary.KEY]['outputs'][0]['id']
     assert media_store.output_publication_blocked(output_id)
