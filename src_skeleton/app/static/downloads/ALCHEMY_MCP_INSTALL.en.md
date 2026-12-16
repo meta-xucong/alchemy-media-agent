@@ -6,9 +6,9 @@ Your Alchemy API key determines which tools are available across V1, V2, V3, and
 
 ## Set up with Codex
 
-1. Open [Alchemy MCP setup](https://alchemy.aiself.vip/mcp-download), select English if needed, and choose **Copy Codex setup instructions**. Paste them into a Codex chat. You can also copy the instructions from **API & MCP** when you create a key.
+1. Open [Alchemy MCP setup](https://alchemy.aiself.vip/mcp-download), select English if needed, and choose **Copy Codex setup instructions**. Paste them into a Codex chat. You can also copy the instructions from **Open Platform** when you create a key.
 2. Codex can read this guide, download and extract the [ZIP package](https://alchemy.aiself.vip/static/downloads/alchemy-api-mcp-v1.zip), and configure the local STDIO server `alchemy_api`.
-3. Sign in to [Alchemy API & MCP](https://alchemy.aiself.vip/api-access) and create an API key. Alchemy shows the full key once. Enter it in your local Codex MCP settings.
+3. Sign in to [Alchemy API keys](https://alchemy.aiself.vip/api-access) and create an API key. Alchemy shows the full key once. Enter it in your local Codex MCP settings.
 4. Save the settings and open a new Codex chat. Ask Codex to run `alchemy_list_capabilities` to verify access. This check is read-only.
 
 ## Manual setup
@@ -90,4 +90,4 @@ All four workbench products support 1:1, 2:3, 3:2, 3:4, 4:3, 4:5, 5:4, 9:16, and
 - Alchemy handles account ownership, permissions, reviews, storage, and billing.
 - Read-only checks do not create image tasks. Generation can change account data and is billed under your existing account rules.
 - If a write times out and the result is uncertain, check for the existing project or task before resubmitting.
-- Revoke keys you no longer use from Alchemy's **API & MCP** page.
+- Revoke keys you no longer use from Alchemy's **Open Platform** page.

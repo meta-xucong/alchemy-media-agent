@@ -463,6 +463,10 @@ def _shell_versioned_assets() -> dict[str, Path]:
         "__V2_RESPONSE_MODE_VERSION__": STATIC_DIR / "v2-response-mode.js",
         "__ACCOUNT_ACCESS_VERSION__": STATIC_DIR / "account-access.js",
         "__MCP_SETUP_JS_VERSION__": STATIC_DIR / "mcp-setup.js",
+        "__PLATFORM_JS_VERSION__": STATIC_DIR / "open-platform.js",
+        "__PLATFORM_CSS_VERSION__": STATIC_DIR / "open-platform.css",
+        "__LOCALE_CATALOG_VERSION__": STATIC_DIR / "alchemy-locale-en.js",
+        "__DEVELOPER_KIT_VERSION__": STATIC_DIR / "downloads" / "alchemy-developer-kit.zip",
         "__NODE_REWARDS_VERSION__": STATIC_DIR / "node-rewards.js",
         "__MOBILE_STYLES_VERSION__": MOBILE_STATIC_DIR / "mobile.css",
         "__MOBILE_APP_VERSION__": MOBILE_STATIC_DIR / "mobile.js",
@@ -4787,12 +4791,15 @@ def api_access_page():
     return response
 
 
+@app.get("/open-platform", include_in_schema=False)
 @app.get("/mcp-download", include_in_schema=False)
 def mcp_download_page():
     response = _asset_versioned_shell_response(STATIC_DIR / "mcp-download.html", extra_assets={
         "__MCP_BUNDLE_VERSION__": STATIC_DIR / "downloads" / "alchemy-api-mcp-v1.zip",
         "__MCP_GUIDE_VERSION__": STATIC_DIR / "downloads" / "ALCHEMY_MCP_INSTALL.md",
         "__MCP_GUIDE_EN_VERSION__": STATIC_DIR / "downloads" / "ALCHEMY_MCP_INSTALL.en.md",
+        "__DEVELOPER_GUIDE_VERSION__": STATIC_DIR / "downloads" / "ALCHEMY_DEVELOPER_API.md",
+        "__DEVELOPER_GUIDE_EN_VERSION__": STATIC_DIR / "downloads" / "ALCHEMY_DEVELOPER_API.en.md",
     })
     response.headers["Cache-Control"] = "no-store"
     response.headers["Referrer-Policy"] = "no-referrer"

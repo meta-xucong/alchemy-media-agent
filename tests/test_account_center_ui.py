@@ -164,7 +164,13 @@ def test_home_only_exposes_account_center_api_mcp_entry(native, account_browser,
             expect(page.locator("#accountCenterTitle")).to_be_visible()
         expect(page.locator("#accountAccessPanel")).to_be_visible()
         expect(page.locator("#accountAccessState")).to_have_text("已接入")
-        expect(page.locator('#accountAccessPanel a[href="/mcp-download"]')).to_be_visible()
+        for section in ("mcp", "api", "developer"):
+            expect(page.locator(f'#accountAccessPanel a[href="/open-platform#{section}"]')).to_be_visible()
+        page.evaluate("Object.defineProperty(navigator, 'clipboard', {configurable: true, value: undefined})")
+        page.locator("[data-account-access-copy-address]").click()
+        expect(page.locator("#accountAccessNotice")).to_contain_text("地址已选中")
+        assert page.locator("#accountAccessServiceAddress").evaluate(
+            "el => el.selectionStart === 0 && el.selectionEnd === el.value.length")
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth + 1")
     finally:
         page.close()
@@ -308,7 +314,8 @@ def test_frontend_language_switch_preserves_draft_and_option_values(native, acco
             expect(prompt).to_have_text(original)
         page.goto("https://ui.test/mcp-download")
         expect(page.locator("[data-alchemy-language]")).to_have_value("en")
-        expect(page.locator("h1")).to_have_text("Connect Alchemy to Codex")
+        expect(page.locator("h1")).to_have_text("Open Platform")
+        expect(page.locator("#downloadTitle")).to_have_text("Connect Alchemy to Codex")
         assert page.locator("a[href*='guide.md']:visible").get_attribute("href").startswith(
             "/mcp-download/guide.md?lang=en"
         )

@@ -172,7 +172,7 @@ def test_v2_mode_roundtrip_and_english_ui(native, browser, width):
         expect(row.locator("option:checked")).to_have_attribute("label", "Compact")
         expect(page.locator("#developer-guide summary")).to_have_text("Developer setup and troubleshooting")
         page.locator("#developer-guide summary").click()
-        expect(page.locator("#developer-guide a")).to_have_attribute("href", "/static/downloads/ALCHEMY_DEVELOPER_API.md")
+        expect(page.locator("#developer-guide a:visible")).to_have_attribute("href", "/static/downloads/ALCHEMY_DEVELOPER_API.en.md")
         assert "recoverV2Task" in page.locator("#v2-api-submit-example").text_content()
         assert "async function alchemyJson" in page.locator("#v1-lab-api-submit-example").text_content()
         expect(row.locator(".v2-mode-note")).to_be_visible()
@@ -292,8 +292,8 @@ def test_home_header_keeps_account_entry_without_legacy_api_link(browser,mobile,
         assert page.locator('a[href="/api-access"]').count()==0
         account_button=page.locator("#mobileHeaderAccountBtn" if mobile else "#headerAccountBtn")
         expect(account_button).to_be_visible()
-        installer = page.get_by_role("link", name="MCP 安装")
-        expect(installer).to_have_attribute("href", "/mcp-download")
+        installer = page.get_by_role("link", name="开放平台")
+        expect(installer).to_have_attribute("href", "/open-platform")
         expect(installer).to_be_in_viewport()
         box=account_button.bounding_box()
         assert box["x"]>=0 and box["x"]+box["width"]<=width

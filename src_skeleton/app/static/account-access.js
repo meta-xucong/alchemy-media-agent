@@ -353,7 +353,18 @@
       window.alchemyMcpInstallInstructions(location.origin), event.currentTarget, "安装指令已复制。请粘贴到 Codex 会话。",
     ));
     $("[data-account-access-copy-mcp-env]")?.addEventListener("click", (event) => selectForCopy(mcpConfig(location.origin, state.secret), event.currentTarget));
-    $("[data-account-access-copy-address]")?.addEventListener("click", (event) => selectForCopy(location.origin, event.currentTarget, "服务地址已复制到剪贴板。"));
+    $("[data-account-access-copy-address]")?.addEventListener("click", async (event) => {
+      const button = event.currentTarget;
+      try {
+        await navigator.clipboard.writeText(location.origin);
+        showCopyFeedback(button, true);
+        showNotice("服务地址已复制到剪贴板。");
+      } catch {
+        serviceAddress.focus();
+        serviceAddress.select();
+        showNotice("浏览器未授权直接复制，地址已选中；请使用系统复制操作。");
+      }
+    });
     document.addEventListener("click", (event) => {
       const viewButton = event.target.closest("[data-account-view-target]");
       if (viewButton && accountShell().contains(viewButton)) {

@@ -107,12 +107,13 @@
     </script>
     <link rel="stylesheet" href="/static/styles.css?v=__STATIC_STYLES_VERSION__" />
     <link rel="stylesheet" href="/static/v3-bridge-trial.css?v=__STATIC_APP_VERSION__" />
+    <link rel="stylesheet" href="/static/open-platform.css?v=__PLATFORM_CSS_VERSION__" />
     <link rel="stylesheet" href="/static/alchemy-appearance.css?v=__ALCHEMY_APPEARANCE_CSS_VERSION__" />
     <link rel="stylesheet" href="/static/v2-structured-library.css?v=__V2_STRUCTURED_CSS_VERSION__" />
     <script src="/static/alchemy-appearance.js?v=__ALCHEMY_APPEARANCE_JS_VERSION__"></script>
     <script src="/static/alchemy-logo.js?v=__ALCHEMY_LOGO_JS_VERSION__" defer></script>
     <link rel="stylesheet" href="/static/alchemy-locale.css?v=5">
-    <script src="/static/alchemy-locale-en.js?v=8" defer></script>
+    <script src="/static/alchemy-locale-en.js?v=__LOCALE_CATALOG_VERSION__" defer></script>
     <script src="/static/alchemy-locale.js?v=8" defer></script>
   </head>
   <body data-active-module="image">
@@ -144,7 +145,7 @@
         <div class="header-status">
           <button class="alchemy-theme-toggle surface-switch-link" data-alchemy-appearance type="button" aria-label="切换到深色主题">深色</button>
           <a class="surface-switch-link" href="/h5" aria-label="打开手机版 H5">手机 H5</a>
-          <a class="surface-switch-link" href="/mcp-download">MCP 安装</a>
+          <a class="surface-switch-link" href="/open-platform">开放平台</a>
           <button id="headerAccountBtn" class="surface-switch-link header-action-button" data-tab="account" type="button" aria-pressed="false">我的账户</button>
           <a id="headerAdminSettingsLink" class="surface-switch-link admin-settings-link" href="/admin/billing" hidden>管理员设置</a>
           <span id="providerState" class="state-pill">检查中</span>
@@ -1131,12 +1132,11 @@
 
             <nav class="account-center-nav" aria-label="账户中心子页面" role="tablist">
               <button class="account-center-nav-button active" data-account-view-target="overview" type="button" role="tab" aria-selected="true">账户概览</button>
-              <button class="account-center-nav-button" data-account-view-target="access" type="button" role="tab" aria-selected="false">API 与 MCP</button><button class="account-center-nav-button" data-account-view-target="node-rewards" type="button" role="tab" aria-selected="false">节点奖励</button>
+              <button class="account-center-nav-button" data-account-view-target="access" type="button" role="tab" aria-selected="false">开放平台</button><button class="account-center-nav-button" data-account-view-target="node-rewards" type="button" role="tab" aria-selected="false">节点奖励</button>
             </nav>
-            <div id="veyraAccountLoadNotice" class="account-data-notice" role="status" aria-live="polite" hidden></div>
-
             <div class="account-center-body">
               <div id="accountOverviewPanel" class="account-center-view" data-account-view="overview">
+                <div id="veyraAccountLoadNotice" class="account-data-notice" role="status" aria-live="polite" hidden></div>
                 <div class="module-stack account-module">
                   <section class="panel flow-section veyra-account-panel">
                     <div class="panel-head section-title">
@@ -1146,7 +1146,7 @@
                       </div>
                       <div class="v2-status-actions">
                         <span id="veyraAccountState" class="state-pill">未接入</span>
-                        <button id="accountOpenAccessBtn" class="button secondary" data-account-view-target="access" type="button">管理 API 与 MCP</button>
+                        <button id="accountOpenAccessBtn" class="button secondary" data-account-view-target="access" type="button">打开开放平台</button>
                         <button id="veyraRefreshAccountBtn" class="button secondary" type="button">刷新账户</button>
                       </div>
                     </div>
@@ -1266,22 +1266,28 @@
                 <p class="node-rewards-policy">真实成功交付的图片计奖，测试图片不计奖。奖励积分可转入账户余额。</p>
               </section>
               <section id="accountAccessPanel" class="account-center-view account-access-panel" data-account-view="access" data-account-access hidden>
-                <div class="account-access-hero">
-                  <div>
-                    <p class="eyebrow">Developer Access</p>
-                    <h3>API 与 MCP</h3>
-                    <p>API 让脚本直接调用并生成图片；MCP 让 Codex、Claude 等工具通过同一个账户调用 Alchemy。</p>
-                  </div>
+                <div class="platform-intro">
+                  <div><h3>选择接入方式</h3><p>安装工具、验证权限或下载示例。已有密钥可复用。</p></div>
                   <span id="accountAccessState" class="state-pill">正在验证</span>
                 </div>
-                <div class="account-access-explain">
-                  <article><strong>API 直接调用</strong><span>适合你的脚本、网站或自动化程序，包含创建项目、提交生图和获取结果。  <a href="/api-access#developer-guide">二开接入与错误排查</a></span></article>
-                  <article><strong>MCP 连接工具</strong><span>在 Codex 中调用 Alchemy。<a href="/mcp-download">下载安装包和配置指南</a></span></article>
-                </div>
+                <nav class="platform-links" aria-label="接入方式">
+                  <a href="/open-platform#mcp">
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3v5m8-5v5M5 8h14v3a7 7 0 0 1-14 0zM12 18v4"/></svg>
+                    <span><strong>连接 MCP</strong><small>用 Codex 打开工作台</small></span>
+                  </a>
+                  <a href="/open-platform#api">
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 6-5 6 5 6m10-12 5 6-5 6m-3-15-4 18"/></svg>
+                    <span><strong>调用 API</strong><small>在脚本中验证密钥</small></span>
+                  </a>
+                  <a href="/open-platform#developer">
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 2 10 5-10 5L2 7zM2 12l10 5 10-5M2 17l10 5 10-5"/></svg>
+                    <span><strong>二次开发</strong><small>下载示例与接入教程</small></span>
+                  </a>
+                </nav>
                 <div id="accountAccessNotice" class="account-data-notice" role="status" aria-live="polite" hidden></div>
                 <section class="account-access-endpoint" aria-label="Alchemy 服务地址">
                   <div><strong>服务地址</strong><span>API 和 MCP 都使用这个地址；密钥只在本账户下生效。</span></div>
-                  <div class="account-access-endpoint-actions"><input id="accountAccessServiceAddress" readonly aria-label="Alchemy 服务地址" /><button data-account-access-copy-address class="button compact secondary" type="button">选中地址</button></div>
+                  <div class="account-access-endpoint-actions"><input id="accountAccessServiceAddress" readonly aria-label="Alchemy 服务地址" /><button data-account-access-copy-address class="button compact secondary" type="button">复制地址</button></div>
                 </section>
                 <section class="account-access-card">
                   <div class="account-access-card-head">
@@ -1303,9 +1309,20 @@
             <div class="account-access-dialog-head"><div><p class="eyebrow">One-time Secret</p><h3 id="accountAccessSecretTitle">密钥已创建</h3></div><button data-account-access-close-secret class="modal-close" type="button" aria-label="关闭">×</button></div>
             <p>完整密钥只显示这一次。请先保存；关闭后无法从系统找回。</p>
             <input id="accountAccessSecretInput" class="account-access-secret" readonly aria-label="新建 API 密钥" />
-            <p>首次安装时，把安装指令粘贴到 Codex 会话。密钥和含密钥的配置请留在本机 MCP 设置中。</p>
-            <div class="account-access-dialog-actions"><button data-account-access-copy-secret class="button secondary" type="button">复制密钥</button><button data-account-access-copy-mcp class="button secondary" type="button">复制给 Codex 安装</button><button data-account-access-copy-mcp-env class="button secondary" type="button">复制本机连接配置</button><button data-account-access-copy-api class="button secondary" type="button">复制示例（不含密钥）</button></div>
-            <textarea id="accountAccessManualCopy" class="account-access-manual-copy" hidden readonly></textarea>
+            <div class="platform-secret">
+              <div class="account-access-dialog-actions">
+                <button data-account-access-copy-secret class="button primary" type="button">复制密钥</button>
+                <a href="/static/downloads/alchemy-developer-kit.zip?v=__DEVELOPER_KIT_VERSION__" download>下载二开示例包</a>
+              </div>
+              <p>安装指令可粘贴到 Codex 会话。含密钥的连接配置仅用于本机设置。</p>
+              <div class="account-access-dialog-actions">
+                <button data-account-access-copy-mcp class="button secondary" type="button">复制给 Codex 安装</button>
+                <button data-account-access-copy-mcp-env class="button secondary" type="button">复制本机连接配置</button>
+              </div>
+              <p>V3 示例不含密钥，首次运行会生图并计费。</p>
+              <button data-account-access-copy-api class="button secondary" type="button">复制 V3 生图示例</button>
+            </div>
+            <textarea id="accountAccessManualCopy" class="account-access-manual-copy" aria-label="手动复制" hidden readonly></textarea>
             <p id="accountAccessSecretFeedback" class="account-access-feedback" role="status" aria-live="polite"></p>
             <button data-account-access-close-secret class="button primary" type="button">我已保存，关闭</button>
           </dialog>

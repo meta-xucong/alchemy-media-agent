@@ -6,9 +6,9 @@
 
 ## 让 Codex 帮你安装
 
-1. 打开 [Alchemy MCP 下载与安装](https://alchemy.aiself.vip/mcp-download)，点击「复制给 Codex 安装」，粘贴到 Codex 会话。账户的「API 与 MCP」中新建密钥时也有这个按钮。
+1. 打开 [Alchemy MCP 下载与安装](https://alchemy.aiself.vip/mcp-download)，点击「复制给 Codex 安装」，粘贴到 Codex 会话。账户的「开放平台」中新建密钥时也有这个按钮。
 2. Codex 可以打开安装指南和 [主站 ZIP](https://alchemy.aiself.vip/static/downloads/alchemy-api-mcp-v1.zip)，解压并配置本机 STDIO 服务 `alchemy_api`。
-3. 登录 [Alchemy API 与 MCP](https://alchemy.aiself.vip/api-access)，创建并保存一把 API 密钥。完整密钥只显示一次，请将它填在 Codex 的本机 MCP 设置内。
+3. 登录 [Alchemy API 密钥](https://alchemy.aiself.vip/api-access)，创建并保存一把 API 密钥。完整密钥只显示一次，请将它填在 Codex 的本机 MCP 设置内。
 4. 保存配置并重新打开 Codex 会话。请 Codex 调用 `alchemy_list_capabilities` 查看账户权限。这个调用只查询信息。
 
 ## 手动安装
@@ -88,4 +88,4 @@ Codex 使用 `alchemy_get_workbench_run` 查询同一任务。V3 要同时传回
 - MCP 调用 Alchemy 已有认证 API。账户归属、权限、审核、存储和计费仍由 Alchemy 服务端处理。
 - 查询类工具不会创建生图任务。生成等写操作可能修改账户数据，生图会按账户原有规则计费。
 - 写操作超时且结果不确定时，先查询已有项目或任务，不要直接重复提交。
-- 不再使用时，可在 Alchemy 的 API 与 MCP 页面停用密钥。
+- 不再使用时，可在 Alchemy 的「开放平台」页面停用密钥。

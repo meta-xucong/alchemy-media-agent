@@ -4,19 +4,23 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="referrer" content="no-referrer">
-  <title>下载 Alchemy MCP · Codex</title>
+  <title>开放平台 · Alchemy</title>
   <link rel="stylesheet" href="/static/api-access.css?v=__API_ACCESS_CSS_VERSION__">
-    <link rel="stylesheet" href="/static/alchemy-appearance.css?v=__ALCHEMY_APPEARANCE_CSS_VERSION__" />
-    <script src="/static/alchemy-appearance.js?v=__ALCHEMY_APPEARANCE_JS_VERSION__"></script>
+  <link rel="stylesheet" href="/static/alchemy-appearance.css?v=__ALCHEMY_APPEARANCE_CSS_VERSION__">
+  <link rel="stylesheet" href="/static/open-platform.css?v=__PLATFORM_CSS_VERSION__">
+  <script src="/static/alchemy-appearance.js?v=__ALCHEMY_APPEARANCE_JS_VERSION__"></script>
   <script src="/static/mcp-setup.js?v=__MCP_SETUP_JS_VERSION__" defer></script>
-  <link rel="stylesheet" href="/static/alchemy-locale.css?v=4">
-  <script src="/static/alchemy-locale-en.js?v=4" defer></script>
-  <script src="/static/alchemy-locale.js?v=4" defer></script>
+  <script src="/static/open-platform.js?v=__PLATFORM_JS_VERSION__" defer></script>
+  <link rel="stylesheet" href="/static/alchemy-locale.css?v=8">
+  <script src="/static/alchemy-locale-en.js?v=__LOCALE_CATALOG_VERSION__" defer></script>
+  <script src="/static/alchemy-locale.js?v=8" defer></script>
 </head>
-<body class="access-body">
+<body class="access-body platform-body">
   <header class="access-header">
     <a class="access-brand" href="/">A<span>ALCHEMY</span></a>
-    <nav aria-label="页面导航"><a href="/api-access">API 与 MCP</a><a href="/">返回创作</a><button class="alchemy-theme-toggle surface-switch-link" data-alchemy-appearance type="button" aria-label="切换到深色主题">深色</button>
+    <nav aria-label="页面导航">
+      <a href="/">返回创作</a>
+      <button class="alchemy-theme-toggle surface-switch-link" data-alchemy-appearance type="button" aria-label="切换到深色主题">深色</button>
       <select class="alchemy-language" data-alchemy-language aria-label="界面语言">
         <option value="zh-CN" lang="zh-CN">简体中文</option>
         <option value="en" lang="en">English</option>
@@ -24,39 +28,110 @@
     </nav>
   </header>
   <main class="access-main">
-    <div class="access-heading">
-      <h1>连接 Alchemy 与 Codex</h1>
-      <p>复制安装指令并粘贴到 Codex 会话。Codex 可以从 Alchemy 主站下载安装包，按指南配置本机 MCP。</p>
-    </div>
-    <section class="access-card access-download" aria-labelledby="downloadTitle">
+    <div class="platform-heading">
       <div>
-        <h2 id="downloadTitle">Alchemy API MCP 1.1.0</h2>
-        <p>适用于 Windows、macOS 和 Linux。运行需要 Python 3.10 或更高版本。</p>
-        <p class="access-muted">安装后可调用密钥授权的 V1、V2、V3 和 Alchemy Lab 工具。</p>
-        <p class="access-muted" data-alchemy-lang-only="zh-CN">已有安装可保留密钥。解压新版后更新工作目录，重启 Codex 即可。</p>
-        <p class="access-muted" data-alchemy-lang-only="en">Upgrading? Keep your key, extract the new ZIP, update the working directory, and restart Codex.</p>
+        <h1>开放平台</h1>
+        <p>选择接入方式。已有的 API 密钥可以继续使用。</p>
       </div>
-      <div class="access-download-actions">
+      <a class="access-button secondary" href="/api-access">管理密钥</a>
+    </div>
+    <nav class="platform-links" aria-label="接入方式">
+          <a href="#mcp">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3v5m8-5v5M5 8h14v3a7 7 0 0 1-14 0zM12 18v4"/></svg>
+            <span><strong>连接 MCP</strong><small>用 Codex 打开工作台</small></span>
+          </a>
+          <a href="#api">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 6-5 6 5 6m10-12 5 6-5 6m-3-15-4 18"/></svg>
+            <span><strong>调用 API</strong><small>在脚本中验证密钥</small></span>
+          </a>
+          <a href="#developer">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 2 10 5-10 5L2 7zM2 12l10 5 10-5M2 17l10 5 10-5"/></svg>
+            <span><strong>二次开发</strong><small>下载示例与接入教程</small></span>
+          </a>
+    </nav>
+
+    <section class="access-card platform-panel" data-section="mcp" aria-labelledby="downloadTitle">
+      <div class="platform-guide">
+        <h2 id="downloadTitle">连接 Alchemy 与 Codex</h2>
+        <ol>
+          <li><strong>把安装指令粘贴到 Codex 会话</strong><span>Codex 会下载并配置 MCP。指令中不含密钥。</span></li>
+          <li><strong>在本机 MCP 设置里填入密钥</strong><span>没有密钥？<a href="/api-access">创建 API 密钥</a>。请勿把密钥粘贴到聊天里。</span></li>
+          <li><strong>重启 Codex，验证连接</strong><span>新建会话，让 Codex 运行 <code>alchemy_list_capabilities</code>。通过后说「打开 Alchemy 生图工作台」。</span></li>
+        </ol>
+      </div>
+      <aside class="platform-tool">
+        <h3>Alchemy API MCP 1.1.0</h3>
+        <p>Windows · macOS · Linux<br>Python 3.10+</p>
         <button id="copyMcpInstallInstructions" class="access-button" type="button">复制给 Codex 安装</button>
-        <a class="access-button secondary" href="/static/downloads/alchemy-api-mcp-v1.zip?v=__MCP_BUNDLE_VERSION__" download>下载 MCP 安装包（ZIP）</a>
-        <a class="access-button secondary" href="/mcp-download/guide.md?v=__MCP_GUIDE_VERSION__" data-alchemy-lang-only="zh-CN">完整安装指南（文本）</a>
-        <a class="access-button secondary" href="/mcp-download/guide.md?lang=en&amp;v=__MCP_GUIDE_EN_VERSION__" data-alchemy-lang-only="en">Full setup guide (text)</a>
-      </div>
-      <p id="mcpInstallCopyFeedback" class="access-download-note" role="status" aria-live="polite" hidden></p>
-      <textarea id="mcpInstallManualCopy" class="access-code access-download-note" aria-label="Codex 安装指令" rows="8" readonly hidden></textarea>
+        <p id="mcpInstallCopyFeedback" role="status" aria-live="polite" hidden></p>
+        <textarea id="mcpInstallManualCopy" class="access-code" aria-label="Codex 安装指令" rows="6" readonly hidden></textarea>
+        <a class="platform-file" href="/static/downloads/alchemy-api-mcp-v1.zip?v=__MCP_BUNDLE_VERSION__" download>下载 MCP 安装包（ZIP）</a>
+        <a class="platform-file" href="/mcp-download/guide.md?v=__MCP_GUIDE_VERSION__" data-alchemy-lang-only="zh-CN">完整安装指南（文本）</a>
+        <a class="platform-file" href="/mcp-download/guide.md?lang=en&amp;v=__MCP_GUIDE_EN_VERSION__" data-alchemy-lang-only="en">Full setup guide (text)</a>
+      </aside>
+      <details class="platform-more">
+        <summary>手动配置与升级</summary>
+        <p>解压到固定目录。已安装时更新原服务的工作目录，保留原密钥，重启 Codex。</p>
+        <p>首次安装在 Codex 的 MCP Servers 中添加本地 STDIO 服务。命令为 Python 可执行文件，参数依次为 <code>-m</code> 和 <code>alchemy_api_mcp.server</code>。工作目录选解压目录。</p>
+        <p>本机环境变量</p>
+        <pre><code id="mcpEnv"></code></pre>
+        <a href="/codex-workbench">网页工作台</a>
+      </details>
     </section>
-    <section class="access-card access-help" aria-labelledby="stepsTitle">
-      <h2 id="stepsTitle">手动配置</h2>
-      <ol>
-        <li>下载并解压 ZIP 到一个固定目录，例如 <code>%USERPROFILE%\AlchemyMCP</code>。</li>
-        <li>登录 Alchemy，在 <a href="/api-access">API 与 MCP</a> 页面创建 API 密钥。密钥只显示一次，请自行保存。</li>
-        <li>在 Codex 的 <strong>Settings → MCP Servers → Add server</strong> 中添加本地 STDIO 服务。命令设为 Python 可执行文件；参数为 <code>-m</code> 和 <code>alchemy_api_mcp.server</code>；工作目录设为解压目录。</li>
-        <li>添加环境变量 <code>ALCHEMY_PRODUCT_API_BASE_URL=https://alchemy.aiself.vip</code> 和 <code data-alchemy-lang-only="zh-CN">ALCHEMY_PRODUCT_SESSION_TOKEN=你的 API 密钥</code><code data-alchemy-lang-only="en">ALCHEMY_PRODUCT_SESSION_TOKEN=YOUR_API_KEY</code>，保存后重启 Codex。</li>
-        <li>重开一个 Codex 会话，运行 <code>alchemy_list_capabilities</code> 检查账户权限。</li>
-      </ol>
-      <p>把 API 密钥填在本机 MCP 设置里。连接通过后，可以在 Codex 中说「打开 Alchemy 生图工作台」，或使用 <a href="/codex-workbench">网页工作台</a>。</p>
+
+    <section class="access-card platform-panel" data-section="api" aria-labelledby="apiTitle">
+      <div class="platform-guide">
+        <h2 id="apiTitle">先验证 API 权限</h2>
+        <ol>
+          <li><strong>准备 API 密钥</strong><span><a href="/api-access">创建或管理密钥</a>。完整密钥只显示一次，请及时保存。</span></li>
+          <li><strong>在服务端设置环境变量</strong><span>将密钥保存为 <code>ALCHEMY_API_KEY</code>。不要写进前端代码或安装包。</span></li>
+          <li><strong>运行只读请求</strong><span>选择终端并执行命令，查看返回的 <code>surfaces</code>，确认可用产品。此操作不会生图或扣费。</span></li>
+        </ol>
+      </div>
+      <aside class="platform-tool">
+        <label for="apiShell">选择终端</label>
+        <select id="apiShell">
+          <option value="bash">Bash / zsh · cURL</option>
+          <option value="powershell">Windows · PowerShell</option>
+        </select>
+        <pre tabindex="0"><code id="apiCheck"></code></pre>
+        <button class="access-button" id="copyApiCheck" type="button">复制检查命令</button>
+        <p id="apiCheckStatus" role="status" hidden></p>
+        <a class="platform-file" href="#developer">查看示例与故障排查</a>
+      </aside>
+      <details class="platform-more">
+        <summary>V2 轻量与完整模式怎么选？</summary>
+        <p>轻量模式适合二次开发，保留进度、图片地址、审核结论和错误信息。需要完整提示词和执行记录时，请切换到完整模式。切换后仍可用原密钥查询已有任务。</p>
+      </details>
+    </section>
+
+    <section class="access-card platform-panel" data-section="developer" aria-labelledby="developerTitle">
+      <div class="platform-guide">
+        <h2 id="developerTitle">把生图接入自己的应用</h2>
+        <ol>
+          <li><strong>下载并解压 Node.js 示例包</strong><span>运行 <code>node check.mjs</code>，离线模拟提交后断线、找回原任务。无需密钥。</span></li>
+          <li><strong>确认服务端权限</strong><span>配置 <code>ALCHEMY_API_KEY</code> 后运行 <code>node check.mjs --live</code>，只查询权限。</span></li>
+          <li><strong>选择产品，接入示例</strong><span>提交前保存幂等键和请求体。超时先查原任务，避免重复生图和扣费。</span></li>
+        </ol>
+      </div>
+      <aside class="platform-tool">
+        <h3>二次开发资料包</h3>
+        <p>Node.js 18+ · V1 / V2 / V3 / Lab</p>
+        <a class="access-button" href="/static/downloads/alchemy-developer-kit.zip?v=__DEVELOPER_KIT_VERSION__" download>下载示例包（ZIP）</a>
+        <a class="platform-file" data-alchemy-lang-only="zh-CN" href="/static/downloads/ALCHEMY_DEVELOPER_API.md?v=__DEVELOPER_GUIDE_VERSION__" download>下载接入教程（Markdown）</a>
+        <a class="platform-file" data-alchemy-lang-only="en" href="/static/downloads/ALCHEMY_DEVELOPER_API.en.md?v=__DEVELOPER_GUIDE_EN_VERSION__" download>Download guide (Markdown)</a>
+        <a class="platform-file" href="https://github.com/meta-xucong/alchemy-media-agent/tree/main/src_skeleton/app/static/downloads" target="_blank" rel="noopener noreferrer">在 GitHub 查看资料</a>
+      </aside>
+      <div class="platform-more">
+        <h3>在线示例与排查</h3>
+        <div class="platform-resources">
+          <a href="/api-access#v2-template-guide">V2 模板与任务查询</a>
+          <a href="/api-access#api-retry-guide">V1、V3、Lab 断线恢复</a>
+          <a href="/api-access#developer-guide">错误详情与处理建议</a>
+        </div>
+        <p>示例包默认不会生图。运行 <code>node v3.mjs --generate</code> 会提交真实生图，按账户规则计费。</p>
+      </div>
     </section>
   </main>
-  <footer class="access-footer">Alchemy · 一套账户，一条创作流程</footer>
 </body>
 </html>

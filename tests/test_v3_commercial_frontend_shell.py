@@ -361,7 +361,7 @@ def test_h5_shell_versions_only_assets_referenced_by_the_page(monkeypatch) -> No
     response = TestClient(app).get("/h5?ticket=fixture")
 
     assert response.status_code == 200
-    linked = re.findall(rf'/(?:static|mobile-static)/([^"\s/?]+)\?v={version_marker}"', response.text)
+    linked = re.findall(rf'/(?:static|mobile-static)/(?:downloads/)?([^"\s/?]+)\?v={version_marker}"', response.text)
     assert linked
     assert sorted(computed) == sorted(set(linked))
 

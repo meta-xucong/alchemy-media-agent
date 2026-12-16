@@ -169,8 +169,15 @@
       showCopyFeedback(button, false);
     }
   }
-  const guide = $("developer-guide");
-  if (guide && location.hash === "#developer-guide") guide.open = true;
+  function openGuide() {
+    const id = location.hash.slice(1);
+    if (!app || !["developer-guide", "v2-template-guide", "api-retry-guide", "usageHelp"].includes(id)) return;
+    const guide = $(id);
+    guide.open = true;
+    guide.scrollIntoView({ block: "start" });
+  }
+  openGuide();
+  window.addEventListener("hashchange", openGuide);
   async function start() {
     const epoch = sessionEpoch;
     if (overview) {
@@ -182,6 +189,7 @@
       return;
     }
     if (admin) {
+      $("platformKeyLinks").hidden = true;
       $("pageTitle").textContent = "API 管理";
       $("pageDescription").textContent = "查看密钥使用情况，停用不再需要的访问。账户和费用仍由原系统管理。";
       $("createPanel").hidden = true; $("usageHelp").hidden = true; $("adminSearch").hidden = false;

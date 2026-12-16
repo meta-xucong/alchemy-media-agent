@@ -4,16 +4,17 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="referrer" content="no-referrer">
-  <title>API 与 MCP · Alchemy</title>
+  <title>API 密钥 · Alchemy</title>
   <link rel="stylesheet" href="/static/api-access.css?v=__API_ACCESS_CSS_VERSION__">
     <link rel="stylesheet" href="/static/alchemy-appearance.css?v=__ALCHEMY_APPEARANCE_CSS_VERSION__" />
     <script src="/static/alchemy-appearance.js?v=__ALCHEMY_APPEARANCE_JS_VERSION__"></script>
+  <link rel="stylesheet" href="/static/open-platform.css?v=__PLATFORM_CSS_VERSION__" />
   <script src="/static/mcp-setup.js?v=__MCP_SETUP_JS_VERSION__" defer></script>
   <script src="/static/v2-response-mode.js?v=__V2_RESPONSE_MODE_VERSION__" defer></script>
   <script src="/static/developer-api.js?v=__DEVELOPER_API_VERSION__" defer></script>
   <script src="/static/api-access.js?v=__API_ACCESS_JS_VERSION__" defer></script>
   <link rel="stylesheet" href="/static/alchemy-locale.css?v=4">
-  <script src="/static/alchemy-locale-en.js?v=8" defer></script>
+  <script src="/static/alchemy-locale-en.js?v=__LOCALE_CATALOG_VERSION__" defer></script>
   <script src="/static/alchemy-locale.js?v=4" defer></script>
 </head>
 <body class="access-body">
@@ -28,19 +29,19 @@
     </nav>
   </header>
   <main id="apiAccessApp" class="access-main">
-    <div class="access-heading"><p class="access-eyebrow">连接 · 不改变创作方式</p><h1 id="pageTitle">连接你的工具</h1><p id="pageDescription">创建密钥，连接脚本或 Alchemy MCP。账户与计费规则保持不变。</p></div>
+    <div class="access-heading">
+      <a href="/open-platform">开放平台</a>
+      <h1 id="pageTitle">API 密钥</h1>
+      <p id="pageDescription">创建和管理密钥。API 与 MCP 共用账户权限和计费规则。</p>
+      <nav class="platform-key-links" id="platformKeyLinks" aria-label="接入方式">
+        <a href="/open-platform#mcp">连接 MCP</a>
+        <a href="/open-platform#api">验证 API 权限</a>
+        <a href="/open-platform#developer">二次开发</a>
+        <a href="/static/downloads/alchemy-developer-kit.zip?v=__DEVELOPER_KIT_VERSION__" download>下载二开示例包</a>
+      </nav>
+    </div>
     <section id="accessAlert" class="access-alert" role="status" aria-live="polite" hidden></section>
     <a id="loginLink" class="access-button" href="/" hidden>前往登录</a>
-    <section class="access-card access-download" aria-labelledby="mcpDownloadTitle">
-      <div><span class="access-step">MCP / CODEX</span><h2 id="mcpDownloadTitle">下载 Alchemy MCP</h2>
-        <p>从 Alchemy 下载独立安装包，或把安装指令复制到 Codex 会话，让 Codex 帮你配置。</p>
-        <p class="access-muted">需要 Python 3.10+ 和 Codex。将本页创建的 API 密钥填入本机 MCP 设置。</p>
-      </div>
-      <div class="access-download-actions">
-        <a class="access-button" href="/mcp-download">下载与安装</a>
-      </div>
-      <p class="access-download-note">此包提供账户 API 工具（V1、V2、V3 与 Alchemy Lab）；不包含本地 Native ImageGen / handoff 插件。生图操作仍按账户现有规则计费。</p>
-    </section>
     <section id="createPanel" class="access-card access-create">
       <div><span class="access-step">01 / 创建</span><h2>创建一把 API 密钥</h2><p>像密码一样保管它。默认永久有效，也可选择有限期限；最多同时保留 5 把。</p></div>
       <form id="createKeyForm">
@@ -69,7 +70,8 @@
   const requestId = error.diagnostic?.request_id;
 }</code></pre>
       <p>此处的保存回执和显示文本函数由接入方实现。下方示例包含完整请求和错误处理函数。</p>
-      <a href="/static/downloads/ALCHEMY_DEVELOPER_API.md" download>下载 API 接入和故障排查指南</a>
+      <a data-alchemy-lang-only="zh-CN" href="/static/downloads/ALCHEMY_DEVELOPER_API.md" download>下载 API 接入和故障排查指南</a>
+      <a data-alchemy-lang-only="en" href="/static/downloads/ALCHEMY_DEVELOPER_API.en.md" download>Download the API and troubleshooting guide</a>
     </details>
     <details id="v2-template-guide" class="access-card access-help">
       <summary>V2 API 指定案例模板</summary>
@@ -192,8 +194,8 @@ export async function recoverLabTask(baseUrl, apiKey, task) {
   <dialog id="secretDialog" class="access-dialog" aria-labelledby="secretTitle">
     <div class="access-dialog-body"><span class="access-step">已创建</span><h2 id="secretTitle">保存好，这把钥匙只显示一次</h2><p>离开或关闭此窗口后无法找回。不要分享密钥、示例或包含它的配置。</p>
       <label for="newSecret">完整密钥</label><textarea id="newSecret" class="access-code" readonly rows="2" spellcheck="false"></textarea>
-      <p>首次安装时，把安装指令粘贴到 Codex 会话。密钥请填在本机 MCP 设置中。</p>
-      <div class="access-actions"><button id="copySecret" class="access-button secondary" type="button">复制密钥</button><button id="copyMcp" class="access-button" type="button">复制给 Codex 安装</button></div>
+      <p>安装指令可粘贴到 Codex 会话。含密钥的连接配置仅用于本机设置。</p>
+      <div class="access-actions"><button id="copySecret" class="access-button" type="button">复制密钥</button><button id="copyMcp" class="access-button secondary" type="button">复制给 Codex 安装</button><a class="access-button secondary" href="/static/downloads/alchemy-developer-kit.zip?v=__DEVELOPER_KIT_VERSION__" download>下载二开示例包</a></div>
       <details class="access-help"><summary>API 示例和本机连接配置</summary><p>示例不含密钥。请配置服务端环境变量 ALCHEMY_API_KEY。首次运行会提交一笔 V3 生图，请保留任务和回执文件。</p><div class="access-actions"><button id="copyApi" class="access-button secondary" type="button">复制 V3 API 生图示例</button><button id="copyMcpEnv" class="access-button secondary" type="button">复制本机连接配置</button></div><p>示例和本机连接配置含密钥，请保存在本机。</p></details>
       <p id="secretFeedback" role="status" aria-live="polite"></p><textarea id="manualCopy" class="access-code" aria-label="请手动复制以下内容" readonly rows="5" hidden></textarea>
       <button id="closeSecret" class="access-button secondary access-wide" type="button">我已保存，关闭</button>
