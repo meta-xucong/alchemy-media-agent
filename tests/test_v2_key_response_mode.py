@@ -81,6 +81,9 @@ def test_real_key_resolution_and_gateway_only_default_v2_run_reads(native, monke
 
     async def intercept(self, method, url, **kwargs):
         calls.append((method, urlsplit(url), kwargs["headers"]))
+        if urlsplit(url).path.endswith("/download"):
+            from original_fixture import PNG
+            return httpx.Response(200, content=PNG, headers={"Content-Type": "image/png"})
         return httpx.Response(200, json={"ok": True})
 
     monkeypatch.setenv("ALCHEMY_ACCESS_BRIDGE_SECRET", "gateway-bridge-test")

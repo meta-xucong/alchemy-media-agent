@@ -89,6 +89,7 @@ _CODES = {
     "v2_proxy_timeout": "网关等待 V2 响应超时，任务可能仍在运行。",
     "v2_proxy_unavailable": "网关未能连接 V2 服务。",
     "v2_download_redirect": "V2 原图直出异常，网关已阻止跳转。请保留原任务，稍后只重试下载。",
+    "original_image_invalid": "原图不完整或无法解码。请保留任务编号，只重试原图下载。若仍失败，请提供请求编号联系支持。",
     "v2_invalid_response": "网关没有收到完整的 V2 JSON 对象。",
     "provider_timeout": "等待生图服务响应超时，原任务可能已有结果。",
     "bridge_wait": "原任务仍在等待生图节点确认。",
@@ -331,6 +332,8 @@ def _task_issue(data, product=None):
 
 
 def _phase(status, code, path):
+    if code == "original_image_invalid":
+        return "delivery"
     if code == "billing_finalization_paused":
         return "settlement"
     if status in (401, 403):

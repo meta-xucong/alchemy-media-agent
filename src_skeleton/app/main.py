@@ -82,6 +82,7 @@ from app.schemas import (
     RetentionSettingsRequest,
     RetentionSettingsResponse,
 )
+from app.services.original_delivery import invalid_original, verification_requested, verified_original
 from app.services.history_projection import (
     _job_prompt, _job_asset_intents, _job_asset_vision_profiles,
     _job_provider_input_plan, _job_work_intensity, _job_work_intensity_label,
@@ -2690,6 +2691,8 @@ async def v3_output_download_endpoint(output_id: str, request: Request, authoriz
     if resolved is None:
         raise HTTPException(status_code=404, detail={"code": "v3_output_not_found", "message": "Generated V3 output not found."})
     path, media_type, filename = resolved
+    if verification_requested(request):
+        return await verified_original(path, filename=filename)
     return FileResponse(
         path,
         media_type=media_type,
@@ -3236,13 +3239,13 @@ async def _proxy_v2_request(path: str, request: Request) -> Response:
     headers = _v2_proxy_request_headers(request)
     api_user_id = getattr(getattr(request, "state", None), "alchemy_api_user_id", None)
     api_surfaces = getattr(getattr(request, "state", None), "alchemy_api_key_surfaces", None)
-    key_download = False
-    if type(api_user_id) is int and "v2" in set(api_surfaces or ()):
-        # Stored output URLs and older clients omit direct. Media replication
-        # must never turn a key-authenticated original into a cross-host 302.
-        key_download = request.method == "GET" and path.startswith("outputs/") and path.endswith("/download")
-        if key_download:
-            query = request.url.include_query_params(direct="true").query
+    v2_key = type(api_user_id) is int and "v2" in set(api_surfaces or ())
+    # Older API clients omit direct. Session-based tools can opt into the same check.
+    verify_download = (request.method == "GET" and re.fullmatch(r"outputs/[^/]+/download", path)
+                       and (v2_key or verification_requested(request)))
+    if verify_download:
+        query = request.url.include_query_params(direct="true").query
+    if v2_key:
         if (
             request.method == "GET"
             and request.url.path.rpartition("/")[0] == "/api/v2/creative/runs"
@@ -3288,8 +3291,15 @@ async def _proxy_v2_request(path: str, request: Request) -> Response:
             status_code=502,
             detail={"code": "v2_proxy_unavailable", "message": "V2 local API is not reachable."},
         ) from exc
-    if key_download and upstream.status_code in (301, 302, 303, 307, 308):
+    if verify_download and upstream.status_code in (301, 302, 303, 307, 308):
         raise HTTPException(status_code=502, detail={"code": "v2_download_redirect"})
+    if verify_download and upstream.is_success:
+        size = upstream.headers.get("content-length")
+        encoded = upstream.headers.get("content-encoding", "identity").lower() != "identity"
+        if (upstream.status_code != 200 or "content-range" in upstream.headers
+                or (not encoded and size is not None and size != str(len(upstream.content)))):
+            raise invalid_original()
+        return await verified_original(upstream.content, disposition=upstream.headers.get("content-disposition", ""))
     return Response(
         content=upstream.content,
         status_code=upstream.status_code,
@@ -4232,7 +4242,9 @@ def update_provider_settings(body: RuntimeProviderSettingsRequest, request: Requ
 @app.get("/v1/outputs/{output_id}/download")
 async def download_output(output_id: str, request: Request, authorization: str = Header(default="")):
     await _require_output_visible(request, output_id, authorization)
-    path, _ = await _run_sqlite_api_call(_resolve_output_file, output_id)
+    path, output_format = await _run_sqlite_api_call(_resolve_output_file, output_id)
+    if output_format in {"png", "jpg", "jpeg", "webp"} and verification_requested(request):
+        return await verified_original(path)
     accelerated_url = await signed_v1_output_url(output_id=output_id, source_path=path, storage_root=media_store.root)
     if accelerated_url:
         return RedirectResponse(accelerated_url, status_code=302, headers={"Cache-Control": "private, no-store"})
@@ -4251,6 +4263,8 @@ async def lab_output_media(output_id: str, variant: Literal["download", "preview
             return FileResponse(path, media_type="image/webp", headers=headers)
     else:
         path, _ = await _run_sqlite_api_call(_resolve_output_file, output_id)
+        if verification_requested(request):
+            return await verified_original(path)
     return FileResponse(path, headers=headers)
 
 

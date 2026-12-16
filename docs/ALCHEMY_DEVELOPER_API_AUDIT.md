@@ -77,3 +77,15 @@ The objective for issues 05–07 is to recover what an accepted order has alread
 - The tests use isolated storage, simulated providers, synthetic output records and simulated billing. They establish no additional render or duplicate charge in the covered cases. They do not verify production billing, device networks or a deployed release.
 
 Release the backend support before distributing these clients. An older deployment may lack the job-scoped review list or ignore the additional settlement guards. Existing IDs, legacy routes and the read-only CLI mode remain supported. Deployment and real generation are outside this phase. Next address 08 (new application permissions and spend controls), then 10 (file integrity), 11 (usage accounting contention) and 12 (public contract and diagnostics). Issue 09 was covered in phase 2.
+
+## Follow-up audit of cc374221 · offline phase 4
+
+Issue 08 is closed by product decision. Keep the existing key creation, permissions, revocation and management UI. No additional key controls are required.
+
+### 10 · Original download integrity
+
+A 200 response containing only the eight PNG signature bytes can satisfy the existing client checks, even with an accurate transport length. The clients also write directly to the destination, exposing incomplete files on disk errors. This is a delivery and local persistence defect. Generation, settlement, key permissions and the creative pipeline remain unchanged.
+
+- The authenticated original route owns the encoded file. Decode the original in a bounded worker before returning its byte count and SHA-256 over exactly the bytes served. A MIME label, magic prefix or transport length alone cannot establish readability. Keep redirects out of this path. Preserve ordinary browser previews and legacy non-image delivery.
+- The clients must validate the response and the file written to a private sibling temporary path. Publish a complete file atomically without replacing an existing path. An identical regular file can be reused. Corruption, missing proof, a full disk or a different existing file must leave the original order recoverable. Recovery reads the existing original only.
+- Exercise all four products with isolated HTTP transports and files, including partial, corrupt and mismatched bodies and failed local writes. No deployment, provider calls or real payments are part of this phase.

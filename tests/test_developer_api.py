@@ -2,6 +2,7 @@
 import httpx
 import pytest
 
+from original_fixture import PNG
 from test_api_access_keys import create, headers, native
 
 
@@ -60,12 +61,13 @@ def test_key_download_stays_on_origin_even_after_media_sync(native, monkeypatch,
         requests.append(params)
         if params.get("direct") != ["true"]:
             return httpx.Response(302, headers={"Location": "https://media.invalid/private"})
-        return httpx.Response(200, headers={"Content-Type": "image/png"}, content=b"original")
+        return httpx.Response(200, headers={"Content-Type": "image/png"}, content=PNG)
 
     monkeypatch.setattr(httpx.AsyncClient, "request", send)
     key = create(native)["secret"]
     response = native.client.get(path + query, headers=headers(key), follow_redirects=False)
-    assert response.status_code == 200 and response.content == b"original"
+    assert response.status_code == 200 and response.content == PNG
+    assert response.headers["x-alchemy-original-bytes"] == str(len(PNG))
     assert response.headers["x-request-id"] and "location" not in response.headers
     assert requests == [{"direct": ["true"], **({"version": ["2"]} if "version" in query else {})}]
     # Native session requests keep their existing media acceleration contract.
@@ -180,10 +182,10 @@ def test_failed_job_with_success_http_and_review_only(proxy):
     assert r.json()["generation_jobs"][0]["outputs"] == [output]
 
 
-def test_binary_is_not_decoded_or_wrapped(proxy):
-    response = proxy(httpx.Response(200, content=b"bytes", headers={"Content-Type": "image/png"}),
+def test_original_is_not_reencoded_or_wrapped(proxy):
+    response = proxy(httpx.Response(200, content=PNG, headers={"Content-Type": "image/png"}),
                      path="/api/v2/outputs/out_a/download")
-    assert response.content == b"bytes" and response.headers["content-type"] == "image/png"
+    assert response.content == PNG and response.headers["content-type"] == "image/png"
     assert "no-store" in response.headers["cache-control"]
 
 
