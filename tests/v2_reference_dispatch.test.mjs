@@ -26,7 +26,7 @@ for (const path of ['static/app.js', 'mobile_static/mobile.js']) {
       uploadedAssets: [], selectedTemplateId: 'chosen-case', templates: [] };
     const noop = () => {};
     const context = vm.createContext({
-      v2State:state, els:{ v2CountInput:{value:'1'}, v2TraceId:{}, v2SelectedTemplateLabel:{},
+      simpleModeState:{v2:{}}, v2State:state, els:{ v2CountInput:{value:'1'}, v2TraceId:{}, v2SelectedTemplateLabel:{},
         v2AssetInput:{ files:upload ? [{name:'source.png'}] : [] } },
       Event, buildV2UserPrompt:() => 'A red poster', v2HasGenerationInput:() => true,
       v2RequestedImageProvider:() => 'openai_gpt_image', v2PromptTransformMode:() => 'auto',

@@ -38,9 +38,218 @@ function alchemyTaskId() {
   ).join("");
 }
 
+// V2 and Lab share one in-flight action per product and signed-in tab.
+// Only the UUID survives a reload. A restored page can read the receipt,
+// never reconstruct a paid request from whatever happens to be in the form.
+globalThis.AlchemyReceipts = (() => {
+  const products = {
+    lab: { button: "labGenerateBtn", lookup: "/api/lab/rare-style-explorer/submissions/" },
+    v2: { button: "v2RunBtn", lookup: "/creative/submissions/" },
+  };
+  const active = new Map();
+  const memory = new Map();
+  let account = "";
+  let token;
+  let readToken;
+  const changed = () => new Error("Account changed. Check the original account’s history.");
+  const current = (product, getToken) => {
+    const session = getToken();
+    if (readToken && session !== token) throw changed();
+    return { product, session, getToken, account, slot: "alchemy.receipt." + product + "." + account };
+  };
+  const same = ctx => ctx.session === ctx.getToken() && ctx.account === account;
+
+  function pendingId(ctx) {
+    if (ctx.account) {
+      try {
+        const saved = globalThis.sessionStorage?.getItem(ctx.slot);
+        if (saved) return saved;
+      } catch { /* session storage disabled */ }
+    }
+    const entry = memory.get(ctx.slot);
+    return entry && (ctx.account || entry.session === ctx.session) ? entry.id : null;
+  }
+
+  function remember(ctx, id) {
+    if (id) memory.set(ctx.slot, { id, session: ctx.account ? undefined : ctx.session });
+    else memory.delete(ctx.slot);
+    if (!ctx.account) return;
+    try {
+      if (id) globalThis.sessionStorage?.setItem(ctx.slot, id);
+      else globalThis.sessionStorage?.removeItem(ctx.slot);
+    } catch { /* In a restricted WebView keep the current page protected. */ }
+  }
+
+  function render(product) {
+    renderActions(product, false);
+    if (product === "v2") renderActions(product, true);
+  }
+
+  function renderActions(product, simple) {
+    const primary = globalThis.document?.getElementById(simple ? "v2SimpleRunBtn" : products[product].button);
+    const actions = primary?.closest(simple ? ".simple-actions" : ".composer-actions");
+    if (!actions || !readToken) return;
+    const ctx = current(product, readToken);
+    const id = pendingId(ctx);
+    const name = (simple ? "v2Simple" : product) + "ReceiptActions";
+    let panel = document.getElementById(name);
+    const visible = Boolean(id && !active.has(ctx.slot));
+    if (!visible) {
+      if (panel) {
+        panel.remove();
+        actions.style.removeProperty("display");
+      }
+      return;
+    }
+    if (panel) panel.remove();
+    panel = document.createElement("div");
+    panel.id = name;
+    panel.className = actions.className + " receipt-actions";
+    const label = document.createElement("span");
+    label.className = "micro-copy";
+    label.textContent = "上次提交待确认，查询不会再次扣费。";
+    const check = document.createElement("button");
+    check.type = "button";
+    check.className = "button primary";
+    check.textContent = "继续查询";
+    const start = document.createElement("button");
+    start.type = "button";
+    start.className = "button ghost";
+    start.textContent = "新建另一张";
+    const valid = () => same(ctx) && id === pendingId(ctx) && !active.has(ctx.slot);
+    check.onclick = async () => {
+      if (!valid()) return;
+      check.disabled = start.disabled = true;
+      try {
+        if (product === "lab") await runLabExploration();
+        else if (simple) await runV2SimpleMode();
+        else await runV2Creative();
+      } finally {
+        check.disabled = start.disabled = false;
+      }
+    };
+    start.onclick = () => {
+      if (!valid()) return;
+      const message = document.documentElement.lang.startsWith("en")
+        ? "The previous task may still run. Stop checking it and prepare another? Submitting again may incur a new charge."
+        : "原任务可能仍在执行。停止查询并准备新任务？再次提交可能另行扣费。";
+      if (!globalThis.confirm(message) || !valid()) return;
+      remember(ctx, null);
+      render(product);
+      const notice = "已回到编辑区。原任务可在历史记录中查看。";
+      if (product === "lab") {
+        updateLabNotice(notice);
+        updateLabSessionState("待命");
+        if (els.labProgress) els.labProgress.textContent = "";
+      } else {
+        updateV2Notice(notice);
+        updateSimpleNotice("v2", notice);
+      }
+    };
+    panel.append(label, check, start);
+    actions.before(panel);
+    actions.style.display = "none";
+  }
+
+  function bind(ownerId, getToken) {
+    account = ownerId ? String(ownerId) : "";
+    token = getToken();
+    readToken = getToken;
+    for (const product of Object.keys(products)) render(product);
+  }
+
+  function pending(product, getToken) {
+    if (readToken && token !== getToken()) return null;
+    return pendingId(current(product, getToken));
+  }
+
+  async function submit(product, send, path, options, getToken) {
+    const { body, onRecover, receiptOnly, ...args } = options;
+    const snapshot = JSON.stringify(body);
+    // A quick click can beat the initial account read on a cold page. Resolve
+    // the owner before looking up pending receipts or sending any paid POST.
+    if (readToken && !account && getToken()) {
+      const session = getToken();
+      await refreshVeyraAccount();
+      if (session !== getToken()) throw changed();
+      if (!account) throw new Error("暂时无法确认登录账号，未提交新任务。");
+    }
+    const ctx = current(product, getToken);
+    const previous = pendingId(ctx);
+    const inflight = active.get(ctx.slot);
+    if (inflight) {
+      if (inflight.session !== ctx.session) throw changed();
+      return inflight.promise;
+    }
+    if (receiptOnly && receiptOnly !== previous) throw changed();
+    const id = previous || alchemyTaskId();
+    if (!previous) remember(ctx, id);
+    const ensureOwner = () => { if (!same(ctx)) throw changed(); };
+    const validate = payload => {
+      ensureOwner();
+      const reference = product === "lab" ? payload?.session?.id : payload?.run_id;
+      if (typeof reference !== "string" || !reference.trim()) throw new Error("Missing task receipt");
+      return payload;
+    };
+    const read = async () => {
+      ensureOwner();
+      const url = products[product].lookup + encodeURIComponent(id);
+      return validate(await withRequestDeadline(signal => send(url, {method:"GET", signal})));
+    };
+    const post = async () => {
+      ensureOwner();
+      const headers = {...args.headers, "Idempotency-Key":id};
+      return validate(await withRequestDeadline(signal => send(path, {
+        ...args, headers, body:JSON.parse(snapshot), signal,
+      })));
+    };
+    async function recover() {
+      if (previous) return read();
+      try {
+        return await post();
+      } catch (error) {
+        ensureOwner();
+        if (error.status >= 400 && error.status < 500 && error.status !== 408) {
+          remember(ctx, null);
+          throw error;
+        }
+        await onRecover?.();
+        try {
+          return await read();
+        } catch (lookup) {
+          // A failed or unreadable lookup is not permission to write. Only
+          // this live operation still has its exact original request.
+          if (lookup.status !== 404) throw lookup;
+          return post();
+        }
+      }
+    }
+
+    const promise = recover();
+    active.set(ctx.slot, {session:ctx.session, promise});
+    try {
+      const result = await promise;
+      ensureOwner();
+      remember(ctx, null);
+      return result;
+    } catch (error) {
+      if (!same(ctx)) throw changed();
+      if (!pendingId(ctx)) throw error;
+      throw Object.assign(new Error("Unconfirmed submission"), { pendingReceipt:true, cause:error });
+    } finally {
+      active.delete(ctx.slot);
+      if (same(ctx)) render(product);
+    }
+  }
+  return { bind, pending, submit };
+})();
+
 // One user action owns one immutable request. Only recover a lost transport receipt.
 globalThis.postAlchemyTask = async function postAlchemyTask(send, path, options, getToken) {
   const { taskSubmission, ...args } = options;
+  if (taskSubmission === "v2" || taskSubmission === "lab") {
+    return globalThis.AlchemyReceipts.submit(taskSubmission, send, path, args, getToken);
+  }
   const owner = getToken();
   const key = alchemyTaskId();
   if (taskSubmission === "v1") args.body = { ...args.body, idempotency_key: key };

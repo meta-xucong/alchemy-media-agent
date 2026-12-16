@@ -1153,6 +1153,85 @@ def test_receipt_ack_failure_does_not_undo_committed_output(isolated, monkeypatc
     assert len(isolated.calls) == 1
 
 
+@pytest.mark.parametrize("path", ["creative/runs", "creative/runs/async", "image/jobs",
+                                  "outputs/out_source/revisions", "outputs/out_source/revisions/async"])
+def test_same_key_one_transport_output_and_wallet_call(isolated, monkeypatch, path):
+    """Replace planning and external services, retain real worker, storage and billing paths."""
+    from dataclasses import replace
+    from uuid import uuid4
+
+    from fastapi.testclient import TestClient
+    from app import main
+    from app.schemas import CreateCreativeRunRequest
+    from app.services import queue_worker
+
+    balances, debits = [], []
+    rule = SimpleNamespace(key="alchemy:v2", source="v2", charge_amount=1)
+
+    async def balance(**kwargs):
+        balances.append(kwargs)
+
+    class Wallet:
+        async def debit(self, **kwargs):
+            debits.append(kwargs)
+            return SimpleNamespace(**kwargs, balance_after=10, replayed=False)
+
+    async def visible(*args, **kwargs):
+        return {"user_id": 17}
+
+    async def queue_balance(*args, **kwargs):
+        return None
+
+    async def plan(body, *, run_id, **kwargs):
+        job = await generation.create_image_job(request().model_copy(update={
+            "run_id": run_id, "veyra_user_id": body.veyra_user_id,
+        }))
+        run = main.creative_manager.build_queued_run(body).model_copy(update={
+            "run_id": run_id, "status": job.status, "generation_jobs": [job],
+        })
+        return repository.save_creative_run(run)
+
+    monkeypatch.setattr(main, "settings", replace(main.settings, veyra_auth_enabled=True))
+    monkeypatch.setattr(main, "verify_session_token", lambda _: 17)
+    monkeypatch.setattr(main, "_require_output_visible", visible)
+    monkeypatch.setattr(main, "build_revision_request", lambda *a, **kw: CreateCreativeRunRequest(
+        user_prompt="revision", mode_hint="revision", edit_source_asset_id=str(uuid4())))
+    monkeypatch.setattr(main.creative_manager, "_run_deterministic_manager", plan)
+    monkeypatch.setattr(queue_worker, "_preflight_veyra_balance", queue_balance)
+    monkeypatch.setattr(generation, "get_billing_rule", lambda _: rule)
+    monkeypatch.setattr(generation, "_should_bill_veyra", lambda *a, **k: True)
+    monkeypatch.setattr(generation, "_ensure_veyra_balance", balance)
+    monkeypatch.setattr(generation, "VeyraSub2APIClient", Wallet)
+    monkeypatch.setattr(generation, "record_veyra_usage", lambda *_: None)
+
+    key = str(uuid4())
+    client = TestClient(main.app, headers={"Authorization": "Bearer fixture", "Idempotency-Key": key})
+    endpoint = "/api/v2/" + path
+    low = path == "image/jobs"
+    body = request().model_dump(mode="json") if low else (
+        {"feedback": "adjust"} if "revisions" in path else {"user_prompt": "fixture"})
+    other = endpoint if low else (endpoint.removesuffix("/async") if path.endswith("/async") else endpoint+"/async")
+
+    # The first response is discarded. Recover by key and repeat before and after execution.
+    assert client.post(endpoint, json=body).status_code == 202
+    receipt = client.get("/api/v2/creative/submissions/" + key).json()
+    field = "job_id" if low else "run_id"
+    assert client.post(other, json=body).json()[field] == receipt[field]
+    processed = queue_worker.process_next_task_once(main.creative_manager, "offline-worker")
+    assert processed == path.endswith("/async")
+    assert not queue_worker.process_next_task_once(main.creative_manager, "second-worker")
+    identifiers = []
+    for route in (endpoint, other):
+        result = client.post(route, json=body).json()
+        assert result[field] == receipt[field] and result["status"] == "completed"
+        job = result if low else result["generation_jobs"][0]
+        identifiers.append(job["outputs"][0]["output_id"])
+    assert identifiers[0] == identifiers[1]
+    assert len(isolated.calls) == len(isolated.created_units) == len(balances) == len(debits) == 1
+    assert debits[0]["user_id"] == 17 and debits[0]["amount"] == 1
+    assert debits[0]["idempotency_key"].startswith("alchemy:v2:")
+
+
 def test_restart_after_debit_reuses_pixels_and_billing_idempotency(isolated, monkeypatch):
     charged = set()
     debit_calls = []

@@ -1,4 +1,19 @@
 /* Appearance shared by the desktop, H5 and account-facing web pages. */
+.alchemy-web .composer-actions.receipt-actions,
+.alchemy-web .simple-actions.receipt-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: flex-start;
+  gap: 10px;
+}
+.alchemy-web .receipt-actions .micro-copy { flex: 1 1 180px; }
+.alchemy-web .receipt-actions .button { width: auto; min-height: 44px; }
+@media (max-width: 640px) {
+  .alchemy-web .receipt-actions .micro-copy { flex-basis: 100%; }
+  .alchemy-web .receipt-actions .button { flex: 1 1 auto; }
+}
+
 html.alchemy-web {
   color-scheme: light;
   --ui-font: "PingFang SC", "PingFang HK", "苹方-简", "Noto Sans SC", "Microsoft YaHei UI", system-ui, sans-serif;

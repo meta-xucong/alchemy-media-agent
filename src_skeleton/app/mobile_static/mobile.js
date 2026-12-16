@@ -602,6 +602,7 @@ const els = {
 
 document.addEventListener("DOMContentLoaded", async () => {
   hydrateCachedVeyraAccount();
+  globalThis.AlchemyReceipts?.bind(mobileV3CacheOwnerId(), getVeyraToken);
   bindControls();
   setupH5AdvancedPanels();
   setupMobileV3Adapter();
@@ -2173,55 +2174,65 @@ async function runLabExploration() {
   if (labState.loading) return;
   const authEpoch = state.historyAuthEpoch || 0;
   const token = getVeyraToken();
-  if (!labState.loaded) await loadLabStyles();
+  const receiptOnly = globalThis.AlchemyReceipts?.pending("lab", getVeyraToken);
+  if (!receiptOnly && !labState.loaded) await loadLabStyles();
+  if (labState.loading) return;
   const idea = (els.labIdeaInput?.value || "").trim();
-  if (!idea) {
+  if (!receiptOnly && !idea) {
     updateLabNotice("请先填写画面想法。", "warning");
     els.labIdeaInput?.focus();
     return;
   }
-  if (labState.referenceUploading) {
+  if (!receiptOnly && labState.referenceUploading) {
     updateLabNotice("参考图还在上传，请稍等。", "warning");
     return;
   }
-  const { total, imagesPerStyle, canCover } = updateLabCountLabel();
-  if (!canCover) return;
+  const { total, imagesPerStyle, canCover } = receiptOnly ? {} : updateLabCountLabel();
+  if (!receiptOnly && !canCover) return;
   const selectedStyleIds = [...labState.selectedStyleIds];
   labState.loading = true;
   setLabBusy(true);
   stopLabPolling();
-  updateLabNotice(`已提交 ${total} 张串行生成任务。`, "info");
-  updateLabSessionState("排队中");
-  if (els.labProgress) els.labProgress.textContent = "已提交任务，将逐张生成并刷新结果。";
+  updateLabNotice("正在确认任务回执，请稍候。", "info");
+  updateLabSessionState("正在确认");
+  if (els.labProgress) els.labProgress.textContent = "正在确认任务回执，请稍候。";
   try {
+    let payload;
+    if (receiptOnly) {
+      payload = await request("/api/lab/rare-style-explorer/sessions", { taskSubmission: "lab", receiptOnly });
+    } else {
+      if (authEpoch !== (state.historyAuthEpoch || 0) || token !== getVeyraToken()) {
+        throw new Error("Account changed; please submit again.");
+      }
+      const providersReady = await ensureSharedProviderSettings({ explicit: true });
+      if (!providersReady || authEpoch !== (state.historyAuthEpoch || 0) || token !== getVeyraToken()) {
+        throw new Error("Account changed; please submit again.");
+      }
+      payload = await request("/api/lab/rare-style-explorer/sessions", {
+        method: "POST", taskSubmission: "lab",
+        body: {
+          idea,
+          selected_style_ids: selectedStyleIds,
+          target_count: total,
+          mode: labState.mode || inferLabMode(idea),
+          style_family: labState.styleFamily || null,
+          freshness: labState.freshness || "high",
+          quality_enhancement: labState.qualityEnhancement || "auto",
+          images_per_style: imagesPerStyle,
+          generation_interval_seconds: Math.max(0, Number(labState.generationIntervalSeconds || 0)),
+          seed: labState.seed === "" ? null : Number(labState.seed),
+          avoid_generic: true,
+          aspect_ratio: labState.aspectRatio,
+          provider_preference: labProviderPreference(),
+          reference_assets: labReferencePayload(),
+          reference_mode: labState.referenceAssets.length ? "guided" : "off",
+          intent_director: labState.intentDirector || "auto",
+        },
+      });
+    }
     if (authEpoch !== (state.historyAuthEpoch || 0) || token !== getVeyraToken()) {
-      throw new Error("Account changed; please submit again.");
+      throw new Error("Account changed. Check the original account’s history.");
     }
-    const providersReady = await ensureSharedProviderSettings({ explicit: true });
-    if (!providersReady || authEpoch !== (state.historyAuthEpoch || 0) || token !== getVeyraToken()) {
-      throw new Error("Account changed; please submit again.");
-    }
-    const payload = await request("/api/lab/rare-style-explorer/sessions", {
-      method: "POST",
-      body: {
-        idea,
-        selected_style_ids: selectedStyleIds,
-        target_count: total,
-        mode: labState.mode || inferLabMode(idea),
-        style_family: labState.styleFamily || null,
-        freshness: labState.freshness || "high",
-        quality_enhancement: labState.qualityEnhancement || "auto",
-        images_per_style: imagesPerStyle,
-        generation_interval_seconds: Math.max(0, Number(labState.generationIntervalSeconds || 0)),
-        seed: labState.seed === "" ? null : Number(labState.seed),
-        avoid_generic: true,
-        aspect_ratio: labState.aspectRatio,
-        provider_preference: labProviderPreference(),
-        reference_assets: labReferencePayload(),
-        reference_mode: labState.referenceAssets.length ? "guided" : "off",
-        intent_director: labState.intentDirector || "auto",
-      },
-    });
     labState.currentSession = payload.session;
     labState.currentBoard = payload.board;
     renderLabIntentSummary(payload.session?.intent_plan);
@@ -2233,8 +2244,14 @@ async function runLabExploration() {
       scheduleLabPolling();
     }
   } catch (error) {
-    updateLabNotice(`生成失败：${friendlyError(error)}`, "error");
-    updateLabSessionState("失败");
+    if (error.pendingReceipt) {
+      updateLabNotice("上次提交待确认，查询不会再次扣费。", "warning");
+      updateLabSessionState("正在确认");
+    } else {
+      updateLabNotice(`生成失败：${friendlyError(error)}`, "error");
+      updateLabSessionState("失败");
+    }
+    if (els.labProgress) els.labProgress.textContent = "";
     labState.loading = false;
     setLabBusy(false);
   }
@@ -9987,61 +10004,69 @@ function restoreV2Context(snapshot) {
 }
 
 async function runV2SimpleMode() {
+  if (v2State.submitting || simpleModeState.v2.running) return;
+  const token = globalThis.getVeyraToken?.();
+  const receiptOnly = globalThis.AlchemyReceipts?.pending("v2", getVeyraToken);
   const files = simpleModeState.v2.files || [];
-  const prompt = simplePromptOrFallback("v2", els.v2SimplePromptInput?.value || "", files);
-  if (!prompt) {
+  const prompt = receiptOnly ? "" : simplePromptOrFallback("v2", els.v2SimplePromptInput?.value || "", files);
+  if (!receiptOnly && !prompt) {
     updateSimpleNotice("v2", "请先输入一句需求，或上传参考图。", "warning");
     els.v2SimplePromptInput?.focus();
     return;
   }
   setSimpleRunning("v2", true);
-  startSimpleProgress("v2", "queued", "正在整理需求，准备提交给 V2 Agent。");
-  renderV2SimpleCaseSummary("matching");
-  updateSimpleNotice("v2", "正在准备 V2 极简生成，并自动匹配案例库。", "info");
-  // Simple mode temporarily replaces the professional form state.
-  while (v2State.pendingAssetUploads.size) {
-    await Promise.allSettled(v2State.pendingAssetUploads);
-  }
-  const snapshot = snapshotV2Context();
+  const preparing = receiptOnly ? "正在找回原任务的提交回执，请稍候。" : "正在整理需求，准备提交给 V2 Agent。";
+  startSimpleProgress("v2", "queued", preparing);
+  updateSimpleNotice("v2", preparing, "info");
+  let snapshot;
   try {
-    const sourceFile = simpleModeState.v2.editSourceFile;
-    v2State.failedAssetUploads = new Map();
-    v2State.editSourceAssetId = null;
-    const roles = inferSimpleAssetRoles(prompt);
-    els.v2PromptInput.value = prompt;
-    els.v2CountInput.value = "1";
-    els.v2CountValue.textContent = "1";
-    v2State.selectedRatio = "";
-    document.querySelectorAll("[data-v2-ratio]").forEach((button) => {
-      button.classList.toggle("active", (button.dataset.v2Ratio || "") === "");
-    });
-    setV2PromptTransformMode("auto");
-    v2State.selectedTemplateId = null;
-    v2State.selectedTemplateDetail = null;
-    v2State.favoriteReferenceItem = null;
-    v2State.favoriteReferenceAsset = null;
-    restoreInput(els.v2SubjectInput, "");
-    restoreInput(els.v2StyleInput, "");
-    restoreInput(els.v2UseCaseInput, "");
-    setCheckedByDataset("[data-v2-asset-role]", "v2AssetRole", roles);
-    if (els.v2AssetStrengthInput) els.v2AssetStrengthInput.value = "strong";
-    if (els.v2AssetNotesInput) els.v2AssetNotesInput.value = "极简模式自动判断素材用途；请以用户一句话需求为准。";
-    const uploaded = [];
-    const primaryRole = roles[0] || "style_reference";
-    for (const file of files) {
-      setSimpleProgress("v2", "planning", `正在上传并理解素材 ${uploaded.length + 1}/${files.length}。`);
-      const asset = await uploadV2AssetFile(file, { role: primaryRole, strength: "strong" });
-      uploaded.push(asset);
-      if (file === sourceFile) v2State.editSourceAssetId = asset.asset_id;
-      updateSimpleNotice("v2", `已上传 ${uploaded.length}/${files.length} 张参考图。`, "info");
+    if (!receiptOnly) {
+      renderV2SimpleCaseSummary("matching");
+      // Only a new action may replace the professional form or upload assets.
+      while (v2State.pendingAssetUploads.size) {
+        await Promise.allSettled(v2State.pendingAssetUploads);
+      }
+      snapshot = snapshotV2Context();
+      const sourceFile = simpleModeState.v2.editSourceFile;
+      v2State.failedAssetUploads = new Map();
+      v2State.editSourceAssetId = null;
+      const roles = inferSimpleAssetRoles(prompt);
+      els.v2PromptInput.value = prompt;
+      els.v2CountInput.value = "1";
+      els.v2CountValue.textContent = "1";
+      v2State.selectedRatio = "";
+      document.querySelectorAll("[data-v2-ratio]").forEach((button) => {
+        button.classList.toggle("active", (button.dataset.v2Ratio || "") === "");
+      });
+      setV2PromptTransformMode("auto");
+      v2State.selectedTemplateId = null;
+      v2State.selectedTemplateDetail = null;
+      v2State.favoriteReferenceItem = null;
+      v2State.favoriteReferenceAsset = null;
+      restoreInput(els.v2SubjectInput, "");
+      restoreInput(els.v2StyleInput, "");
+      restoreInput(els.v2UseCaseInput, "");
+      setCheckedByDataset("[data-v2-asset-role]", "v2AssetRole", roles);
+      if (els.v2AssetStrengthInput) els.v2AssetStrengthInput.value = "strong";
+      if (els.v2AssetNotesInput) els.v2AssetNotesInput.value = "极简模式自动判断素材用途；请以用户一句话需求为准。";
+      const uploaded = [];
+      const primaryRole = roles[0] || "style_reference";
+      for (const file of files) {
+        setSimpleProgress("v2", "planning", `正在上传并理解素材 ${uploaded.length + 1}/${files.length}。`);
+        const asset = await uploadV2AssetFile(file, { role: primaryRole, strength: "strong" });
+        uploaded.push(asset);
+        if (file === sourceFile) v2State.editSourceAssetId = asset.asset_id;
+        updateSimpleNotice("v2", `已上传 ${uploaded.length}/${files.length} 张参考图。`, "info");
+      }
+      v2State.uploadedAssets = uploaded.map((asset) => ({ ...asset, roles, constraint_strength: "strong" }));
+      els.v2SelectedTemplateLabel.textContent = "";
+      updateV2FavoriteReferenceLabel();
+      renderV2Templates(v2State.visibleTemplates);
+      renderV2AssetPanel();
+      updateSimpleNotice("v2", "已交给 V2 Agent 极简链路，正在提炼案例参考。", "info");
+      setSimpleProgress("v2", "retrieving_cases", "正在匹配案例库并提炼可复用视觉结构。");
     }
-    v2State.uploadedAssets = uploaded.map((asset) => ({ ...asset, roles, constraint_strength: "strong" }));
-    els.v2SelectedTemplateLabel.textContent = "";
-    updateV2FavoriteReferenceLabel();
-    renderV2Templates(v2State.visibleTemplates);
-    renderV2AssetPanel();
-    updateSimpleNotice("v2", "已交给 V2 Agent 极简链路，正在提炼案例参考。", "info");
-    setSimpleProgress("v2", "retrieving_cases", "正在匹配案例库并提炼可复用视觉结构。");
+    if (token !== globalThis.getVeyraToken?.()) throw new Error("Account changed. Check the original account’s history.");
     const run = await runV2Creative({
       progressTarget: "simple-v2",
       onRunUpdate: updateSimpleProgressFromV2Run,
@@ -10055,6 +10080,10 @@ async function runV2SimpleMode() {
       const notice = v2RunNotice(run);
       finishSimpleProgress("v2", v2StatusStageMap[run.status] || "failed", notice.message, notice.type);
       updateSimpleNotice("v2", notice.message, notice.type);
+    } else if (globalThis.AlchemyReceipts?.pending("v2", getVeyraToken)) {
+      const message = "上次提交待确认，查询不会再次扣费。";
+      finishSimpleProgress("v2", "queued", message, "warning");
+      updateSimpleNotice("v2", message, "warning");
     } else {
       finishSimpleProgress("v2", "failed", "V2 Agent 未完成，请查看结果区错误提示。", "error");
       updateSimpleNotice("v2", "V2 Agent 未完成，请查看结果区错误提示。", "error");
@@ -10063,7 +10092,7 @@ async function runV2SimpleMode() {
     finishSimpleProgress("v2", "failed", `V2 极简生成失败：${friendlyError(error)}`, "error");
     updateSimpleNotice("v2", `V2 极简生成失败：${friendlyError(error)}`, "error");
   } finally {
-    restoreV2Context(snapshot);
+    if (snapshot) restoreV2Context(snapshot);
     setSimpleRunning("v2", false);
   }
 }
@@ -11800,64 +11829,74 @@ function v2FallbackReasonLabel(reason) {
 
 async function runV2Creative(options = {}) {
   if (options instanceof Event) options = {};
-  const prompt = buildV2UserPrompt();
-  if (!v2HasGenerationInput(prompt)) {
+  if (v2State.submitting || (options.progressTarget !== "simple-v2" && simpleModeState.v2.running)) return;
+  const receiptOnly = globalThis.AlchemyReceipts?.pending("v2", getVeyraToken);
+  const token = globalThis.getVeyraToken?.();
+  const prompt = receiptOnly ? "" : buildV2UserPrompt();
+  if (!receiptOnly && !v2HasGenerationInput(prompt)) {
     updateV2Notice("信息不全：请先填写提示词，或选择案例模板/星标参考图/上传素材后再生成。", "warning");
     showGlobalToast("请先补全生图信息。", "error");
     els.v2PromptInput?.focus();
     return;
   }
   const imageProvider = v2RequestedImageProvider(v2State.modelSettings || {});
-  if (imageProvider === "mock_image") {
+  if (!receiptOnly && imageProvider === "mock_image") {
     updateV2Notice("当前选择的是 Mock 测试通道，会快速生成占位图；需要真实生图请切换到 OpenAI 或 Gemini。", "warning");
   }
   if (shouldShowV2ProfessionalProgress(options)) {
     expandH5AdvancedPanel("v2");
   }
+  v2State.submitting = true;
   toggleV2Loading(true);
   if (shouldShowV2ProfessionalProgress(options)) {
-    startV2Progress("queued", "正在提交任务到 V2.0 Agent。");
+    startV2Progress("queued", receiptOnly ? "正在找回原任务的提交回执，请稍候。" : "正在提交任务到 V2.0 Agent。");
   }
   renderV2RunPlaceholder();
   try {
-    const pendingUploads = v2State.pendingAssetUploads;
-    while (pendingUploads.size) {
-      updateV2Notice("正在等待本次素材上传完成。", "info");
-      await Promise.allSettled(pendingUploads);
+    let queuedRun;
+    if (receiptOnly) {
+      queuedRun = await submitV2Run(null, receiptOnly);
+    } else {
+      const pendingUploads = v2State.pendingAssetUploads;
+      while (pendingUploads.size) {
+        updateV2Notice("正在等待本次素材上传完成。", "info");
+        await Promise.allSettled(pendingUploads);
+      }
+      if (pendingUploads !== v2State.pendingAssetUploads) {
+        throw new Error("素材已清空，请确认当前需求后重新生成。");
+      }
+      if (v2State.failedAssetUploads.size) {
+        throw new Error("请重传或移除上传失败的素材，再生成图片。");
+      }
+      const favoriteReferenceAsset = await ensureV2FavoriteReferenceAsset();
+      if (pendingUploads !== v2State.pendingAssetUploads || pendingUploads.size || v2State.failedAssetUploads.size) {
+        throw new Error("素材状态已更改，请确认后重新生成。");
+      }
+      const assetPayload = [...v2FavoriteReferencePayload(favoriteReferenceAsset), ...v2AssetPayload()];
+      const templateCaseId = favoriteReferenceAsset ? null : v2State.selectedTemplateId;
+      const output = {
+        count: Number(els.v2CountInput.value),
+        quality: "high",
+        output_format: "png",
+        provider_hint: imageProvider || "auto",
+      };
+      if (v2State.selectedRatio) {
+        output.aspect_ratio = v2State.selectedRatio;
+      }
+      const promptTransformMode = v2PromptTransformMode();
+      if (promptTransformMode !== "auto") {
+        output.prompt_transform_mode = promptTransformMode;
+      }
+      if (token !== globalThis.getVeyraToken?.()) throw new Error("Account changed. Check the original account’s history.");
+      queuedRun = await submitV2Run({
+        user_prompt: prompt,
+        mode_hint: templateCaseId ? "template_customize" : "smart_enhance",
+        template_case_id: templateCaseId,
+        assets: assetPayload,
+        edit_source_asset_id: v2State.editSourceAssetId || favoriteReferenceAsset?.asset_id || null,
+        output,
+      });
     }
-    if (pendingUploads !== v2State.pendingAssetUploads) {
-      throw new Error("素材已清空，请确认当前需求后重新生成。");
-    }
-    if (v2State.failedAssetUploads.size) {
-      throw new Error("请重传或移除上传失败的素材，再生成图片。");
-    }
-    const favoriteReferenceAsset = await ensureV2FavoriteReferenceAsset();
-    if (pendingUploads !== v2State.pendingAssetUploads || pendingUploads.size || v2State.failedAssetUploads.size) {
-      throw new Error("素材状态已更改，请确认后重新生成。");
-    }
-    const assetPayload = [...v2FavoriteReferencePayload(favoriteReferenceAsset), ...v2AssetPayload()];
-    const templateCaseId = favoriteReferenceAsset ? null : v2State.selectedTemplateId;
-    const output = {
-      count: Number(els.v2CountInput.value),
-      quality: "high",
-      output_format: "png",
-      provider_hint: imageProvider || "auto",
-    };
-    if (v2State.selectedRatio) {
-      output.aspect_ratio = v2State.selectedRatio;
-    }
-    const promptTransformMode = v2PromptTransformMode();
-    if (promptTransformMode !== "auto") {
-      output.prompt_transform_mode = promptTransformMode;
-    }
-    const queuedRun = await submitV2Run({
-      user_prompt: prompt,
-      mode_hint: templateCaseId ? "template_customize" : "smart_enhance",
-      template_case_id: templateCaseId,
-      assets: assetPayload,
-      edit_source_asset_id: v2State.editSourceAssetId || favoriteReferenceAsset?.asset_id || null,
-      output,
-    });
     v2State.currentRun = queuedRun;
     els.v2TraceId.textContent = queuedRun.trace_id || queuedRun.run_id || "planning";
     options.onRunUpdate?.(queuedRun);
@@ -11883,6 +11922,12 @@ async function runV2Creative(options = {}) {
     await refreshVeyraAccountPanelAfterHistoryChange();
     return run;
   } catch (error) {
+    if (error.pendingReceipt) {
+      const message = "上次提交待确认，查询不会再次扣费。";
+      if (shouldShowV2ProfessionalProgress(options)) finishV2Progress("queued", message, "warning");
+      updateV2Notice(message, "warning");
+      return null;
+    }
     const message = `V2.0 Agent 失败：${friendlyError(error)}`;
     if (shouldShowV2ProfessionalProgress(options)) {
       finishV2Progress("failed", message, "error");
@@ -11894,24 +11939,19 @@ async function runV2Creative(options = {}) {
     if (shouldShowV2ProfessionalProgress(options)) {
       clearV2ProgressTimer();
     }
+    v2State.submitting = false;
     toggleV2Loading(false);
   }
 }
 
-async function submitV2Run(body) {
-  const headers = { "Idempotency-Key": crypto.randomUUID() };
-  const token = getVeyraToken();
-  while (getVeyraToken() === token) {
-    try {
-      const receipt = await withRequestDeadline((signal) => v2Request("/creative/runs/async", { method: "POST", headers, body, signal }));
-      if (receipt?.run_id) return receipt;
-    } catch (error) {
-      if (error.status >= 400 && error.status < 500 && error.status !== 408 && error.status !== 429) throw error;
-    }
-    updateV2Notice("正在找回原任务的提交回执，请稍候。", "info");
-    await v2Delay(2500);
-  }
-  throw new Error("账户登录状态已变化，请查看原账户的历史记录。");
+async function submitV2Run(body, receiptOnly = null) {
+  return globalThis.postAlchemyTask(v2Request, "/creative/runs/async", {
+    method: "POST", taskSubmission: "v2", body, receiptOnly,
+    onRecover: async () => {
+      updateV2Notice("正在找回原任务的提交回执，请稍候。", "info");
+      await v2Delay(2500);
+    },
+  }, getVeyraToken);
 }
 
 async function pollV2Run(runId, options = {}) {
@@ -13529,12 +13569,14 @@ function setVeyraToken(token) {
   } catch {
     // Ignore unavailable storage; the backend remains the source of truth.
   }
+  if (nextToken !== previousToken) globalThis.AlchemyReceipts?.bind("", getVeyraToken);
 }
 
 function setVeyraAccount(account) {
   const previousOwnerId = mobileV3CacheOwnerId();
   veyraState.account = account;
   const nextOwnerId = mobileV3CacheOwnerId(account);
+  globalThis.AlchemyReceipts?.bind(nextOwnerId, getVeyraToken);
   if (previousOwnerId && previousOwnerId !== nextOwnerId) clearHistoryDemandCaches();
   if (previousOwnerId && nextOwnerId && previousOwnerId !== nextOwnerId) clearMobileV3Caches();
 }

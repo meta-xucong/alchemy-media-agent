@@ -282,7 +282,7 @@ for (const [surface, file] of [
     const requests = [];
     const notices = [];
     const window = clock();
-    const { submitV2Run } = install(source, {
+    const context = vm.createContext({
       window, DOMException, AbortController,
       crypto: { randomUUID: () => "operation-id" },
       getVeyraToken: () => "current-session",
@@ -292,18 +292,23 @@ for (const [surface, file] of [
         requests.push({ path, options });
         return requests.length === 1 ? never() : { run_id: "original-run" };
       },
-    }, ["withRequestDeadline", "submitV2Run"]);
+    });
+    const library = readFileSync(new URL("../src_skeleton/app/static/task-submission.js", import.meta.url), "utf8");
+    vm.runInContext([library, extract(source, "withRequestDeadline"), extract(source, "submitV2Run")].join("\n"), context);
+    const {submitV2Run} = context;
     const body = { user_prompt: "offline fixture" };
     const receipt = submitV2Run(body);
     window.expire(8000);
     assert.equal((await receipt).run_id, "original-run");
     assert.equal(notices.length, 1);
     assert.equal(requests.length, 2);
-    for (const { path, options } of requests) {
-      assert.equal(path, "/creative/runs/async");
-      assert.equal(options.headers["Idempotency-Key"], "operation-id");
-      assert.equal(options.body, body);
-    }
+    assert.equal(requests[0].path, "/creative/runs/async");
+    assert.equal(requests[0].options.headers["Idempotency-Key"], "operation-id");
+    assert.equal(JSON.stringify(requests[0].options.body), JSON.stringify(body));
+    assert.equal(requests[0].options.signal.aborted, true);
+    assert.equal(requests[1].path, "/creative/submissions/operation-id");
+    assert.equal(requests[1].options.method, "GET");
+    assert.equal(requests[1].options.body, undefined);
   });
 
   test(surface + " V2 gallery uses only small variants and leaves original for the lightbox", () => {
