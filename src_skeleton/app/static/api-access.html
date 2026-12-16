@@ -115,23 +115,57 @@ export function prepareV2Task(caseId, prompt, assets = []) {
   };
 }
 
-export async function submitV2Task(baseUrl, apiKey, task) {
-  const result = await alchemyJson(baseUrl, apiKey, "/api/v2/creative/runs/async", {
-    method: "POST",
-    headers: { "Idempotency-Key": task.key },
-    body: task.body,
-  }, d => typeof d.run_id === "string" &amp;&amp; d.run_id ? "" : "run_id");
-  return result.run_id;
+const v2Id = id => typeof id === "string" &amp;&amp; /^[A-Za-z0-9_-]{1,160}$/.test(id);
+const v2Receipt = d => v2Id(d.run_id) &amp;&amp; !d.job_id ? "" : "run_id";
+const pauseV2 = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+function interruptedV2(error) {
+  const d = error.diagnostic;
+  if (!d || error.result || d.action === "check_settlement") return false;
+  return [408, 502, 503, 504].includes(d.http_status) ||
+    ["timeout", "network_error", "body_interrupted", "empty_response", "invalid_json", "html_response"].includes(d.code)
+      &amp;&amp; (!d.http_status || d.http_status &lt; 400);
+}
+
+async function retryV2Read(read, receipt = false) {
+  for (let n = 0; ; n++) {
+    try { return await read(); }
+    catch (error) {
+      const d = error.diagnostic;
+      if (n >= 4 || !(interruptedV2(error) || d?.http_status === 429 ||
+          (receipt &amp;&amp; d?.http_status === 404))) throw error;
+      const delay = Math.max(1000 * 2 ** n, Number(d.retry_after_seconds || 0) * 1000);
+      if (!(delay &lt;= 30000)) throw error;
+      await pauseV2(delay);
+    }
+  }
+}
+
+export async function submitV2Task(baseUrl, apiKey, task, {direct = false} = {}) {
+  const path = direct ? "/api/v2/creative/runs" : "/api/v2/creative/runs/async";
+  try {
+    const result = await alchemyJson(baseUrl, apiKey, path, {
+      method: "POST",
+      headers: { "Idempotency-Key": task.key },
+      body: task.body,
+    }, v2Receipt);
+    return result.run_id;
+  } catch (error) {
+    if (!direct || !interruptedV2(error)) throw error;
+    // The admission may have committed even if we never received its ID.
+    return retryV2Read(() => recoverV2Task(baseUrl, apiKey, task), true);
+  }
 }
 
 export async function recoverV2Task(baseUrl, apiKey, task) {
   const receipt = await alchemyJson(baseUrl, apiKey,
     "/api/v2/creative/submissions/" + encodeURIComponent(task.key), { stage: "receipt" },
-    d => typeof d.run_id === "string" &amp;&amp; d.run_id ? "" : "run_id");
+    v2Receipt);
   return receipt.run_id;
 }
 
 export async function readV2Task(baseUrl, apiKey, runId) {
+  if (!v2Id(runId)) throw new Error("Invalid V2 run_id.");
   return alchemyJson(baseUrl, apiKey,
     "/api/v2/creative/runs/" + encodeURIComponent(runId) + "?view=compact", { taskId: runId },
     d => d.run_id !== runId ? "run_id" : !d.status ? "status" :
@@ -139,11 +173,24 @@ export async function readV2Task(baseUrl, apiKey, runId) {
         ? "generation_jobs[].outputs[].url" : "");
 }
 
+export async function waitV2Task(baseUrl, apiKey, runId) {
+  const deadline = Date.now() + 1200000;
+  while (Date.now() &lt; deadline) {
+    const run = await retryV2Read(() => readV2Task(baseUrl, apiKey, runId));
+    if (run.status === "pending_confirmation")
+      throw new Error("Execution unconfirmed. Keep the original ID for manual verification. Do not resubmit.");
+    if (run.status === "completed") return run;
+    await pauseV2(5000);
+  }
+  throw new Error("Polling stopped. Keep your task directory and use --resume.");
+}
+
 export async function downloadV2Original(baseUrl, apiKey, outputUrl, runId) {
   return downloadOriginal(apiKey, originalRequest(baseUrl, outputUrl, "v2", runId));
 }</code></pre>
         </li>
         <li>用 run_id 查询进度。若指定了模板，完成后核对 selected_cases[0].case_id 与 template_case_id 一致。
+          <p>默认使用队列。需要直连时，给 submitV2Task 传入第四个参数 {direct: true}。收到 202 后保存 run_id，再调用 waitV2Task(baseUrl, apiKey, runId)。断线时只查询原任务，切勿再次提交。</p>
           <pre class="access-code"><code>GET /api/v2/creative/runs/RUN_ID?view=compact
 Authorization: Bearer YOUR_API_KEY</code></pre>
           <p>轻量模式适合二次开发，保留进度、图片地址、审核结论和错误信息。需要完整提示词和执行记录时，请切换到完整模式。切换后仍可用原密钥查询已有任务。</p>

@@ -211,23 +211,53 @@ def test_uncertain_workbench_creation_does_not_resend(product):
     ("alchemy_v2_create_creative_run", {"user_prompt": PROMPT}, RUN, "creative/runs"),
     ("alchemy_v2_create_image_job", {"prompt": PROMPT}, {"job_id": "job_original"}, "image/jobs"),
 ])
-def test_direct_v2_transport_loss_keeps_one_key_and_exact_request(tool, arguments, receipt, resource):
+@pytest.mark.parametrize("lost", [False, True])
+def test_direct_v2_transport_loss_follows_original_with_get_only(tool, arguments, receipt, resource, lost):
     opener = Mock()
-    opener.open.side_effect = [TimeoutError(), BytesIO(json.dumps(receipt).encode())]
+    field = "job_id" if resource == "image/jobs" else "run_id"
+    identifier = receipt[field]
+    reads = ([TimeoutError()] if lost else []) + [
+        BytesIO(json.dumps({field:identifier, "status":"queued"}).encode()),
+        BytesIO(json.dumps({field:identifier, "status":"generating"}).encode())]
+    opener.open.side_effect = reads
+    client = VersionedTools("https://offline.invalid", "fixture", opener=opener)
+    result = client.call(tool, arguments)
+    key = result["selection_id"]
+    assert UUID(key).version == 4
+    assert result[field] == identifier and result["status"] == "generating"
+    assert "Do not resubmit" in result["follow_up"]
+    first, *rest = [entry.args[0] for entry in opener.open.call_args_list]
+    assert first.get_method() == "POST" and first.get_header("Idempotency-key") == key
+    assert first.full_url == "https://offline.invalid/api/v2/" + resource
+    paths = (["creative/submissions/" + key] if lost else []) + [resource + "/" + identifier]
+    assert [(req.get_method(), req.full_url) for req in rest] == [
+        ("GET", "https://offline.invalid/api/v2/" + path) for path in paths]
+
+
+def test_direct_v2_unavailable_receipt_preserves_original_key_and_does_not_repost():
+    opener = Mock()
+    opener.open.side_effect = [TimeoutError(), TimeoutError()]
     client = VersionedTools("https://offline.invalid", "fixture", opener=opener)
     with pytest.raises(VersionedToolError) as exc:
-        client.call(tool, arguments)
-    assert opener.open.call_count == 1
+        client.call("alchemy_v2_create_creative_run", {"user_prompt": PROMPT})
     error = exc.value.as_dict()
     assert error["outcome_unknown"] and not error["automatic_retry"]
     key = error["selection_id"]
     assert UUID(key).version == 4
-    result = client.call(tool, {**arguments, "selection_id": key})
-    assert result == {**receipt, "selection_id": key}
-    first, replay = [entry.args[0] for entry in opener.open.call_args_list]
-    assert first.full_url == "https://offline.invalid/api/v2/" + resource
-    assert first.data == replay.data
-    assert first.get_header("Idempotency-key") == replay.get_header("Idempotency-key") == key
+    first, lookup = [entry.args[0] for entry in opener.open.call_args_list]
+    assert first.get_header("Idempotency-key") == key
+    assert lookup.get_method() == "GET" and lookup.full_url.endswith("/creative/submissions/" + key)
+
+
+@pytest.mark.parametrize("reply", [{"job_id":"other"}, {"run_id":"one", "job_id":"two"}])
+def test_direct_v2_wrong_receipt_kind_is_not_followed(reply):
+    opener = Mock()
+    opener.open.side_effect = [TimeoutError(), BytesIO(json.dumps(reply).encode())]
+    client = VersionedTools("https://offline.invalid", "fixture", opener=opener)
+    with pytest.raises(VersionedToolError) as exc:
+        client.call("alchemy_v2_create_creative_run", {"user_prompt": PROMPT})
+    assert exc.value.as_dict()["selection_id"]
+    assert opener.open.call_count == 2
 
 
 def test_v2_asset_submission_uses_single_durable_key_and_no_job_write():

@@ -14,6 +14,60 @@ afterEach(() => { globalThis.fetch = original; });
 const uuid = "abcdef1234567890abcdef1234567890";
 const json = body => Response.json(body);
 
+for (const loss of ["accepted", "lost", "504"]) {
+  test("V2 direct follows only the original ID through 120s and 401s: " + loss, async t => {
+    const task = v2.prepareV2Task(null, "offline fixture");
+    const id = "run_3a5ff3e9f1c9", path = "/api/v2/creative/runs";
+    const seen = [], start = Date.now();
+    let elapsed = 0, disconnected = false;
+    t.mock.method(Date, "now", () => start + elapsed);
+    t.mock.method(globalThis, "setTimeout", (fn, ms) => { elapsed += ms; queueMicrotask(fn); });
+    globalThis.fetch = async (url, opts) => {
+      seen.push(opts.method + " " + url.pathname);
+      if (opts.method === "POST") {
+        assert.equal(url.pathname, path);
+        assert.equal(opts.body, task.body);
+        assert.equal(opts.headers["Idempotency-Key"], task.key);
+        if (loss === "lost") throw new TypeError("offline");
+        if (loss === "504") {
+          elapsed = 120687;
+          return Response.json({detail:{code:"v2_proxy_timeout"}}, {status:504});
+        }
+        return Response.json({run_id:id, status:"queued"}, {status:202});
+      }
+      if (url.pathname === "/api/v2/creative/submissions/" + task.key) return json({run_id:id});
+      assert.equal(url.pathname, path + "/" + id);
+      assert.equal(url.search, "?view=compact");
+      if (elapsed >= 120000 && !disconnected) {
+        disconnected = true;
+        throw new TypeError("connection reset");
+      }
+      if (elapsed < 401000) return json({run_id:id, status:elapsed < 142000 ? "composing_prompt" : "generating"});
+      return json({run_id:id, status:"completed",generation_jobs:[{status:"completed", outputs:[{url:"/api/v2/outputs/original"}]}]});
+    };
+    const runId = await v2.submitV2Task(base, key, task, {direct:true});
+    assert.equal(runId, id);
+    const result = await v2.waitV2Task(base, key, runId);
+    assert.equal(result.generation_jobs[0].outputs[0].url, "/api/v2/outputs/original");
+    assert.equal(disconnected, true);
+    assert.deepEqual(seen.filter(s => s.startsWith("POST ")), ["POST " + path]);
+    assert.equal(seen.filter(s => s.includes("/submissions/")).length, loss === "accepted" ? 0 : 1);
+  });
+}
+
+test("V2 direct does not turn conflicting, wrong or unconfirmed receipts into a new task", async () => {
+  const task = v2.prepareV2Task(null, "offline");
+  let calls = 0;
+  globalThis.fetch = async () => { calls++; return Response.json({detail:"conflict"}, {status:409}); };
+  await assert.rejects(v2.submitV2Task(base, key, task, {direct:true}), e => e.diagnostic.http_status === 409);
+  assert.equal(calls, 1);
+  for (const value of [{run_id:"wrong",status:"generating"},{run_id:"original",status:"pending_confirmation"}]) {
+    globalThis.fetch = async () => { calls++; return json(value); };
+    await assert.rejects(v2.waitV2Task(base, key, "original"));
+  }
+  assert.equal(calls, 3);
+});
+
 for (const [code, reply, status] of [
   ["html_response", () => new Response("<html>" + key, { status: 502 }), 502],
   ["empty_response", () => new Response(""), 200],

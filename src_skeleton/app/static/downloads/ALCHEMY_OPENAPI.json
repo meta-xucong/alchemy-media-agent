@@ -3447,7 +3447,7 @@
     },
     "/api/v2/creative/runs": {
       "post": {
-        "description": "May incur charges. Do not repeat to recover a lost response. Use a new key per operation. Never change the body on retry.",
+        "description": "May incur charges. Do not repeat to recover a lost response. HTTP 202 can contain a receipt before generation finishes. Save run_id and poll GET /api/v2/creative/runs/{run_id}. On response loss look up the saved UUID with GET /api/v2/creative/submissions/{submission_id}. Stop on pending_confirmation. Do not resubmit. Use a new key per operation. Never change the body on retry.",
         "operationId": "v2_post_creative_runs",
         "parameters": [
           {
@@ -3484,6 +3484,52 @@
           "required": true
         },
         "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "generation_jobs": {
+                      "items": {
+                        "properties": {
+                          "job_id": {
+                            "type": "string"
+                          },
+                          "status": {
+                            "type": "string"
+                          }
+                        },
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "run_id": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Original receipt or current snapshot. Only a terminal status proves completion.",
+            "headers": {
+              "Location": {
+                "description": "Relative original status URL when pending.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Retry-After": {
+                "description": "Suggested delay before the next GET in seconds.",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            }
+          },
           "2XX": {
             "content": {
               "application/json": {
@@ -4080,7 +4126,7 @@
     },
     "/api/v2/image/jobs": {
       "post": {
-        "description": "May incur charges. Do not repeat to recover a lost response. Use a new key per operation. Never change the body on retry.",
+        "description": "May incur charges. Do not repeat to recover a lost response. HTTP 202 can contain a receipt before generation finishes. Save job_id and poll GET /api/v2/image/jobs/{job_id}. On response loss look up the saved UUID with GET /api/v2/creative/submissions/{submission_id}. Stop on pending_confirmation. Do not resubmit. Use a new key per operation. Never change the body on retry.",
         "operationId": "v2_post_image_jobs",
         "parameters": [
           {
@@ -4105,6 +4151,38 @@
           "required": true
         },
         "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "job_id": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Original receipt or current snapshot. Only a terminal status proves completion.",
+            "headers": {
+              "Location": {
+                "description": "Relative original status URL when pending.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Retry-After": {
+                "description": "Suggested delay before the next GET in seconds.",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            }
+          },
           "2XX": {
             "content": {
               "application/json": {
@@ -4407,7 +4485,7 @@
     },
     "/api/v2/outputs/{output_id}/revisions": {
       "post": {
-        "description": "May incur charges. Do not repeat to recover a lost response. Use a new key per operation. Never change the body on retry.",
+        "description": "May incur charges. Do not repeat to recover a lost response. HTTP 202 can contain a receipt before generation finishes. Save run_id and poll GET /api/v2/creative/runs/{run_id}. On response loss look up the saved UUID with GET /api/v2/creative/submissions/{submission_id}. Stop on pending_confirmation. Do not resubmit. Use a new key per operation. Never change the body on retry.",
         "operationId": "v2_post_outputs_output_id_revisions",
         "parameters": [
           {
@@ -4453,6 +4531,52 @@
           "required": true
         },
         "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "generation_jobs": {
+                      "items": {
+                        "properties": {
+                          "job_id": {
+                            "type": "string"
+                          },
+                          "status": {
+                            "type": "string"
+                          }
+                        },
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "run_id": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Original receipt or current snapshot. Only a terminal status proves completion.",
+            "headers": {
+              "Location": {
+                "description": "Relative original status URL when pending.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Retry-After": {
+                "description": "Suggested delay before the next GET in seconds.",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            }
+          },
           "2XX": {
             "content": {
               "application/json": {

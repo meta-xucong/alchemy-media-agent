@@ -114,6 +114,7 @@ def test_versioned_mcp_adapter_uses_existing_http_routes_without_retrying(tmp_pa
             self.replies = [
                 {"id": "session_1", "project_id": "project_1"},
                 {"run_id": "run_1", "status": "queued"},
+                {"run_id": "run_1", "status": "generating"},
                 {"styles": []},
             ]
 
@@ -126,11 +127,12 @@ def test_versioned_mcp_adapter_uses_existing_http_routes_without_retrying(tmp_pa
     assert client.call("alchemy_v1_create_session", {"project_id": "project_1"})["id"] == "session_1"
     assert client.call("alchemy_v2_create_creative_run", {"user_prompt": "one image"})["run_id"] == "run_1"
     assert client.call("alchemy_lab_search_styles", {"query": "chrome"}) == {"styles": []}
-    assert [request.method for request in opener.calls] == ["POST", "POST", "POST"]
+    assert [request.method for request in opener.calls] == ["POST", "POST", "GET", "POST"]
     assert opener.calls[0].full_url == "https://alchemy.example/v1/sessions"
     assert opener.calls[1].full_url == "https://alchemy.example/api/v2/creative/runs"
     assert json.loads(opener.calls[1].data)["user_prompt"] == "one image"
-    assert json.loads(opener.calls[2].data) == {"query_text": "chrome"}
+    assert opener.calls[2].full_url == "https://alchemy.example/api/v2/creative/runs/run_1"
+    assert json.loads(opener.calls[3].data) == {"query_text": "chrome"}
 
     image_path = tmp_path / "ref.png"
     Image.new("RGB", (2, 2), color=(255, 255, 255)).save(image_path)

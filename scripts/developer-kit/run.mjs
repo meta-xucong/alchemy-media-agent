@@ -4,7 +4,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { BASE_URL, alchemyJson, saveImages, runV3 } from "./v3.mjs";
-import { prepareV2Task, submitV2Task, recoverV2Task, readV2Task } from "./v2.mjs";
+import { prepareV2Task, submitV2Task, recoverV2Task, waitV2Task } from "./v2.mjs";
 import { prepareV1Session, prepareV1Image, prepareLabSession, submitSavedTask, recoverV1Task, recoverLabTask } from "./v1-lab.mjs";
 
 const uploads = {
@@ -21,13 +21,13 @@ function requireValue(ok, message) {
 
 function options(product, args) {
   const allowed = ["--prompt", "--image", "--rights"];
-  if (product === "v2") allowed.push("--case", "--mode", "--notes");
+  if (product === "v2") allowed.push("--case", "--mode", "--notes", "--direct");
   if (product === "lab") allowed.push("--style");
   const input = {};
   while (args.length) {
     const flag = args.shift(), name = flag.slice(2);
     requireValue(allowed.includes(flag) && !Object.hasOwn(input, name), usage);
-    const value = flag === "--rights" ? true : args.shift();
+    const value = flag === "--rights" || flag === "--direct" ? true : args.shift();
     requireValue(value && value.toString().trim() && !value.toString().startsWith("--"), "Missing value for " + flag);
     input[name] = value;
   }
@@ -151,6 +151,10 @@ function labImages(data) {
 }
 
 async function poll(product, id, key, call, initial, fresh) {
+  if (product === "v2") {
+    const run = await waitV2Task(BASE_URL, key, id);
+    return run.generation_jobs.flatMap(j => (j.outputs || []).map(o => o.url));
+  }
   const deadline = Date.now() + 1200000;
   while (Date.now() < deadline) {
     if (product === "v1") {
@@ -158,10 +162,6 @@ async function poll(product, id, key, call, initial, fresh) {
       const job = await call(fresh ? path : path + "?read_only=true", { taskId: id });
       requireValue(job.id === id && job.status, "V1 job mismatch.");
       if (job.status === "ready") return job.outputs.map(o => o.url);
-    } else if (product === "v2") {
-      const run = await readV2Task(BASE_URL, key, id);
-      requireValue(run.status !== "pending_confirmation", "Execution unconfirmed. Keep the original ID for manual verification. Do not resubmit.");
-      if (run.status === "completed") return run.generation_jobs.flatMap(j => (j.outputs || []).map(o => o.url));
     } else {
       const done = ["completed", "partial_success", "failed", "cancelled", "canceled"];
       const data = done.includes(initial?.session?.status) ? initial
@@ -243,7 +243,7 @@ async function execute(product, key, action, dir, input, query = "") {
         }
       } else {
         requireValue(action === "--generate", "Only --generate can submit.");
-        if (product === "v2") id = await submitV2Task(BASE_URL, key, request);
+        if (product === "v2") id = await submitV2Task(BASE_URL, key, request, {direct: input.direct});
         else {
           const sent = submitSavedTask(BASE_URL, key, request);
           initial = product === "lab" ? await labResult(sent) : await sent;

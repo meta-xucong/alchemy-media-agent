@@ -89,6 +89,10 @@ Send a per-order `idempotency_key` at the top level of the JSON body and put ima
 
 ### V2 · Template with a reference
 
+The kit uses the queue by default. For a direct run, append `--direct` to the generation command below. Choose one route and run it once. The kit saves a UUID v4 and the body before submitting. Direct runs use `POST /api/v2/creative/runs`. HTTP 202 confirms acceptance. The kit saves the ID, polls the original task and downloads the result. After a restart, use `node run.mjs v2 --resume order-v2` for read-only recovery.
+
+For your own integration, pass the saved task to `await submitV2Task(baseUrl, apiKey, task, {direct: true})`. Save the returned `run_id`, then call `await waitV2Task(baseUrl, apiKey, runId)`. If the reply is lost, the kit checks `GET /api/v2/creative/submissions/{submission_id}` with the original key. Once you know the ID, poll that resource only. Revisions also use `run_id`. For a low-level image job, follow `job_id` at `GET /api/v2/image/jobs/{job_id}`. Older clients can still receive an inline result for fast operations. If both the key and ID are missing, automatic recovery is impossible. Never resubmit on 404 or `pending_confirmation`.
+
 ```text
 node run.mjs v2 --generate order-v2 --prompt "Create a coffee menu with drink photos" --case CASE_ID --image "./menu.png" --rights --mode extract_content --notes "Keep all names and prices"
 ```

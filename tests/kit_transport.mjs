@@ -69,6 +69,18 @@ globalThis.fetch = async (uri, opts) => {
     if (route === "GET /api/v3/creative-agent/jobs/job1")
       return reply({job_id:"job1",status:"generated",metadata:{image_billing:{status:"pending",resume_required:true}},padding});
   }
+  if (route === "POST /api/v2/creative/runs") {
+    const saved = JSON.parse(await fs.readFile("order-direct/request.json", "utf8")).original;
+    assert.equal(saved.key, opts.headers["Idempotency-Key"]);
+    assert.equal(saved.body, opts.body);
+    if (scenario === "direct-loss") throw new TypeError("Connection interrupted");
+    return reply({run_id:"run1", status:"queued"}, 202);
+  }
+  if (scenario === "direct-loss" && route.startsWith("GET /api/v2/creative/submissions/")) {
+    const saved = JSON.parse(await fs.readFile("order-direct/request.json", "utf8")).original;
+    assert.equal(route, "GET /api/v2/creative/submissions/" + saved.key);
+    return reply({run_id:"run1"});
+  }
   if (route === "POST /api/v2/creative/runs/async") {
     const input = JSON.parse(opts.body);
     assert.deepEqual(input.assets, [{

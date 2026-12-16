@@ -275,6 +275,14 @@ def operation(method, path, product, source, schemas):
         notes.append("Requires a key with a workbench product enabled. Protect the single-use ticket.")
     if product == "v2" and route.endswith("/download"):
         notes.append("Use direct=true for same-origin original bytes.")
+    direct_v2 = product == "v2" and method == "POST" and route in {
+        "creative/runs", "image/jobs", "outputs/{output_id}/revisions",
+    }
+    if direct_v2:
+        field, target = ("job_id", "image/jobs") if route == "image/jobs" else ("run_id", "creative/runs")
+        notes.append(f"HTTP 202 can contain a receipt before generation finishes. Save {field} and poll "
+                     f"GET /api/v2/{target}/{{{field}}}. On response loss look up the saved UUID with "
+                     "GET /api/v2/creative/submissions/{submission_id}. Stop on pending_confirmation. Do not resubmit.")
     if cost == "existing" and method == "GET" and route.endswith("jobs/{job_id}"):
         notes.append("Use read_only=true for a passive snapshot.")
     if location != "none":
@@ -291,6 +299,15 @@ def operation(method, path, product, source, schemas):
             "default": {"$ref": "#/components/responses/Failure"},
         },
     }
+    if direct_v2:
+        op["responses"]["202"] = {
+            "description": "Original receipt or current snapshot. Only a terminal status proves completion.",
+            "headers": {
+                "Location": {"description": "Relative original status URL when pending.", "schema": {"type": "string"}},
+                "Retry-After": {"description": "Suggested delay before the next GET in seconds.", "schema": {"type": "integer"}},
+            },
+            "content": content,
+        }
     if notes:
         op["description"] = " ".join(notes)
     models = source["components"]["schemas"]

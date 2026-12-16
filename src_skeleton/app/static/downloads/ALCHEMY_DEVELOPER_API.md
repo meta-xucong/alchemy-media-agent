@@ -89,6 +89,10 @@ node run.mjs v1 --generate order-v1 --prompt "A ceramic mug by a window"
 
 ### V2 · 模板加参考图
 
+默认使用队列。若要直连，在下面的生成命令末尾加 `--direct`，两种方式选一种，只执行一次。资料包会先保存 UUID v4 和请求体，再提交。直连使用 `POST /api/v2/creative/runs`。收到 202 只代表已受理。程序会保存编号，自动查询进度并下载原图。进程关闭后，运行 `node run.mjs v2 --resume order-v2` 只读找回。
+
+自行接入时，将已保存的任务传给 `await submitV2Task(baseUrl, apiKey, task, {direct: true})`，保存返回的 `run_id`，再执行 `await waitV2Task(baseUrl, apiKey, runId)`。回包丢失时，资料包用原键查询 `GET /api/v2/creative/submissions/{submission_id}`。有编号后只读原任务。改图同样使用 `run_id`，底层图片任务用 `job_id` 查询 `GET /api/v2/image/jobs/{job_id}`。旧客户端仍可接收快速返回的完整结果。未保存幂等键且遗失编号时无法自动找回，遇到 404 或 `pending_confirmation` 不要重新提交。
+
 ```text
 node run.mjs v2 --generate order-v2 --prompt "Create a coffee menu with drink photos" --case CASE_ID --image "./menu.png" --rights --mode extract_content --notes "Keep all names and prices"
 ```

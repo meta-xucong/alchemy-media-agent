@@ -326,13 +326,13 @@ class VersionedTools:
                    output_directory=os.environ.get("ALCHEMY_WORKBENCH_OUTPUT_DIR", ""))
 
     def _request(self, method: str, path: str, payload: dict[str, Any] | None = None, *,
-                 submission_id: str | None = None) -> dict[str, Any]:
+                 submission_id: str | None = None, timeout: int = 60) -> dict[str, Any]:
         data = json.dumps(payload, ensure_ascii=False).encode("utf-8") if payload is not None else None
         request = Request(self.base_url + path, data=data, method=method, headers={"Accept": "application/json", "Content-Type": "application/json", "Authorization": "Bearer " + self._token})
         if submission_id is not None:
             request.add_header("Idempotency-Key", submission_id)
         try:
-            with self._opener.open(request, timeout=60) as response:
+            with self._opener.open(request, timeout=timeout) as response:
                 raw = response.read(MAX_RESPONSE_BYTES + 1)
             if len(raw) > MAX_RESPONSE_BYTES:
                 raise ValueError("response limit")
@@ -528,7 +528,10 @@ class VersionedTools:
     def _submit_with_receipt(self, product, path, payload, key):
         key = (key or str(uuid4())).lower()
         try:
-            result = self._request("POST", path, payload, submission_id=key)
+            if product == "v2" and path in ("/api/v2/creative/runs", "/api/v2/image/jobs"):
+                result = self._direct_v2(path, payload, key)
+            else:
+                result = self._request("POST", path, payload, submission_id=key)
             if product == "lab":
                 self._receipt_id((result.get("session") or {}).get("id"))
             else:
@@ -537,6 +540,46 @@ class VersionedTools:
             exc.context.update(product=product, selection_id=key)
             raise
         return {**result, "selection_id": key}
+
+    def _direct_v2(self, path, payload, key):
+        """One write. Recover a missing receipt, then read only its bound resource."""
+        image = path.endswith("/image/jobs")
+        field = "job_id" if image else "run_id"
+        try:
+            row = self._request("POST", path, payload, submission_id=key)
+        except VersionedToolError as failure:
+            if not failure.outcome_unknown:
+                raise
+            try:
+                row = self._request("GET", "/api/v2/creative/submissions/" + key, timeout=8)
+            except VersionedToolError:
+                raise failure from None
+            if row.get("run_id" if image else "job_id") is not None:
+                raise VersionedToolError("workbench_run_id_mismatch", outcome_unknown=True)
+            row = {field: self._receipt_id(row.get(field)), "status": "queued"}
+        identifier = self._receipt_id(row.get(field))
+        if row.get("status") == "queued":
+            # Do not tie the MCP tool's lifetime to a multi-minute generation.
+            # A failed status read must not discard a verified receipt.
+            try:
+                current = self._request("GET", path + "/" + identifier, timeout=8)
+            except VersionedToolError as exc:
+                if exc.http_status is not None and exc.http_status < 500 and exc.http_status not in (408, 429):
+                    exc.context.update({field: identifier})
+                    raise
+                row = {**row, "read_error": exc.code}
+            else:
+                if current.get(field) != identifier or not current.get("status"):
+                    raise VersionedToolError("workbench_run_id_mismatch", outcome_unknown=True)
+                row = current
+        if row.get("status") == "pending_confirmation":
+            return {**row, "polling_paused": True,
+                    "follow_up": "Keep the original ID for manual verification. Do not resubmit."}
+        if row.get("status") in {"queued", "planning", "retrieving_cases", "composing_prompt",
+                                "safety_checking", "running", "generating", "reviewing"}:
+            tool = "alchemy_v2_get_image_job" if image else "alchemy_v2_get_creative_run"
+            return {**row, "follow_up": f"Poll {tool} with the original {field} until terminal or polling_paused. Do not resubmit."}
+        return row
 
     def _v2_job_inputs(self, args):
         # A low-level job has no creative run to resolve IDs. Use only ready

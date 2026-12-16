@@ -118,6 +118,18 @@ def test_flags_and_permissions_fail_closed(run_kit):
     assert calls == ["GET /api/access/capabilities"]
 
 
+@pytest.mark.parametrize("scenario", ["direct-loss", "direct-accepted"])
+def test_direct_v2_order_recovers_without_a_second_write(tmp_path, run_kit, scenario):
+    _, calls = run_kit("run.mjs", "v2", "--generate", "order-direct", "--direct", "--prompt", "offline",
+                       scenario=scenario, success=True)
+    assert [item for item in calls if not item.startswith("GET ")] == ["POST /api/v2/creative/runs"]
+    assert sum("/submissions/" in item for item in calls) == int(scenario == "direct-loss")
+    assert calls[-2:] == ["GET /api/v2/creative/runs/run1", "GET /api/v2/outputs/out1/download?direct=true"]
+    assert (tmp_path / "order-direct/image-1.png").is_file()
+    _, resumed = run_kit("run.mjs", "v2", "--resume", "order-direct", success=True)
+    assert all(item.startswith("GET ") for item in resumed) and calls[-2:] == resumed[-2:]
+
+
 @pytest.mark.parametrize("scenario", ["rejected", "foreign", "wrong-ticket", "wrong-id", "unready", "wrong-product", "ok"])
 def test_v2_from_guide_only_submits_with_a_confirmed_asset_and_reuses_receipt(tmp_path, run_kit, scenario):
     text = (tmp_path / "README.md").read_text(encoding="utf-8")
