@@ -17,25 +17,17 @@ console.log(JSON.stringify({
   "v3.mjs": apiGenerationExample("https://alchemy.aiself.vip"),
 }));
 """
-# Unlike copying the generation example, unpacking a starter kit invites running
-# every file. Require an explicit opt-in before the first request in this CLI.
-V3_GUARD = """if (process.argv[2] !== "--generate") {
-  console.log("No request sent. Paid generation requires: node v3.mjs --generate [task.json]");
-  process.exit(0);
-}
-process.argv.splice(2, 1);
-"""
 
 
 def build():
     examples = json.loads(subprocess.check_output(
         ["node", "--input-type=module", "-e", EXTRACT], cwd=ROOT, encoding="utf-8",
     ))
-    examples["v3.mjs"] = V3_GUARD + examples["v3.mjs"]
     files = {
         "README.md": (DOWNLOADS / "ALCHEMY_DEVELOPER_API.md").read_text(encoding="utf-8"),
         "README.en.md": (DOWNLOADS / "ALCHEMY_DEVELOPER_API.en.md").read_text(encoding="utf-8"),
-        "check.mjs": (ROOT / "scripts/developer-kit/check.mjs").read_text(encoding="utf-8"),
+        **{name: (ROOT / "scripts/developer-kit" / name).read_text(encoding="utf-8")
+           for name in ("check.mjs", "run.mjs", "demo.mjs")},
         **examples,
     }
     buf = BytesIO()

@@ -28,6 +28,73 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/HealthResponse"
+  /uploads:
+    post:
+      summary: Request a V2 asset ID for this account
+      operationId: requestAssetUpload
+      security: [{ApiKey: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [filename, mime_type, size_bytes]
+              properties:
+                filename: {type: string}
+                mime_type: {type: string}
+                size_bytes: {type: integer, minimum: 0}
+                role: {anyOf: [{$ref: "#/components/schemas/AssetRole"}, {type: "null"}]}
+                intended_use: {type: [string, "null"]}
+                constraint_strength: {type: string, enum: [required, strong, soft], default: strong}
+      responses:
+        "200":
+          description: Keep asset_id. An empty upload_url indicates rejection. Only send bytes to the matching same-origin content route.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [asset_id, upload_url]
+                properties:
+                  asset_id: {type: string}
+                  upload_url: {type: string}
+                  headers: {type: object, additionalProperties: {type: string}}
+  /uploads/{asset_id}/content:
+    parameters: [{$ref: "#/components/parameters/AssetId"}]
+    put:
+      summary: Upload the image bytes and check for stored
+      operationId: uploadAssetContent
+      security: [{ApiKey: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [content_base64]
+              properties:
+                content_base64: {type: string, contentEncoding: base64, description: Raw base64 without a data URL prefix}
+                mime_type: {type: [string, "null"]}
+          application/octet-stream:
+            schema: {type: string, format: binary}
+      responses:
+        "200": {$ref: "#/components/responses/UploadState"}
+  /uploads/{asset_id}/complete:
+    parameters: [{$ref: "#/components/parameters/AssetId"}]
+    post:
+      summary: Confirm the upload before referencing it in a run
+      operationId: completeAssetUpload
+      security: [{ApiKey: []}]
+      responses:
+        "200": {$ref: "#/components/responses/UploadState"}
+  /uploads/{asset_id}:
+    parameters: [{$ref: "#/components/parameters/AssetId"}]
+    get:
+      summary: Check the same asset ID and require ready
+      operationId: getUploadedAsset
+      security: [{ApiKey: []}]
+      responses:
+        "200": {$ref: "#/components/responses/UploadState"}
   /creative/runs:
     post:
       tags: [creative]
@@ -51,6 +118,7 @@ paths:
       tags: [creative]
       summary: Queue a v2 creative run
       operationId: queueCreativeRun
+      security: [{ApiKey: []}]
       parameters:
         - name: Idempotency-Key
           in: header
@@ -87,6 +155,7 @@ paths:
       tags: [creative]
       summary: Recover the original account's async run ID without enqueuing work
       operationId: getCreativeSubmission
+      security: [{ApiKey: []}]
       parameters:
         - in: path
           name: submission_id
@@ -114,6 +183,7 @@ paths:
       tags: [creative]
       summary: Get a creative run
       operationId: getCreativeRun
+      security: [{ApiKey: []}]
       parameters:
         - $ref: "#/components/parameters/RunId"
         - name: view
@@ -176,6 +246,7 @@ paths:
       summary: Search active EvolinkAI cases
       description: Reuse the same query and filters with the previous next_cursor to load another page.
       operationId: searchPromptCases
+      security: [{ApiKey: []}]
       requestBody:
         required: true
         content:
@@ -336,6 +407,19 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ImageJob"
+  /outputs/{output_id}/download:
+    get:
+      summary: Download the original at generation_jobs[].outputs[].url
+      operationId: downloadOriginal
+      security: [{ApiKey: []}]
+      parameters:
+        - {name: output_id, in: path, required: true, schema: {type: string}}
+      responses:
+        "200":
+          description: Original image bytes
+          content:
+            "image/*":
+              schema: {type: string, format: binary}
   /outputs/{output_id}/feedback:
     post:
       tags: [feedback]
@@ -409,7 +493,22 @@ paths:
               schema:
                 $ref: "#/components/schemas/CreativeRun"
 components:
+  securitySchemes:
+    ApiKey: {type: http, scheme: bearer, description: Alchemy API key for this account and product}
+  responses:
+    UploadState:
+      description: A 200 alone does not guarantee readiness. Verify asset_id and status.
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [asset_id, status]
+            properties:
+              asset_id: {type: string}
+              status: {type: string, enum: [upload_requested, stored, ready, rejected, failed]}
+              error: {type: [object, "null"]}
   parameters:
+    AssetId: {name: asset_id, in: path, required: true, schema: {type: string}}
     RunId:
       name: run_id
       in: path
@@ -451,21 +550,45 @@ components:
             storage_prefix:
               type: string
               example: v2/
+    AssetRole:
+      type: string
+      enum: [style_reference, subject_reference, logo_reference, face_reference, background_reference, composition_reference, color_reference, negative_reference]
+    CreativeRunAssetInput:
+      type: object
+      required: [asset_id]
+      properties:
+        asset_id: {type: string, description: Ready V2 asset belonging to the same account}
+        role: {anyOf: [{$ref: "#/components/schemas/AssetRole"}, {type: "null"}]}
+        reference_mode: {type: [string, "null"], enum: [preserve, replace_slot, style_only, extract_content, avoid, null]}
+        constraint_strength: {type: [string, "null"], enum: [required, strong, soft, null]}
+        notes: {type: [string, "null"]}
+      example: {asset_id: example_asset, role: subject_reference, reference_mode: extract_content, notes: Keep item names and prices together}
     CreateCreativeRunRequest:
       type: object
-      required: [user_prompt]
+      description: Supply a nonblank prompt, a case ID or at least one ready asset. A selected case owns the visual frame.
+      anyOf:
+        - required: [user_prompt]
+          properties: {user_prompt: {type: string, pattern: '\S'}}
+        - required: [template_case_id]
+          properties: {template_case_id: {type: string, pattern: '\S'}}
+        - required: [assets]
+          properties: {assets: {type: array, minItems: 1}}
       properties:
         user_prompt:
           type: string
         mode_hint:
-          type: string
-          enum: [template_customize, smart_enhance, revision, batch]
+          type: [string, "null"]
+          enum: [template_customize, smart_enhance, revision, batch, null]
         template_case_id:
-          type: string
+          type: [string, "null"]
+        edit_source_asset_id:
+          type: [string, "null"]
         assets:
           type: array
           items:
-            type: string
+            oneOf:
+              - type: string
+              - $ref: "#/components/schemas/CreativeRunAssetInput"
         output:
           type: object
           properties:

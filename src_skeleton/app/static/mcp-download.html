@@ -94,6 +94,11 @@
           <option value="bash">Bash / zsh · cURL</option>
           <option value="powershell">Windows · PowerShell</option>
         </select>
+        <details id="keySetup">
+          <summary>如何在当前终端安全输入密钥？</summary>
+          <p>先运行这一行，粘贴原始密钥并回车。输入时不会显示字符。留在同一终端执行下方检查命令。</p>
+          <pre tabindex="0"><code id="keyCommand"></code></pre>
+        </details>
         <pre tabindex="0"><code id="apiCheck"></code></pre>
         <button class="access-button" id="copyApiCheck" type="button">复制检查命令</button>
         <p id="apiCheckStatus" role="status" hidden></p>
@@ -109,9 +114,19 @@
       <div class="platform-guide">
         <h2 id="developerTitle">把生图接入自己的应用</h2>
         <ol>
-          <li><strong>下载并解压 Node.js 示例包</strong><span>运行 <code>node check.mjs</code>，离线模拟提交后断线、找回原任务。无需密钥。</span></li>
-          <li><strong>确认服务端权限</strong><span>配置 <code>ALCHEMY_API_KEY</code> 后运行 <code>node check.mjs --live</code>，只查询权限。</span></li>
-          <li><strong>选择产品，接入示例</strong><span>提交前保存幂等键和请求体。超时先查原任务，避免重复生图和扣费。</span></li>
+          <li><strong>下载并解压 Node.js 示例包</strong><span>解压到新目录，在该目录打开终端。用 node -v 确认版本为 18 或更高，无需安装其他依赖。</span></li>
+          <li><strong>离线跑通一个产品</strong><span>任选一行。看到 Offline OK 表示已模拟上传、提交、恢复和下载。无需密钥，不会联网或扣费。</span>
+            <pre tabindex="0"><code id="offlineExamples">node run.mjs v1
+node run.mjs v2
+node run.mjs v3
+node run.mjs lab</code></pre>
+          </li>
+          <li><strong>准备好后再联网</strong><span>在 API 板块按终端类型设置密钥。以下命令只查权限、V2 案例或 Lab 风格，首列是要用的编号。</span>
+            <a href="#api">查看密钥设置方法</a>
+            <pre tabindex="0"><code>node check.mjs --live
+node run.mjs v2 --list
+node run.mjs lab --list</code></pre>
+          </li>
         </ol>
       </div>
       <aside class="platform-tool">
@@ -129,7 +144,7 @@
           <a href="/api-access#api-retry-guide">V1、V3、Lab 断线恢复</a>
           <a href="/api-access#developer-guide">错误详情与处理建议</a>
         </div>
-        <p>示例包默认不会生图。运行 <code>node v3.mjs --generate</code> 会提交真实生图，按账户规则计费。</p>
+        <p>只有显式添加 --generate 才允许真实提交并产生费用。查询已有任务用 --resume 和原任务目录。带图示例和各产品参数见教程。</p>
       </div>
     </section>
   </main>

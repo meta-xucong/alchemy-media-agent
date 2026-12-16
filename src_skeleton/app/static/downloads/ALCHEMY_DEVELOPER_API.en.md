@@ -1,43 +1,130 @@
-# Alchemy API integration and troubleshooting
+# Alchemy developer quickstart
 
-Connect your own website, backend, or automation with an [Alchemy API key](https://alchemy.aiself.vip/api-access). MCP is optional. The [examples online](https://alchemy.aiself.vip/api-access#developer-guide) and [downloadable starter kit](https://github.com/meta-xucong/alchemy-media-agent/raw/refs/heads/main/src_skeleton/app/static/downloads/alchemy-developer-kit.zip) use the same request code.
+Get the [starter kit](https://alchemy.aiself.vip/static/downloads/alchemy-developer-kit.zip) from the [Open Platform](https://alchemy.aiself.vip/open-platform#developer). You need Node.js 18 or later. No MCP, browser session or npm packages are required. The [online examples](https://alchemy.aiself.vip/api-access#developer-guide) and the kit share the same request functions.
 
-## Try it safely
+## 1. Start offline
 
-1. Extract the ZIP and run `node check.mjs` in that directory with Node.js 18 or later. The offline demo simulates a lost response and finds the original task. No key, network access or dependencies are needed.
-2. Set the `ALCHEMY_API_KEY` environment variable on your server. Run `node check.mjs --live` for a read-only check of your product access. It never creates projects or images.
-3. Import functions from `v2.mjs` or `v1-lab.mjs` into your backend. Running these two modules directly makes no requests. See the offline demo for an example of handling a lost response.
-4. Only run `node v3.mjs --generate` if you intend to generate a **billable** image. Keep the task file and both receipt files to resume. The separate V3 script copied from the website's key dialog runs immediately without this command-line guard.
+Extract all files into a new folder. Open a terminal in the folder containing `run.mjs`. On Windows, right-click in the folder and choose Open in Terminal. On macOS or Linux, type `cd `, drag the folder into the terminal and press Enter. Check `node -v` for v18 or later. If node is missing, install [Node.js](https://nodejs.org/) and reopen the terminal.
 
-## Connect and check access
+Run these one at a time or choose your product. They stay offline even with a key configured. No real tasks or charges.
 
-Use HTTPS and a single `Authorization: Bearer YOUR_API_KEY` header. Never include keys in browser bundles, app binaries, logs, screenshots, URLs or shared files. Only send authenticated downloads to the trusted Alchemy origin. No browser cookie is required.
-
-```http
-GET /api/access/capabilities
-Authorization: Bearer YOUR_API_KEY
+```sh
+node check.mjs
+node run.mjs v1
+node run.mjs v2
+node run.mjs v3
+node run.mjs lab
 ```
 
-Use `surfaces` to determine access. Save the account's `user_id` to check ownership during recovery. Keys grant product access, not administrative permissions. The request counter includes reads and does not measure images or charges.
+Look for `Offline OK`. The first command simulates recovering a V2 submission after a timeout. The product demos use simulated responses for upload, confirmation, submission, recovery, polling and download. Temporary files are removed. No real images are produced. For `Cannot find module`, check the working folder and extract all files. Stop here for a fully offline test.
 
-## Submit once and track progress
+**Billing safeguard**　The CLI and the V3 script copied from this release require `--generate` for billable submissions. Replace older copies that may submit immediately. Running `v1-lab.mjs`, `v2.mjs` or `v3.mjs` by itself only prints a hint. When integrating the functions directly, call submission functions only after the user confirms the cost.
 
-Before each new operation, persist the business ID, origin, account, product, a single UUID v4 generated with `crypto.randomUUID()` and the exact JSON string. Store each returned ID immediately. Avoid generating a fresh key on every click.
+## 2. Check access and find IDs online without generating
 
-| Product | Submission | Read progress |
-| --- | --- | --- |
-| V1 | POST `/v1/sessions` with the `Idempotency-Key` header. POST `/v1/image/jobs` with the session ID and a separate `idempotency_key` in JSON. | GET `/v1/image/jobs/{id}` using the image job ID. |
-| V2 | POST `/api/v2/creative/runs/async` with `Idempotency-Key`. Set `template_case_id` to select a template. | GET `/api/v2/creative/runs/{run_id}?view=compact`. Download `generation_jobs[].outputs[].url` with your key. Use `?view=full` for prompts and execution details. |
-| V3 | POST `/api/v3/creative-agent/projects` and then `/api/v3/creative-agent/projects/{project_id}/jobs`, each with its own `Idempotency-Key`. | Follow this operation's `metadata.current_operation.operation_id` at GET `/api/v3/creative-agent/projects/{project_id}/planning-operations/{operation_id}`. Once you have a job ID, GET `/api/v3/creative-agent/jobs/{job_id}`, then append `/export` for the delivery. |
-| Lab | POST `/api/lab/rare-style-explorer/sessions` with `Idempotency-Key`. | GET `/api/lab/rare-style-explorer/sessions/{session.id}`. |
+Sign in to [API keys](https://alchemy.aiself.vip/api-access) and create or reuse a key for your product. A new key is shown in full only once. Use it only on a trusted server or terminal. Keep it out of client code, bundles, logs, URLs and chats. Run the line for your shell, paste the raw key without `Bearer ` and press Enter. The input stays hidden.
 
-Upload and confirm assets under the same product and account. Check for the `ready` state. A path like `body.assets[1].asset_id` refers to the second asset. A planning task can have no outputs yet.
+Windows · PowerShell
 
-## Recover after a timeout
+```powershell
+$env:ALCHEMY_API_KEY = [System.Net.NetworkCredential]::new("", (Read-Host "Alchemy API key" -AsSecureString)).Password
+```
 
-1. Query the original ID if available. With only a saved key, use GET `/api/v2/creative/submissions/{uuid}` for a V2 run ID or GET `/api/lab/rare-style-explorer/submissions/{uuid}` for a Lab session ID. Both are read-only.
-2. An early 404 can occur before a receipt exists. Check the account, origin and key. Wait before querying again, respect `Retry-After` and bound the polling time. Never infer the result from the newest job.
-3. Only replay a documented idempotent operation with the same account, key and exact request body. For other routes check history first. Changes to the prompt, references or count require an explicitly confirmed new task. Never automatically restart generation or settlement.
+macOS / Linux · Bash / zsh
+
+```sh
+read -rs ALCHEMY_API_KEY && export ALCHEMY_API_KEY
+```
+
+Run the first line in **the same terminal**. Run either lookup if needed. None of these commands submits a generation.
+
+```sh
+node check.mjs --live
+node run.mjs v2 --list "coffee"
+node run.mjs lab --list
+```
+
+- Expect `Read only · enabled products:` followed by the product names. `node check.mjs --live v2` also checks for V2. For missing access, check the key, its expiry and the account. Close the terminal to clear this session's setting.
+- V2 uses `POST /api/v2/prompt-cases/search` for search only. Read `cases[].case_id`. Change or omit the query. The example lists up to 120 cases. For pagination keep the filters and pass `next_cursor` as `cursor` until `has_more` is false.
+- Lab uses `GET /api/lab/rare-style-explorer/styles`. Choose an enabled `styles[].id`. An optional word after `--list` filters the list. Both catalogs print IDs first. If empty, change or remove the filter.
+
+Use `https://alchemy.aiself.vip` and a single `Authorization: Bearer YOUR_API_KEY` header. Check `surfaces` and `user_id` from `GET /api/access/capabilities` for product access and task ownership. Keys grant no administrative rights. API counts include reads and do not measure charges.
+
+## 3. Use your own reference image
+
+The example accepts one PNG, JPEG or WebP, up to 8 MiB in the kit. Place it in the extracted folder or quote its path. All four products accept `--image "./reference.png" --rights` on a new task. Pass `--rights` only if authorized. Upload occurs in the paid mode below. Missing consent, mismatched IDs or unready assets stop submission. Never pass local paths, web URLs or IDs from another account or product as generation assets.
+
+| Product | Upload root | Create ticket | Generation input |
+| --- | --- | --- | --- |
+| V1 | `/v1/assets` | `POST /v1/assets/upload-url` | `asset_ids: [asset_id]` |
+| V2 | `/api/v2/uploads` | POST to root | `assets: [asset_id]` or objects below |
+| V3 | `/api/v3/creative-agent/uploads` | POST to root | `uploaded_asset_ids: [asset_id]` on both project and job |
+| Lab | `/api/lab/uploads` | POST to root | `reference_mode: "guided"` with `reference_assets: [{asset_id,role}]` |
+
+1. Send `filename`, `mime_type`, `size_bytes` and `role`. V1 uses `declared_role` instead. V1 and Lab also take `consent: {user_confirmed_rights: true}`. Save the returned `asset_id`. Verify that `upload_url` points to the `/content` route for that ID, product and origin. On an empty or mismatched URL, stop and check file type, size and rights.
+2. Append `/{asset_id}` to the root. PUT JSON with `content_base64` and `mime_type` to its `/content`, without a data URL prefix. Expect `stored`.
+3. POST `{}` to the asset's `/complete` and GET the asset. Verify `ready` and matching IDs on both responses. Read `id` on V1 records and `asset_id` elsewhere. See `upload` in `run.mjs`.
+
+V2 `assets` supports string IDs or objects as shown in the [public schema](https://github.com/meta-xucong/alchemy-media-agent/blob/main/custom_media_agent_2_0_docs/specs/openapi.yaml). `--mode` defaults to `preserve`. Use `extract_content` for menu details, `style_only` for style guidance or `replace_slot` for slot replacement. The field is `notes`, plural.
+
+```json
+{"assets":[{"asset_id":"READY_ASSET_ID","role":"subject_reference","reference_mode":"extract_content","notes":"Keep each item and its price"}]}
+```
+
+## 4. Four integration examples, only after confirming charges
+
+**Each line below is a separate paid example. Do not run them as a batch.** Use a new folder name under a writable parent. Pick one product and replace paths and IDs first. Keep one folder per order. If it exists, stop and check the original task in section 5. Each example requests one image. Account billing rules apply.
+
+### V1 · Single image
+
+```text
+node run.mjs v1 --generate order-v1 --prompt "A ceramic mug by a window"
+```
+
+Your app assigns `project_id`. The example uses `randomUUID()`. No V3 project is needed. Take `id` from `POST /v1/sessions` as `session_id` for `POST /v1/image/jobs`. Use the `Idempotency-Key` header for the session and a separate JSON `idempotency_key` for generation. Poll `GET /v1/image/jobs/{id}` using the image job ID. At `ready` download `outputs[].url`.
+
+### V2 · Template with a reference
+
+```text
+node run.mjs v2 --generate order-v2 --prompt "Create a coffee menu with drink photos" --case CASE_ID --image "./menu.png" --rights --mode extract_content --notes "Keep all names and prices"
+```
+
+Replace `CASE_ID` with a case from section 2 and provide an authorized `menu.png`. Omit `--case CASE_ID` to skip the template. The selected template controls layout and the image supplies content. Send `template_case_id` and the idempotency header to `POST /api/v2/creative/runs/async`. Save `run_id` and poll `GET /api/v2/creative/runs/{run_id}?view=compact`. No images are expected during `planning`. At `completed` read `generation_jobs[].outputs[].url`. Use `?view=full` for complete prompts and execution details.
+
+### V3 · Project workflow
+
+```text
+node run.mjs v3 --generate order-v3 --prompt "A travel poster with a mountain lake"
+```
+
+First call `POST /api/v3/creative-agent/projects` for `project.project_id`. Then call `POST /api/v3/creative-agent/projects/{project_id}/jobs` with `auto_generate`. Keep a separate idempotency header for each step. If only `metadata.current_operation.operation_id` is available, poll `GET /api/v3/creative-agent/projects/{project_id}/planning-operations/{operation_id}` for this operation’s `job_id`. Then use `GET /api/v3/creative-agent/jobs/{job_id}`. At `generated`, `selected` or `completed`, append `/export` and download `manifest.generated_assets[].download_url`. Never guess from the latest project or job.
+
+### Lab · Selected style
+
+```text
+node run.mjs lab --generate order-lab --prompt "A blue ceramic vase" --style STYLE_ID
+```
+
+Replace `STYLE_ID` with a style ID from section 2. Send `selected_style_ids` and the idempotency header to `POST /api/lab/rare-style-explorer/sessions`. Poll `GET /api/lab/rare-style-explorer/sessions/{session.id}`. At `completed` match `board.groups[].cards[].variant_id` to `session.variants[].id` and use `asset.output_id` for `/api/lab/outputs/{output_id}/download`.
+
+Each product prints `Saved` and a local path after download. Use the same key only for HTTPS download routes on the original service. Reject other hosts and redirects. Keep task folders private and out of Git. They contain prompts, IDs and images. Never save keys there.
+
+## 5. Recover with read-only requests
+
+Use the same account, product and folder. Pick the matching line. `--resume` uses GET only. It may save recovered receipts and downloads locally. Polling runs about every 5 seconds with a 20-minute window. A polling timeout does not imply a failed task.
+
+```sh
+node run.mjs v1 --resume order-v1
+node run.mjs v2 --resume order-v2
+node run.mjs v3 --resume order-v3
+node run.mjs lab --resume order-lab
+```
+
+- In your app persist the order ID, origin, product, account, UUID v4 from `randomUUID()` and exact JSON string before each new operation. Use the `Idempotency-Key` header for the submissions above except V1 image jobs. Save receipts immediately. Reuse the same key and body across repeated clicks, restarts and timeouts. Changing content or folders may incur a new charge.
+- `request.json` stores the original request information. If `receipt.json` is missing, V2 and Lab use `GET /api/v2/creative/submissions/{uuid}` or `GET /api/lab/rare-style-explorer/submissions/{uuid}`. One 404 cannot rule out an accepted task. Check the account and key, wait and look up the original again. Do not send with a new key.
+- Keep `image.json` and `receipt.json` for V1. Keep `v3.json`, `v3.json.project` and `v3.json.job` for V3. Read-only mode stops on missing receipts. Check the original record manually. Only with approval to continue billable work and intact original files may you use `--generate ORIGINAL_DIR` without new parameters to continue the original step. After upload interruption, inspect the ID from `upload.json` and its status. Never recreate a missing request automatically.
+- For the standalone V3 copy, save as `v3.mjs`. Running it alone stays offline. The paid command is `node v3.mjs --generate task.json`. Read only with `node v3.mjs --resume task.json`. The default file is `alchemy-v3-task.json` next to the script. Keep the original name and do not mix standalone files with kit task directories.
+
 
 ## Show useful errors
 

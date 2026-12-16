@@ -40,24 +40,37 @@ async function offline() {
   }
 }
 
-async function checkAccess() {
+async function checkAccess(product) {
+  if (product && !["v1", "v2", "v3", "lab"].includes(product)) {
+    throw new Error("Choose v1, v2, v3 or lab.");
+  }
   const apiKey = process.env.ALCHEMY_API_KEY;
-  if (!apiKey) throw new Error("Set ALCHEMY_API_KEY on your server first.");
+  if (!apiKey || apiKey !== apiKey.trim() || /^Bearer\s/i.test(apiKey)) {
+    throw new Error("Set ALCHEMY_API_KEY to the raw key without Bearer. See README or https://alchemy.aiself.vip/api-access");
+  }
   const response = await fetch("https://alchemy.aiself.vip/api/access/capabilities", {
     method: "GET", headers: { Authorization: "Bearer " + apiKey },
     redirect: "error", signal: AbortSignal.timeout(15000),
-  });
+  }).catch(e => { throw new Error((e.name === "TimeoutError" ? "Timeout" : "Connection failed") +
+    ". Check your HTTPS connection to alchemy.aiself.vip. Retry this read-only check."); });
   const id = response.headers.get("x-request-id") || "-";
-  if (!response.ok) throw new Error("Access check failed · HTTP " + response.status + " · request " + id);
-  const { surfaces } = await response.json();
+  if (!response.ok) {
+    const hint = [401,403].includes(response.status) ? "Check key, expiry and permissions at /api-access."
+      : "Check Retry-After and retry only this lookup.";
+    throw new Error("Access check failed · HTTP " + response.status + " · request " + id + " · " + hint);
+  }
+  const { surfaces } = await response.json().catch(() => {
+    throw new Error("Expected JSON. Check proxy and response size · request " + id);
+  });
   if (!Array.isArray(surfaces)) throw new Error("Missing surfaces · request " + id);
   console.log("Read only · enabled products:", surfaces.join(", ") || "none");
+  if (product && !surfaces.includes(product)) throw new Error("No " + product + " access. Check /api-access.");
 }
 
 try {
   if (process.argv.length === 2) await offline();
-  else if (process.argv.length === 3 && process.argv[2] === "--live") await checkAccess();
-  else throw new Error("Usage: node check.mjs [--live]");
+  else if (process.argv.length <= 4 && process.argv[2] === "--live") await checkAccess(process.argv[3]);
+  else throw new Error("Usage: node check.mjs [--live [v1|v2|v3|lab]]");
 } catch (error) {
   console.error(error.message);
   process.exitCode = 1;

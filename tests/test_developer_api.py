@@ -202,6 +202,25 @@ def test_public_guide_and_recovery_spec_are_reachable(native):
     assert link in native.client.get("/api-access").text
     path = Path(__file__).resolve().parents[1] / "custom_media_agent_2_0_docs/specs/openapi.yaml"
     spec = yaml.safe_load(path.read_text(encoding="utf-8"))
+    from app.api_access import key_allows
+    for verb, route in [
+        ("post", "/uploads"), ("put", "/uploads/{asset_id}/content"),
+        ("post", "/uploads/{asset_id}/complete"), ("get", "/uploads/{asset_id}"),
+        ("post", "/prompt-cases/search"), ("post", "/creative/runs/async"),
+        ("get", "/creative/submissions/{submission_id}"), ("get", "/creative/runs/{run_id}"),
+        ("get", "/outputs/{output_id}/download"),
+    ]:
+        assert spec["paths"][route][verb]["security"] == [{"ApiKey": []}]
+        path = route.format(asset_id="asset1", run_id="run1", submission_id="submission1", output_id="out1")
+        assert key_allows(verb.upper(), "/api/v2" + path, ["v2"])
+    schemas = spec["components"]["schemas"]
+    assets = schemas["CreateCreativeRunRequest"]["properties"]["assets"]["items"]["oneOf"]
+    assert {"type": "string"} in assets
+    assert {"$ref": "#/components/schemas/CreativeRunAssetInput"} in assets
+    item = schemas["CreativeRunAssetInput"]
+    assert item["required"] == ["asset_id"]
+    assert "extract_content" in item["properties"]["reference_mode"]["enum"]
+    assert "notes" in item["properties"]
     recovery = spec["paths"]["/creative/submissions/{submission_id}"]
     assert list(recovery) == ["get"]
     assert set(recovery["get"]["responses"]) == {"200", "401", "404", "422"}

@@ -81,6 +81,8 @@ def test_user_create_native_copy_revoke_and_responsive_layout(native,browser,wid
         assert "process.env.ALCHEMY_API_KEY" in api_example
         assert "body_interrupted" in api_example and "request_id" in api_example
         assert "auto_generate" in api_example
+        assert '["--generate", "--resume"].includes(mode)' in api_example
+        assert "No request sent" in api_example
         assert api_example.count('headers: { "Idempotency-Key":') == 2
         assert "randomUUID()" in api_example
         assert 'readFile(taskFile, "utf8")' in api_example
@@ -173,6 +175,11 @@ def test_v2_mode_roundtrip_and_english_ui(native, browser, width):
         expect(page.locator("#developer-guide summary")).to_have_text("Developer setup and troubleshooting")
         page.locator("#developer-guide summary").click()
         expect(page.locator("#developer-guide a:visible")).to_have_attribute("href", "/static/downloads/ALCHEMY_DEVELOPER_API.en.md")
+        expect(page.locator("#developer-guide")).to_contain_text("Only --generate")
+        for section in ("v2-template-guide", "api-retry-guide"):
+            page.locator(f"#{section} summary").click()
+            visible = page.locator(f"#{section}").inner_text()
+            assert not re.search(r"[\u4e00-\u9fff]", visible)
         assert "recoverV2Task" in page.locator("#v2-api-submit-example").text_content()
         assert "async function alchemyJson" in page.locator("#v1-lab-api-submit-example").text_content()
         expect(row.locator(".v2-mode-note")).to_be_visible()

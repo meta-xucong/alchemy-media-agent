@@ -1,0 +1,56 @@
+// Offline only. Preload before importing the unmodified files extracted from the public ZIP.
+// This transport stays in the test suite, separate from the demo supplied to customers.
+import assert from "node:assert/strict";
+import { appendFileSync } from "node:fs";
+
+const scenario = process.env.KIT_SCENARIO;
+const reply = (data, status = 200) => new Response(JSON.stringify(data), { status });
+const root = "/api/v2/uploads/asset1";
+const png = Buffer.from("89504e470d0a1a0a", "hex");
+const products = ["v1", "v2", "v3", "lab"];
+globalThis.fetch = async (uri, opts) => {
+  const url = new URL(uri);
+  const route = opts.method + " " + url.pathname;
+  appendFileSync("calls.log", route + "\n");
+  assert.equal(url.origin, "https://alchemy.aiself.vip");
+  assert.equal(opts.headers.Authorization, "Bearer fixture-secret");
+  assert.equal(opts.redirect, "error");
+  if (route === "GET /api/access/capabilities")
+    return reply({ user_id: scenario === "other-owner" ? 7 : 1, surfaces: scenario === "denied" ? [] : products });
+  if (route === "POST /api/v2/prompt-cases/search")
+    return reply({ cases: [{case_id:"coffee_1", title:"Coffee"}], has_more:false });
+  if (route === "GET /api/lab/rare-style-explorer/styles")
+    return reply({ styles: [{id:"ink_1", display_name:"Ink"}] });
+  if (route === "POST /api/v2/uploads") return reply({asset_id:"asset1",
+    upload_url: scenario === "rejected" ? "" : scenario === "foreign" ? "https://foreign.invalid" + root + "/content"
+      : scenario === "wrong-ticket" ? "/api/v2/uploads/asset2/content" : root + "/content"
+  });
+  if (route === "PUT " + root + "/content") return reply({asset_id:"asset1", status:"stored"});
+  if (route === "POST " + root + "/complete") return reply({asset_id:"asset1", status:"ready"});
+  if (route === "GET " + root) return reply({
+    asset_id: scenario === "wrong-id" ? "asset2" : "asset1", status: scenario === "unready" ? "stored" : "ready"
+  });
+  if (route === "POST /api/v2/creative/runs/async") {
+    const input = JSON.parse(opts.body);
+    assert.deepEqual(input.assets, [{
+      asset_id:"asset1", role:"subject_reference", reference_mode:"extract_content", notes:"Keep all names and prices"
+    }]);
+    assert.equal(input.template_case_id, "coffee_1");
+    return reply({run_id:"run1"});
+  }
+  if (route === "GET /api/v2/creative/runs/run1") {
+    assert.equal(url.searchParams.get("view"), "compact");
+    const path = "/api/v2/outputs/out1/download";
+    const output = scenario === "wrong-product" ? "/v1/outputs/out1/download" : path;
+    return reply({run_id:"run1", status:"completed", generation_jobs:[{outputs:[{url:output}]}]});
+  }
+  if (route === "GET /api/v2/outputs/out1/download") return new Response(png);
+  if (route.startsWith("GET /api/v2/creative/submissions/") ||
+      route.startsWith("GET /api/lab/rare-style-explorer/submissions/")) return reply({}, 404);
+  if (route === "POST /v1/sessions") return reply({id:"session1"});
+  if (route === "POST /api/v3/creative-agent/projects") return reply({project:{project_id:"p1"}});
+  if (route === "POST /v1/image/jobs" || route === "POST /api/v3/creative-agent/projects/p1/jobs" ||
+      route === "POST /api/lab/rare-style-explorer/sessions")
+    throw new DOMException("Simulated lost receipt", "TimeoutError");
+  throw new Error("Unexpected route " + route);
+};

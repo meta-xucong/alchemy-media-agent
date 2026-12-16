@@ -1,6 +1,5 @@
 import { test, afterEach } from "node:test";
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
 import { readFile, mkdtemp, writeFile, unlink, rmdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { pathToFileURL } from "node:url";
@@ -92,14 +91,11 @@ test("V3 copied example reopened after interruption follows saved operation only
   const dir = await mkdtemp(join(tmpdir(), "alchemy-example-"));
   const script = join(dir, "example.mjs"), task = join(dir, "saved.json");
   const source = apiGenerationExample(base);
-  const prev = process.env.ALCHEMY_API_KEY, prevArg = process.argv[2];
   const calls = [];
   let offline = true;
   try {
     assert(!source.includes(key));
     await writeFile(script, source, { flag: "wx" });
-    process.env.ALCHEMY_API_KEY = key;
-    process.argv[2] = task;
     globalThis.fetch = async (url, options) => {
       const path = url.pathname;
       calls.push([options.method, path]);
@@ -111,23 +107,30 @@ test("V3 copied example reopened after interruption follows saved operation only
         return json({ job_id: "j1", terminal: true });
       }
       if (path.endsWith("/jobs/j1")) return json({ job_id: "j1", status: "generated" });
-      if (path.endsWith("/jobs/j1/export")) return json({ manifest: { generated_assets: [{ download_url: "/download" }] } });
+      if (path.endsWith("/jobs/j1/export")) return json({ manifest: { generated_assets: [{ download_url: "/api/v3/creative-agent/outputs/o1/download" }] } });
+      if (path.endsWith("/outputs/o1/download")) {
+        assert.equal(options.redirect, "error");
+        assert.equal(options.headers.Authorization, "Bearer " + key);
+        return new Response(Buffer.from("89504e470d0a1a0a", "hex"));
+      }
       throw new Error("Unexpected path");
     };
-    const run = () => import(pathToFileURL(script).href + "?" + randomUUID());
-    await assert.rejects(run(), /network_error/);
+    const { runV3, saveImages } = await import(pathToFileURL(script).href);
+    assert.deepEqual(calls, []);
+    const run = mode => runV3({ mode, taskFile: task, apiKey: key });
+    await assert.rejects(run(), /explicitly/);
+    await assert.rejects(saveImages(base, key, ["https://other.invalid/v1/outputs/x/download"], task), /Unexpected/);
+    assert.deepEqual(calls, []);
+    await assert.rejects(run("--generate"), /network_error/);
     offline = false;
-    await run();
+    const files = await run("--resume");
+    assert.deepEqual(files, [task + ".image-1.png"]);
     assert.equal(calls.filter(([verb]) => verb === "POST").length, 2);
     assert.equal(calls.filter(([,p]) => p.endsWith("/p1/jobs")).length, 1);
     assert(!calls.some(([,p]) => p.endsWith("/projects/p1")));
     assert(!(await readFile(task, "utf8")).includes(key));
   } finally {
-    if (prev === undefined) delete process.env.ALCHEMY_API_KEY;
-    else process.env.ALCHEMY_API_KEY = prev;
-    if (prevArg === undefined) delete process.argv[2];
-    else process.argv[2] = prevArg;
-    for (const f of [script, task, task + ".project", task + ".job"]) {
+    for (const f of [script, task, task + ".project", task + ".job", task + ".image-1.png"]) {
       await unlink(f).catch(e => { if (e.code !== "ENOENT") throw e; });
     }
     await rmdir(dir);

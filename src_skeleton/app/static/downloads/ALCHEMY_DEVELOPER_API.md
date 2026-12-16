@@ -1,46 +1,130 @@
-# Alchemy 二开 API 接入与错误排查
+# Alchemy 二开接入指南
 
-使用 [Alchemy 账户密钥](https://alchemy.aiself.vip/api-access) 接入自有网站、服务或自动化脚本。无需安装 MCP。[在线示例](https://alchemy.aiself.vip/api-access#developer-guide) 和 [下载示例包](https://github.com/meta-xucong/alchemy-media-agent/raw/refs/heads/main/src_skeleton/app/static/downloads/alchemy-developer-kit.zip) 使用同一套请求代码。
+从[开放平台](https://alchemy.aiself.vip/open-platform#developer)下载[二次开发资料包](https://alchemy.aiself.vip/static/downloads/alchemy-developer-kit.zip)。只需 Node.js 18 或更高版本，无需 MCP、浏览器登录态或 npm 依赖。[网页示例](https://alchemy.aiself.vip/api-access#developer-guide)和资料包使用同一套请求函数。
 
-## 解压后从这里开始
+## 1. 从零开始，先离线验证
 
-1. 安装 Node.js 18 或更高版本。进入解压目录，运行 `node check.mjs`。本地模拟提交后断线并找回原任务，无需密钥或联网。
-2. 在服务端设置环境变量 `ALCHEMY_API_KEY` 后运行 `node check.mjs --live`。只读查询当前密钥可用的产品，不会创建项目或提交生图。
-3. 按产品选示例。`v2.mjs` 导出创建、提交、找回和查询函数，`v1-lab.mjs` 导出 V1 和 Lab 函数。直接执行这两个模块不会发请求。先参考 `check.mjs` 中的离线流程，在应用里持久化任务后再接入提交函数。
-4. `v3.mjs` 演示项目式生图。仅在确定要付费生成时执行 `node v3.mjs --generate`。保留任务文件和回执，重启后沿用原文件。网页密钥弹窗中复制的 V3 脚本没有命令行保护，首次运行会真实生图。
+解压到新目录，保留所有文件。在包含 `run.mjs` 的目录打开终端。Windows 可在文件夹内右键选择“在终端中打开”。macOS 或 Linux 可输入 `cd ` 后拖入文件夹再按回车。运行 `node -v`，版本至少为 v18。找不到 node 时先安装 [Node.js](https://nodejs.org/)，再重新打开终端。
 
-## 先验证权限
+逐行执行，或者只选要接入的产品。这组命令无需密钥，即使已配置密钥也不会联网、提交真实任务或扣费。
 
-在自己的服务端保存环境变量 `ALCHEMY_API_KEY`。不要放进浏览器代码、App 安装包、通用日志、截图或 URL。发往同源 HTTPS 接口的请求只使用一个 `Authorization: Bearer <API_KEY>`。无需浏览器 Cookie。不要把用户提供的任意地址作为带密钥的下载地址。
-
-```http
-GET /api/access/capabilities
-Authorization: Bearer YOUR_API_KEY
+```sh
+node check.mjs
+node run.mjs v1
+node run.mjs v2
+node run.mjs v3
+node run.mjs lab
 ```
 
-按 `surfaces` 判断当前密钥实际可用的产品。保留 `user_id` 用于核对恢复任务时是否仍为原账户。API 和 MCP 名录不扩大密钥权限。工作台临时票据仅可读指定目录。密钥不继承后台管理权限，登录、配置、资源同步和队列管理不属于二开接口。密钥请求次数包含查询，不能用来推算生图数或账单。
+看到 `Offline OK` 就通过了。第一行模拟 V2 提交超时后找回原任务。其他四行用模拟响应走完上传、确认、提交、恢复、查询和原图下载。测试文件会被清除，不会留下真实图片。`Cannot find module` 通常表示目录不对或解压不完整。只做本地验证可以在此停止。
 
-## 提交前必须保存什么
+**付费保护**　本版资料包和网页复制的 V3 脚本只有显式传入 `--generate` 才允许提交付费任务。请替换旧版复制脚本，旧脚本可能直接提交。直接运行 `v1-lab.mjs`、`v2.mjs`、`v3.mjs` 只显示提示。自行集成时，提交函数会发真实请求，务必只在用户确认费用后调用。
 
-应用先持久化本地业务编号、服务地址、账户、产品、每一步的请求编号和原始 JSON 字符串。新操作使用一次 `crypto.randomUUID()` 或 Node.js `randomUUID()`，重试原操作须复用原键和原请求体。不要每次点击都创建新 UUID。服务接受后立即保存返回的任务编号。以下按官网示例使用支持幂等的入口。
+## 2. 联网只读检查，先确认账户和编号
 
-| 产品 | 首次提交 | 已有编号时如何继续 |
-| --- | --- | --- |
-| V1 | `POST /v1/sessions` 用请求头 `Idempotency-Key`。再向 `POST /v1/image/jobs` 发送原 `session_id` 和另一个存入 JSON 的 `idempotency_key` | 用生图结果的 `id` 查询 `GET /v1/image/jobs/{id}` |
-| V2 | `POST /api/v2/creative/runs/async`，请求头 `Idempotency-Key`，手选案例用 `template_case_id` | `GET /api/v2/creative/runs/{run_id}?view=compact` |
-| V3 | `POST /api/v3/creative-agent/projects` 和 `POST /api/v3/creative-agent/projects/{project_id}/jobs` 分别使用自己的 `Idempotency-Key` | 只跟踪本次 `metadata.current_operation.operation_id` 对应的 `GET /api/v3/creative-agent/projects/{project_id}/planning-operations/{operation_id}`。拿到 `job_id` 后查询 `GET /api/v3/creative-agent/jobs/{job_id}`，交付后读取同路径下的 `/export` |
-| Lab | `POST /api/lab/rare-style-explorer/sessions` 使用请求头 `Idempotency-Key` | `GET /api/lab/rare-style-explorer/sessions/{session.id}` |
+登录[密钥管理](https://alchemy.aiself.vip/api-access)，创建或复用有目标产品权限的密钥。新密钥只完整展示一次。只在自己的服务端或可信终端设置，别放进前端、安装包、日志、URL 或聊天。以下命令二选一，执行后粘贴原始密钥并按回车，输入时不会显示字符。不要加 `Bearer `。
 
-上传素材应来自同一产品和同一账户。请先完成上传和确认，检查状态为 `ready`。看到 `body.assets[1].asset_id` 或 `body.reference_assets[1].asset_id`，表示第 2 张素材有问题。历史上传记录缺少归属时，密钥无法使用它。已有回执仍按原编号查询。
+Windows · PowerShell
 
-V2 任务的 `generation_jobs[].outputs[].url` 是交付地址。规划阶段没有图片属于正常状态。完整提示词和执行记录按需查询 `?view=full`。轮询只传一次 view，不要反复拉取完整响应。V3 示例在首次提交前保存任务文件，另存已确认的项目和任务回执。中断后保留这些文件并使用原账户。不要用项目中最后一个任务代替自己的提交。
+```powershell
+$env:ALCHEMY_API_KEY = [System.Net.NetworkCredential]::new("", (Read-Host "Alchemy API key" -AsSecureString)).Password
+```
 
-### 提交后断线
+macOS / Linux · Bash / zsh
 
-1. 有回执先按上表查询。V2 异步任务可以用 `GET /api/v2/creative/submissions/{原UUID}` 找回 `run_id`。Lab 用 `GET /api/lab/rare-style-explorer/submissions/{原UUID}` 找回 `session.id`。这两项回执查询不创建任务。
-2. 一次 404 不证明原任务没入队。核对账户、服务地址、原提交编号，等待后再查询。轮询应设置截止时间，并遵守 `Retry-After`。查询中断只恢复原任务。
-3. 仍无法确认时，只有在明确支持幂等、保存了原始键和原请求体的提交入口，才可按相同账户和完全相同的参数恢复。其他入口请人工核对历史。不要自动调用生成、恢复结算、取消或切换产品。409 先核实旧记录，改动需求属于新任务。
-4. 用户修改文案、素材或数量时，明确告知将产生新任务。确认后才使用新编号。
+```sh
+read -rs ALCHEMY_API_KEY && export ALCHEMY_API_KEY
+```
+
+在**同一个终端**运行第一行。其余两行按需使用，均不提交生图。
+
+```sh
+node check.mjs --live
+node run.mjs v2 --list "coffee"
+node run.mjs lab --list
+```
+
+- 看到 `Read only · enabled products:` 和相应的产品名即可。`node check.mjs --live v2` 还会检查 V2 权限。缺少产品时核对密钥权限、有效期和账户。关闭终端可清除本次设置。
+- V2 用 `POST /api/v2/prompt-cases/search` 只搜索案例，取 `cases[].case_id`。可更换或省略搜索词。示例最多列出 120 条。自行分页时保持查询条件，将 `next_cursor` 传入 `cursor`，直到 `has_more` 为 false。
+- Lab 用 `GET /api/lab/rare-style-explorer/styles`，选可用的 `styles[].id`。可在 `--list` 后加关键词。两个目录均取首列的编号，找不到时换词或去掉筛选。
+
+服务地址为 `https://alchemy.aiself.vip`。请求只带一个 `Authorization: Bearer YOUR_API_KEY`。`GET /api/access/capabilities` 返回的 `surfaces` 决定可用产品，`user_id` 用于核验任务归属。密钥无管理权限。请求计数包含查询，不能据此推算扣费。
+
+## 3. 使用自己的参考图
+
+示例支持一张 PNG、JPEG 或 WebP，示例限制为 8 MiB。将文件放在解压目录或使用带引号的路径。四个产品都可在新任务中加 `--image "./reference.png" --rights`。仅在确认拥有使用权时添加 `--rights`。上传发生在下方付费模式中，缺少授权、编号不一致或素材未就绪时都会停止。不要把本地路径、网页 URL 或其他账户、其他产品的编号直接填入生成参数。
+
+| 产品 | 上传根路径 | 申请上传 | 生图请求中的引用 |
+| --- | --- | --- | --- |
+| V1 | `/v1/assets` | `POST /v1/assets/upload-url` | `asset_ids: [asset_id]` |
+| V2 | `/api/v2/uploads` | POST 根路径 | `assets: [asset_id]` 或下方对象数组 |
+| V3 | `/api/v3/creative-agent/uploads` | POST 根路径 | 项目和任务均传 `uploaded_asset_ids: [asset_id]` |
+| Lab | `/api/lab/uploads` | POST 根路径 | `reference_mode: "guided"` 与 `reference_assets: [{asset_id,role}]` |
+
+1. 先用 `filename`、`mime_type`、`size_bytes` 和 `role` 申请，V1 改用 `declared_role`。V1 和 Lab 还传 `consent: {user_confirmed_rights: true}`。保存响应的 `asset_id`。核对 `upload_url` 指向本站当前产品、同一编号的 `/content`。地址为空或不匹配时停止，检查文件类型、大小和授权。
+2. 在根路径后接 `/{asset_id}`。向其 `/content` 执行 PUT，JSON 包含 `content_base64` 和 `mime_type`，不带 data URL 前缀。确认 `stored`。
+3. 向同一素材的 `/complete` POST `{}`，再 GET 该素材。确认两次都为 `ready` 且编号一致。V1 记录中读取 `id`，其余读取 `asset_id`。实现见 `run.mjs` 的 `upload`。
+
+V2 的 `assets` 可传字符串编号，也可按[公开规范](https://github.com/meta-xucong/alchemy-media-agent/blob/main/custom_media_agent_2_0_docs/specs/openapi.yaml)传对象。`--mode` 默认 `preserve`，提取菜单明细用 `extract_content`，只参考风格用 `style_only`，替换槽位用 `replace_slot`。素材说明字段是复数 `notes`。
+
+```json
+{"assets":[{"asset_id":"READY_ASSET_ID","role":"subject_reference","reference_mode":"extract_content","notes":"Keep each item and its price"}]}
+```
+
+## 4. 四个接入示例，仅在确认付费后使用
+
+**以下每条都是独立的付费示例，不要批量执行。** 新任务目录必须尚不存在，父目录须可写。只选一个产品，先替换路径和编号。一个业务订单对应一个目录，已存在时停止，先按第 5 节查原任务。示例按一张提交，费用以实际账户规则为准。
+
+### V1 · 单图
+
+```text
+node run.mjs v1 --generate order-v1 --prompt "A ceramic mug by a window"
+```
+
+应用可自定 `project_id`，示例用 `randomUUID()` 生成，不必先创建 V3 项目。用 `POST /v1/sessions` 的 `id` 作为 `session_id`，再 `POST /v1/image/jobs`。会话用请求头 `Idempotency-Key`，生图用 JSON 中独立的 `idempotency_key`。按生图返回的 `id` 查询 `GET /v1/image/jobs/{id}`，`ready` 后下载 `outputs[].url`。
+
+### V2 · 模板加参考图
+
+```text
+node run.mjs v2 --generate order-v2 --prompt "Create a coffee menu with drink photos" --case CASE_ID --image "./menu.png" --rights --mode extract_content --notes "Keep all names and prices"
+```
+
+用第 2 节选出的案例替换 `CASE_ID`，准备有使用权的 `menu.png`。不指定模板时去掉 `--case CASE_ID`。所选模板控制版式，参考图提供内容。向 `POST /api/v2/creative/runs/async` 发送 `template_case_id` 和幂等请求头。保存 `run_id`，用 `GET /api/v2/creative/runs/{run_id}?view=compact` 轮询。`planning` 阶段没有图片是正常的。`completed` 后取 `generation_jobs[].outputs[].url`。需要完整提示词和执行记录时改用 `?view=full`。
+
+### V3 · 项目式生图
+
+```text
+node run.mjs v3 --generate order-v3 --prompt "A travel poster with a mountain lake"
+```
+
+先 `POST /api/v3/creative-agent/projects` 取得 `project.project_id`。再 `POST /api/v3/creative-agent/projects/{project_id}/jobs` 并带 `auto_generate`，两个步骤分别保存各自的幂等请求头。若只有 `metadata.current_operation.operation_id`，用 `GET /api/v3/creative-agent/projects/{project_id}/planning-operations/{operation_id}` 等待本次操作的 `job_id`。有编号后用 `GET /api/v3/creative-agent/jobs/{job_id}`。到 `generated`、`selected` 或 `completed` 后查询同路径的 `/export`，下载 `manifest.generated_assets[].download_url`。不要猜测最新项目或任务。
+
+### Lab · 指定风格
+
+```text
+node run.mjs lab --generate order-lab --prompt "A blue ceramic vase" --style STYLE_ID
+```
+
+用第 2 节风格编号替换 `STYLE_ID`。`POST /api/lab/rare-style-explorer/sessions` 带幂等请求头及 `selected_style_ids`。用 `GET /api/lab/rare-style-explorer/sessions/{session.id}` 查询。`completed` 后按 `board.groups[].cards[].variant_id` 对应 `session.variants[].id`，从 `asset.output_id` 取编号，下载 `/api/lab/outputs/{output_id}/download`。
+
+四个产品都以 `Saved` 和本地路径表示已下载。用同一密钥下载，只向原站 HTTPS 的产品下载接口发凭据，拒绝跨站和跳转。保留任务目录，限制访问，不要提交到 Git。目录包含提示词、编号和原图，不需要保存密钥。
+
+## 5. 中断后只查原任务
+
+同一账户、产品和目录，任选对应的一行。`--resume` 只发送 GET，不上传或提交。可写入找回的本地回执和下载文件。示例每隔约 5 秒查询，轮询窗口为 20 分钟。停止轮询不代表后台失败。
+
+```sh
+node run.mjs v1 --resume order-v1
+node run.mjs v2 --resume order-v2
+node run.mjs v3 --resume order-v3
+node run.mjs lab --resume order-lab
+```
+
+- 接入应用时，每个新操作先持久化业务编号、服务地址、产品、账户、`randomUUID()` 生成的 UUID v4 和原始 JSON 字符串。除 V1 生图外，上述提交用 `Idempotency-Key` 请求头。一经接受马上保存回执。重复点击、重启或断线继续使用原键和完全相同的请求体。更换内容或目录可能产生新费用。
+- `request.json` 保存原请求信息。V2 和 Lab 若缺 `receipt.json`，按原键请求 `GET /api/v2/creative/submissions/{uuid}` 或 `GET /api/lab/rare-style-explorer/submissions/{uuid}`。一次 404 无法判断是否入队，核对账户和编号，等待后重查。不要换键重发。
+- V1 保留 `image.json` 和 `receipt.json`，V3 保留 `v3.json`、`v3.json.project` 和 `v3.json.job`。回执缺失时只读查询会停止。先人工核对原记录。确认允许继续付费并且原文件完整时，才可使用 `--generate 原目录`，不带新参数，继续原步骤。上传中断时先查 `upload.json` 的素材编号和状态。缺少原请求时请勿自动重建。
+- 若单独运行网页复制的 V3 脚本，保存为 `v3.mjs`。直接运行不联网。付费入口为 `node v3.mjs --generate task.json`，只读入口为 `node v3.mjs --resume task.json`。省略文件名时使用脚本旁的 `alchemy-v3-task.json`。保持原文件名，勿混用文件模式和资料包的目录模式。
+
 
 ## 如何展示具体错误
 
@@ -53,7 +137,7 @@ V2 任务的 `generation_jobs[].outputs[].url` 是交付地址。规划阶段没
   "diagnostic": {
     "product": "v2", "stage": "validation", "http_status": 422,
     "code": "request_validation_error", "message": "请求字段校验失败。",
-    "fields": [{"path":"body.assets[0].note","type":"string_too_long","reason":"最多字符数 80"}],
+    "fields": [{"path":"body.assets[0].reference_mode","type":"literal_error","reason":"请核对素材引用模式"}],
     "action": "fix_request", "hint": "核对接口文档和请求参数，修正后再操作。",
     "request_id": "example"
   }

@@ -153,12 +153,16 @@ def test_public_platform_sections_no_auth_or_generation(native, browser, width, 
         instructions = page.evaluate("window.__clipboardValue")
         assert "alchemy-api-mcp-v1.zip" in instructions and "alchemy_list_capabilities" in instructions
         page.locator(".platform-links [href='#api']").click()
+        page.locator("#keySetup summary").click()
+        expect(page.locator("#keyCommand")).to_have_text("read -rs ALCHEMY_API_KEY && export ALCHEMY_API_KEY")
         check("api")
         page.locator("#copyApiCheck").click()
         command = page.evaluate("window.__clipboardValue")
         assert "https://ui.test/api/access/capabilities" in command
         assert "$ALCHEMY_API_KEY" in command and "POST" not in command
         page.locator("#apiShell").select_option("powershell")
+        expect(page.locator("#keyCommand")).to_contain_text('Read-Host "Alchemy API key" -AsSecureString')
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth + 1")
         expect(page.locator("#apiCheckStatus")).to_be_hidden()
         page.locator("#copyApiCheck").click()
         command = page.evaluate("window.__clipboardValue")
@@ -169,6 +173,11 @@ def test_public_platform_sections_no_auth_or_generation(native, browser, width, 
         assert page.evaluate("getSelection().toString()") == command
         page.locator("[data-section=api] [href='#developer']").click()
         check("developer")
+        assert page.locator("#offlineExamples").inner_text().splitlines() == [
+            f"node run.mjs {product}" for product in ("v1", "v2", "v3", "lab")
+        ]
+        assert all("--generate" not in cmd for cmd in page.locator("[data-section=developer] pre").all_inner_texts())
+        expect(page.locator("[data-section=developer]")).to_contain_text("--resume")
         guide = "ALCHEMY_DEVELOPER_API" + (".en" if lang == "en" else "") + ".md"
         for name in ("alchemy-developer-kit.zip", guide):
             link = page.locator(f'[data-section=developer] a[href*="{name}"]:visible')

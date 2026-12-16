@@ -66,38 +66,49 @@
     <details id="developer-guide" class="access-card access-help">
       <summary>二开接入与错误排查</summary>
       <p>请在服务端配置密钥。错误时展示具体字段和处理建议，保留请求编号供排查。提交结果不明时先查原任务。</p>
-      <pre class="access-code"><code>try {
-  const runId = await submitV2Task(baseUrl, apiKey, savedTask);
-  await saveReceipt(runId);
-} catch (error) {
-  showAsPlainText(error.message);
-  const requestId = error.diagnostic?.request_id;
-}</code></pre>
-      <p>此处的保存回执和显示文本函数由接入方实现。下方示例包含完整请求和错误处理函数。</p>
+      <p>解压资料包后在该目录任选一行。离线示例不需要密钥，成功时显示 Offline OK。</p>
+      <pre class="access-code"><code>node run.mjs v1
+node run.mjs v2
+node run.mjs v3
+node run.mjs lab</code></pre>
+      <p>只有显式添加 --generate 才允许真实提交并产生费用。查询已有任务用 --resume 和原任务目录。带图示例和各产品参数见教程。</p>
       <a data-alchemy-lang-only="zh-CN" href="/static/downloads/ALCHEMY_DEVELOPER_API.md" download>下载 API 接入和故障排查指南</a>
       <a data-alchemy-lang-only="en" href="/static/downloads/ALCHEMY_DEVELOPER_API.en.md" download>Download the API and troubleshooting guide</a>
     </details>
     <details id="v2-template-guide" class="access-card access-help">
       <summary>V2 API 指定案例模板</summary>
-      <p>示例使用有 V2 权限的 API 密钥。将下面的 <code>YOUR_API_KEY</code> 换成自己的密钥。<a href="https://github.com/meta-xucong/alchemy-media-agent/blob/main/custom_media_agent_2_0_docs/specs/openapi.yaml">V2 OpenAPI 规范</a></p>
+      <p>需要 V2 权限。YOUR_API_KEY 代表服务端保存的密钥。 <a href="https://github.com/meta-xucong/alchemy-media-agent/blob/main/custom_media_agent_2_0_docs/specs/openapi.yaml">V2 OpenAPI 规范</a></p>
       <ol>
-        <li>搜索 EvolinkAI 案例，取 <code>cases</code> 中所选案例的 <code>case_id</code>。
+        <li>搜索 EvolinkAI 案例，从 cases 数组读取所选案例的 case_id。
           <pre class="access-code"><code>POST /api/v2/prompt-cases/search
 Authorization: Bearer YOUR_API_KEY
 Content-Type: application/json
 
 {"query_text":"<span data-alchemy-ui-copy>抹茶麦片广告海报</span>","limit":24}</code></pre>
-          <p>读取下一页时，复用同一查询和过滤条件，把上次返回的 <code>next_cursor</code> 放进 <code>cursor</code>。<code>has_more</code> 为 <code>false</code> 时已读完。</p>
+          <p>下一页沿用查询条件，将 next_cursor 传入 cursor。has_more 为 false 时结束。</p>
         </li>
-        <li>新建任务时调用 <code>prepareV2Task(caseId, prompt)</code>，先把返回的任务对象保存到业务记录里，再用 <code>submitV2Task(baseUrl, apiKey, task)</code> 提交。<code>baseUrl</code> 填本页的服务地址。下面的 Node.js 示例会自动生成合法的请求头，并返回用于查询的 <code>run_id</code>。
+        <li>在资料包中运行 node run.mjs v2 --list 查看案例编号。带图时先上传并确认 ready，再把素材作为第三个参数传给 prepareV2Task。下例提取内容并沿用所选模板的版式。
+          <pre class="access-code"><code>const assets = [{
+  asset_id: "READY_ASSET_ID",
+  role: "subject_reference",
+  reference_mode: "extract_content",
+  notes: "Keep each item and its price"
+}];
+const task = prepareV2Task(caseId, prompt, assets);</code></pre>
+        </li>
+        <li>新任务只调用一次 prepareV2Task，先保存返回的对象。用户确认付费后调用 submitV2Task(baseUrl, apiKey, task)。baseUrl 使用本页服务地址。保存返回的 run_id。
           <pre class="access-code"><code id="v2-api-submit-example">import { randomUUID } from "node:crypto";
+import { pathToFileURL } from "node:url";
+if (process.argv[1] &amp;&amp; import.meta.url === pathToFileURL(process.argv[1]).href)
+  console.log("No request sent. In the ZIP, run node run.mjs v2 for the offline example.");
 
-export function prepareV2Task(caseId, prompt) {
+export function prepareV2Task(caseId, prompt, assets = []) {
   return {
     key: randomUUID(),
     body: JSON.stringify({
       user_prompt: prompt,
       template_case_id: caseId,
+      ...(assets.length ? { assets } : {}),
       output: { count: 1 },
     }),
   };
@@ -127,26 +138,30 @@ export async function readV2Task(baseUrl, apiKey, runId) {
         ? "generation_jobs[].outputs[].url" : "");
 }</code></pre>
         </li>
-        <li>把响应里的 <code>run_id</code> 填入查询路径。任务完成后，核对 <code>selected_cases[0].case_id</code> 与提交时的 <code>template_case_id</code> 一致。
+        <li>用 run_id 查询进度。若指定了模板，完成后核对 selected_cases[0].case_id 与 template_case_id 一致。
           <pre class="access-code"><code>GET /api/v2/creative/runs/RUN_ID?view=compact
 Authorization: Bearer YOUR_API_KEY</code></pre>
           <p>轻量模式适合二次开发，保留进度、图片地址、审核结论和错误信息。需要完整提示词和执行记录时，请切换到完整模式。切换后仍可用原密钥查询已有任务。</p>
           <p>仅覆盖本次查询时，在地址末尾加 <code>?view=compact</code> 或 <code>?view=full</code>。下载图片时，请从 <code>generation_jobs[].outputs[].url</code> 获取图片地址，用同一密钥下载。</p>
         </li>
       </ol>
-      <p>提交超时后，读取已保存的 <code>task</code>，先调用 <code>recoverV2Task</code> 查原回执。已拿到任务编号时，用 <code>readV2Task</code> 只读查询。同一编号和请求内容会得到原 <code>run_id</code>，同一编号用于不同内容时返回 <code>409</code>。</p>
-      <p>请求头填 UUID v4 的实际返回值。浏览器可使用 <code>crypto.randomUUID()</code>。业务订单号可单独保存关联。编号格式错误会在入队前返回 <code>422</code>。无需重试保证的接入可以省略整个请求头。</p>
-      <p>案例无效或已下架时返回 <code>404 template_case_unavailable</code>。直接生图接口 <code>POST /api/v2/image/jobs</code> 收到 <code>template_case_id</code> 时返回 <code>422 template_requires_creative_run</code>，并指向创意任务入口。</p>
+      <p>提交超时后，用已保存的任务调用 recoverV2Task 找回原回执。已知 run_id 时只用 readV2Task 查询。同一幂等键和原请求体会返回原 run_id。换内容沿用旧键会返回 409。</p>
+      <p>Idempotency-Key 必须为 UUID v4。使用 crypto.randomUUID() 生成，单独保存业务订单号。格式错误会在入队前返回 422。</p>
+      <p>案例不可用时返回 404 template_case_unavailable。向 POST /api/v2/image/jobs 传 template_case_id 会返回 422 template_requires_creative_run。指定案例请使用 POST /api/v2/creative/runs/async。</p>
     </details>
     <details id="api-retry-guide" class="access-card access-help">
       <summary>V1、V3 和 LAB 提交超时后如何重试</summary>
-      <p>新操作先准备并保存 <code>task</code>，再提交。超时时先查原回执，拿到编号后只查询原任务。</p>
+      <p>V1 可由应用自行生成项目编号，省略 projectId 会自动生成 UUID。Lab 的风格编号可在资料包中运行 node run.mjs lab --list 查询。</p>
+      <p>先保存请求，再提交。超时先找原回执，拿到编号后只查询原任务。</p>
       <ul>
-        <li><strong>V1</strong> 先保存并提交 <code>prepareV1Session(projectId)</code>，再用返回的会话 <code>id</code> 准备生图任务。生图编号随原 <code>session_id</code> 存在 JSON 的 <code>idempotency_key</code> 字段里。</li>
-        <li><strong>V3</strong> 使用密钥弹窗中的 V3 示例。项目创建和带 <code>auto_generate</code> 的生图提交使用各自保存的请求编号。按 <code>operation_id</code> 续查，取得 <code>job_id</code> 后继续跟踪。旧版同步规划接口按返回的 <code>job_id</code> 继续。</li>
+        <li><strong>V1</strong> 先保存并提交 prepareV1Session(projectId) 的返回值。用会话 id 准备生图。生图的幂等键保存在 JSON 的 idempotency_key 字段，查询时用生图返回的 id。</li>
+        <li><strong>V3</strong> 项目创建和带 auto_generate 的生图提交各用独立的幂等键。按 operation_id 获取 job_id，再跟踪该任务。已返回 job_id 时直接查询。</li>
         <li><strong>LAB</strong> 准备 <code>prepareLabSession(idea, styleId)</code> 并提交，按返回的 <code>session.id</code> 查询。丢失回执时调用 <code>recoverLabTask</code>。</li>
       </ul>
       <pre class="access-code"><code id="v1-lab-api-submit-example">import { randomUUID } from "node:crypto";
+import { pathToFileURL } from "node:url";
+if (process.argv[1] &amp;&amp; import.meta.url === pathToFileURL(process.argv[1]).href)
+  console.log("No request sent. In the ZIP, run node run.mjs v1 or node run.mjs lab for offline examples.");
 
 function prepareWithHeader(path, payload) {
   return {
@@ -156,25 +171,28 @@ function prepareWithHeader(path, payload) {
   };
 }
 
-export function prepareV1Session(projectId) {
+export function prepareV1Session(projectId = randomUUID()) {
   return prepareWithHeader("/v1/sessions", { project_id: projectId });
 }
 
-export function prepareV1Image(sessionId, prompt) {
+export function prepareV1Image(sessionId, prompt, assetIds = []) {
   return {
     path: "/v1/image/jobs",
     body: JSON.stringify({
       session_id: sessionId,
       prompt,
+      ...(assetIds.length ? { asset_ids: assetIds } : {}),
       idempotency_key: randomUUID(),
     }),
   };
 }
 
-export function prepareLabSession(idea, styleId) {
+export function prepareLabSession(idea, styleId, referenceAssets = []) {
+  if (!styleId) throw new Error("Choose styles[].id from GET /api/lab/rare-style-explorer/styles");
   return prepareWithHeader("/api/lab/rare-style-explorer/sessions", {
     idea,
     selected_style_ids: [styleId],
+    ...(referenceAssets.length ? { reference_mode: "guided", reference_assets: referenceAssets } : {}),
     images_per_style: 1,
     target_count: 1,
   });
@@ -200,7 +218,7 @@ export async function recoverLabTask(baseUrl, apiKey, task) {
       <label for="newSecret">完整密钥</label><textarea id="newSecret" class="access-code" readonly rows="2" spellcheck="false"></textarea>
       <p>安装指令可粘贴到 Codex 会话。含密钥的连接配置仅用于本机设置。</p>
       <div class="access-actions"><button id="copySecret" class="access-button" type="button">复制密钥</button><button id="copyMcp" class="access-button secondary" type="button">复制给 Codex 安装</button><a class="access-button secondary" href="/static/downloads/alchemy-developer-kit.zip?v=__DEVELOPER_KIT_VERSION__" download>下载二开示例包</a></div>
-      <details class="access-help"><summary>API 示例和本机连接配置</summary><p>示例不含密钥。请配置服务端环境变量 ALCHEMY_API_KEY。首次运行会提交一笔 V3 生图，请保留任务和回执文件。</p><div class="access-actions"><button id="copyApi" class="access-button secondary" type="button">复制 V3 API 生图示例</button><button id="copyMcpEnv" class="access-button secondary" type="button">复制本机连接配置</button></div><p>示例和本机连接配置含密钥，请保存在本机。</p></details>
+      <details class="access-help"><summary>API 示例和本机连接配置</summary><p>V3 示例不含密钥。保存为 v3.mjs，默认不联网。仅 --generate 允许付费生图，--resume 只查原任务。</p><div class="access-actions"><button id="copyApi" class="access-button secondary" type="button">复制 V3 API 生图示例</button><button id="copyMcpEnv" class="access-button secondary" type="button">复制本机连接配置</button></div><p>仅本机连接配置含密钥，请保存在本机。</p></details>
       <p id="secretFeedback" role="status" aria-live="polite"></p><textarea id="manualCopy" class="access-code" aria-label="请手动复制以下内容" readonly rows="5" hidden></textarea>
       <button id="closeSecret" class="access-button secondary access-wide" type="button">我已保存，关闭</button>
     </div>

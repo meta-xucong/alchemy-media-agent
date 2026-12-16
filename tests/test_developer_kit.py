@@ -1,7 +1,12 @@
 """The published integration kit must match the on-page examples and be safe to try."""
 import os
+from pathlib import Path
+import re
+import shlex
 import subprocess
 import zipfile
+
+import pytest
 
 from scripts.build_alchemy_developer_kit import OUTPUT, build
 
@@ -10,7 +15,7 @@ def test_public_kit_matches_website_and_default_commands_are_offline(tmp_path):
     assert OUTPUT.read_bytes() == build(), "Run python scripts/build_alchemy_developer_kit.py"
     with zipfile.ZipFile(OUTPUT) as archive:
         assert sorted(archive.namelist()) == [
-            "README.en.md", "README.md", "check.mjs", "v1-lab.mjs", "v2.mjs", "v3.mjs",
+            "README.en.md", "README.md", "check.mjs", "demo.mjs", "run.mjs", "v1-lab.mjs", "v2.mjs", "v3.mjs",
         ]
         archive.extractall(tmp_path)
     guard = tmp_path / "guard.mjs"
@@ -30,7 +35,8 @@ process.on('exit', () => assert.equal(count, process.argv[2] === '--live' ? 1 : 
 """, encoding="utf-8")
     for args, expected in [
         (["check.mjs"], "Offline OK"), (["check.mjs", "--live"], "v1, v2, v3, lab"),
-        (["v3.mjs"], "No request sent"), (["v2.mjs"], ""), (["v1-lab.mjs"], ""),
+        (["v3.mjs"], "No request sent"), (["v2.mjs"], "No request sent"), (["v1-lab.mjs"], "No request sent"),
+        *((["run.mjs", product], "Offline OK " + product) for product in ("v1", "v2", "v3", "lab")),
     ]:
         run = subprocess.run(
             ["node", "--import", "./guard.mjs", *args], cwd=tmp_path,
@@ -39,3 +45,111 @@ process.on('exit', () => assert.equal(count, process.argv[2] === '--live' ? 1 : 
         )
         assert expected in run.stdout and "fixture-secret" not in run.stdout + run.stderr
     assert not list(tmp_path.glob("*.json"))
+
+
+@pytest.fixture
+def run_kit(tmp_path):
+    with zipfile.ZipFile(OUTPUT) as archive:
+        archive.extractall(tmp_path)
+    transport = Path(__file__).with_name("kit_transport.mjs").resolve().as_uri()
+
+    def run(*args, success=False, scenario="", key="fixture-secret"):
+        log = tmp_path / "calls.log"
+        log.write_text("", encoding="utf-8")
+        result = subprocess.run(
+            ["node", "--import", transport, *args], cwd=tmp_path,
+            env={**os.environ, "ALCHEMY_API_KEY": key, "KIT_SCENARIO": scenario},
+            capture_output=True, encoding="utf-8", timeout=15,
+        )
+        output = result.stdout + result.stderr
+        assert "fixture-secret" not in output
+        assert (result.returncode == 0) == success, output
+        return output, log.read_text(encoding="utf-8").splitlines()
+    return run
+
+
+@pytest.mark.parametrize("lang", ["", ".en"])
+def test_novice_commands_from_readme_only(tmp_path, run_kit, lang):
+    text = (tmp_path / f"README{lang}.md").read_text(encoding="utf-8")
+    offline, lookups, resume = re.findall(r"\x60{3}sh\n(node .*?)\n\x60{3}", text, re.S)
+    assert "--generate" not in offline + lookups + resume
+    assert len(offline.splitlines()) == 5
+    for line in offline.splitlines():
+        output, calls = run_kit(*shlex.split(line)[1:], success=True, key="")
+        assert "Offline OK" in output and not calls
+    for line, label in zip(lookups.splitlines(), ["enabled products", "coffee_1", "ink_1"], strict=True):
+        output, calls = run_kit(*shlex.split(line)[1:], success=True)
+        assert label in output
+        assert set(calls) <= {"GET /api/access/capabilities", "POST /api/v2/prompt-cases/search",
+                              "GET /api/lab/rare-style-explorer/styles"}
+    assert not list(tmp_path.glob("*.json"))
+
+
+def test_flags_and_permissions_fail_closed(run_kit):
+    for command in [
+        "v3.mjs --live", "v3.mjs --generate --resume", "check.mjs --generate",
+        "run.mjs v1 --live", "run.mjs lab --generate example --prompt hello",
+        "run.mjs lab --generate example --prompt hello --style STYLE_ID",
+        "run.mjs v2 --generate example --prompt hello --case CASE_ID",
+        "run.mjs v2 --generate example --prompt hello --image menu.png",
+        "run.mjs v3 --resume example --generate", "run.mjs v2 --list --generate",
+    ]:
+        _, calls = run_kit(*command.split())
+        assert calls == []
+    for key in ("", "Bearer fixture-secret"):
+        _, calls = run_kit("v3.mjs", "--generate", key=key)
+        assert calls == []
+    _, calls = run_kit("run.mjs", "v1", "--generate", "order", "--prompt", "hello", scenario="denied")
+    assert calls == ["GET /api/access/capabilities"]
+
+
+@pytest.mark.parametrize("scenario", ["rejected", "foreign", "wrong-ticket", "wrong-id", "unready", "wrong-product", "ok"])
+def test_v2_from_guide_only_submits_with_a_confirmed_asset_and_reuses_receipt(tmp_path, run_kit, scenario):
+    text = (tmp_path / "README.md").read_text(encoding="utf-8")
+    line = next(s for s in text.splitlines() if s.startswith("node run.mjs v2 --generate "))
+    args = shlex.split(line.replace("CASE_ID", "coffee_1"))[1:]
+    (tmp_path / "menu.png").write_bytes(bytes.fromhex("89504e470d0a1a0a"))
+    result, calls = run_kit(*args, scenario=scenario, success=scenario == "ok")
+    if scenario in {"rejected", "foreign", "wrong-ticket"}:
+        assert calls == ["GET /api/access/capabilities", "POST /api/v2/uploads"]
+        assert "upload" in result.lower()
+        return
+    assert "GET /api/v2/uploads/asset1" in calls
+    if scenario in {"wrong-id", "unready"}:
+        assert not any("/creative/" in c for c in calls)
+        return
+    assert calls.count("POST /api/v2/creative/runs/async") == 1
+    if scenario == "wrong-product":
+        assert "Unexpected download URL" in result and not any("/outputs/" in c for c in calls)
+    else:
+        assert (tmp_path / "order-v2/image-1.png").is_file()
+    _, again = run_kit(*args)
+    assert again == ["GET /api/access/capabilities"]
+    for mode in ("--generate", "--resume"):
+        _, reads = run_kit("run.mjs", "v2", mode, "order-v2", success=True)
+        assert reads[-1] == "GET /api/v2/outputs/out1/download" and all(c.startswith("GET ") for c in reads)
+    _, calls = run_kit("run.mjs", "v2", "--resume", "order-v2", scenario="other-owner")
+    assert calls == ["GET /api/access/capabilities"]
+    assert all("fixture-secret" not in p.read_text(encoding="utf-8") for p in (tmp_path / "order-v2").glob("*.json"))
+
+
+@pytest.mark.parametrize("product", ["v1", "v2", "v3", "lab"])
+def test_read_only_resume_never_submits_on_missing_receipt(tmp_path, run_kit, product):
+    if product == "v2":
+        # Simulate a missing local receipt after acceptance.
+        (tmp_path / "menu.png").write_bytes(bytes.fromhex("89504e470d0a1a0a"))
+        text = (tmp_path / "README.en.md").read_text(encoding="utf-8")
+        line = next(s for s in text.splitlines() if s.startswith("node run.mjs v2 --generate "))
+        run_kit(*shlex.split(line.replace("CASE_ID", "coffee_1"))[1:], success=True)
+        (tmp_path / "order-v2/receipt.json").unlink()
+    else:
+        args = ["--style", "ink_1"] if product == "lab" else []
+        output, _ = run_kit("run.mjs", product, "--generate", "order-" + product, "--prompt", "example", *args)
+        assert "timeout" in output
+    for mode in (["--resume", "--generate"] if product in ("v2", "lab") else ["--resume"]):
+        _, calls = run_kit("run.mjs", product, mode, "order-" + product)
+        assert all(c.startswith("GET ") for c in calls)
+        if product in ("v2", "lab"):
+            assert "/submissions/" in calls[-1]
+        else:
+            assert calls == ["GET /api/access/capabilities"]

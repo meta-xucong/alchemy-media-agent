@@ -24,6 +24,9 @@
   const shell = document.getElementById("apiShell");
   function renderCommand() {
     const url = origin + "/api/access/capabilities";
+    document.getElementById("keyCommand").textContent = shell.value === "powershell"
+      ? '$env:ALCHEMY_API_KEY = [System.Net.NetworkCredential]::new("", (Read-Host "Alchemy API key" -AsSecureString)).Password'
+      : 'read -rs ALCHEMY_API_KEY && export ALCHEMY_API_KEY';
     example.textContent = shell.value === "powershell"
       ? '$url = "' + url + '"\n$headers = @{\n  Authorization = "Bearer $env:ALCHEMY_API_KEY"\n}\nInvoke-RestMethod -Uri $url -Headers $headers -MaximumRedirection 0'
       : 'curl -sS "' + url + '" \\\n  -H "Authorization: Bearer $ALCHEMY_API_KEY"';
