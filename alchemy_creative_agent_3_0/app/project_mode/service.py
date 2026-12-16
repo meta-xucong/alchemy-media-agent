@@ -140,6 +140,7 @@ from .source_library import (
     resolve_doc270_shadow_reference_requirements,
 )
 from .source_evidence import (
+    DEFAULT_VISION_SECONDS,
     SOURCE_ANALYSIS_FAILURES,
     SourceAnalysisFailure,
     CallableGeneralSourceSelectionBrain,
@@ -1108,7 +1109,7 @@ def doc281_general_source_registry_from_environment() -> Doc281GeneralSourceRegi
             api_key=api_key, base_url=base_url, model=model,
             timeout_seconds=float(os.getenv(
                 "ALCHEMY_DOC281_GENERAL_SOURCE_SELECTION_TIMEOUT_SECONDS",
-                os.getenv("ALCHEMY_DOC281_GENERAL_SOURCE_ANALYSIS_TIMEOUT_SECONDS", "30"),
+                os.getenv("ALCHEMY_DOC281_GENERAL_SOURCE_ANALYSIS_TIMEOUT_SECONDS", str(DEFAULT_VISION_SECONDS)),
             )),
         )
     except (ImportError, ValueError, TypeError):

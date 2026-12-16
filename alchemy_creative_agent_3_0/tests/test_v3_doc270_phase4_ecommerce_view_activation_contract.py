@@ -774,7 +774,7 @@ def test_doc270_bundled_policy_observes_independently_of_output_count(monkeypatc
     (PermissionError(), ["claude-sonnet-5-5"]),
     (RuntimeError("local"), ["claude-sonnet-5-5"]),
 ])
-def test_doc270_compatibility_analyzer_keeps_gateway_order(monkeypatch, failure, expected):
+def test_doc270_compatibility_analyzer_keeps_gateway_order(vision_png, monkeypatch, failure, expected):
     calls = []
     front = {"evidence_state": "observed", "subject_kind": "object_or_product",
              "view_kind": "front", "affordances": ["object_front_presentation"]}
@@ -791,7 +791,7 @@ def test_doc270_compatibility_analyzer_keeps_gateway_order(monkeypatch, failure,
     monkeypatch.setattr("alchemy_creative_agent_3_0.app.structured_vision._request_once", observe)
     analyzer = OpenAICompatibleEcommerceSourceEvidenceAnalyzer(
         api_key="test-key", base_url="https://vision.example.test/v1", model="kimi-k3", preferred_protocol="chat")
-    result = analyzer.analyze(project_id="project_doc270", entries=[{"analysis_bytes": b"abc", "mime_type": "image/png"}])
+    result = analyzer.analyze(project_id="project_doc270", entries=[{"analysis_bytes": vision_png(), "mime_type": "image/png"}])
     assert calls == expected
     assert result == ([front] if len(expected) == 2 else None)
 
@@ -821,7 +821,7 @@ def test_doc270_compatibility_analyzer_keeps_gateway_order(monkeypatch, failure,
         },
     ],
 )
-def test_doc270_phase4_analyzer_rejects_noncompliant_json_across_all_candidates(monkeypatch, payload) -> None:  # noqa: ANN001
+def test_doc270_phase4_analyzer_rejects_noncompliant_json_across_all_candidates(vision_png, monkeypatch, payload) -> None:  # noqa: ANN001
     calls: list[dict[str, Any]] = []
 
     def observe(**kwargs):
@@ -837,7 +837,7 @@ def test_doc270_phase4_analyzer_rejects_noncompliant_json_across_all_candidates(
     )
     assert analyzer.analyze(
         project_id="project_doc270",
-        entries=[{"analysis_bytes": b"synthetic-64x64-png", "mime_type": "image/png"}],
+        entries=[{"analysis_bytes": vision_png(), "mime_type": "image/png"}],
     ) is None
     assert [call["model"] for call in calls] == ["claude-sonnet-5-5", "kimi-k3", "gpt-6.1-sol"]
 

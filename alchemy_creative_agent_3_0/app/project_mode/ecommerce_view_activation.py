@@ -16,6 +16,7 @@ from typing import Any, Protocol
 from .source_library import canonical_digest
 from ..model_routing import v3_vision_gateway
 from .source_evidence import (
+    DEFAULT_VISION_SECONDS,
     OpenAICompatibleSourceEvidenceAnalyzer, SourceAnalysisFailure,
     semantic_response_is_valid as _semantic_response_is_valid,
     SOURCE_EVIDENCE_OUTPUT_TOKEN_BUDGET as E31_SOURCE_ANALYSIS_OUTPUT_TOKEN_BUDGET,
@@ -303,7 +304,9 @@ def _configured_production_analyzer() -> EcommerceSourceEvidenceAnalyzer | None:
     """
 
     try:
-        timeout_seconds = float(os.getenv("ALCHEMY_DOC270_ECOMMERCE_SOURCE_ANALYSIS_TIMEOUT_SECONDS", "30"))
+        timeout_seconds = float(os.getenv(
+            "ALCHEMY_DOC270_ECOMMERCE_SOURCE_ANALYSIS_TIMEOUT_SECONDS", str(DEFAULT_VISION_SECONDS),
+        ))
     except ValueError:
         return None
     api_key, base_url, model = v3_vision_gateway()

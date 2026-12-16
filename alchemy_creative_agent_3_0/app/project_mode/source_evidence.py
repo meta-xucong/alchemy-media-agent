@@ -9,12 +9,14 @@ candidate handles. Project Mode binds project/reference/SHA facts itself.
 
 from __future__ import annotations
 
-import base64
 import json
 from json import JSONDecodeError
 
-from ..structured_vision import visual_json
 from typing import Any, Protocol, runtime_checkable
+
+from render_bridge_primary.thinking_images import DEFAULT_VISION_SECONDS
+
+from ..structured_vision import visual_json
 
 
 SOURCE_EVIDENCE_OUTPUT_TOKEN_BUDGET = 640
@@ -105,12 +107,12 @@ class OpenAICompatibleGeneralSourceSelectionBrain:
         api_key: str | None,
         base_url: str | None,
         model: str | None,
-        timeout_seconds: float = 30.0,
+        timeout_seconds: float = DEFAULT_VISION_SECONDS,
     ) -> None:
         self.api_key, self.base_url, self.model = (
             str(value or "").strip() for value in (api_key, base_url, model)
         )
-        self.timeout_seconds = max(0.5, min(float(timeout_seconds), 90.0))
+        self.timeout_seconds = max(0.5, min(float(timeout_seconds), DEFAULT_VISION_SECONDS))
 
     def available(self) -> bool:
         return bool(self.api_key and self.base_url and self.model)
@@ -203,13 +205,9 @@ def _general_source_selection_content(
         {"type": "text", "text": "Requested output count: " + str(requested_output_count)},
     ]
     for entry in entries:
-        data_url = (
-            "data:" + str(entry["mime_type"]) + ";base64," +
-            base64.b64encode(entry["analysis_bytes"]).decode("ascii")
-        )
         content.extend([
             {"type": "text", "text": "Candidate handle: " + str(entry["candidate_handle"])},
-            {"type": "image_url", "image_url": {"url": data_url}},
+            {"type": "image_bytes", "content": entry["analysis_bytes"]},
         ])
     return content
 
@@ -289,9 +287,9 @@ class OpenAICompatibleSourceEvidenceAnalyzer:
     """Private OpenAI-compatible transport for one temporary verified image."""
 
     def __init__(self, *, api_key: str | None, base_url: str | None, model: str | None,
-                 timeout_seconds: float = 30.0, preferred_protocol: str = "responses") -> None:
+                 timeout_seconds: float = DEFAULT_VISION_SECONDS, preferred_protocol: str = "responses") -> None:
         self.api_key, self.base_url, self.model = (str(value or "").strip() for value in (api_key, base_url, model))
-        self.timeout_seconds = max(0.5, min(float(timeout_seconds), 90.0))
+        self.timeout_seconds = max(0.5, min(float(timeout_seconds), DEFAULT_VISION_SECONDS))
         # Accepted for old callers. The current candidate owns the wire protocol.
         if str(preferred_protocol or "").strip().lower() not in {"responses", "chat"}:
             raise ValueError("source_evidence_protocol_invalid")
@@ -309,12 +307,11 @@ class OpenAICompatibleSourceEvidenceAnalyzer:
         if not isinstance(content, bytes) or not content or mime not in {"image/png", "image/jpeg", "image/webp"}:
             return None
         try:
-            data_url = f"data:{mime};base64,{base64.b64encode(content).decode('ascii')}"
             result = visual_json(
                 api_key=self.api_key, base_url=self.base_url, model=self.model,
                 timeout_seconds=self.timeout_seconds, max_tokens=SOURCE_EVIDENCE_OUTPUT_TOKEN_BUDGET,
                 content=[{"type": "text", "text": semantic_analysis_instruction()},
-                         {"type": "image_url", "image_url": {"url": data_url}}],
+                         {"type": "image_bytes", "content": content}],
                 parse=semantic_response_from_text,
             )
         except Exception as exc:

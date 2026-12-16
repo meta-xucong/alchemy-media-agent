@@ -1,3 +1,4 @@
+import base64
 import json
 
 import httpx
@@ -16,7 +17,7 @@ PROFILE = {"evidence_state": "observed", "subject_kind": "object_or_product",
     ([0, 422], False), ([401], False), ([403], False), ([400], False),
     ([0, 503, 429], False), (["invalid", 200], True), (["refusal"], False),
 ])
-def test_ecommerce_reference_at_transport_boundary(monkeypatch, statuses, success):
+def test_ecommerce_reference_at_transport_boundary(vision_png, monkeypatch, statuses, success):
     for k, v in {"LLM_GATEWAY_API_KEY": "offline", "LLM_GATEWAY_BASE_URL": "https://gateway.invalid/v1",
                  "V3_LLM_BRAIN_MODEL": "kimi-k3", "ALCHEMY_DOC270_ECOMMERCE_SOURCE_ANALYSIS_MODEL": "gpt-6.1-sol",
                  "ALCHEMY_DOC270_ECOMMERCE_SOURCE_ANALYSIS_API_KEY": "obsolete",
@@ -24,7 +25,7 @@ def test_ecommerce_reference_at_transport_boundary(monkeypatch, statuses, succes
         monkeypatch.setenv(k, v)
     sent = []
 
-    def post(self, url, *, json, headers, **kwargs):
+    async def post(self, url, *, json, headers, **kwargs):
         status = statuses[len(sent)]
         sent.append((url, json, headers))
         if status == 0:
@@ -39,11 +40,11 @@ def test_ecommerce_reference_at_transport_boundary(monkeypatch, statuses, succes
                               request=httpx.Request("POST", url))
 
     encoded = json.dumps(PROFILE)
-    monkeypatch.setattr(httpx.Client, "post", post)
+    monkeypatch.setattr(httpx.AsyncClient, "post", post)
     source = views._configured_production_analyzer()
     assert source is not None
     try:
-        result = source.analyze(project_id="secret-id", entries=[{"mime_type": "image/png", "analysis_bytes": b"abc"}])
+        result = source.analyze(project_id="secret-id", entries=[{"mime_type": "image/png", "analysis_bytes": vision_png()}])
     except SourceAnalysisFailure:
         result = None
     assert [body["model"] for _, body, _ in sent] == MODELS[:len(statuses)]
@@ -53,12 +54,12 @@ def test_ecommerce_reference_at_transport_boundary(monkeypatch, statuses, succes
         assert headers["authorization"] == "Bearer offline"
         assert "temperature" not in body
         assert "secret-id" not in json.dumps(body)
-        assert "YWJj" in json.dumps(body)
+        assert base64.b64encode(vision_png()).decode() in json.dumps(body)
         if index == 2:
             assert "max_completion_tokens" in body
 
 @pytest.mark.parametrize("route", ["general", "body", "cross_view"])
-def test_other_visual_decisions_reuse_all_pixels_until_valid(monkeypatch, route):
+def test_other_visual_decisions_reuse_all_pixels_until_valid(vision_png, monkeypatch, route):
     from alchemy_creative_agent_3_0.app.project_mode.source_evidence import OpenAICompatibleGeneralSourceSelectionBrain
     from alchemy_creative_agent_3_0.app.visual_assets import body_proportion_evidence_profile as body
     from alchemy_creative_agent_3_0.app.product_api import body_cross_view_review_provider as cross
@@ -80,20 +81,20 @@ def test_other_visual_decisions_reuse_all_pixels_until_valid(monkeypatch, route)
         replies.append({"state": "prompt_only", "output_selections": []})
         result = OpenAICompatibleGeneralSourceSelectionBrain(**config).select(
             command_direction="Select references", requested_output_count=1, maximum_sources=2,
-            entries=[{"candidate_handle": c * 64, "analysis_bytes": c.encode(), "mime_type": "image/png"}
+            entries=[{"candidate_handle": c * 64, "analysis_bytes": vision_png(ord(c)), "mime_type": "image/png"}
                      for c in "ab"])
     elif route == "body":
         expected_pixels = 5
         fields = body.build_body_morphology_analysis_response_schema()["properties"]
         replies.append({key: prop["enum"][0] for key, prop in fields.items()})
         result = body.OpenAICompatibleBodySourceAnalysisTransport(**config, profile_version="v2").analyze(
-            [body.BodySourceImagePayload(content=bytes([n]), mime_type="image/png") for n in range(5)],
+            [body.BodySourceImagePayload(content=vision_png(n), mime_type="image/png") for n in range(5)],
             instructions="analyze", timeout_seconds=30)
     else:
         expected_pixels = 3
         replies.append({"dimensions": {key: "pass" for key in cross.BODY_CROSS_VIEW_DIMENSIONS}, "issue_codes": []})
         result = cross.OpenAICompatibleBodyCrossViewReviewTransport(**config).review(
-            [cross.BodyCrossViewImagePayload(slot_key=key, output_id="private", content=key.encode(),
+            [cross.BodyCrossViewImagePayload(slot_key=key, output_id="private", content=vision_png(ord(key[0])),
                                              mime_type="image/png") for key in ("front", "side", "rear")],
             instructions="review", response_schema=cross.build_body_cross_view_review_response_schema(),
             timeout_seconds=30)
@@ -102,4 +103,5 @@ def test_other_visual_decisions_reuse_all_pixels_until_valid(monkeypatch, route)
     assert all(call["content"] == calls[0]["content"] for call in calls)
     assert str(calls[0]["content"]).count("data:image/png;base64,") == expected_pixels
     assert "private" not in str(calls[0]["content"])
-    assert 0 < calls[0]["timeout"] <= 10 and 0 < calls[1]["timeout"] <= 15
+    total = 120 if route == "general" else 30
+    assert 0 < calls[0]["timeout"] <= total / 3 and 0 < calls[1]["timeout"] <= total / 2

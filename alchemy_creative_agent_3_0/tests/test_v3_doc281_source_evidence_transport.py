@@ -63,7 +63,7 @@ def test_doc281_source_evidence_text_parser_rejects_incomplete_private_or_invent
         semantic_response_from_text(raw)
 
 
-def test_doc281_source_evidence_uses_strict_instruction_and_native_sampling(monkeypatch) -> None:
+def test_doc281_source_evidence_uses_strict_instruction_and_native_sampling(vision_png, monkeypatch) -> None:
     calls: list[dict[str, object]] = []
 
     def observe(**kwargs):
@@ -78,7 +78,7 @@ def test_doc281_source_evidence_uses_strict_instruction_and_native_sampling(monk
         preferred_protocol="chat",
     )
 
-    assert analyzer.analyze(project_id="p", entries=[{"analysis_bytes": b"sample", "mime_type": "image/png"}])[0] == {
+    assert analyzer.analyze(project_id="p", entries=[{"analysis_bytes": vision_png(), "mime_type": "image/png"}])[0] == {
         "evidence_state": "observed",
         "subject_kind": "object_or_product",
         "view_kind": "front",
@@ -91,7 +91,7 @@ def test_doc281_source_evidence_uses_strict_instruction_and_native_sampling(monk
     assert "Allowed affordances values: object_front_presentation" in message
 
 
-def test_general_selection_uses_native_sampling_without_ecommerce_roles(monkeypatch):
+def test_general_selection_uses_native_sampling_without_ecommerce_roles(vision_png, monkeypatch):
     handle = "a" * 64
     selection = {
         "state": "selected",
@@ -109,7 +109,7 @@ def test_general_selection_uses_native_sampling_without_ecommerce_roles(monkeypa
     )
     assert brain.select(
         command_direction="Two variations of this landscape.",
-        entries=[{"candidate_handle": handle, "analysis_bytes": b"sample", "mime_type": "image/png"}],
+        entries=[{"candidate_handle": handle, "analysis_bytes": vision_png(), "mime_type": "image/png"}],
         requested_output_count=2, maximum_sources=1,
     ) == selection
     assert len(calls) == 1 and "temperature" not in calls[0]

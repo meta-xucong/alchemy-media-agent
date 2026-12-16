@@ -1,14 +1,14 @@
 from __future__ import annotations
 
 import asyncio
-import base64
 import json
 import os
 import re
 import sqlite3
 import threading
 from concurrent.futures import ThreadPoolExecutor
-from contextvars import copy_context
+from contextlib import contextmanager
+from contextvars import ContextVar, copy_context
 import shutil
 import signal
 import subprocess
@@ -17,10 +17,11 @@ import inspect
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Iterator
 
 import httpx
 
+from render_bridge_primary.thinking_images import ThinkingImage, prepare_image
 from render_bridge_primary.thinking_models import retryable as route_retryable
 
 from app.config import settings
@@ -577,6 +578,24 @@ def reset_orchestrator_observability() -> None:
     _RECENT_INVOCATIONS.clear()
 
 
+_ImageCache = dict[tuple[Path, str, int], ThinkingImage]
+_stage_cache: ContextVar[_ImageCache | None] = ContextVar("v2_stage_images", default=None)
+
+
+@contextmanager
+def _image_scope() -> Iterator[None]:
+    """One in-memory rendition per bound asset for this orchestration only."""
+    if _stage_cache.get() is not None:
+        yield
+        return
+    token = _stage_cache.set({})
+    try:
+        yield
+    finally:
+        _stage_cache.reset(token)
+
+
+@_image_scope()
 def _invoke_claude_checkpoint_mode(
     *,
     request: CreateCreativeRunRequest,
@@ -742,6 +761,7 @@ def _invoke_claude_checkpoint_mode(
     return compressed, {"attempts": attempts, "trace": trace}
 
 
+@_image_scope()
 def _invoke_checkpoint_stage_with_micro(
     *,
     command: list[str],
@@ -759,7 +779,10 @@ def _invoke_checkpoint_stage_with_micro(
     attempts = 0
     stage_budget = _checkpoint_stage_hard_timeout_seconds()
     stage_deadline = time.perf_counter() + stage_budget
-    primary_deadline = stage_deadline - _relay_reserve(stage_budget)
+    source = _claude_code_source_selection(workspace)
+    primary_deadline = stage_deadline - _relay_reserve(
+        stage_budget, visual=source.multimodal_requested or _requires_multimodal_claude_source(source),
+    )
     max_retries = max(0, settings.claude_checkpoint_max_stage_retries)
     prompts = [(stage_name, prompt)]
     seen_prompts = {prompt}
@@ -781,7 +804,6 @@ def _invoke_checkpoint_stage_with_micro(
         seen_prompts.add(retry_prompt)
         prompts.append((f"{stage_name}_{retry_suffix}_{retry_number}", retry_prompt))
     last_failure: str | None = None
-    source = _claude_code_source_selection(workspace)
     primary_provider = source.provider
     primary_model = source.model
     primary_kwargs = dict(source.stage_kwargs)
@@ -967,10 +989,12 @@ def _multimodal_primary_model() -> str:
     return resolve_claude_model(settings, configured) if configured.lower().startswith("claude-") else _claude_code_primary_model()
 
 
-def _relay_reserve(stage_budget: float) -> float:
+def _relay_reserve(stage_budget: float, *, visual: bool = False) -> float:
     if not _claude_code_model_fallback_configured():
         return 0.0
-    return min(stage_budget / 3, settings.claude_orchestrator_fallback_stage_timeout_seconds)
+    # In visual stages reserve half for the two backups combined. Claude
+    # retains the other half for its primary and compressed continuations.
+    return min(stage_budget / (2 if visual else 3), settings.claude_orchestrator_fallback_stage_timeout_seconds)
 
 
 def _claude_code_source_selection(workspace: Path | None = None) -> ClaudeSourceSelection:
@@ -1260,7 +1284,7 @@ def _openai_chat_completions_url(base_url: str | None = None) -> str:
     return f"{base}/v1/chat/completions"
 
 
-def _stage_images(workspace: Path) -> list[tuple[str, str]]:
+def _stage_images(workspace: Path) -> list[ThinkingImage]:
     """Use only server-resolved assets of this request, in their bound order."""
     from app.services.uploaded_assets import read_uploaded_asset_content
 
@@ -1274,16 +1298,26 @@ def _stage_images(workspace: Path) -> list[tuple[str, str]]:
     if required and (not bound or set(bound) != requested):
         raise ClaudeInvocationError(_multimodal_required_unavailable_code("missing_binding"))
     images = []
+    cache = _stage_cache.get()
     for asset_id in bound:
         if not asset_id or asset_id not in requested:
             raise ClaudeInvocationError(_multimodal_required_unavailable_code("invalid_binding"))
+        key = (workspace, asset_id, len(bound))
+        if cache is not None and key in cache:
+            images.append(cache[key])
+            continue
         image = read_uploaded_asset_content(asset_id)
         if not image or not image[0]:
             if required:
                 raise ClaudeInvocationError(_multimodal_required_unavailable_code("missing_pixels"))
             continue
-        content, mime = image
-        images.append((mime, base64.b64encode(content).decode("ascii")))
+        try:
+            preview = prepare_image(image[0], count=len(bound))
+        except ValueError as exc:
+            raise ClaudeInvocationError(_multimodal_required_unavailable_code("invalid_pixels")) from exc
+        if cache is not None:
+            cache[key] = preview
+        images.append(preview)
     return images
 
 
@@ -1303,7 +1337,7 @@ def _invoke_gateway_stage_json(
 ) -> dict[str, Any] | None:
     if not settings.llm_gateway_api_key or not settings.llm_gateway_base_url:
         raise ClaudeInvocationError("openai_fallback_not_configured")
-    safe_stage = re.sub(r"[^a-zA-Z0-9_.-]+", "_", stage_name).strip("_") or "stage"
+    deadline = time.perf_counter() + timeout_seconds
     images = _stage_images(workspace)
     system = (_checkpoint_system_prompt() + "\nReturn only one JSON object matching this schema: "
               + json.dumps(schema, ensure_ascii=False, separators=(",", ":")))
@@ -1313,15 +1347,15 @@ def _invoke_gateway_stage_json(
         endpoint = f"{_claude_cli_gateway_base_url(settings.llm_gateway_base_url)}/v1/messages"
         headers.update({"x-api-key": settings.llm_gateway_api_key, "anthropic-version": "2023-06-01"})
         blocks = [{"type": "text", "text": prompt}]
-        blocks.extend({"type": "image", "source": {"type": "base64", "media_type": mime, "data": data}}
-                      for mime, data in images)
+        blocks.extend({"type": "image", "source": {"type": "base64", "media_type": image.mime, "data": image.encoded}}
+                      for image in images)
         payload = {"model": model, "system": system, "messages": [{"role": "user", "content": blocks}],
                    "max_tokens": _checkpoint_stage_max_output_tokens()}
     else:
         endpoint = _openai_chat_completions_url(settings.llm_gateway_base_url)
         content = [{"type": "text", "text": prompt}]
-        content.extend({"type": "image_url", "image_url": {"url": f"data:{mime};base64,{data}"}}
-                       for mime, data in images)
+        content.extend({"type": "image_url", "image_url": {"url": image.data_url}}
+                       for image in images)
         payload = {"model": model, "messages": [{"role": "system", "content": system},
                    {"role": "user", "content": content if images else prompt}],
                    "response_format": {"type": "json_object"}}
@@ -1330,9 +1364,14 @@ def _invoke_gateway_stage_json(
             payload["reasoning_effort"] = effort
     try:
         async def send_request() -> dict[str, Any]:
-            async with asyncio.timeout(timeout_seconds):
-                async with httpx.AsyncClient(timeout=httpx.Timeout(None, connect=min(8.0, timeout_seconds))) as client:
+            remaining = deadline - time.perf_counter()
+            if remaining <= 0:
+                raise TimeoutError("visual input preparation exceeded stage deadline")
+            async with asyncio.timeout(remaining):
+                async with httpx.AsyncClient(timeout=httpx.Timeout(None, connect=min(8.0, remaining))) as client:
                     task_queue.ensure_current_claim()
+                    if time.perf_counter() >= deadline:
+                        raise TimeoutError("stage deadline reached before sending")
                     response = await client.post(
                         endpoint,
                         headers=headers,
@@ -1351,6 +1390,8 @@ def _invoke_gateway_stage_json(
             with ThreadPoolExecutor(max_workers=1) as executor:
                 context = copy_context()
                 data = executor.submit(context.run, asyncio.run, send_request()).result(timeout=timeout_seconds + 1.0)
+        if time.perf_counter() >= deadline:
+            raise TimeoutError("stage deadline reached")
     except StaleTaskClaim:
         raise
     except (httpx.TimeoutException, TimeoutError) as exc:

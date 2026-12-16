@@ -534,7 +534,7 @@ def test_body_analysis_request_contract_exposes_only_exact_literal_members() -> 
     assert "balanced fallback" not in str(contract).lower()
 
 
-def test_responses_transport_sends_same_closed_literal_schema(monkeypatch) -> None:
+def test_responses_transport_sends_same_closed_literal_schema(vision_png, monkeypatch) -> None:
     captured: dict[str, Any] = {}
 
     def observe(**kwargs):
@@ -549,7 +549,7 @@ def test_responses_transport_sends_same_closed_literal_schema(monkeypatch) -> No
     )
 
     transport.analyze(
-        [BodySourceImagePayload(content=b"body", mime_type="image/png")],
+        [BodySourceImagePayload(content=vision_png(), mime_type="image/png")],
         instructions="closed instructions",
         timeout_seconds=1,
     )

@@ -87,3 +87,17 @@ def pytest_ignore_collect(collection_path: Path, config: object) -> bool:
         return False
     name = collection_path.name
     return name in _GENERATED_TEST_DIR_NAMES or name.startswith(_GENERATED_TEST_DIR_PREFIXES)
+
+
+@pytest.fixture
+def vision_png():
+    """Distinct real image bytes for tests that exercise visual preparation."""
+    from io import BytesIO
+    from PIL import Image
+
+    def make(index=0):
+        buf = BytesIO()
+        Image.new("RGB", (16, 12), (index, 80, 160)).save(buf, format="PNG")
+        return buf.getvalue()
+
+    return make

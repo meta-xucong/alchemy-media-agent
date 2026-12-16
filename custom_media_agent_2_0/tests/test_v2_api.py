@@ -44,6 +44,17 @@ from app.services.veyra_billing_settings import reset_billing_settings_cache
 from app.services.visual_signals import build_case_visual_signals
 
 
+@pytest.fixture(autouse=True)
+def restore_api_test_settings():
+    """Do not leak fresh_client's mock provider or storage paths into subsequent tests."""
+    original = vars(settings).copy()
+    try:
+        yield
+    finally:
+        for name, value in original.items():
+            object.__setattr__(settings, name, value)
+
+
 def fresh_client() -> TestClient:
     test_dir = Path(tempfile.mkdtemp(prefix="alchemy_v2_test_"))
     claude_orchestrator_service.reset_orchestrator_observability()

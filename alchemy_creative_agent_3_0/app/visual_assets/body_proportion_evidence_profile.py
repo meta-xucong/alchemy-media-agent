@@ -11,7 +11,6 @@ from __future__ import annotations
 from ..model_routing import v3_vision_gateway
 from ..structured_vision import visual_json
 
-import base64
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 import hashlib
@@ -527,13 +526,7 @@ class OpenAICompatibleBodySourceAnalysisTransport:
                 {"type": "input_text", "text": instructions}
             ]
             for image in images:
-                encoded = base64.b64encode(image.content).decode("ascii")
-                content.append(
-                    {
-                        "type": "input_image",
-                        "image_url": f"data:{image.mime_type};base64,{encoded}",
-                    }
-                )
+                content.append({"type": "image_bytes", "content": image.content})
             return visual_json(
                 api_key=self.api_key, base_url=self.base_url, model=self.model,
                 timeout_seconds=timeout_seconds, content=content, max_tokens=1200,

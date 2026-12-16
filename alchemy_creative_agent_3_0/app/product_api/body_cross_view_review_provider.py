@@ -12,7 +12,6 @@ from __future__ import annotations
 from ..model_routing import v3_vision_gateway
 from ..structured_vision import visual_json
 
-import base64
 from dataclasses import dataclass
 import hashlib
 import json
@@ -97,19 +96,13 @@ class OpenAICompatibleBodyCrossViewReviewTransport:
         try:
             content: list[dict[str, Any]] = [{"type": "input_text", "text": instructions}]
             for image in images:
-                encoded = base64.b64encode(image.content).decode("ascii")
                 content.append(
                     {
                         "type": "input_text",
                         "text": f"Generated Body Silhouette output: {image.slot_key}",
                     }
                 )
-                content.append(
-                    {
-                        "type": "input_image",
-                        "image_url": f"data:{image.mime_type};base64,{encoded}",
-                    }
-                )
+                content.append({"type": "image_bytes", "content": image.content})
 
             def parse_review(raw: str) -> dict[str, Any]:
                 result = json.loads(raw)

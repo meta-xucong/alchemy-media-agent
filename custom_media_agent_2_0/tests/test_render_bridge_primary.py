@@ -506,15 +506,20 @@ def test_postprocessing_requirements_are_not_silently_dropped(isolated):
 
 
 def test_reference_bytes_are_frozen_and_strong_fusion_is_hard(isolated, tmp_path, monkeypatch):
+    from render_bridge_primary.thinking_images import prepare_image
+    from PIL import Image
+
     path = tmp_path / "reference.png"
-    path.write_bytes(image_bytes())
+    Image.new("RGB", (2500, 1250), "blue").save(path, compress_level=0)
+    original = path.read_bytes()
+    assert len(prepare_image(original).encoded) < len(original)
     monkeypatch.setattr(bridge, "uploaded_asset_path", lambda asset: path)
     req = request()
     req.input_images = [ProviderInputImage(asset_id="asset", role="subject_reference", provider_input_required=True)]
     frozen = bridge.freeze(req, "reference", generation.utc_now(), False)
     path.write_bytes(b"changed")
     primary = bridge._unit_request(frozen, 0)
-    assert primary.references[0].content == image_bytes()
+    assert primary.references[0].content == original
     assert primary.hard_requirements["reference_fusion"] is True
 
 

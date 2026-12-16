@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import base64
 import asyncio
 import json
 import time
@@ -9,8 +8,10 @@ from typing import Any
 
 import httpx
 
+from render_bridge_primary.thinking_images import DEFAULT_VISION_SECONDS, ThinkingImage, prepare_image
 from render_bridge_primary.thinking_models import retryable, thinking_candidates
 from app.config import openai_sdk_client_kwargs, settings
+from app.services.alchemy_lab_uploads import MAX_LAB_REFERENCE_ASSET_COUNT
 
 
 LAB_LLM_PROVIDERS = {"anthropic", "openai", "kimi", "deepseek", "doubao"}
@@ -35,7 +36,7 @@ async def plan_lab_json(
     reasoning_effort: str = "low",
     max_tokens: int = 1200,
     temperature: float = 0.2,
-    timeout_seconds: float = 30.0,
+    timeout_seconds: float = DEFAULT_VISION_SECONDS / 2,
     image_paths: list[Path] | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     if not settings.lab_llm_enabled:
@@ -44,14 +45,25 @@ async def plan_lab_json(
         raise LabLLMError("Unified text LLM gateway key and base URL must both be configured")
     if image_paths and not settings.lab_vision_enabled:
         raise LabLLMError("Lab vision is disabled")
+    if image_paths and len(image_paths) > MAX_LAB_REFERENCE_ASSET_COUNT:
+        raise LabLLMError("Lab vision reference limit exceeded")
     errors: dict[str, str] = {}
     model_attempts: list[dict[str, Any]] = []
+    # Preserve the two-window Lab API. All three models share the resulting
+    # deadline, including local image preparation and any network transfer.
     request_deadline = time.monotonic() + (
         min(LAB_TEXT_LOGICAL_TIMEOUT_SECONDS, max(1.0, timeout_seconds * 2.0))
         if image_paths
         else LAB_TEXT_LOGICAL_TIMEOUT_SECONDS
     )
-    candidates = _planner_candidates(image_paths=bool(image_paths))
+    images: tuple[ThinkingImage, ...] = ()
+    if image_paths:
+        try:
+            async with asyncio.timeout(request_deadline - time.monotonic()):
+                images = await asyncio.to_thread(_prepare_images, image_paths)
+        except (ValueError, OSError, TimeoutError) as exc:
+            raise LabLLMError("Lab vision input preparation failed") from exc
+    candidates = _planner_candidates(image_paths=bool(images))
     for index, candidate in enumerate(candidates):
         provider = candidate["provider"]
         model = candidate["model"]
@@ -61,6 +73,7 @@ async def plan_lab_json(
         candidate_timeout = _lab_candidate_timeout_seconds(remaining, len(candidates) - index)
         started = time.perf_counter()
         try:
+            attempt_deadline = time.monotonic() + candidate_timeout
             async with asyncio.timeout(candidate_timeout):
                 result = await _ask_provider_for_json(
                     provider=provider,
@@ -71,8 +84,10 @@ async def plan_lab_json(
                     max_tokens=max_tokens,
                     temperature=temperature,
                     timeout_seconds=candidate_timeout,
-                    image_paths=image_paths or [],
+                    images=images,
                 )
+            if time.monotonic() >= min(attempt_deadline, request_deadline):
+                raise TimeoutError("Lab planning deadline reached")
             model_attempts.append({
                 "model": model,
                 "outcome": "accepted",
@@ -180,7 +195,7 @@ async def _ask_provider_for_json(
     max_tokens: int,
     temperature: float,
     timeout_seconds: float,
-    image_paths: list[Path],
+    images: tuple[ThinkingImage, ...],
 ) -> dict[str, Any]:
     if provider not in {"openai", "anthropic"}:
         raise LabLLMError("The selected LAB text model has no supported gateway protocol route")
@@ -192,7 +207,7 @@ async def _ask_provider_for_json(
             reasoning_effort=reasoning_effort,
             temperature=temperature,
             timeout_seconds=timeout_seconds,
-            image_paths=image_paths,
+            images=images,
             provider=provider,
         )
     return await _ask_anthropic_compatible_json(
@@ -204,7 +219,7 @@ async def _ask_provider_for_json(
         reasoning_effort=reasoning_effort,
         temperature=temperature,
         timeout_seconds=timeout_seconds,
-        image_paths=image_paths,
+        images=images,
     )
 
 
@@ -216,7 +231,7 @@ async def _ask_openai_json(
     reasoning_effort: str,
     temperature: float,
     timeout_seconds: float,
-    image_paths: list[Path],
+    images: tuple[ThinkingImage, ...],
     provider: str = "openai",
 ) -> dict[str, Any]:
     if not settings.llm_gateway_api_key or not settings.llm_gateway_base_url:
@@ -238,8 +253,8 @@ async def _ask_openai_json(
     )
     if _is_kimi_k3(model):
         content: list[dict[str, Any]] = [{"type": "text", "text": json.dumps(user_payload, ensure_ascii=False)}]
-        for path in image_paths[:4]:
-            content.append({"type": "image_url", "image_url": {"url": _image_data_url(path)}})
+        for image in images:
+            content.append({"type": "image_url", "image_url": {"url": image.data_url}})
         response = await client.chat.completions.create(
             model=model,
             messages=[
@@ -252,8 +267,8 @@ async def _ask_openai_json(
         return _loads_json_object(_chat_completion_text(response))
 
     content = [{"type": "input_text", "text": json.dumps(user_payload, ensure_ascii=False)}]
-    for path in image_paths[:4]:
-        content.append({"type": "input_image", "image_url": _image_data_url(path)})
+    for image in images:
+        content.append({"type": "input_image", "image_url": image.data_url})
     response_kwargs: dict[str, Any] = {}
     if not _is_gpt_6_1_sol(model):
         response_kwargs["temperature"] = temperature
@@ -278,7 +293,7 @@ async def _ask_anthropic_compatible_json(
     reasoning_effort: str,
     temperature: float,
     timeout_seconds: float,
-    image_paths: list[Path],
+    images: tuple[ThinkingImage, ...],
 ) -> dict[str, Any]:
     if not settings.llm_gateway_api_key or not settings.llm_gateway_base_url:
         raise LabLLMError("Unified text LLM gateway key and base URL must both be configured")
@@ -286,15 +301,14 @@ async def _ask_anthropic_compatible_json(
     if not token:
         raise LabLLMError(f"Lab {provider} token is not configured")
     content: list[dict[str, Any]] = [{"type": "text", "text": json.dumps(user_payload, ensure_ascii=False)}]
-    for path in image_paths[:4]:
-        mime = _image_mime(path)
+    for image in images:
         content.append(
             {
                 "type": "image",
                 "source": {
                     "type": "base64",
-                    "media_type": mime,
-                    "data": base64.b64encode(path.read_bytes()).decode("ascii"),
+                    "media_type": image.mime,
+                    "data": image.encoded,
                 },
             }
         )
@@ -452,14 +466,5 @@ def _loads_json_object(value: str) -> dict[str, Any]:
     return parsed
 
 
-def _image_data_url(path: Path) -> str:
-    return f"data:{_image_mime(path)};base64,{base64.b64encode(path.read_bytes()).decode('ascii')}"
-
-
-def _image_mime(path: Path) -> str:
-    suffix = path.suffix.lower()
-    if suffix in {".jpg", ".jpeg"}:
-        return "image/jpeg"
-    if suffix == ".webp":
-        return "image/webp"
-    return "image/png"
+def _prepare_images(paths: list[Path]) -> tuple[ThinkingImage, ...]:
+    return tuple(prepare_image(path.read_bytes(), count=len(paths)) for path in paths)

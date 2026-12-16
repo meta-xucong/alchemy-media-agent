@@ -648,7 +648,8 @@ def test_lab_kimi_k3_vision_uses_gateway_and_compatible_chat_payload(monkeypatch
     monkeypatch.setattr(settings, "lab_kimi_api_key", "lab-kimi-key")
     monkeypatch.setattr(settings, "lab_kimi_base_url", "https://kimi.example.test/v1")
     image = tmp_path / "reference.png"
-    image.write_bytes(b"fake-image-bytes")
+    from PIL import Image
+    Image.new("RGB", (12, 10), "red").save(image)
     captured: dict[str, object] = {}
     client_config: dict[str, object] = {}
 
@@ -666,7 +667,7 @@ def test_lab_kimi_k3_vision_uses_gateway_and_compatible_chat_payload(monkeypatch
     result = asyncio.run(alchemy_lab_llm._ask_provider_for_json(  # noqa: SLF001
         provider="openai", model="kimi-k3", system_prompt="Describe the image.",
         user_payload={"task": "inspect"}, reasoning_effort="low", max_tokens=512,
-        temperature=0.1, timeout_seconds=3, image_paths=[image],
+        temperature=0.1, timeout_seconds=3, images=alchemy_lab_llm._prepare_images([image]),
     ))
 
     assert result == {"ok": True}
@@ -696,7 +697,7 @@ def test_lab_gpt6_responses_request_omits_sampling_fields(monkeypatch) -> None:
     monkeypatch.setitem(sys.modules, "openai", SimpleNamespace(AsyncOpenAI=FakeAsyncOpenAI))
     result = asyncio.run(alchemy_lab_llm._ask_openai_json(  # noqa: SLF001
         system_prompt="Return JSON.", user_payload={"task": "plan"}, model="gpt-6.1-sol",
-        reasoning_effort="high", temperature=0, timeout_seconds=3, image_paths=[],
+        reasoning_effort="high", temperature=0, timeout_seconds=3, images=(),
     ))
 
     assert result == {"ok": True}
@@ -734,12 +735,13 @@ def test_lab_responses_temperature_is_model_scoped_for_text_and_vision(
     image_paths = []
     if with_image:
         image = tmp_path / f"{model}.png"
-        image.write_bytes(b"fixture-image")
+        from PIL import Image
+        Image.new("RGB", (12, 10), "blue").save(image)
         image_paths = [image]
 
     result = asyncio.run(alchemy_lab_llm._ask_openai_json(  # noqa: SLF001
         system_prompt="Return JSON.", user_payload={"task": "plan"}, model=model,
-        reasoning_effort="medium", temperature=0.37, timeout_seconds=3, image_paths=image_paths,
+        reasoning_effort="medium", temperature=0.37, timeout_seconds=3, images=alchemy_lab_llm._prepare_images(image_paths),
     ))
 
     assert result == {"ok": True}
@@ -777,7 +779,7 @@ def test_lab_claude_sonnet_55_sends_effort_and_omits_sampling_fields(monkeypatch
     result = asyncio.run(alchemy_lab_llm._ask_provider_for_json(  # noqa: SLF001
         provider="anthropic", model="claude-sonnet-5-5", system_prompt="Return JSON.",
         user_payload={"task": "plan"}, reasoning_effort="low", max_tokens=512,
-        temperature=0.1, timeout_seconds=3, image_paths=[],
+        temperature=0.1, timeout_seconds=3, images=(),
     ))
 
     assert result == {"ok": True}

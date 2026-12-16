@@ -41,11 +41,15 @@ def test_lab_gateway_transports(monkeypatch, tmp_path, outcome, image):
         monkeypatch.setattr(settings, key, value)
     seen = []
     path = tmp_path / "sample.png"
-    path.write_bytes(b"abc")
+    import base64
+    from PIL import Image
+
+    Image.new("RGB", (16, 12), "blue").save(path)
+    encoded = base64.b64encode(path.read_bytes()).decode()
 
     def record(body):
         seen.append(body["model"])
-        assert ("YWJj" in json.dumps(body)) is image
+        assert (encoded in json.dumps(body)) is image
 
     async def messages(self, url, *, json, headers):
         record(json)
