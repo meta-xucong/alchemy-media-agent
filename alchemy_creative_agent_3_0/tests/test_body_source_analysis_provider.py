@@ -12,8 +12,6 @@ from __future__ import annotations
 import hashlib
 import json
 from pathlib import Path
-import sys
-from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -539,15 +537,11 @@ def test_body_analysis_request_contract_exposes_only_exact_literal_members() -> 
 def test_responses_transport_sends_same_closed_literal_schema(monkeypatch) -> None:
     captured: dict[str, Any] = {}
 
-    class _Responses:
-        def create(self, **kwargs):
-            captured.update(kwargs)
-            return SimpleNamespace(output_text=json.dumps({"allowed_bands": _BANDS}))
+    def observe(**kwargs):
+        captured.update(kwargs)
+        return json.dumps({"allowed_bands": _BANDS})
 
-    class _Client:
-        responses = _Responses()
-
-    monkeypatch.setitem(sys.modules, "openai", SimpleNamespace(OpenAI=lambda **_: _Client()))
+    monkeypatch.setattr("alchemy_creative_agent_3_0.app.structured_vision._request_once", observe)
     transport = OpenAICompatibleBodySourceAnalysisTransport(
         api_key="test-key",
         base_url="https://vision.example/v1",
@@ -560,8 +554,6 @@ def test_responses_transport_sends_same_closed_literal_schema(monkeypatch) -> No
         timeout_seconds=1,
     )
 
-    response_format = captured["text"]["format"]
-    assert response_format["type"] == "json_schema"
-    assert response_format["name"] == "body_proportion_analysis_v1"
-    assert response_format["strict"] is True
-    assert response_format["schema"] == _provider(_FakeAnalysisTransport()).analysis_response_schema
+    assert captured["model"] == "claude-sonnet-5-5"
+    assert captured["protocol"] == "anthropic"
+    assert captured["schema"] == _provider(_FakeAnalysisTransport()).analysis_response_schema

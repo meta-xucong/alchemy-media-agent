@@ -9,6 +9,9 @@ formal slot receipts.
 
 from __future__ import annotations
 
+from ..model_routing import v3_vision_gateway
+from ..structured_vision import visual_json
+
 import base64
 from dataclasses import dataclass
 import hashlib
@@ -16,10 +19,6 @@ import json
 from pathlib import Path
 from typing import Any, Mapping, Protocol, Sequence
 
-from ..shared_capabilities.visual_cluster.vision_provider import (
-    _lab_vision_enabled,
-    _lab_vision_setting,
-)
 from ..visual_assets.body_cross_view_review import (
     BODY_CROSS_VIEW_BLOCKING_ISSUE_CODES,
     BODY_CROSS_VIEW_DIMENSION_EVIDENCE_CODES,
@@ -35,7 +34,6 @@ from .outputs import V3GeneratedOutputStore
 
 
 _ALLOWED_DIMENSION_VALUES = frozenset({"pass", "fail", "unknown"})
-_REVIEW_SCHEMA_NAME = "body_cross_view_review_v1"
 
 
 class BodyCrossViewReviewError(RuntimeError):
@@ -79,7 +77,7 @@ class BodyCrossViewReviewProvider(Protocol):
 
 
 class OpenAICompatibleBodyCrossViewReviewTransport:
-    """OpenAI-compatible Responses transport for three generated outputs."""
+    """Review the same three generated outputs through the thinking gateway."""
 
     def __init__(self, *, api_key: str, base_url: str, model: str) -> None:
         self.api_key = api_key
@@ -97,13 +95,6 @@ class OpenAICompatibleBodyCrossViewReviewTransport:
         if not self.api_key or not self.base_url or not self.model:
             raise BodyCrossViewReviewError("body_cross_view_review_provider_unavailable")
         try:
-            from openai import OpenAI
-
-            client = OpenAI(
-                api_key=self.api_key,
-                base_url=self.base_url,
-                max_retries=0,
-            )
             content: list[dict[str, Any]] = [{"type": "input_text", "text": instructions}]
             for image in images:
                 encoded = base64.b64encode(image.content).decode("ascii")
@@ -119,31 +110,24 @@ class OpenAICompatibleBodyCrossViewReviewTransport:
                         "image_url": f"data:{image.mime_type};base64,{encoded}",
                     }
                 )
-            response = client.responses.create(
-                model=self.model,
-                input=[{"role": "user", "content": content}],
-                text={
-                    "format": {
-                        "type": "json_schema",
-                        "name": _REVIEW_SCHEMA_NAME,
-                        "strict": True,
-                        "schema": dict(response_schema),
-                    }
-                },
-                timeout=timeout_seconds,
-                max_output_tokens=900,
+
+            def parse_review(raw: str) -> dict[str, Any]:
+                result = json.loads(raw)
+                try:
+                    _parse_review_response(result)
+                except BodyCrossViewReviewError as exc:
+                    raise ValueError("invalid review fields") from exc
+                return result
+
+            return visual_json(
+                api_key=self.api_key, base_url=self.base_url, model=self.model,
+                timeout_seconds=timeout_seconds, content=content, max_tokens=900,
+                schema=dict(response_schema), parse=parse_review,
             )
-        except BodyCrossViewReviewError:
-            raise
+        except ValueError as exc:
+            raise BodyCrossViewReviewError("body_cross_view_review_response_invalid") from exc
         except Exception as exc:
             raise BodyCrossViewReviewError("body_cross_view_review_provider_unavailable") from exc
-        output_text = str(getattr(response, "output_text", "") or "").strip()
-        if not output_text:
-            raise BodyCrossViewReviewError("body_cross_view_review_response_invalid")
-        try:
-            return json.loads(output_text)
-        except (TypeError, ValueError) as exc:
-            raise BodyCrossViewReviewError("body_cross_view_review_response_invalid") from exc
 
 
 class OpenAICompatibleBodyCrossViewReviewProvider:
@@ -315,11 +299,7 @@ def create_configured_body_cross_view_review_provider(
     *,
     output_store: V3GeneratedOutputStore,
 ) -> OpenAICompatibleBodyCrossViewReviewProvider | None:
-    if not _lab_vision_enabled():
-        return None
-    api_key = _lab_vision_setting("api_key")
-    base_url = _lab_vision_setting("base_url")
-    model = _lab_vision_setting("model")
+    api_key, base_url, model = v3_vision_gateway()
     if not all(isinstance(value, str) and value.strip() for value in (api_key, base_url, model)):
         return None
     return OpenAICompatibleBodyCrossViewReviewProvider(

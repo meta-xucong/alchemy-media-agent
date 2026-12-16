@@ -14,6 +14,7 @@ from pathlib import Path
 import time
 from typing import Any, Protocol
 
+from render_bridge_primary.thinking_models import GPT, retryable
 from ...model_routing import build_v3_model_candidates, v3_gateway_credentials
 from ..apparel_construction import apparel_construction_review_contract
 from .absolute_portrait_realism import REQUIRED_REALISM_DIMENSIONS
@@ -166,15 +167,14 @@ class OpenAIVisionInspectionProvider:
         timeout_seconds: float | None = None,
     ) -> None:
         primary_model = str(model or "").strip() or _env("V3_LLM_BRAIN_MODEL") or "claude-sonnet-5-5"
-        backup_model = _env("V3_LLM_BRAIN_BACKUP_MODEL") or "kimi-k3"
-        self.model_candidates = build_v3_model_candidates(primary_model, backup_model)
+        self.model_candidates = build_v3_model_candidates(primary_model, None)
         self.model_chain = tuple(model_name for _, model_name in self.model_candidates)
         self.max_request_attempts = len(self.model_candidates)
         self.model = self.model_chain[0]
         self.timeout_seconds = timeout_seconds
 
     def for_batch_recovery(self, receipt: dict, model: str) -> OpenAIVisionInspectionProvider | None:
-        """Restrict a verified transient outage to one model from the same configured chain."""
+        """Reopen a verified batch outage within one request budget."""
         attempts = receipt.get("model_attempts") or []
         if (self._expected_input or not receipt.get("input_sha256") or model not in self.model_chain
                 or tuple(a["model"] for a in attempts) != self.model_chain
@@ -183,9 +183,7 @@ class OpenAIVisionInspectionProvider:
             return None
         reviewer = copy(self)
         reviewer._expected_input = receipt["input_sha256"]
-        reviewer.model_candidates = (self.model_candidates[self.model_chain.index(model)],)
-        reviewer.model_chain = (model,)
-        reviewer.model = model
+        # Peer success permits a new bounded review, never a jump to its model.
         reviewer.max_request_attempts = 1
         return reviewer
 
@@ -224,10 +222,15 @@ class OpenAIVisionInspectionProvider:
         if self._expected_input and input_digest() != self._expected_input:
             raise VisionInspectionProviderUnavailable("review inputs changed during inspection")
         timeout = self._timeout(metadata)
+        recovery_deadline = time.perf_counter() + timeout if self._expected_input else None
         attempts: list[dict[str, Any]] = []
         last_error: Exception | None = None
         for index, (protocol, model) in enumerate(self.model_candidates):
             started = time.perf_counter()
+            if recovery_deadline is not None:
+                if recovery_deadline <= started:
+                    raise TimeoutError("batch recovery deadline reached")
+                timeout = (recovery_deadline - started) / (len(self.model_candidates) - index)
             if protocol not in {"anthropic", "openai"}:
                 error = VisionInspectionProviderUnavailable(
                     f"vision review model {model!r} has no supported gateway protocol route"
@@ -299,7 +302,9 @@ class OpenAIVisionInspectionProvider:
                     )
                     _attach_vision_route_receipt(terminal, self.model_chain[0], model, attempts)
                     raise terminal from exc
-                if index + 1 >= len(self.model_chain):
+                if index + 1 >= len(self.model_chain) or not retryable(
+                    exc, invalid_output=(VisionInspectionProviderMalformedJSON, json.JSONDecodeError),
+                ):
                     _attach_vision_route_receipt(exc, self.model_chain[0], model, attempts)
                     if isinstance(exc, (TimeoutError, VisionInspectionProviderError)):
                         raise
@@ -355,6 +360,8 @@ class OpenAIVisionInspectionProvider:
             response = client.post(_anthropic_messages_url(base_url), headers=headers, json=payload)
             response.raise_for_status()
         response_payload = response.json()
+        if not isinstance(response_payload, dict):
+            raise VisionInspectionProviderMalformedJSON("vision inspection expected a JSON object")
         if _anthropic_response_is_refusal(response_payload):
             raise VisionInspectionProviderPolicyRefusal("vision inspection model refused the request")
         text = _anthropic_text(response_payload)
@@ -400,8 +407,10 @@ class OpenAIVisionInspectionProvider:
             ],
             response_format={"type": "json_object"},
             timeout=timeout,
-            max_tokens=_vision_output_token_limit(metadata),
+            **{"max_completion_tokens" if model == GPT else "max_tokens": _vision_output_token_limit(metadata)},
         )
+        if not getattr(response, "choices", None) or not getattr(response.choices[0], "message", None):
+            raise VisionInspectionProviderMalformedJSON("vision inspection returned no message")
         choice = response.choices[0]
         message = choice.message
         if getattr(message, "refusal", None) or str(getattr(choice, "finish_reason", "") or "") == "content_filter":
@@ -573,32 +582,6 @@ def _vision_output_token_limit(metadata: dict[str, Any] | None = None) -> int:
 
 def create_default_vision_provider() -> VisionInspectionProvider:
     return OpenAIVisionInspectionProvider()
-
-
-def _lab_vision_enabled() -> bool:
-    value = _settings_value("lab_vision_enabled")
-    if value is None:
-        return False
-    return bool(value)
-
-
-def _lab_vision_setting(field: str) -> Any:
-    """Return the configured Lab-owned route for the specialized cross-view adapter."""
-
-    if not _lab_vision_enabled():
-        return None
-    provider = str(
-        _settings_value("lab_vision_provider")
-        or _env("V3_VISION_INSPECTION_PROVIDER")
-        or ""
-    ).strip().lower()
-    if provider in {"doubao", "byteplus", "volcengine"}:
-        return _settings_value(f"lab_doubao_vision_{field}")
-    if provider in {"openai", "openai_compatible"}:
-        if field == "model":
-            return _settings_value("openai_llm_model")
-        return _settings_value(f"lab_openai_{field}")
-    return None
 
 
 def _compact_prompt_json(value: Any) -> str:

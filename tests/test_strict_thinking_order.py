@@ -1,0 +1,94 @@
+"""A legacy provider setting must never become the dispatch authority."""
+import asyncio
+import json
+import sys
+from types import SimpleNamespace
+
+import httpx
+import pytest
+
+from app.config import settings
+from app.services import alchemy_lab_llm, work_intensity
+from alchemy_creative_agent_3_0.app.model_routing import build_v3_model_candidates
+from custom_media_agent_2_0.app.services.model_routing import configured_fallback_models, visual_review_models
+
+ORDER = ["claude-sonnet-5-5", "kimi-k3", "gpt-6.1-sol"]
+
+
+def test_legacy_models_cannot_replace_or_reorder_thinking_slots(monkeypatch):
+    monkeypatch.setenv("LLM_GATEWAY_BASE_URL", "https://gateway.invalid/v1")
+    for key, value in dict(llm_gateway_base_url="https://gateway.invalid/v1", llm_gateway_api_key="offline",
+                           default_llm_model="kimi-k3", backup_llm_model="deepseek-v4-pro",
+                           lab_vision_provider="kimi", lab_vision_enabled=True).items():
+        monkeypatch.setattr(settings, key, value)
+    for route in (work_intensity._planner_candidates(),
+                  alchemy_lab_llm._planner_candidates(image_paths=False),
+                  alchemy_lab_llm._planner_candidates(image_paths=True)):
+        assert [item["model"] for item in route] == ORDER
+    assert [name for _, name in build_v3_model_candidates("gpt-6.1-sol", "deepseek-v4-pro")] == ORDER
+    legacy = SimpleNamespace(claude_orchestrator_model="kimi-k3",
+                             claude_orchestrator_multimodal_model="doubao-vision",
+                             claude_orchestrator_fallback_models=["gpt-6.1-sol", "deepseek-v4-pro"])
+    assert visual_review_models(legacy) == ORDER
+    assert configured_fallback_models(legacy) == ORDER[1:]
+
+@pytest.mark.parametrize("image", [True, False])
+@pytest.mark.parametrize("outcome", ["ok", "timeout", "bad-json", "denied", "refusal", "auth", "all-down"])
+def test_lab_gateway_transports(monkeypatch, tmp_path, outcome, image):
+    for key, value in dict(llm_gateway_base_url="https://gateway.invalid/v1", llm_gateway_api_key="offline",
+                           lab_vision_provider="kimi", lab_vision_enabled=True, lab_llm_enabled=True,
+                           lab_kimi_api_key="not-in-use", default_llm_model="kimi-k3").items():
+        monkeypatch.setattr(settings, key, value)
+    seen = []
+    path = tmp_path / "sample.png"
+    path.write_bytes(b"abc")
+
+    def record(body):
+        seen.append(body["model"])
+        assert ("YWJj" in json.dumps(body)) is image
+
+    async def messages(self, url, *, json, headers):
+        record(json)
+        assert headers["x-api-key"] == "offline"
+        assert url == "https://gateway.invalid/v1/messages"
+        request = httpx.Request("POST", url)
+        if outcome in {"timeout", "all-down"}:
+            raise httpx.ReadTimeout("offline")
+        if outcome == "bad-json":
+            return httpx.Response(200, content=b"truncated", request=request)
+        if outcome in {"auth", "denied"}:
+            return httpx.Response(403, json={"error": {"code": "model_access_denied",
+                                  "scope": "model" if outcome == "denied" else "gateway"}}, request=request)
+        return httpx.Response(200, json={"content": [{"type": "refusal" if outcome == "refusal" else "text",
+                                                      "text": '{"ok":true}'}]}, request=request)
+
+    async def chat(**kwargs):
+        record(kwargs)
+        if outcome != "timeout":
+            raise TimeoutError()
+        return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content='{"ok":true}'))])
+
+    async def responses(**kwargs):
+        record(kwargs)
+        if outcome == "all-down":
+            raise TimeoutError()
+        return SimpleNamespace(output_text='{"ok":true}')
+
+    def client(**kwargs):
+        assert kwargs["api_key"] == "offline" and kwargs["max_retries"] == 0
+        assert kwargs["base_url"] == "https://gateway.invalid/v1"
+        return SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=chat)),
+                               responses=SimpleNamespace(create=responses))
+
+    monkeypatch.setattr(httpx.AsyncClient, "post", messages)
+    monkeypatch.setitem(sys.modules, "openai", SimpleNamespace(AsyncOpenAI=client))
+    task = alchemy_lab_llm.plan_lab_json(system_prompt="JSON", user_payload={}, image_paths=[path] if image else [])
+    if outcome in {"auth", "refusal", "all-down"}:
+        with pytest.raises(alchemy_lab_llm.LabLLMError):
+            asyncio.run(task)
+    else:
+        result, receipt = asyncio.run(task)
+        assert result == {"ok": True}
+        assert receipt["selected_model"] == seen[-1]
+        assert [row["model"] for row in receipt["model_attempts"]] == seen
+    assert seen == ORDER[:{"ok": 1, "timeout": 2, "auth": 1, "refusal": 1}.get(outcome, 3)]

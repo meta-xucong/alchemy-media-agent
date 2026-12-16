@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import json
 import os
 import re
@@ -20,6 +21,8 @@ from typing import Any, Callable
 
 import httpx
 
+from render_bridge_primary.thinking_models import retryable as route_retryable
+
 from app.config import settings
 from app.repositories.memory import utc_now
 from app.schemas import (
@@ -35,7 +38,7 @@ from app.schemas import (
     StageCommand,
 )
 from app.services.ids import new_id
-from app.services.model_routing import AISELF_WOKEY_CLAUDE_MODEL, resolve_claude_model
+from app.services.model_routing import resolve_claude_model
 from app.services.poster_layout import poster_layout_requirements
 from app.services.typography_design import (
     CLAUDE_LOCAL_TYPOGRAPHY_GUIDANCE,
@@ -86,7 +89,7 @@ _CLAUDE_CODE_IMMEDIATE_MODEL_FALLBACK_FAILURES = {
     "kimi_upstream_error",
     "upstream_context_canceled",
 }
-_CLAUDE_DECISION_CACHE_SCHEMA = "claude_decision_v23_copy_scope_reading_order_process"
+_CLAUDE_DECISION_CACHE_SCHEMA = "claude_decision_v24_ordered_gateway"
 _DECISION_CACHE_MAX_ENTRIES = 128
 _DECISION_CACHE_MAX_BYTES = 8 * 1024 * 1024
 _DECISION_CACHE_MAX_ENTRY_BYTES = 64 * 1024
@@ -434,7 +437,7 @@ def orchestrate_creative_request(
         _record_invocation(decision)
         return decision
 
-    attempts = max(1, settings.claude_orchestrator_max_attempts)
+    attempts = 1 if _claude_code_model_fallback_configured() else max(1, settings.claude_orchestrator_max_attempts)
     errors: list[str] = []
     raw_decision: dict[str, Any] | None = None
     used_attempts = 0
@@ -551,10 +554,10 @@ def get_orchestrator_status() -> OrchestratorStatusResponse:
     return OrchestratorStatusResponse(
         enabled=settings.claude_orchestrator_enabled,
         cli=settings.claude_orchestrator_cli,
-        model=settings.claude_orchestrator_model,
-        multimodal_model=settings.claude_orchestrator_multimodal_model,
+        model=_claude_code_primary_model(),
+        multimodal_model=_multimodal_primary_model(),
         tools=settings.claude_orchestrator_tools,
-        fallback_model=settings.claude_orchestrator_fallback_model,
+        fallback_model=_claude_code_model_fallback_queue()[0],
         cache_enabled=settings.claude_orchestrator_cache_enabled,
         cache_entries=len(cache),
         max_attempts=settings.claude_orchestrator_max_attempts,
@@ -583,8 +586,8 @@ def _invoke_claude_checkpoint_mode(
     progress_callback: ClaudeProgressCallback | None = None,
     diagnostics: dict[str, Any] | None = None,
 ) -> tuple[dict[str, Any] | None, dict[str, Any]]:
-    command = _resolve_claude_command()
-    if not command:
+    command = _resolve_claude_command() or []
+    if not command and not _claude_code_model_fallback_configured():
         return None, {"attempts": 0, "trace": []}
     workspace = _build_workspace(
         request=request,
@@ -754,7 +757,9 @@ def _invoke_checkpoint_stage_with_micro(
     diagnostics: dict[str, Any] | None = None,
 ) -> tuple[dict[str, Any] | None, int]:
     attempts = 0
-    stage_deadline = time.perf_counter() + _checkpoint_stage_hard_timeout_seconds()
+    stage_budget = _checkpoint_stage_hard_timeout_seconds()
+    stage_deadline = time.perf_counter() + stage_budget
+    primary_deadline = stage_deadline - _relay_reserve(stage_budget)
     max_retries = max(0, settings.claude_checkpoint_max_stage_retries)
     prompts = [(stage_name, prompt)]
     seen_prompts = {prompt}
@@ -780,16 +785,19 @@ def _invoke_checkpoint_stage_with_micro(
     primary_provider = source.provider
     primary_model = source.model
     primary_kwargs = dict(source.stage_kwargs)
-    if primary_model and primary_model != _claude_code_primary_model():
+    if primary_model and primary_model.lower().startswith("claude-") and primary_model != _claude_code_primary_model():
         primary_kwargs["model_override"] = primary_model
     for attempt_stage_name, attempt_prompt in prompts:
         attempts += 1
         started = time.perf_counter()
-        remaining_stage_seconds = stage_deadline - started
+        remaining_stage_seconds = primary_deadline - started
         if remaining_stage_seconds <= 0:
             last_failure = "claude_timeout"
             break
         timeout_seconds = min(_checkpoint_stage_timeout_seconds(attempt_stage_name), remaining_stage_seconds)
+        if attempts == 1 and len(prompts) > 1:
+            # Keep a continuation window for a compressed Claude checkpoint.
+            timeout_seconds = min(timeout_seconds, remaining_stage_seconds * 0.75)
         if diagnostics is not None:
             diagnostics["attempts"] += 1
         _emit_claude_progress(
@@ -841,80 +849,10 @@ def _invoke_checkpoint_stage_with_micro(
             if stop_on_soft_timeout and last_failure == "claude_soft_timeout":
                 return None, attempts
             should_try_fallback = _should_try_claude_code_model_fallback(last_failure)
-            if _requires_multimodal_claude_source(source) and (
-                last_failure == "claude_reasoning_not_supported" or should_try_fallback
-            ):
-                blocked_failure = _multimodal_required_unavailable_code(last_failure)
-                trace.append(
-                    {
-                        "stage": attempt_stage_name,
-                        "status": "failed",
-                        "provider": primary_provider,
-                        "model": primary_model,
-                        "source_reason": source.reason,
-                        "failure_code": blocked_failure,
-                        "text_fallback_blocked": True,
-                        "duration_ms": duration_ms,
-                    }
-                )
-                _emit_claude_progress(
-                    progress_callback,
-                    stage=attempt_stage_name,
-                    status="failed",
-                    provider=primary_provider,
-                    model=primary_model,
-                    timeout_seconds=timeout_seconds,
-                    duration_ms=duration_ms,
-                    failure_code=blocked_failure,
-                    attempt=attempts,
-                )
-                raise ClaudeInvocationError(blocked_failure)
-            if should_try_fallback:
-                fallback_started = time.perf_counter()
-                _emit_claude_progress(
-                    progress_callback,
-                    stage=f"{attempt_stage_name}_model_fallback",
-                    status="running",
-                    provider="claude-code-model-fallback",
-                    models=_claude_code_model_fallback_queue(exclude_model=primary_model)[
-                        : settings.claude_orchestrator_fallback_max_models_per_stage
-                    ],
-                    attempt=attempts + 1,
-                )
-                fallback_result, fallback_meta = _invoke_claude_code_model_fallbacks(
-                    command=command,
-                    workspace=workspace,
-                    stage_name=attempt_stage_name,
-                    prompt=attempt_prompt,
-                    schema=schema,
-                    deadline=stage_deadline,
-                    progress_callback=progress_callback,
-                    diagnostics=diagnostics,
-                )
-                attempts += int(fallback_meta.get("attempts") or 0)
-                fallback_duration_ms = _elapsed_ms(fallback_started)
-                trace.append(
-                    {
-                        "stage": attempt_stage_name,
-                        "status": "success" if fallback_result else "error",
-                        "provider": "claude-code-model-fallback",
-                        "model": fallback_meta.get("model"),
-                        "failure_code": None if fallback_result else fallback_meta.get("failure_code"),
-                        "duration_ms": fallback_duration_ms,
-                    }
-                )
-                _emit_claude_progress(
-                    progress_callback,
-                    stage=f"{attempt_stage_name}_model_fallback",
-                    status="success" if fallback_result else "error",
-                    provider="claude-code-model-fallback",
-                    model=fallback_meta.get("model"),
-                    duration_ms=fallback_duration_ms,
-                    failure_code=None if fallback_result else fallback_meta.get("failure_code"),
-                    attempt=attempts,
-                )
-                if fallback_result:
-                    return fallback_result, attempts
+            if should_try_fallback or last_failure == "claude_reasoning_not_supported":
+                # Compression cannot fix a capability rejection. Never restart
+                # Claude after advancing to a backup.
+                break
             continue
         duration_ms = _elapsed_ms(started)
         trace.append(
@@ -941,66 +879,22 @@ def _invoke_checkpoint_stage_with_micro(
         )
         if result:
             return result, attempts
+        last_failure = "claude_structured_output_retries_exhausted"
     if last_failure:
         should_try_fallback = _should_try_claude_code_model_fallback(last_failure, after_compression_retries=True)
-        if (
-            should_try_fallback
-            and _requires_multimodal_claude_source(source)
-            and last_failure != "claude_structured_output_retries_exhausted"
-        ):
-            blocked_failure = _multimodal_required_unavailable_code(last_failure)
-            trace.append(
-                {
-                    "stage": stage_name,
-                    "status": "failed",
-                    "provider": primary_provider,
-                    "model": primary_model,
-                    "source_reason": source.reason,
-                    "failure_code": blocked_failure,
-                    "text_fallback_blocked": True,
-                    "after_compression_retries": True,
-                }
-            )
-            _emit_claude_progress(
-                progress_callback,
-                stage=stage_name,
-                status="failed",
-                provider=primary_provider,
-                model=primary_model,
-                failure_code=blocked_failure,
-                after_compression_retries=True,
-                attempt=attempts,
-            )
-            raise ClaudeInvocationError(blocked_failure)
-        if (
-            should_try_fallback
-            and _requires_multimodal_claude_source(source)
-            and last_failure == "claude_structured_output_retries_exhausted"
-        ):
-            trace.append(
-                {
-                    "stage": stage_name,
-                    "status": "missing_decision",
-                    "provider": primary_provider,
-                    "model": primary_model,
-                    "source_reason": source.reason,
-                    "failure_code": last_failure,
-                    "text_fallback_blocked": True,
-                    "checkpoint_recovery_allowed": True,
-                    "after_compression_retries": True,
-                }
-            )
-            _emit_claude_progress(
-                progress_callback,
-                stage=stage_name,
-                status="missing_decision",
-                provider=primary_provider,
-                model=primary_model,
-                failure_code=last_failure,
-                after_compression_retries=True,
-                attempt=attempts,
-            )
-            return None, attempts
+        if (_requires_multimodal_claude_source(source)
+                and (should_try_fallback or last_failure == "claude_reasoning_not_supported")
+                and not _read_json_list(workspace / "uploaded_assets.json")):
+            recover = last_failure == "claude_structured_output_retries_exhausted"
+            failure = last_failure if recover else _multimodal_required_unavailable_code(last_failure)
+            status = "missing_decision" if recover else "failed"
+            trace.append({"stage": stage_name, "status": status, "provider": primary_provider, "model": primary_model,
+                          "failure_code": failure, "text_fallback_blocked": True, "checkpoint_recovery_allowed": recover})
+            _emit_claude_progress(progress_callback, stage=stage_name, status=status, provider=primary_provider,
+                                  model=primary_model, failure_code=failure, attempt=attempts)
+            if recover:
+                return None, attempts
+            raise ClaudeInvocationError(failure)
         if should_try_fallback:
             fallback_started = time.perf_counter()
             _emit_claude_progress(
@@ -1008,9 +902,7 @@ def _invoke_checkpoint_stage_with_micro(
                 stage=f"{stage_name}_model_fallback_after_compression",
                 status="running",
                 provider="claude-code-model-fallback",
-                models=_claude_code_model_fallback_queue(exclude_model=primary_model)[
-                    : settings.claude_orchestrator_fallback_max_models_per_stage
-                ],
+                models=_claude_code_model_fallback_queue(exclude_model=primary_model),
                 after_compression_retries=True,
                 attempt=attempts + 1,
             )
@@ -1050,6 +942,7 @@ def _invoke_checkpoint_stage_with_micro(
             )
             if fallback_result:
                 return fallback_result, attempts
+            last_failure = fallback_meta.get("failure_code") or last_failure
         trace.append({"stage": stage_name, "status": "failed", "failure_code": last_failure})
         _emit_claude_progress(
             progress_callback,
@@ -1064,55 +957,34 @@ def _invoke_checkpoint_stage_with_micro(
 
 
 def _claude_code_primary_model() -> str:
-    configured = _text_value(settings.claude_orchestrator_model)
+    configured = _text_value(getattr(settings, "claude_orchestrator_model", None))
     resolved = resolve_claude_model(settings, configured or "claude-sonnet-5-5")
-    return resolved if configured or resolved == AISELF_WOKEY_CLAUDE_MODEL else ""
+    return resolved
 
 
-def _claude_code_primary_provider(model: str | None = None) -> str:
-    model = _text_value(model) or _claude_code_primary_model()
-    if _is_kimi_model(model):
-        return "kimi"
-    if model:
-        return "claude-code-primary"
-    return "claude-code"
+def _multimodal_primary_model() -> str:
+    configured = _text_value(getattr(settings, "claude_orchestrator_multimodal_model", None))
+    return resolve_claude_model(settings, configured) if configured.lower().startswith("claude-") else _claude_code_primary_model()
 
 
-def _claude_code_primary_stage_kwargs(model: str | None = None) -> dict[str, Any]:
-    if not _should_use_external_primary_invocation_mode(_text_value(model) or _claude_code_primary_model()):
-        return {}
-    return {
-        "setting_sources_override": "project,local",
-        "include_effort": False,
-        "strip_model_fallback_env": True,
-    }
-
-
-def _should_use_external_primary_invocation_mode(model: str) -> bool:
-    if not model or _is_kimi_model(model):
-        return False
-    lowered = model.lower()
-    if lowered.startswith("claude-"):
-        return False
-    return True
-
-
-def _is_kimi_model(model: str) -> bool:
-    return "kimi" in (model or "").lower()
+def _relay_reserve(stage_budget: float) -> float:
+    if not _claude_code_model_fallback_configured():
+        return 0.0
+    return min(stage_budget / 3, settings.claude_orchestrator_fallback_stage_timeout_seconds)
 
 
 def _claude_code_source_selection(workspace: Path | None = None) -> ClaudeSourceSelection:
     persisted = _read_json(workspace / "claude_source_selection.json") if workspace else {}
-    model = resolve_claude_model(settings, _text_value(persisted.get("model"))) if isinstance(persisted, dict) else ""
+    # Historical workspace metadata describes intent, never routing authority.
     reason = _text_value(persisted.get("reason")) if isinstance(persisted, dict) else ""
-    if not model:
-        model = _claude_code_primary_model()
+    multimodal = bool(isinstance(persisted, dict) and persisted.get("multimodal_requested"))
+    model = _multimodal_primary_model() if multimodal else _claude_code_primary_model()
     return ClaudeSourceSelection(
-        provider=_claude_code_primary_provider(model),
+        provider="claude-code-primary",
         model=model,
-        stage_kwargs=_claude_code_primary_stage_kwargs(model),
+        stage_kwargs={},
         reason=reason or "default_text_primary",
-        multimodal_requested=bool(persisted.get("multimodal_requested")) if isinstance(persisted, dict) else False,
+        multimodal_requested=multimodal,
     )
 
 
@@ -1265,15 +1137,6 @@ def _claude_code_model_fallback_queue(*, exclude_model: str | None = None) -> li
     return configured_fallback_models(settings, exclude_model=exclude_model)
 
 
-def _claude_code_fallback_env_overrides() -> dict[str, str]:
-    overrides: dict[str, str] = {}
-    if settings.llm_gateway_base_url:
-        overrides["OPENAI_BASE_URL"] = settings.llm_gateway_base_url
-    if settings.llm_gateway_api_key:
-        overrides["OPENAI_API_KEY"] = settings.llm_gateway_api_key
-    return overrides
-
-
 def _claude_cli_gateway_base_url(base_url: str | None) -> str | None:
     """Claude Code appends its own /v1/messages path to ANTHROPIC_BASE_URL."""
     value = _text_value(base_url)
@@ -1305,10 +1168,7 @@ def _invoke_claude_code_model_fallbacks(
     attempts = 0
     last_failure = "claude_code_model_fallback_unavailable"
     source = _claude_code_source_selection(workspace)
-    queue = _claude_code_model_fallback_queue(exclude_model=source.model)[
-        : settings.claude_orchestrator_fallback_max_models_per_stage
-    ]
-    env_overrides = _claude_code_fallback_env_overrides()
+    queue = _claude_code_model_fallback_queue(exclude_model=source.model)
     # One bounded relay budget, not a fresh allowance for each candidate.
     relay_deadline = time.perf_counter() + settings.claude_orchestrator_fallback_stage_timeout_seconds
     if deadline is not None:
@@ -1316,7 +1176,7 @@ def _invoke_claude_code_model_fallbacks(
     for index, model in enumerate(queue):
         remaining_budget = relay_deadline - time.perf_counter()
         remaining = remaining_budget / max(1, len(queue) - index)
-        if remaining < 5.0:
+        if remaining <= 0:
             last_failure = "claude_stage_budget_exhausted"
             break
         attempts += 1
@@ -1336,36 +1196,16 @@ def _invoke_claude_code_model_fallbacks(
             attempt=attempts,
         )
         try:
-            protocol = _fallback_protocol_for_model(model)
-            if protocol == "openai":
-                result = _invoke_openai_compatible_stage_json(
-                    workspace=workspace,
-                    stage_name=fallback_stage_name,
-                    prompt=prompt,
-                    schema=schema,
-                    model=model,
-                    reasoning_effort=_text_value(getattr(settings, "claude_orchestrator_effort", "low")) or "low",
-                    timeout_seconds=remaining,
-                )
-            elif protocol == "anthropic":
-                result = _invoke_claude_stage_json(
-                    command=command,
-                    workspace=workspace,
-                    stage_name=fallback_stage_name,
-                    prompt=prompt,
-                    schema=schema,
-                    model_override=model,
-                    env_overrides=env_overrides,
-                    setting_sources_override="project,local",
-                    include_effort=True,
-                    strip_model_fallback_env=True,
-                    timeout_override=remaining,
-                )
-            else:
-                last_failure = "fallback_model_protocol_unsupported"
-                continue
+            result = _invoke_openai_compatible_stage_json(
+                workspace=workspace, stage_name=fallback_stage_name, prompt=prompt, schema=schema,
+                model=model, reasoning_effort=_text_value(getattr(settings, "claude_orchestrator_effort", "low")) or "low",
+                timeout_seconds=remaining,
+            )
         except ClaudeInvocationError as exc:
             last_failure = str(exc)
+            if diagnostics is not None:
+                diagnostics["trace"].append({"stage": fallback_stage_name, "model": model, "status": "error",
+                                             "failure_code": last_failure, "duration_ms": _elapsed_ms(fallback_started)})
             _emit_claude_progress(
                 progress_callback,
                 stage=fallback_stage_name,
@@ -1411,19 +1251,6 @@ def _invoke_claude_code_model_fallbacks(
     return None, {"attempts": attempts, "failure_code": last_failure}
 
 
-def _is_openai_compatible_fallback_model(model: str | None) -> bool:
-    return _fallback_protocol_for_model(model) == "openai"
-
-
-def _fallback_protocol_for_model(model: str | None) -> str | None:
-    normalized = _text_value(model).lower()
-    if normalized.startswith("claude-"):
-        return "anthropic"
-    if normalized.startswith(("gpt-", "o1", "o3", "o4", "deepseek-", "kimi-", "doubao-")):
-        return "openai"
-    return None
-
-
 def _openai_chat_completions_url(base_url: str | None = None) -> str:
     base = (base_url or settings.llm_gateway_base_url or "https://api.openai.com/v1").rstrip("/")
     if base.endswith("/chat/completions"):
@@ -1433,7 +1260,38 @@ def _openai_chat_completions_url(base_url: str | None = None) -> str:
     return f"{base}/v1/chat/completions"
 
 
-def _invoke_openai_compatible_stage_json(
+def _stage_images(workspace: Path) -> list[tuple[str, str]]:
+    """Use only server-resolved assets of this request, in their bound order."""
+    from app.services.uploaded_assets import read_uploaded_asset_content
+
+    source = _claude_code_source_selection(workspace)
+    if not (source.multimodal_requested or _requires_multimodal_claude_source(source)):
+        return []
+    request = (_read_json(workspace / "context.json") or {}).get("request", {})
+    requested = {item if isinstance(item, str) else item.get("asset_id") for item in request.get("assets", [])}
+    bound = [item.get("asset_id") for item in _read_json_list(workspace / "uploaded_assets.json")]
+    required = _requires_multimodal_claude_source(source)
+    if required and (not bound or set(bound) != requested):
+        raise ClaudeInvocationError(_multimodal_required_unavailable_code("missing_binding"))
+    images = []
+    for asset_id in bound:
+        if not asset_id or asset_id not in requested:
+            raise ClaudeInvocationError(_multimodal_required_unavailable_code("invalid_binding"))
+        image = read_uploaded_asset_content(asset_id)
+        if not image or not image[0]:
+            if required:
+                raise ClaudeInvocationError(_multimodal_required_unavailable_code("missing_pixels"))
+            continue
+        content, mime = image
+        images.append((mime, base64.b64encode(content).decode("ascii")))
+    return images
+
+
+def _invoke_openai_compatible_stage_json(**kwargs: Any) -> dict[str, Any] | None:
+    return _invoke_gateway_stage_json(**kwargs)
+
+
+def _invoke_gateway_stage_json(
     *,
     workspace: Path,
     stage_name: str,
@@ -1446,35 +1304,37 @@ def _invoke_openai_compatible_stage_json(
     if not settings.llm_gateway_api_key or not settings.llm_gateway_base_url:
         raise ClaudeInvocationError("openai_fallback_not_configured")
     safe_stage = re.sub(r"[^a-zA-Z0-9_.-]+", "_", stage_name).strip("_") or "stage"
-    payload = {
-        "model": model,
-        "messages": [
-            {
-                "role": "system",
-                "content": (
-                    _checkpoint_system_prompt()
-                    + "\nReturn one compact JSON object matching the supplied checkpoint schema. "
-                    "Do not wrap it in markdown or commentary."
-                ),
-            },
-            {"role": "user", "content": prompt},
-        ],
-        "response_format": {"type": "json_object"},
-    }
-    effort = _openai_reasoning_effort(model, reasoning_effort)
-    if effort is not None:
-        payload["reasoning_effort"] = effort
-    headers = {
-        "authorization": f"Bearer {settings.llm_gateway_api_key}",
-        "content-type": "application/json",
-    }
+    images = _stage_images(workspace)
+    system = (_checkpoint_system_prompt() + "\nReturn only one JSON object matching this schema: "
+              + json.dumps(schema, ensure_ascii=False, separators=(",", ":")))
+    headers = {"authorization": f"Bearer {settings.llm_gateway_api_key}", "content-type": "application/json"}
+    anthropic = model.lower().startswith("claude-")
+    if anthropic:
+        endpoint = f"{_claude_cli_gateway_base_url(settings.llm_gateway_base_url)}/v1/messages"
+        headers.update({"x-api-key": settings.llm_gateway_api_key, "anthropic-version": "2023-06-01"})
+        blocks = [{"type": "text", "text": prompt}]
+        blocks.extend({"type": "image", "source": {"type": "base64", "media_type": mime, "data": data}}
+                      for mime, data in images)
+        payload = {"model": model, "system": system, "messages": [{"role": "user", "content": blocks}],
+                   "max_tokens": _checkpoint_stage_max_output_tokens()}
+    else:
+        endpoint = _openai_chat_completions_url(settings.llm_gateway_base_url)
+        content = [{"type": "text", "text": prompt}]
+        content.extend({"type": "image_url", "image_url": {"url": f"data:{mime};base64,{data}"}}
+                       for mime, data in images)
+        payload = {"model": model, "messages": [{"role": "system", "content": system},
+                   {"role": "user", "content": content if images else prompt}],
+                   "response_format": {"type": "json_object"}}
+        effort = _openai_reasoning_effort(model, reasoning_effort)
+        if effort is not None:
+            payload["reasoning_effort"] = effort
     try:
         async def send_request() -> dict[str, Any]:
             async with asyncio.timeout(timeout_seconds):
                 async with httpx.AsyncClient(timeout=httpx.Timeout(None, connect=min(8.0, timeout_seconds))) as client:
                     task_queue.ensure_current_claim()
                     response = await client.post(
-                        _openai_chat_completions_url(settings.llm_gateway_base_url),
+                        endpoint,
                         headers=headers,
                         json=payload,
                     )
@@ -1494,36 +1354,37 @@ def _invoke_openai_compatible_stage_json(
     except StaleTaskClaim:
         raise
     except (httpx.TimeoutException, TimeoutError) as exc:
-        raise ClaudeInvocationError("openai_fallback_timeout", retryable=True) from exc
+        failure = "openai_fallback_timeout"
+        if anthropic:
+            failure = "claude_soft_timeout" if _is_checkpoint_soft_timeout(stage_name, timeout_seconds) else "claude_timeout"
+        raise ClaudeInvocationError(failure, retryable=True) from exc
     except httpx.RequestError as exc:
-        raise ClaudeInvocationError("openai_fallback_connection_error", retryable=True) from exc
+        raise ClaudeInvocationError("claude_connection_error" if anthropic else "openai_fallback_connection_error", retryable=True) from exc
     except httpx.HTTPStatusError as exc:
-        status = exc.response.status_code
-        retryable = status in {408, 425, 429} or 500 <= status <= 599
-        if status == 403:
-            try:
-                payload = exc.response.json()
-            except Exception:
-                payload = None
-            error = payload.get("error") if isinstance(payload, dict) and isinstance(payload.get("error"), dict) else payload
-            code = str(error.get("code") or error.get("type") or "").strip().lower() if isinstance(error, dict) else ""
-            scope = str(error.get("scope") or error.get("category") or "").strip().lower() if isinstance(error, dict) else ""
-            retryable = code in {"model_not_found", "model_not_available", "model_access_denied", "model_permission"} and scope in {"model", "candidate"}
-        failure = "openai_fallback_http_retryable" if retryable else "openai_fallback_http_terminal"
-        raise ClaudeInvocationError(failure, status_code=status, retryable=retryable) from exc
-    except Exception as exc:
-        raise ClaudeInvocationError("openai_fallback_error") from exc
-    # Keep only bounded non-content provenance; provider output may contain user data or secrets.
-    _write_text(
-        workspace / f"{safe_stage}_openai_response.json",
-        json.dumps({"received": True, "model": model, "choices": len(data.get("choices") or [])}, ensure_ascii=False),
-    )
-    content = _openai_chat_content(data)
-    if _openai_chat_policy_refusal(data):
-        raise ClaudeInvocationError("openai_fallback_policy_refusal", retryable=False)
+        eligible = route_retryable(exc)
+        if anthropic:
+            failure = "claude_upstream_unavailable" if eligible else "claude_gateway_rejected"
+        else:
+            failure = "openai_fallback_http_retryable" if eligible else "openai_fallback_http_terminal"
+        raise ClaudeInvocationError(failure, status_code=exc.response.status_code, retryable=eligible) from exc
+    except json.JSONDecodeError:
+        data = None
+    if not isinstance(data, dict):
+        data = {}
+    if anthropic:
+        blocks = data.get("content")
+        blocks = [part for part in blocks if isinstance(part, dict)] if isinstance(blocks, list) else []
+        if data.get("stop_reason") == "refusal" or any(p.get("type") == "refusal" for p in blocks):
+            raise ClaudeInvocationError("claude_policy_refusal", retryable=False)
+        content = "".join(str(p.get("text") or "") for p in blocks if p.get("type") == "text")
+    else:
+        if _openai_chat_policy_refusal(data):
+            raise ClaudeInvocationError("openai_fallback_policy_refusal", retryable=False)
+        content = _openai_chat_content(data)
     parsed = _parse_structured_output(content)
     if not parsed:
-        raise ClaudeInvocationError("openai_fallback_invalid_json")
+        raise ClaudeInvocationError("claude_structured_output_retries_exhausted" if anthropic
+                                    else "openai_fallback_invalid_json", retryable=True)
     coerced = _coerce_checkpoint_payload(parsed, schema, workspace=workspace)
     return coerced if _matches_checkpoint_schema(coerced, schema) else None
 
@@ -1674,6 +1535,12 @@ def _invoke_claude_stage_json(
 ) -> dict[str, Any] | None:
     if not settings.llm_gateway_api_key or not settings.llm_gateway_base_url:
         raise ClaudeInvocationError("llm_gateway_not_configured")
+    source = _claude_code_source_selection(workspace)
+    if not command or source.multimodal_requested or _requires_multimodal_claude_source(source):
+        return _invoke_gateway_stage_json(
+            workspace=workspace, stage_name=stage_name, prompt=prompt, schema=schema,
+            model=source.model, timeout_seconds=timeout_override or _checkpoint_stage_timeout_seconds(stage_name),
+        )
     safe_stage = re.sub(r"[^a-zA-Z0-9_.-]+", "_", stage_name).strip("_") or "stage"
     command_line = [
         *command,
@@ -1695,7 +1562,7 @@ def _invoke_claude_stage_json(
     _apply_claude_cli_acceleration_flags(command_line, include_effort=include_effort)
     if setting_sources_override:
         command_line.extend(["--setting-sources", setting_sources_override])
-    model = resolve_claude_model(settings, model_override) if model_override else _claude_code_primary_model()
+    model = resolve_claude_model(settings, model_override) if model_override else source.model
     if model:
         command_line.extend(["--model", model])
     env = dict(os.environ)
@@ -1758,8 +1625,12 @@ def _checkpoint_stage_hard_timeout_seconds() -> float:
 
 
 def _configure_wokey_cli(env: dict[str, str], model: str) -> None:
-    if model != AISELF_WOKEY_CLAUDE_MODEL or not settings.llm_gateway_base_url:
-        return
+    if not settings.llm_gateway_base_url or not settings.llm_gateway_api_key:
+        raise ClaudeInvocationError("llm_gateway_not_configured")
+    for key in ("CLAUDE_CODE_FALLBACK_MODEL", "ANTHROPIC_FALLBACK_MODEL",
+                "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY"):
+        env.pop(key, None)
+    env["ANTHROPIC_MODEL"] = model
     env["ANTHROPIC_BASE_URL"] = _claude_cli_gateway_base_url(settings.llm_gateway_base_url) or settings.llm_gateway_base_url
     if settings.llm_gateway_api_key:
         env["ANTHROPIC_AUTH_TOKEN"] = settings.llm_gateway_api_key
@@ -2471,15 +2342,49 @@ def _invoke_claude_file_mode(
     candidate_case_details: list[PromptCase],
     progress_callback: ClaudeProgressCallback | None = None,
 ) -> dict[str, Any] | None:
-    command = _resolve_claude_command()
-    if not command:
-        return None
+    command = _resolve_claude_command() or []
+    if not settings.llm_gateway_api_key or not settings.llm_gateway_base_url:
+        raise ClaudeInvocationError("llm_gateway_not_configured")
     workspace = _build_workspace(
-        request=request,
-        fallback=fallback,
-        candidate_cases=candidate_cases,
-        candidate_case_details=candidate_case_details,
+        request=request, fallback=fallback,
+        candidate_cases=candidate_cases, candidate_case_details=candidate_case_details,
     )
+    source = _claude_code_source_selection(workspace)
+    if not command or source.multimodal_requested or _requires_multimodal_claude_source(source):
+        prompt = _build_inline_json_prompt(workspace)
+        result, _ = _invoke_checkpoint_stage_with_micro(
+            command=command, workspace=workspace, stage_name="single_stage_decision",
+            prompt=prompt, micro_prompt=prompt, schema=CLAUDE_INLINE_DECISION_SCHEMA,
+            trace=[], progress_callback=progress_callback,
+        )
+        return result
+    deadline = time.perf_counter() + settings.claude_orchestrator_timeout_seconds
+    try:
+        result = _invoke_legacy_primary(command, workspace, request, progress_callback)
+        if result:
+            return result
+    except ClaudeInvocationError as exc:
+        if not _should_try_claude_code_model_fallback(str(exc), after_compression_retries=True):
+            raise
+    result, meta = _invoke_claude_code_model_fallbacks(
+        command=command, workspace=workspace, stage_name="single_stage_decision",
+        prompt=_build_inline_json_prompt(workspace), schema=CLAUDE_INLINE_DECISION_SCHEMA,
+        deadline=deadline, progress_callback=progress_callback,
+    )
+    if not result:
+        raise ClaudeInvocationError(meta["failure_code"])
+    return result
+
+
+def _legacy_primary_timeout() -> float:
+    budget = settings.claude_orchestrator_timeout_seconds
+    return budget - _relay_reserve(budget)
+
+
+def _invoke_legacy_primary(
+    command: list[str], workspace: Path, request: CreateCreativeRunRequest,
+    progress_callback: ClaudeProgressCallback | None,
+) -> dict[str, Any] | None:
     if not _uses_file_tools():
         return _invoke_claude_inline_json(command=command, workspace=workspace, progress_callback=progress_callback)
     source = _claude_code_source_selection(workspace)
@@ -2528,14 +2433,14 @@ def _invoke_claude_file_mode(
         status="running",
         provider=source.provider,
         model=source.model,
-        timeout_seconds=settings.claude_orchestrator_timeout_seconds,
+        timeout_seconds=_legacy_primary_timeout(),
         attempt=1,
     )
     try:
         completed = _run_claude_subprocess(
             command_line,
             input_text=prompt,
-            timeout_seconds=settings.claude_orchestrator_timeout_seconds,
+            timeout_seconds=_legacy_primary_timeout(),
             cwd=workspace,
             env=env,
         )
@@ -2548,7 +2453,7 @@ def _invoke_claude_file_mode(
             status="error",
             provider=source.provider,
             model=source.model,
-            timeout_seconds=settings.claude_orchestrator_timeout_seconds,
+            timeout_seconds=_legacy_primary_timeout(),
             duration_ms=_elapsed_ms(started),
             failure_code="claude_timeout",
             attempt=1,
@@ -2564,7 +2469,7 @@ def _invoke_claude_file_mode(
             status="error",
             provider=source.provider,
             model=source.model,
-            timeout_seconds=settings.claude_orchestrator_timeout_seconds,
+            timeout_seconds=_legacy_primary_timeout(),
             duration_ms=_elapsed_ms(started),
             failure_code=failure,
             attempt=1,
@@ -2577,7 +2482,7 @@ def _invoke_claude_file_mode(
             status="missing_decision",
             provider=source.provider,
             model=source.model,
-            timeout_seconds=settings.claude_orchestrator_timeout_seconds,
+            timeout_seconds=_legacy_primary_timeout(),
             duration_ms=_elapsed_ms(started),
             failure_code="nonzero_exit",
             attempt=1,
@@ -2591,7 +2496,7 @@ def _invoke_claude_file_mode(
             status="success",
             provider=source.provider,
             model=source.model,
-            timeout_seconds=settings.claude_orchestrator_timeout_seconds,
+            timeout_seconds=_legacy_primary_timeout(),
             duration_ms=_elapsed_ms(started),
             attempt=1,
         )
@@ -2603,7 +2508,7 @@ def _invoke_claude_file_mode(
         status="success" if parsed else "missing_decision",
         provider=source.provider,
         model=source.model,
-        timeout_seconds=settings.claude_orchestrator_timeout_seconds,
+        timeout_seconds=_legacy_primary_timeout(),
         duration_ms=_elapsed_ms(started),
         failure_code=None if parsed else "missing_decision",
         attempt=1,
@@ -2627,7 +2532,7 @@ def _invoke_claude_file_mode_compat(
     }
     if _callable_accepts_keyword(_invoke_claude_file_mode, "progress_callback"):
         return _invoke_claude_file_mode(**kwargs, progress_callback=progress_callback)
-    provider = _claude_code_primary_provider()
+    provider = "claude-code-primary"
     model = _claude_code_primary_model()
     _emit_claude_progress(
         progress_callback,
@@ -2635,7 +2540,7 @@ def _invoke_claude_file_mode_compat(
         status="running",
         provider=provider,
         model=model,
-        timeout_seconds=settings.claude_orchestrator_timeout_seconds,
+        timeout_seconds=_legacy_primary_timeout(),
         attempt=1,
     )
     started = time.perf_counter()
@@ -2648,7 +2553,7 @@ def _invoke_claude_file_mode_compat(
             status="error",
             provider=provider,
             model=model,
-            timeout_seconds=settings.claude_orchestrator_timeout_seconds,
+            timeout_seconds=_legacy_primary_timeout(),
             duration_ms=_elapsed_ms(started),
             failure_code=str(exc),
             attempt=1,
@@ -2660,7 +2565,7 @@ def _invoke_claude_file_mode_compat(
         status="success" if result else "missing_decision",
         provider=provider,
         model=model,
-        timeout_seconds=settings.claude_orchestrator_timeout_seconds,
+        timeout_seconds=_legacy_primary_timeout(),
         duration_ms=_elapsed_ms(started),
         failure_code=None if result else "missing_decision",
         attempt=1,
@@ -2726,14 +2631,14 @@ def _invoke_claude_inline_json(
         status="running",
         provider=source.provider,
         model=source.model,
-        timeout_seconds=settings.claude_orchestrator_timeout_seconds,
+        timeout_seconds=_legacy_primary_timeout(),
         attempt=1,
     )
     try:
         completed = _run_claude_subprocess(
             command_line,
             input_text=prompt,
-            timeout_seconds=settings.claude_orchestrator_timeout_seconds,
+            timeout_seconds=_legacy_primary_timeout(),
             cwd=workspace,
             env=env,
         )
@@ -2746,7 +2651,7 @@ def _invoke_claude_inline_json(
             status="error",
             provider=source.provider,
             model=source.model,
-            timeout_seconds=settings.claude_orchestrator_timeout_seconds,
+            timeout_seconds=_legacy_primary_timeout(),
             duration_ms=_elapsed_ms(started),
             failure_code="claude_timeout",
             attempt=1,
@@ -2762,7 +2667,7 @@ def _invoke_claude_inline_json(
             status="error",
             provider=source.provider,
             model=source.model,
-            timeout_seconds=settings.claude_orchestrator_timeout_seconds,
+            timeout_seconds=_legacy_primary_timeout(),
             duration_ms=_elapsed_ms(started),
             failure_code=failure,
             attempt=1,
@@ -2775,7 +2680,7 @@ def _invoke_claude_inline_json(
             status="missing_decision",
             provider=source.provider,
             model=source.model,
-            timeout_seconds=settings.claude_orchestrator_timeout_seconds,
+            timeout_seconds=_legacy_primary_timeout(),
             duration_ms=_elapsed_ms(started),
             failure_code="nonzero_exit",
             attempt=1,
@@ -2790,7 +2695,7 @@ def _invoke_claude_inline_json(
             status="success",
             provider=source.provider,
             model=source.model,
-            timeout_seconds=settings.claude_orchestrator_timeout_seconds,
+            timeout_seconds=_legacy_primary_timeout(),
             duration_ms=_elapsed_ms(started),
             attempt=1,
         )
@@ -2801,7 +2706,7 @@ def _invoke_claude_inline_json(
         status="missing_decision",
         provider=source.provider,
         model=source.model,
-        timeout_seconds=settings.claude_orchestrator_timeout_seconds,
+        timeout_seconds=_legacy_primary_timeout(),
         duration_ms=_elapsed_ms(started),
         failure_code="missing_decision",
         attempt=1,
@@ -3265,18 +3170,11 @@ def _build_workspace(
 
 def _select_claude_source_for_request(*, request: CreateCreativeRunRequest, asset_context: dict[str, Any]) -> dict[str, Any]:
     text_model = _claude_code_primary_model()
-    multimodal_model = resolve_claude_model(settings, _text_value(settings.claude_orchestrator_multimodal_model))
+    multimodal_model = _multimodal_primary_model()
     needs_multimodal, reason = _request_needs_multimodal_claude(request=request, asset_context=asset_context)
     selected = multimodal_model if needs_multimodal and multimodal_model else text_model
-    if not selected:
-        return {
-            "provider": "claude-code",
-            "model": None,
-            "reason": "claude_default_model",
-            "multimodal_requested": needs_multimodal,
-        }
     return {
-        "provider": _claude_code_primary_provider(selected),
+        "provider": "claude-code-primary",
         "model": selected,
         "reason": reason if needs_multimodal and selected == multimodal_model else "default_text_primary",
         "multimodal_requested": needs_multimodal,
@@ -3880,8 +3778,6 @@ def _classify_claude_failure(stdout: str | None, stderr: str | None, returncode:
         return None
     raw_text = f"{stdout or ''}\n{stderr or ''}"
     text = raw_text.lower()
-    if "reasoning" in text and ("not supported" in text or "not valid" in text):
-        return "claude_reasoning_not_supported"
     if "usage policy" in text or '"stop_reason":"refusal"' in text or '"stop_reason": "refusal"' in text:
         return "claude_policy_refusal"
     if ("context canceled" in text or "context deadline exceeded" in text) and ("kimi" in text or "api.kimi.com" in text):
@@ -3900,6 +3796,8 @@ def _classify_claude_failure(stdout: str | None, stderr: str | None, returncode:
         return "claude_unclassified_forbidden"
     if re.search(r"(?:status|http|api_error_status)[^0-9]{0,16}(?:408|425|429|500|502|503|504)\b", text):
         return "claude_upstream_unavailable"
+    if "reasoning" in text and ("not supported" in text or "not valid" in text):
+        return "claude_reasoning_not_supported"
     if "api.kimi.com" in text:
         return "kimi_upstream_error"
     if "502" in text and ("kimi" in text or "sub2api" in text):

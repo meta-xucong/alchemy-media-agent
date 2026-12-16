@@ -1,5 +1,9 @@
 # Unified Text LLM Gateway and Automatic Model Failover
 
+[09 Strict thinking order](09_STRICT_THINKING_ORDER.md) governs the current
+candidate order for both text and vision. It supersedes earlier provisions
+for independent vision models or additional fallback candidates.
+
 Status: the user authorized committing/pushing the unified gateway implementation and syncing the VPS on 2026-10-18. Final source audit passed after the latest V1/LAB receipt fix; focused regressions passed. Doc06's real V3 image result is historical evidence for an earlier audited source snapshot, not acceptance of the current working tree. The VPS runtime was previously found to have empty unified gateway key/base settings, so code activation alone cannot make model routing live; the V1 and V2 runtime environments must both receive the one gateway credential through a controlled secret update before production acceptance.
 
 ## Objective

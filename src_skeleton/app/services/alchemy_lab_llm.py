@@ -9,7 +9,7 @@ from typing import Any
 
 import httpx
 
-from alchemy_creative_agent_3_0.app.model_routing import is_aiself_gateway, resolve_claude_model
+from render_bridge_primary.thinking_models import retryable, thinking_candidates
 from app.config import openai_sdk_client_kwargs, settings
 
 
@@ -40,8 +40,10 @@ async def plan_lab_json(
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     if not settings.lab_llm_enabled:
         raise LabLLMError("Lab LLM planning is disabled")
-    if not image_paths and (not settings.llm_gateway_api_key or not settings.llm_gateway_base_url):
+    if not settings.llm_gateway_api_key or not settings.llm_gateway_base_url:
         raise LabLLMError("Unified text LLM gateway key and base URL must both be configured")
+    if image_paths and not settings.lab_vision_enabled:
+        raise LabLLMError("Lab vision is disabled")
     errors: dict[str, str] = {}
     model_attempts: list[dict[str, Any]] = []
     request_deadline = time.monotonic() + (
@@ -50,8 +52,6 @@ async def plan_lab_json(
         else LAB_TEXT_LOGICAL_TIMEOUT_SECONDS
     )
     candidates = _planner_candidates(image_paths=bool(image_paths))
-    if not image_paths and any(candidate["provider"] == "unsupported" for candidate in candidates):
-        raise LabLLMError("A configured LAB text model has no supported gateway protocol route.")
     for index, candidate in enumerate(candidates):
         provider = candidate["provider"]
         model = candidate["model"]
@@ -127,63 +127,26 @@ async def describe_lab_images(
 
 
 def lab_llm_status() -> dict[str, Any]:
-    vision_provider = _normalize_lab_provider(settings.lab_vision_provider)
-    text_model = _lab_text_model()
-    text_provider = _text_model_protocol(text_model)
+    text_provider, text_model = thinking_candidates(settings.default_llm_model, settings.llm_gateway_base_url)[0]
     return {
         "enabled": bool(settings.lab_llm_enabled),
         "provider": text_provider,
         "model": text_model,
         "configured": bool(settings.llm_gateway_api_key and settings.llm_gateway_base_url),
         "vision_enabled": bool(settings.lab_vision_enabled),
-        "vision_provider": vision_provider,
-        "vision_model": _lab_model(vision_provider),
-        "vision_configured": bool(_lab_token(vision_provider)),
+        "vision_provider": text_provider,
+        "vision_model": text_model,
+        "vision_configured": bool(settings.llm_gateway_api_key and settings.llm_gateway_base_url),
     }
 
 
-def _lab_text_model() -> str:
-    return resolve_claude_model(settings.default_llm_model or "claude-sonnet-5-5", settings.llm_gateway_base_url)
-
-
 def _planner_candidates(*, image_paths: bool) -> list[dict[str, str]]:
-    if not image_paths:
-        if not settings.llm_gateway_api_key:
-            return []
-        primary_model = _lab_text_model()
-        fallback_model = resolve_claude_model(settings.backup_llm_model or "kimi-k3", settings.llm_gateway_base_url)
-        fallback_models = ["kimi-k3", fallback_model, "gpt-6.1-sol"]
-        return [
-            {"provider": _text_model_protocol(primary_model), "model": primary_model},
-            *[
-                {"provider": _text_model_protocol(model), "model": model}
-                for model in dict.fromkeys(fallback_models)
-                if model.strip().lower() != primary_model.strip().lower()
-            ],
-        ]
-    preferred = _normalize_lab_provider(settings.lab_vision_provider if image_paths else settings.lab_llm_provider)
-    if image_paths and preferred == "deepseek":
-        preferred = "doubao"
-    order = [preferred]
-    if image_paths:
-        order.extend(["doubao", "openai", "kimi"])
-    else:
-        order.extend(["deepseek", "doubao", "openai", "kimi"])
-    candidates = []
-    for provider in dict.fromkeys(order):
-        model = _lab_model(provider)
-        routed_model = resolve_claude_model(model or "", settings.llm_gateway_base_url)
-        if _text_model_protocol(routed_model) == "anthropic" and is_aiself_gateway(settings.llm_gateway_base_url):
-            if not (settings.llm_gateway_api_key and settings.llm_gateway_base_url):
-                continue
-            candidate = {"provider": "anthropic", "model": routed_model}
-        elif _lab_token(provider):
-            candidate = {"provider": provider, "model": model}
-        else:
-            continue
-        if candidate not in candidates:
-            candidates.append(candidate)
-    return candidates
+    if not settings.llm_gateway_api_key or not settings.llm_gateway_base_url:
+        return []
+    return [
+        {"provider": protocol, "model": model}
+        for protocol, model in thinking_candidates(settings.default_llm_model, settings.llm_gateway_base_url)
+    ]
 
 
 def _lab_candidate_timeout_seconds(remaining_seconds: float, remaining_candidates: int) -> float:
@@ -219,9 +182,9 @@ async def _ask_provider_for_json(
     timeout_seconds: float,
     image_paths: list[Path],
 ) -> dict[str, Any]:
-    if provider not in {"openai", "anthropic"} and not image_paths:
+    if provider not in {"openai", "anthropic"}:
         raise LabLLMError("The selected LAB text model has no supported gateway protocol route")
-    if provider == "openai" or provider == "kimi":
+    if provider == "openai":
         return await _ask_openai_json(
             system_prompt=system_prompt,
             user_payload=user_payload,
@@ -256,19 +219,19 @@ async def _ask_openai_json(
     image_paths: list[Path],
     provider: str = "openai",
 ) -> dict[str, Any]:
-    if not image_paths and (not settings.llm_gateway_api_key or not settings.llm_gateway_base_url):
+    if not settings.llm_gateway_api_key or not settings.llm_gateway_base_url:
         raise LabLLMError("Unified text LLM gateway key and base URL must both be configured")
     try:
         from openai import AsyncOpenAI
     except ModuleNotFoundError as exc:
         raise LabLLMError("openai package is not installed") from exc
-    token = settings.llm_gateway_api_key if not image_paths else _lab_token(provider)
+    token = settings.llm_gateway_api_key
     if not token:
         raise LabLLMError("Lab OpenAI API key is not configured")
     client = AsyncOpenAI(
         **openai_sdk_client_kwargs(
             api_key=token,
-            base_url=settings.llm_gateway_base_url if not image_paths else _lab_base_url(provider),
+            base_url=settings.llm_gateway_base_url,
             timeout=httpx.Timeout(timeout_seconds, connect=min(8.0, timeout_seconds)),
             max_retries=0,
         )
@@ -317,10 +280,9 @@ async def _ask_anthropic_compatible_json(
     timeout_seconds: float,
     image_paths: list[Path],
 ) -> dict[str, Any]:
-    use_gateway = provider == "anthropic" or not image_paths
-    if use_gateway and (not settings.llm_gateway_api_key or not settings.llm_gateway_base_url):
+    if not settings.llm_gateway_api_key or not settings.llm_gateway_base_url:
         raise LabLLMError("Unified text LLM gateway key and base URL must both be configured")
-    token = settings.llm_gateway_api_key if use_gateway else _lab_token(provider)
+    token = settings.llm_gateway_api_key
     if not token:
         raise LabLLMError(f"Lab {provider} token is not configured")
     content: list[dict[str, Any]] = [{"type": "text", "text": json.dumps(user_payload, ensure_ascii=False)}]
@@ -352,33 +314,15 @@ async def _ask_anthropic_compatible_json(
         "authorization": f"Bearer {token}",
         "x-api-key": token,
     }
-    base_url = settings.llm_gateway_base_url if use_gateway else _lab_base_url(provider)
+    base_url = settings.llm_gateway_base_url
     async with httpx.AsyncClient(timeout=httpx.Timeout(timeout_seconds, connect=min(8.0, timeout_seconds))) as client:
         response = await client.post(_anthropic_messages_url(base_url), headers=headers, json=payload)
         response.raise_for_status()
-    return _loads_json_object(_anthropic_response_text(response.json()))
-
-
-def _normalize_lab_provider(provider: str | None) -> str:
-    normalized = str(provider or "deepseek").strip().lower()
-    # Keep the legacy LAB vision route mapping isolated from text-model
-    # protocol selection; _text_model_protocol handles unified text routes.
-    if normalized in {"anthropic", "moonshot"}:
-        return "kimi"
-    if normalized in {"deepseek", "deepseek_v4", "deepseek-v4"}:
-        return "deepseek"
-    if normalized in {"byteplus", "volcengine", "volc", "ark"}:
-        return "doubao"
-    return normalized if normalized in LAB_LLM_PROVIDERS else "deepseek"
-
-
-def _text_model_protocol(model: str) -> str:
-    normalized = str(model or "").strip().lower()
-    if normalized.startswith("claude-"):
-        return "anthropic"
-    if normalized.startswith(("gpt-", "o1", "o3", "o4", "deepseek-", "kimi-", "doubao-")):
-        return "openai"
-    return "unsupported"
+    try:
+        payload = response.json()
+    except ValueError as exc:
+        raise LabStructuredOutputError("Invalid thinking model response") from exc
+    return _loads_json_object(_anthropic_response_text(payload))
 
 
 def _is_claude_sonnet_55(model: str) -> bool:
@@ -404,42 +348,6 @@ def _kimi_reasoning_effort(configured_effort: str | None) -> str:
     }.get(normalized, "low")
 
 
-def _lab_model(provider: str) -> str:
-    if provider == "kimi":
-        return settings.kimi_llm_model or "kimi-k2.6"
-    if provider == "openai":
-        return settings.lab_llm_model if _normalize_lab_provider(settings.lab_llm_provider) == "openai" else settings.openai_llm_model
-    if provider == "doubao":
-        return settings.lab_doubao_vision_model
-    if provider == "deepseek":
-        return settings.lab_llm_model if _normalize_lab_provider(settings.lab_llm_provider) == "deepseek" else settings.deepseek_llm_model
-    return settings.lab_llm_model or "claude-sonnet-5-5"
-
-
-def _lab_token(provider: str) -> str | None:
-    if provider == "openai":
-        return settings.lab_openai_api_key
-    if provider == "doubao":
-        return settings.lab_doubao_vision_api_key
-    if provider == "deepseek":
-        return settings.deepseek_llm_api_key
-    if provider == "kimi":
-        return settings.lab_kimi_api_key
-    return None
-
-
-def _lab_base_url(provider: str) -> str | None:
-    if provider == "openai":
-        return settings.lab_openai_base_url
-    if provider == "doubao":
-        return settings.lab_doubao_vision_base_url
-    if provider == "deepseek":
-        return settings.deepseek_llm_base_url
-    if provider == "kimi":
-        return settings.lab_kimi_base_url
-    return None
-
-
 def _anthropic_messages_url(base_url: str | None) -> str:
     base = (base_url or "https://api.anthropic.com").rstrip("/")
     if base.endswith("/v1/messages"):
@@ -450,37 +358,7 @@ def _anthropic_messages_url(base_url: str | None) -> str:
 
 
 def _is_failover_eligible(exc: BaseException) -> bool:
-    chain: list[BaseException] = []
-    current: BaseException | None = exc
-    while current is not None and len(chain) < 8 and current not in chain:
-        chain.append(current)
-        current = current.__cause__ or current.__context__
-    for item in chain:
-        if isinstance(item, LabStructuredOutputError):
-            return True
-        if isinstance(item, TimeoutError):
-            return True
-        if isinstance(item, (httpx.TimeoutException, httpx.TransportError)):
-            return True
-        response = getattr(item, "response", None)
-        status = getattr(response, "status_code", None) or getattr(item, "status_code", None)
-        if not isinstance(status, int):
-            continue
-        if status in {408, 425, 429, 500, 502, 503, 504}:
-            return True
-        if status == 403:
-            try:
-                body = response.json() if response is not None else getattr(item, "body", None)
-            except Exception:
-                body = None
-            if not isinstance(body, dict):
-                return False
-            error = body.get("error") if isinstance(body.get("error"), dict) else body
-            code = str(error.get("code") or error.get("type") or "").strip().lower()
-            scope = str(error.get("scope") or error.get("category") or "").strip().lower()
-            return code in {"model_not_found", "model_not_available", "model_access_denied", "model_permission"} and scope in {"model", "candidate"}
-        return False
-    return False
+    return retryable(exc, invalid_output=(LabStructuredOutputError,))
 
 
 def _anthropic_max_tokens(provider: str, model: str, requested: int) -> int:
@@ -531,11 +409,15 @@ def _chat_completion_text(response: Any) -> str:
 
 
 def _anthropic_response_text(payload: dict[str, Any]) -> str:
+    if not isinstance(payload, dict):
+        raise LabStructuredOutputError("Expected an object from the thinking model")
     if str(payload.get("stop_reason") or "").lower() == "refusal":
         raise PermissionError("Claude refused the request; fallback is not permitted")
     content = payload.get("content") or []
     chunks: list[str] = []
     for item in content:
+        if isinstance(item, dict) and item.get("type") == "refusal":
+            raise PermissionError("Claude refused the request")
         if isinstance(item, dict) and item.get("text"):
             chunks.append(str(item["text"]))
     if chunks:

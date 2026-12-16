@@ -40,8 +40,10 @@ def install_response(monkeypatch, handler):
 
 
 def reply(verdict=None):
-    return httpx.Response(200, json={'choices': [{'finish_reason': 'stop', 'message': {'content': json.dumps(
-        verdict or {'decision': 'pass', 'references_match': True, 'notes': ['Visible result meets the request.'], 'issues': []})}}]})
+    data = json.dumps(verdict or {'decision': 'pass', 'references_match': True,
+                                 'notes': ['Visible result meets the request.'], 'issues': []})
+    return httpx.Response(200, json={'stop_reason': 'end_turn', 'content': [{'type': 'text', 'text': data}],
+                                    'choices': [{'finish_reason': 'stop', 'message': {'content': data}}]})
 
 
 @pytest.mark.parametrize(("profile", "typography_verdict", "expected_risk"), [
@@ -96,7 +98,7 @@ def test_text_only_poster_checks_layout_and_retains_reviewed_image(job, monkeypa
     install_response(monkeypatch, handler)
     reviewed = asyncio.run(vision.review_generated_job(review_image_job(job)))
     parts = requests[0]['messages'][0]['content']
-    assert parts[1]['image_url']['url'].startswith('data:image/png;base64,')
+    assert parts[1]['source']['media_type'] == 'image/png'
     review_prompt = parts[0]['text']
     assert brief in review_prompt
     assert all(requirement in review_prompt for requirement in ('information hierarchy', 'whitespace', 'QR area'))
@@ -115,7 +117,7 @@ def test_review_follows_brain_queue_gpt_last_and_reuses_valid_needs_review(job, 
         claude_orchestrator_model='claude-test', claude_orchestrator_multimodal_model='claude-test',
         claude_orchestrator_fallback_models=('gpt-last', 'kimi-test', 'claude-test'),
         claude_orchestrator_fallback_model='gpt-last'))
-    assert visual_review_models(vision.settings) == ['claude-test', 'kimi-test', 'gpt-last']
+    assert visual_review_models(vision.settings) == ['claude-test', 'kimi-k3', 'gpt-6.1-sol']
     calls = []
     def handler(request):
         data = json.loads(request.content)
@@ -126,10 +128,10 @@ def test_review_follows_brain_queue_gpt_last_and_reuses_valid_needs_review(job, 
     install_response(monkeypatch, handler)
     result = asyncio.run(vision.review_generated_job(review_image_job(job)))
     review = result.outputs[0].review
-    assert [item['model'] for item in calls] == ['claude-test', 'kimi-test']
+    assert [item['model'] for item in calls] == ['claude-test', 'kimi-k3']
     assert calls[0]['messages'][0]['content'][1]['type'] == 'image'
     assert calls[1]['messages'][0]['content'][1]['type'] == 'image_url'
-    assert review.decision == 'needs_review' and review.model == 'kimi-test'
+    assert review.decision == 'needs_review' and review.model == 'kimi-k3'
     assert [item['outcome'] for item in review.model_attempts] == ['failed', 'accepted']
     assert asyncio.run(vision.review_generated_job(result)) == result
     assert len(calls) == 2
@@ -151,7 +153,7 @@ def test_claude_and_kimi_completion_reasons_are_safe_and_gpt_remains_last(job, m
                 'usage': {'input_tokens': 1200, 'output_tokens': 1024,
                     'output_tokens_details': {'thinking_tokens': 900}},
                 'content': [{'type': 'text', 'text': 'PRIVATE_RESPONSE_TEXT'}]})
-        if model == 'kimi-test':
+        if model == 'kimi-k3':
             assert payload['max_tokens'] == 1024
             return httpx.Response(200, json={'usage': {'prompt_tokens': 1200, 'completion_tokens': 1024,
                 'completion_tokens_details': {'reasoning_tokens': 900}}, 'choices': [{'finish_reason': 'length',
@@ -161,8 +163,8 @@ def test_claude_and_kimi_completion_reasons_are_safe_and_gpt_remains_last(job, m
     install_response(monkeypatch, handler)
     result = asyncio.run(vision.review_generated_job(review_image_job(job)))
     review = result.outputs[0].review
-    assert calls == ['claude-test', 'kimi-test', 'gpt-last']
-    assert review.analysis_mode == 'vision_model' and review.model == 'gpt-last'
+    assert calls == ['claude-test', 'kimi-k3', 'gpt-6.1-sol']
+    assert review.analysis_mode == 'vision_model' and review.model == 'gpt-6.1-sol'
     assert review.model_attempts[:2] and all('failure_code' in attempt for attempt in review.model_attempts[:2])
     assert [attempt['failure_code'] for attempt in review.model_attempts[:2]] == [
         'review_incomplete', 'review_incomplete',
@@ -223,7 +225,7 @@ def test_review_candidates_share_one_budget(job, monkeypatch, spent):
         return vision.VisionVerdict(decision='pass', references_match=True, notes=[], issues=[])
     monkeypatch.setattr(vision, '_request_verdict', request)
     result = asyncio.run(vision.review_generated_job(review_image_job(job)))
-    assert [timeout for _, timeout in calls] == ([300.0, 200.0] if spent == 100 else [300.0])
+    assert [timeout for _, timeout in calls] == ([100.0, 100.0] if spent == 100 else [100.0])
     assert result.outputs[0].review.elapsed_ms == spent * 1000
     assert len(result.outputs[0].review.model_attempts) == len(calls)
 
@@ -238,10 +240,10 @@ def test_total_deadline_records_inflight_model_without_calling_next(job, monkeyp
         await asyncio.sleep(2)
     monkeypatch.setattr(vision, '_request_verdict', request)
     result = asyncio.run(vision.review_generated_job(review_image_job(job)))
-    assert calls == ['gpt-test-vision']
+    assert calls == ['claude-sonnet-5-5']
     review = result.outputs[0].review
     assert review.failure_code == 'review_timeout'
-    assert review.model_attempts[0]['model'] == 'gpt-test-vision'
+    assert review.model_attempts[0]['model'] == 'claude-sonnet-5-5'
     assert review.model_attempts[0]['failure_class'] == 'TimeoutError'
 
 
@@ -296,8 +298,8 @@ def test_real_pixels_one_request_reused_and_bytes_unchanged(job, monkeypatch):
         payload = json.loads(request.content)
         requests.append(payload)
         content = payload['messages'][0]['content']
-        assert content[1]['image_url']['url'].startswith('data:image/png;base64,')
-        assert payload['response_format'] == {'type': 'json_object'}
+        assert content[1]['source']['media_type'] == 'image/png'
+        assert payload['model'] == 'claude-sonnet-5-5'
         assert 'watermark' in content[0]['text']
         assert job.prompt_plan.user_variables['generation_prompt'] in content[0]['text']
         return reply()
@@ -307,7 +309,7 @@ def test_real_pixels_one_request_reused_and_bytes_unchanged(job, monkeypatch):
     reviewed = asyncio.run(vision.review_generated_job(pending))
     assert reviewed.outputs[0].review.analysis_mode == 'vision_model'
     assert reviewed.outputs[0].review.decision == 'pass'
-    assert reviewed.outputs[0].review.model == 'gpt-test-vision'
+    assert reviewed.outputs[0].review.model == 'claude-sonnet-5-5'
     assert reviewed.outputs[0].review.elapsed_ms >= 0
     assert asyncio.run(vision.review_generated_job(reviewed)) == reviewed
     assert review_image_job(reviewed).outputs[0].review == reviewed.outputs[0].review
@@ -324,7 +326,7 @@ def test_unavailable_never_hides_output_or_retries(job, monkeypatch, failure):
         if failure == 'timeout':
             raise httpx.ReadTimeout('offline timeout', request=request)
         if failure == 'refusal':
-            return httpx.Response(200, json={'choices': [{'message': {'refusal': 'no'}, 'finish_reason': 'stop'}]})
+            return httpx.Response(200, json={'stop_reason': 'refusal', 'choices': [{'message': {'refusal': 'no'}, 'finish_reason': 'stop'}]})
         if failure == 'invalid_shape':
             return httpx.Response(200, json={'choices': [None]})
         return httpx.Response(200, json={'choices': [{'message': {'content': '{}'}, 'finish_reason': 'stop'}]})
@@ -334,7 +336,9 @@ def test_unavailable_never_hides_output_or_retries(job, monkeypatch, failure):
     assert result.outputs[0].url == job.outputs[0].url
     assert result.outputs[0].review.analysis_mode == 'vision_unavailable'
     assert result.outputs[0].review.decision == 'needs_review'
-    assert len(calls) == 1
+    assert [json.loads(call.content)['model'] for call in calls] == (
+        ['claude-sonnet-5-5'] if failure == 'refusal' else ['claude-sonnet-5-5', 'kimi-k3', 'gpt-6.1-sol']
+    )
 
 
 def test_missing_reference_cannot_be_reported_visually_verified(job, monkeypatch):
@@ -357,8 +361,8 @@ def test_reference_pixels_and_ownership(job, monkeypatch, tmp_path):
     monkeypatch.setattr(uploaded_assets, 'uploaded_asset_path', lambda identity: path)
     def handler(request):
         content = json.loads(request.content)['messages'][0]['content']
-        assert len([x for x in content if x['type'] == 'image_url']) == 2
-        assert content[-1]['image_url']['url'].startswith('data:image/jpeg;base64,')
+        assert len([x for x in content if x['type'] == 'image']) == 2
+        assert content[-1]['source']['media_type'] == 'image/jpeg'
         return reply()
     install_response(monkeypatch, handler)
     result = asyncio.run(vision.review_generated_job(review_image_job(job)))

@@ -12,6 +12,8 @@ from __future__ import annotations
 import base64
 import json
 from json import JSONDecodeError
+
+from ..structured_vision import visual_json
 from typing import Any, Protocol, runtime_checkable
 
 
@@ -137,33 +139,20 @@ class OpenAICompatibleGeneralSourceSelectionBrain:
         if not normalized:
             return {"state": "prompt_only", "output_selections": []}
         try:
-            from openai import OpenAI
-
-            client = OpenAI(api_key=self.api_key, base_url=self.base_url, max_retries=0)
-            response = client.chat.completions.create(
-                model=self.model,
-                messages=[{
-                    "role": "user",
-                    "content": _general_source_selection_content(
-                        command_direction=command_direction,
-                        entries=normalized,
-                        requested_output_count=requested_output_count,
-                        maximum_sources=maximum_sources,
-                    ),
-                }],
-                response_format={"type": "json_object"},
-                timeout=self.timeout_seconds,
-                max_tokens=GENERAL_SOURCE_SELECTION_OUTPUT_TOKEN_BUDGET,
+            return visual_json(
+                api_key=self.api_key, base_url=self.base_url, model=self.model,
+                timeout_seconds=self.timeout_seconds, max_tokens=GENERAL_SOURCE_SELECTION_OUTPUT_TOKEN_BUDGET,
+                content=_general_source_selection_content(
+                    command_direction=command_direction, entries=normalized,
+                    requested_output_count=requested_output_count, maximum_sources=maximum_sources,
+                ),
+                parse=lambda raw: general_source_selection_response_from_text(
+                    raw, candidate_handles={str(item["candidate_handle"]) for item in normalized},
+                    requested_output_count=requested_output_count, maximum_sources=maximum_sources,
+                ),
             )
-            raw = str(response.choices[0].message.content or "")
         except Exception:
             return None
-        return general_source_selection_response_from_text(
-            raw,
-            candidate_handles={str(item["candidate_handle"]) for item in normalized},
-            requested_output_count=requested_output_count,
-            maximum_sources=maximum_sources,
-        )
 
 
 def _selection_entries(entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -282,7 +271,7 @@ class SourceAnalysisFailure(Exception):
 
     @classmethod
     def from_exception(cls, exc: Exception) -> SourceAnalysisFailure:
-        status = getattr(exc, "status_code", None)
+        status = getattr(exc, "status_code", None) or getattr(getattr(exc, "response", None), "status_code", None)
         if isinstance(exc, TimeoutError) or "timeout" in type(exc).__name__.lower() or status in (408, 504):
             return cls("source_analysis_timeout")
         if status in (400, 422):
@@ -303,8 +292,8 @@ class OpenAICompatibleSourceEvidenceAnalyzer:
                  timeout_seconds: float = 30.0, preferred_protocol: str = "responses") -> None:
         self.api_key, self.base_url, self.model = (str(value or "").strip() for value in (api_key, base_url, model))
         self.timeout_seconds = max(0.5, min(float(timeout_seconds), 90.0))
-        self.preferred_protocol = str(preferred_protocol or "").strip().lower()
-        if self.preferred_protocol not in {"responses", "chat"}:
+        # Accepted for old callers. The current candidate owns the wire protocol.
+        if str(preferred_protocol or "").strip().lower() not in {"responses", "chat"}:
             raise ValueError("source_evidence_protocol_invalid")
 
     def available(self) -> bool:
@@ -320,33 +309,17 @@ class OpenAICompatibleSourceEvidenceAnalyzer:
         if not isinstance(content, bytes) or not content or mime not in {"image/png", "image/jpeg", "image/webp"}:
             return None
         try:
-            from openai import OpenAI
-            client = OpenAI(api_key=self.api_key, base_url=self.base_url, max_retries=0)
             data_url = f"data:{mime};base64,{base64.b64encode(content).decode('ascii')}"
-            result = self._call(client, data_url)
+            result = visual_json(
+                api_key=self.api_key, base_url=self.base_url, model=self.model,
+                timeout_seconds=self.timeout_seconds, max_tokens=SOURCE_EVIDENCE_OUTPUT_TOKEN_BUDGET,
+                content=[{"type": "text", "text": semantic_analysis_instruction()},
+                         {"type": "image_url", "image_url": {"url": data_url}}],
+                parse=semantic_response_from_text,
+            )
         except Exception as exc:
             raise SourceAnalysisFailure.from_exception(exc) from None
-        return [result] if isinstance(result, dict) else None
-
-    def _call(self, client: Any, data_url: str) -> dict[str, Any]:
-        instruction = semantic_analysis_instruction()
-        if self.preferred_protocol == "responses":
-            response = client.responses.create(
-                model=self.model,
-                input=[{"role": "user", "content": [{"type": "input_text", "text": instruction}, {"type": "input_image", "image_url": data_url}]}],
-                text={"format": {"type": "json_schema", "name": "source_evidence", "strict": True, "schema": semantic_response_schema()}},
-                timeout=self.timeout_seconds,
-                max_output_tokens=SOURCE_EVIDENCE_OUTPUT_TOKEN_BUDGET,
-            )
-            return semantic_response_from_text(str(getattr(response, "output_text", "") or ""))
-        response = client.chat.completions.create(
-            model=self.model,
-            messages=[{"role": "user", "content": [{"type": "text", "text": instruction}, {"type": "image_url", "image_url": {"url": data_url}}]}],
-            # Sampling defaults belong to the configured model and reasoning mode.
-            response_format={"type": "json_object"}, timeout=self.timeout_seconds,
-            max_tokens=SOURCE_EVIDENCE_OUTPUT_TOKEN_BUDGET,
-        )
-        return semantic_response_from_text(str(response.choices[0].message.content or ""))
+        return [result]
 
 
 def semantic_response_schema() -> dict[str, Any]:
@@ -381,8 +354,9 @@ def semantic_response_is_valid(payload: Any) -> bool:
     return bool(
         isinstance(payload, dict) and set(payload) == SEMANTIC_PROFILE_KEYS and payload.get("evidence_state") == "observed"
         and payload.get("subject_kind") in SEMANTIC_SUBJECT_KINDS and payload.get("view_kind") in SEMANTIC_VIEW_KINDS
-        and isinstance(values, list) and values and len(values) == len(set(values))
+        and isinstance(values, list) and values
         and all(isinstance(value, str) and value in SEMANTIC_AFFORDANCES for value in values)
+        and len(values) == len(set(values))
     )
 
 

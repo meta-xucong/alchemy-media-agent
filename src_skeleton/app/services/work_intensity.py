@@ -8,7 +8,7 @@ from typing import Any
 
 import httpx
 
-from alchemy_creative_agent_3_0.app.model_routing import resolve_claude_model
+from render_bridge_primary.thinking_models import retryable, thinking_candidates
 from app.config import openai_sdk_client_kwargs, settings
 from app.schemas import ImagePromptPlan
 
@@ -230,20 +230,9 @@ def _should_use_llm(*, intensity: str, provider_preference: str | None) -> bool:
 def _planner_candidates() -> list[dict[str, str]]:
     if not settings.llm_gateway_api_key or not settings.llm_gateway_base_url:
         return []
-    primary_model = resolve_claude_model(
-        settings.default_llm_model or "claude-sonnet-5-5", settings.llm_gateway_base_url
-    )
-    fallback_model = resolve_claude_model(
-        settings.backup_llm_model or "kimi-k3", settings.llm_gateway_base_url
-    )
-    fallback_models = ["kimi-k3", fallback_model, "gpt-6.1-sol"]
     return [
-        {"provider": _text_model_protocol(primary_model), "model": primary_model},
-        *[
-            {"provider": _text_model_protocol(model), "model": model}
-            for model in dict.fromkeys(fallback_models)
-            if model.strip().lower() != primary_model.strip().lower()
-        ],
+        {"provider": protocol, "model": model}
+        for protocol, model in thinking_candidates(settings.default_llm_model, settings.llm_gateway_base_url)
     ]
 
 
@@ -268,36 +257,6 @@ def _safe_failure_class(exc: BaseException) -> str:
     return "provider_error"
 
 
-def _text_model_protocol(model: str) -> str:
-    normalized = str(model or "").strip().lower()
-    if normalized.startswith("claude-"):
-        return "anthropic"
-    if normalized.startswith(("gpt-", "o1", "o3", "o4", "deepseek-", "kimi-", "doubao-")):
-        return "openai"
-    return "unsupported"
-
-
-def _normalize_llm_provider(provider: str | None) -> str:
-    normalized = str(provider or "openai").strip().lower()
-    if normalized in {"anthropic", "kimi", "moonshot"}:
-        return "anthropic"
-    if normalized in {"deepseek", "deepseek_v4", "deepseek-v4"}:
-        return "deepseek"
-    if normalized in {"doubao", "byteplus", "volcengine", "volc", "ark"}:
-        return "doubao"
-    return "openai"
-
-
-def _llm_model(provider: str) -> str:
-    if provider == "anthropic":
-        return settings.kimi_llm_model
-    if provider == "deepseek":
-        return settings.deepseek_llm_model
-    if provider == "doubao":
-        return settings.lab_doubao_vision_model
-    return settings.openai_llm_model
-
-
 def _planner_configured(provider: str) -> bool:
     return bool(settings.llm_gateway_api_key and settings.llm_gateway_base_url) and provider in {"anthropic", "openai"}
 
@@ -318,7 +277,7 @@ async def _ask_provider_for_prompt_plan(
     asset_context: dict[str, Any] | None = None,
     timeout_seconds: float = 30.0,
 ) -> dict[str, Any]:
-    if provider in {"anthropic", "deepseek", "doubao"}:
+    if provider == "anthropic":
         return await _ask_anthropic_for_prompt_plan(
             plan,
             provider=provider,
@@ -370,7 +329,7 @@ async def ask_llm_json_plan(
         started = time.perf_counter()
         try:
             async with asyncio.timeout(candidate_timeout):
-                if provider in {"anthropic", "deepseek", "doubao"}:
+                if provider == "anthropic":
                     result = await _ask_anthropic_for_json_plan(
                         provider=provider,
                         system_prompt=system_prompt,
@@ -501,7 +460,11 @@ async def _ask_anthropic_for_json_plan(
     async with httpx.AsyncClient(timeout=httpx.Timeout(timeout_seconds, connect=min(8.0, timeout_seconds))) as client:
         response = await client.post(_anthropic_messages_url(settings.llm_gateway_base_url), headers=headers, json=payload)
         response.raise_for_status()
-    return _loads_json_object(_anthropic_response_text(response.json()))
+    try:
+        payload = response.json()
+    except ValueError as exc:
+        raise LLMStructuredOutputError("Invalid thinking model response") from exc
+    return _loads_json_object(_anthropic_response_text(payload))
 
 
 async def _ask_openai_for_prompt_plan(
@@ -597,7 +560,11 @@ async def _ask_anthropic_for_prompt_plan(
     async with httpx.AsyncClient(timeout=httpx.Timeout(timeout_seconds, connect=min(8.0, timeout_seconds))) as client:
         response = await client.post(_anthropic_messages_url(settings.llm_gateway_base_url), headers=headers, json=payload)
         response.raise_for_status()
-    return _loads_json_object(_anthropic_response_text(response.json()))
+    try:
+        payload = response.json()
+    except ValueError as exc:
+        raise LLMStructuredOutputError("Invalid thinking model response") from exc
+    return _loads_json_object(_anthropic_response_text(payload))
 
 
 def _planner_instruction() -> str:
@@ -648,22 +615,6 @@ def _planner_user_payload(
     }
 
 
-def _anthropic_token(provider: str = "anthropic") -> str | None:
-    if provider == "deepseek":
-        return settings.deepseek_llm_api_key
-    if provider == "doubao":
-        return settings.lab_doubao_vision_api_key
-    return settings.llm_gateway_api_key
-
-
-def _anthropic_base_url(provider: str = "anthropic") -> str | None:
-    if provider == "deepseek":
-        return settings.deepseek_llm_base_url
-    if provider == "doubao":
-        return settings.lab_doubao_vision_base_url
-    return settings.llm_gateway_base_url
-
-
 def _anthropic_max_tokens(provider: str, model: str, requested: int) -> int:
     # DeepSeek V4 often emits a short thinking block before the final text.
     # Keep tiny JSON probes from being truncated before the answer appears.
@@ -703,46 +654,7 @@ def _anthropic_messages_url(base_url: str | None) -> str:
 
 
 def _is_failover_eligible(exc: BaseException) -> bool:
-    """Fail over only for a classified route failure, never for a local defect."""
-    chain: list[BaseException] = []
-    current: BaseException | None = exc
-    while current is not None and len(chain) < 8 and current not in chain:
-        chain.append(current)
-        current = current.__cause__ or current.__context__
-    for item in chain:
-        if isinstance(item, LLMStructuredOutputError):
-            return True
-        if isinstance(item, TimeoutError):
-            return True
-        if isinstance(item, (httpx.TimeoutException, httpx.TransportError)):
-            return True
-        response = getattr(item, "response", None)
-        status = getattr(response, "status_code", None) or getattr(item, "status_code", None)
-        if not isinstance(status, int):
-            continue
-        if status in {408, 425, 429, 500, 502, 503, 504}:
-            return True
-        if status == 403:
-            payload: Any = None
-            try:
-                payload = response.json() if response is not None else getattr(item, "body", None)
-            except Exception:
-                payload = None
-            if _is_model_scoped_denial(payload):
-                return True
-        # 401, unclassified 403, ordinary 4xx, and malformed local requests
-        # are terminal for this logical request.
-        return False
-    return False
-
-
-def _is_model_scoped_denial(payload: Any) -> bool:
-    if not isinstance(payload, dict):
-        return False
-    error = payload.get("error") if isinstance(payload.get("error"), dict) else payload
-    code = str(error.get("code") or error.get("type") or "").strip().lower()
-    scope = str(error.get("scope") or error.get("category") or "").strip().lower()
-    return code in {"model_not_found", "model_not_available", "model_access_denied", "model_permission"} and scope in {"model", "candidate"}
+    return retryable(exc, invalid_output=(LLMStructuredOutputError,))
 
 
 def _response_text(response: Any) -> str:
@@ -788,11 +700,15 @@ def _chat_completion_text(response: Any) -> str:
 
 
 def _anthropic_response_text(payload: dict[str, Any]) -> str:
+    if not isinstance(payload, dict):
+        raise LLMStructuredOutputError("Expected an object from the thinking model")
     if str(payload.get("stop_reason") or "").lower() == "refusal":
         raise PermissionError("Claude refused the request; fallback is not permitted")
     content = payload.get("content") or []
     chunks: list[str] = []
     for item in content:
+        if isinstance(item, dict) and item.get("type") == "refusal":
+            raise PermissionError("Claude refused the request")
         if isinstance(item, dict) and item.get("text"):
             chunks.append(str(item["text"]))
     if chunks:

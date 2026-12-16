@@ -5001,6 +5001,9 @@ def _is_non_v1_history_record(record: dict) -> bool:
 
 
 def _runtime_provider_settings_response(runtime_persistence_warning: str | None = None) -> RuntimeProviderSettingsResponse:
+    from render_bridge_primary.thinking_models import thinking_candidates
+
+    primary, backup, _ = thinking_candidates(settings.default_llm_model, settings.llm_gateway_base_url)
     return RuntimeProviderSettingsResponse(
         default_image_provider=settings.default_image_provider,
         default_image_model=settings.default_image_model,
@@ -5009,10 +5012,10 @@ def _runtime_provider_settings_response(runtime_persistence_warning: str | None 
         gemini_image_model=settings.gemini_image_model,
         llm_gateway_api_key_configured=bool(settings.llm_gateway_api_key and settings.llm_gateway_base_url),
         llm_gateway_base_url=settings.llm_gateway_base_url,
-        default_llm_provider=settings.default_llm_provider,
-        default_llm_model=settings.default_llm_model,
-        backup_llm_provider=settings.backup_llm_provider,
-        backup_llm_model=settings.backup_llm_model,
+        default_llm_provider=primary[0],
+        default_llm_model=primary[1],
+        backup_llm_provider=backup[0],
+        backup_llm_model=backup[1],
         openai_llm_model=settings.openai_llm_model,
         kimi_llm_model=settings.kimi_llm_model,
         deepseek_llm_model=settings.deepseek_llm_model,
@@ -5024,9 +5027,9 @@ def _runtime_provider_settings_response(runtime_persistence_warning: str | None 
         gemini_image_base_url=settings.gemini_image_base_url,
         gemini_image_api_key_configured=bool(settings.gemini_image_api_key),
         gemini_image_generation_enabled=bool(settings.gemini_image_generation_enabled),
-        lab_llm_provider=settings.lab_llm_provider,
-        lab_llm_model=settings.lab_llm_model,
-        lab_vision_provider=settings.lab_vision_provider,
+        lab_llm_provider=primary[0],
+        lab_llm_model=primary[1],
+        lab_vision_provider=primary[0],
         lab_doubao_vision_model=settings.lab_doubao_vision_model,
         lab_doubao_vision_base_url=settings.lab_doubao_vision_base_url,
         lab_doubao_vision_api_key_configured=bool(settings.lab_doubao_vision_api_key),

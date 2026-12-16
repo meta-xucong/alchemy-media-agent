@@ -98,8 +98,7 @@ def test_model_fallback_attempt_survives_unexpected_exception(monkeypatch, contr
     monkeypatch.setattr(orchestrator, "_invoke_claude_stage_json", invoke)
     monkeypatch.setattr(orchestrator, "_should_try_claude_code_model_fallback", lambda *_, **__: True)
     monkeypatch.setattr(orchestrator, "_claude_code_model_fallback_queue", lambda **_: ["mock-fallback"])
-    monkeypatch.setattr(orchestrator, "_claude_code_fallback_env_overrides", lambda: {})
-    monkeypatch.setattr(orchestrator, "_fallback_protocol_for_model", lambda _: "anthropic")
+    monkeypatch.setattr(orchestrator, "_invoke_openai_compatible_stage_json", invoke)
     decision = run()
     assert invoke.call_count == decision.attempts == 2
     assert decision.invocation_status == "checkpoint_fallback"

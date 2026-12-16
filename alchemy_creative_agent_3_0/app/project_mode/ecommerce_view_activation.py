@@ -7,7 +7,6 @@ Without both, E31 stays disabled and existing Doc263 behaviour is unchanged.
 
 from __future__ import annotations
 
-import base64
 from dataclasses import dataclass
 import json
 import os
@@ -15,7 +14,12 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from .source_library import canonical_digest
-from .source_evidence import OpenAICompatibleSourceEvidenceAnalyzer, SourceAnalysisFailure
+from ..model_routing import v3_vision_gateway
+from .source_evidence import (
+    OpenAICompatibleSourceEvidenceAnalyzer, SourceAnalysisFailure,
+    semantic_response_is_valid as _semantic_response_is_valid,
+    SOURCE_EVIDENCE_OUTPUT_TOKEN_BUDGET as E31_SOURCE_ANALYSIS_OUTPUT_TOKEN_BUDGET,
+)
 
 
 PHASE4_CAPABILITY = {
@@ -29,32 +33,6 @@ PHASE4_CAPABILITY = {
 REQUIREMENT_KINDS = frozenset(
     {"object_front_presentation", "object_rear_structure", "object_detail"}
 )
-_SEMANTIC_PROFILE_KEYS = frozenset(
-    {"evidence_state", "subject_kind", "view_kind", "affordances"}
-)
-_SEMANTIC_SUBJECT_KINDS = (
-    "object_or_product",
-    "person",
-    "brand_or_graphic",
-)
-_SEMANTIC_VIEW_KINDS = (
-    "front",
-    "rear",
-    "detail_or_macro",
-    "environment_wide",
-    "packaging",
-)
-_SEMANTIC_AFFORDANCES = (
-    "object_front_presentation",
-    "object_back_or_structure",
-    "object_detail",
-    "environment",
-    "logo_or_mark",
-)
-# This route's vision model may spend hidden reasoning tokens before emitting
-# the strict JSON response. Keep both compatible protocols on one E31-only
-# budget so either transport retains room for the four-field contract.
-E31_SOURCE_ANALYSIS_OUTPUT_TOKEN_BUDGET = 640
 _ANALYZER_IDENTITY = {
     "authority": "v3_server_image_evidence",
     "schema_version": "doc270_image_evidence_analyzer_v1",
@@ -252,114 +230,14 @@ class ConfiguredStaticEvidenceAnalyzer:
         return result
 
 
-class OpenAICompatibleEcommerceSourceEvidenceAnalyzer:
-    """Dedicated E-Commerce source-observation port.
-
-    This is intentionally not the post-generation Vision inspector. It sees
-    one verified original's temporary bytes and returns only typed observation
-    fields. Project/asset identifiers, paths, SHA values, prompts, and command
-    metadata never cross this adapter boundary.
-    """
-
-    def __init__(
-        self,
-        *,
-        api_key: str | None,
-        base_url: str | None,
-        model: str | None,
-        timeout_seconds: float = 30.0,
-        preferred_protocol: str = "responses",
-    ) -> None:
-        self.api_key = str(api_key or "").strip()
-        self.base_url = str(base_url or "").strip()
-        self.model = str(model or "").strip()
-        self.timeout_seconds = max(0.5, min(float(timeout_seconds), 90.0))
-        normalized_protocol = str(preferred_protocol or "").strip().lower()
-        if normalized_protocol not in {"responses", "chat"}:
-            raise ValueError("ecommerce_source_analysis_protocol_invalid")
-        self.preferred_protocol = normalized_protocol
-
-    def available(self) -> bool:
-        return bool(self.api_key and self.base_url and self.model)
+class OpenAICompatibleEcommerceSourceEvidenceAnalyzer(OpenAICompatibleSourceEvidenceAnalyzer):
+    """Compatibility facade for callers expecting a missing result on error."""
 
     def analyze(self, *, project_id: str, entries: list[dict[str, Any]]) -> list[dict[str, Any]] | None:
-        del project_id
-        if not self.available() or len(entries) != 1:
-            return None
-        entry = entries[0]
-        content = entry.get("analysis_bytes") if isinstance(entry, dict) else None
-        mime_type = str(entry.get("mime_type") or "").strip().lower() if isinstance(entry, dict) else ""
-        if not isinstance(content, bytes) or not content or mime_type not in {
-            "image/png", "image/jpeg", "image/webp",
-        }:
-            return None
         try:
-            from openai import OpenAI
-
-            client = OpenAI(api_key=self.api_key, base_url=self.base_url, max_retries=0)
-            data_url = f"data:{mime_type};base64,{base64.b64encode(content).decode('ascii')}"
-            parsed = self._analyze_with_protocol_compatibility(client, data_url)
-        except Exception:
+            return super().analyze(project_id=project_id, entries=entries)
+        except SourceAnalysisFailure:
             return None
-        return [parsed] if isinstance(parsed, dict) else None
-
-    def _analyze_with_protocol_compatibility(self, client: Any, data_url: str) -> dict[str, Any]:
-        instruction = _semantic_analysis_instruction()
-        if self.preferred_protocol == "chat":
-            return self._analyze_with_chat(client, instruction, data_url)
-        try:
-            response = client.responses.create(
-                model=self.model,
-                input=[
-                    {
-                        "role": "user",
-                        "content": [
-                            {"type": "input_text", "text": instruction},
-                            {"type": "input_image", "image_url": data_url},
-                        ],
-                    }
-                ],
-                text={
-                    "format": {
-                        "type": "json_schema",
-                        "name": "ecommerce_source_evidence",
-                        "strict": True,
-                        "schema": _semantic_response_schema(),
-                    }
-                },
-                timeout=self.timeout_seconds,
-                max_output_tokens=E31_SOURCE_ANALYSIS_OUTPUT_TOKEN_BUDGET,
-            )
-        except Exception as exc:
-            # Use the same gateway compatibility rule as V3's existing Vision
-            # route. A timed-out request may have reached the upstream model,
-            # so it is never resent through a second protocol.
-            if _is_timeout_error(exc) or not _is_protocol_compatibility_error(exc):
-                raise
-        else:
-            raw = str(getattr(response, "output_text", "") or "")
-            return _validated_semantic_response(json.loads(raw))
-        return self._analyze_with_chat(client, instruction, data_url)
-
-    def _analyze_with_chat(self, client: Any, instruction: str, data_url: str) -> dict[str, Any]:
-        response = client.chat.completions.create(
-            model=self.model,
-            messages=[
-                {
-                    "role": "user",
-                    "content": [
-                        {"type": "text", "text": instruction},
-                        {"type": "image_url", "image_url": {"url": data_url}},
-                    ],
-                }
-            ],
-            response_format={"type": "json_object"},
-            timeout=self.timeout_seconds,
-            max_tokens=E31_SOURCE_ANALYSIS_OUTPUT_TOKEN_BUDGET,
-        )
-        return _validated_semantic_response(
-            json.loads(str(response.choices[0].message.content or ""))
-        )
 
 
 def issuer_from_environment() -> EcommerceViewActivationIssuer:
@@ -428,66 +306,11 @@ def _configured_production_analyzer() -> EcommerceSourceEvidenceAnalyzer | None:
         timeout_seconds = float(os.getenv("ALCHEMY_DOC270_ECOMMERCE_SOURCE_ANALYSIS_TIMEOUT_SECONDS", "30"))
     except ValueError:
         return None
-    api_key = os.getenv("ALCHEMY_DOC270_ECOMMERCE_SOURCE_ANALYSIS_API_KEY")
-    base_url = os.getenv("ALCHEMY_DOC270_ECOMMERCE_SOURCE_ANALYSIS_BASE_URL")
-    model = os.getenv("ALCHEMY_DOC270_ECOMMERCE_SOURCE_ANALYSIS_MODEL")
-    preferred_protocol = "responses"
-    if not all(isinstance(value, str) and value.strip() for value in (api_key, base_url, model)):
-        api_key, base_url, model = _existing_v3_lab_vision_route()
-        # This configured vision endpoint speaks Chat. It is independent
-        # of the creative planner's primary/backup chain.
-        preferred_protocol = "chat"
-    # E31 owns product deliverable policy, but its image observation transport
-    # is the shared scenario-neutral source-evidence foundation.
+    api_key, base_url, model = v3_vision_gateway()
     analyzer = OpenAICompatibleSourceEvidenceAnalyzer(
-        api_key=api_key,
-        base_url=base_url,
-        model=model,
-        timeout_seconds=timeout_seconds,
-        preferred_protocol=preferred_protocol,
+        api_key=api_key, base_url=base_url, model=model, timeout_seconds=timeout_seconds,
     )
     return analyzer if analyzer.available() else None
-
-
-def _existing_v3_lab_vision_route() -> tuple[str | None, str | None, str | None]:
-    """Read only the existing configured V3 vision route, never the Brain.
-
-    This mirrors the server-owned Body source-analysis wiring. It deliberately
-    avoids generic OpenAI/LLM/image-generation settings so source analysis is
-    enabled only when the deployment has already designated a visual model.
-    """
-
-    try:
-        from ..shared_capabilities.visual_cluster.vision_provider import (
-            _lab_vision_enabled,
-            _lab_vision_setting,
-        )
-    except Exception:
-        return None, None, None
-    if not _lab_vision_enabled():
-        return None, None, None
-    values = tuple(_lab_vision_setting(field) for field in ("api_key", "base_url", "model"))
-    if not all(isinstance(value, str) and value.strip() for value in values):
-        return None, None, None
-    return values[0].strip(), values[1].strip(), values[2].strip()
-
-
-def _is_timeout_error(exc: Exception) -> bool:
-    name = type(exc).__name__.lower()
-    text = str(exc).strip().lower()
-    return "timeout" in name or "timed out" in text or "time-out" in text
-
-
-def _is_protocol_compatibility_error(exc: Exception) -> bool:
-    """Allow one Chat fallback only for an explicit Responses incompatibility."""
-
-    name = type(exc).__name__.lower()
-    text = str(exc).strip().lower()
-    protocol_terms = ("responses endpoint", "responses api", "responses protocol", "unsupported endpoint")
-    return (
-        ("badrequest" in name or "notfound" in name)
-        and any(term in text for term in protocol_terms)
-    )
 
 
 def _bound_observed_profile(
@@ -514,64 +337,3 @@ def _bound_observed_profile(
     }
     profile["profile_digest"] = canonical_digest(profile)
     return profile
-
-
-def _semantic_response_schema() -> dict[str, Any]:
-    return {
-        "type": "object",
-        "additionalProperties": False,
-        "required": ["evidence_state", "subject_kind", "view_kind", "affordances"],
-        "properties": {
-            "evidence_state": {"type": "string", "enum": ["observed"]},
-            "subject_kind": {"type": "string", "enum": list(_SEMANTIC_SUBJECT_KINDS)},
-            "view_kind": {"type": "string", "enum": list(_SEMANTIC_VIEW_KINDS)},
-            "affordances": {
-                "type": "array",
-                "minItems": 1,
-                "uniqueItems": True,
-                "items": {"type": "string", "enum": list(_SEMANTIC_AFFORDANCES)},
-            },
-        },
-    }
-
-
-def _semantic_analysis_instruction() -> str:
-    """Return the fixed, source-safe Chat contract for one image observation."""
-
-    return (
-        "Inspect only the supplied image. Return exactly one JSON object and nothing else: "
-        "no Markdown, explanation, code fence, or extra keys. "
-        "The object must contain exactly these four fields: "
-        "evidence_state, subject_kind, view_kind, affordances. "
-        "evidence_state must be exactly 'observed'. "
-        "subject_kind must be one of: " + ", ".join(_SEMANTIC_SUBJECT_KINDS) + ". "
-        "view_kind must be one of: " + ", ".join(_SEMANTIC_VIEW_KINDS) + ". "
-        "affordances must be a non-empty JSON array of unique strings, each one of: "
-        + ", ".join(_SEMANTIC_AFFORDANCES) + ". "
-        "Do not infer identity, filename, product name, project, user intent, or prompt."
-    )
-
-
-def _semantic_response_is_valid(payload: Any) -> bool:
-    if not isinstance(payload, dict) or set(payload) != _SEMANTIC_PROFILE_KEYS:
-        return False
-    affordances = payload.get("affordances")
-    if (
-        not isinstance(affordances, list)
-        or not affordances
-        or any(not isinstance(item, str) for item in affordances)
-    ):
-        return False
-    return (
-        payload.get("evidence_state") == "observed"
-        and payload.get("subject_kind") in _SEMANTIC_SUBJECT_KINDS
-        and payload.get("view_kind") in _SEMANTIC_VIEW_KINDS
-        and len(affordances) == len(set(affordances))
-        and all(item in _SEMANTIC_AFFORDANCES for item in affordances)
-    )
-
-
-def _validated_semantic_response(payload: Any) -> dict[str, Any]:
-    if not _semantic_response_is_valid(payload):
-        raise ValueError("ecommerce_source_evidence_response_invalid")
-    return dict(payload)

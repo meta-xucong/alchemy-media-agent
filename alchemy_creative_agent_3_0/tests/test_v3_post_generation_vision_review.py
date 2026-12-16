@@ -169,7 +169,7 @@ def test_vision_provider_uses_shared_claude_kimi_gpt_route_and_disables_retries(
 
     def claude_failure(self, **kwargs):  # noqa: ANN001, ANN003
         calls.append(kwargs["model"])
-        raise RuntimeError("Claude gateway unavailable")
+        raise TimeoutError("Claude gateway unavailable")
 
     class FakeChatCompletions:
         def create(self, **kwargs):  # noqa: ANN003
@@ -249,12 +249,12 @@ def test_vision_provider_reaches_gpt_only_after_claude_and_kimi_fail(tmp_path, m
 
     def fail_model(self, **kwargs):  # noqa: ANN001, ANN003
         calls.append(kwargs["model"])
-        raise RuntimeError("model unavailable")
+        raise TimeoutError("model unavailable")
 
     def chat_model(self, **kwargs):  # noqa: ANN001, ANN003
         calls.append(kwargs["model"])
         if kwargs["model"] == "kimi-k3":
-            raise RuntimeError("Kimi route unavailable")
+            raise TimeoutError("Kimi route unavailable")
         return '{"status":"pass","confidence":0.95}'
 
     monkeypatch.setenv("V3_VISION_INSPECTION_ENABLED", "true")
@@ -275,7 +275,7 @@ def test_vision_provider_reaches_gpt_only_after_claude_and_kimi_fail(tmp_path, m
     "restored", "still_down", "changed", "different_job", "no_peer", "refusal",
     "auth", "malformed", "timeout", "low_confidence", "real_failure",
 ])
-def test_batch_review_uses_proven_peer_route_only_for_transient_exhaustion(tmp_path, monkeypatch, case):
+def test_batch_review_restarts_in_order_only_for_verified_transient_exhaustion(tmp_path, monkeypatch, case):
     import httpx
     monkeypatch.setenv("LLM_GATEWAY_API_KEY", "test-key")
     monkeypatch.setenv("LLM_GATEWAY_BASE_URL", "https://vision.example/v1")
@@ -320,11 +320,12 @@ def test_batch_review_uses_proven_peer_route_only_for_transient_exhaustion(tmp_p
     assert reports[1].status == ("manual_review" if case == "no_peer" else "pass")
     assert calls["b"] == list(provider.model_chain[:3 if case == "no_peer" else 2])
     if case in {"restored", "still_down", "real_failure"}:
-        assert calls["a"] == [*provider.model_chain, "kimi-k3"]
+        second_round = provider.model_chain if case == "still_down" else provider.model_chain[:1]
+        assert calls["a"] == [*provider.model_chain, *second_round]
         evidence = reports[0].evidence
         assert evidence["provider_review_attempts"] == 2
         assert len(evidence["initial_vision_route_receipt"]["model_attempts"]) == 3
-        assert len(evidence["vision_route_receipt"]["model_attempts"]) == 1
+        assert len(evidence["vision_route_receipt"]["model_attempts"]) == len(second_round)
         assert reports[0].status == {"restored":"pass", "still_down":"manual_review", "real_failure":"fail_final"}[case]
     else:
         assert len(calls["a"]) <= 3 and reports[0].status != "pass"
@@ -612,7 +613,7 @@ def test_vision_provider_uses_shared_gateway_even_when_lab_route_is_configured(t
     }
 
     def claude_failure(self, **kwargs):  # noqa: ANN001, ANN003
-        raise RuntimeError("Claude route unavailable")
+        raise TimeoutError("Claude route unavailable")
 
     class FakeChatCompletions:
         def create(self, **kwargs):  # noqa: ANN003
@@ -665,7 +666,7 @@ def test_openai_lab_settings_do_not_override_shared_brain_route(tmp_path, monkey
     original_url = settings.lab_openai_base_url
 
     def claude_failure(self, **kwargs):  # noqa: ANN001, ANN003
-        raise RuntimeError("Claude route unavailable")
+        raise TimeoutError("Claude route unavailable")
 
     class FakeChatCompletions:
         def create(self, **kwargs):  # noqa: ANN003

@@ -35,7 +35,7 @@ def test_v1_and_lab_text_candidates_share_one_unified_key(monkeypatch) -> None:
         {"provider": "openai", "model": "kimi-k3"},
         {"provider": "openai", "model": "gpt-6.1-sol"},
     ]
-    assert work_intensity._anthropic_token() == "test-unified-key"  # noqa: SLF001
+    assert work_intensity._planner_configured("anthropic")
     assert alchemy_lab_llm.lab_llm_status()["configured"] is True
     request_fields = RuntimeProviderSettingsRequest.model_fields
     assert "llm_gateway_api_key" in request_fields
@@ -62,6 +62,7 @@ def test_aiself_v1_and_lab_pin_only_claude_and_lab_uses_native_vision(monkeypatc
     monkeypatch.setattr(settings, "lab_llm_enabled", True)
     monkeypatch.setattr(settings, "lab_llm_provider", "anthropic")
     monkeypatch.setattr(settings, "lab_openai_api_key", "test-lab-primary-key")
+    monkeypatch.setattr(settings, "lab_vision_enabled", True)
     monkeypatch.setattr(settings, "lab_vision_provider", "openai")
     monkeypatch.setattr(settings, "lab_doubao_vision_api_key", None)
     monkeypatch.setattr(settings, "kimi_llm_model", "claude-sonnet-5-5")
@@ -99,7 +100,7 @@ def test_aiself_v1_and_lab_pin_only_claude_and_lab_uses_native_vision(monkeypatc
     assert result == {"color": "blue"}
     assert receipt["selected_model"] == alias
     assert receipt["selected_provider"] == "anthropic"
-    assert receipt["fallback_used"] is True
+    assert receipt["fallback_used"] is False
 
 
 def test_v1_and_lab_slow_primary_is_cancelled_before_fallback(monkeypatch) -> None:
@@ -169,63 +170,18 @@ def test_v1_and_lab_slow_primary_is_cancelled_before_fallback(monkeypatch) -> No
     assert lab_meta["fallback_used"] is True
 
 
-def test_v1_selected_models_determine_protocol_and_unknown_models_fail_closed(monkeypatch) -> None:
-    monkeypatch.setattr(settings, "llm_gateway_api_key", "test-unified-key")
-    monkeypatch.setattr(settings, "default_llm_model", "deepseek-v4-pro")
-    monkeypatch.setattr(settings, "backup_llm_model", "claude-sonnet-5-5")
-
-    assert work_intensity._planner_candidates() == [  # noqa: SLF001
-        {"provider": "openai", "model": "deepseek-v4-pro"},
-        {"provider": "openai", "model": "kimi-k3"},
+@pytest.mark.parametrize("legacy", ["deepseek-v4-pro", "unknown", "kimi-k3", "gpt-6.1-sol"])
+def test_legacy_models_do_not_replace_slots(monkeypatch, legacy):
+    monkeypatch.setattr(settings, "llm_gateway_api_key", "fake")
+    monkeypatch.setattr(settings, "default_llm_model", legacy)
+    monkeypatch.setattr(settings, "backup_llm_model", "custom")
+    expected = [
         {"provider": "anthropic", "model": "claude-sonnet-5-5"},
+        {"provider": "openai", "model": "kimi-k3"},
         {"provider": "openai", "model": "gpt-6.1-sol"},
     ]
-    assert work_intensity._text_model_protocol("unknown-model") == "unsupported"  # noqa: SLF001
-    monkeypatch.setattr(settings, "lab_llm_model", "claude-sonnet-5-5")
-    assert alchemy_lab_llm._planner_candidates(image_paths=False) == [  # noqa: SLF001
-        {"provider": "openai", "model": "deepseek-v4-pro"},
-        {"provider": "openai", "model": "kimi-k3"},
-        {"provider": "anthropic", "model": "claude-sonnet-5-5"},
-        {"provider": "openai", "model": "gpt-6.1-sol"},
-    ]
-    assert alchemy_lab_llm._text_model_protocol("unknown-model") == "unsupported"  # noqa: SLF001
-
-
-def test_v1_and_lab_unknown_text_models_fail_closed_before_dispatch(monkeypatch) -> None:
-    monkeypatch.setattr(settings, "llm_gateway_api_key", "test-unified-key")
-    monkeypatch.setattr(settings, "llm_prompt_planning_enabled", True)
-    monkeypatch.setattr(settings, "default_llm_model", "unknown-primary")
-    monkeypatch.setattr(settings, "backup_llm_model", "gpt-6.1-sol")
-    monkeypatch.setattr(settings, "image_work_intensity", "balanced")
-
-    async def fail_if_called(*_args, **_kwargs):
-        raise AssertionError("unknown models must not be sent to a provider")
-
-    monkeypatch.setattr(work_intensity, "_ask_provider_for_prompt_plan", fail_if_called)
-    try:
-        asyncio.run(
-            work_intensity.apply_work_intensity(
-                ImagePromptPlan(main_subject="test"),
-                original_prompt="test",
-                work_intensity="balanced",
-                provider_preference=None,
-            )
-        )
-    except work_intensity.LLMPlanningUnavailableError as error:
-        assert "no supported gateway protocol" in str(error)
-    else:
-        raise AssertionError("unknown primary models must stop V1 planning")
-
-    monkeypatch.setattr(settings, "lab_llm_enabled", True)
-    monkeypatch.setattr(settings, "default_llm_model", "unknown-primary")
-    monkeypatch.setattr(settings, "lab_llm_model", "claude-sonnet-5-5")
-    monkeypatch.setattr(alchemy_lab_llm, "_ask_provider_for_json", fail_if_called)
-    try:
-        asyncio.run(alchemy_lab_llm.plan_lab_json(system_prompt="test", user_payload={}))
-    except alchemy_lab_llm.LabLLMError as error:
-        assert "no supported gateway protocol" in str(error)
-    else:
-        raise AssertionError("unknown LAB primary models must stop planning")
+    assert work_intensity._planner_candidates() == expected
+    assert alchemy_lab_llm._planner_candidates(image_paths=False) == expected
 
 
 def test_openai_refusals_are_terminal_for_v1_and_lab(monkeypatch) -> None:
@@ -245,8 +201,8 @@ def test_openai_refusals_are_terminal_for_v1_and_lab(monkeypatch) -> None:
         return refusal()
 
     async def v1_backup(*_args, **_kwargs):
-        provider_calls.append("v1-backup")
-        return {"main_subject": "should not happen"}
+        provider_calls.append("v1-primary")
+        raise TimeoutError()
 
     monkeypatch.setattr(work_intensity, "_ask_openai_for_prompt_plan", v1_openai_refusal)
     monkeypatch.setattr(work_intensity, "_ask_anthropic_for_prompt_plan", v1_backup)
@@ -269,8 +225,8 @@ def test_openai_refusals_are_terminal_for_v1_and_lab(monkeypatch) -> None:
         return refusal()
 
     async def lab_backup(**_kwargs):
-        provider_calls.append("lab-backup")
-        return {"should_not_happen": True}
+        provider_calls.append("lab-primary")
+        raise TimeoutError()
 
     monkeypatch.setattr(alchemy_lab_llm, "_ask_openai_json", lab_openai_refusal)
     monkeypatch.setattr(alchemy_lab_llm, "_ask_anthropic_compatible_json", lab_backup)
@@ -280,7 +236,7 @@ def test_openai_refusals_are_terminal_for_v1_and_lab(monkeypatch) -> None:
         pass
     else:
         raise AssertionError("LAB must stop after an OpenAI-compatible refusal")
-    assert provider_calls == ["v1-openai", "lab-openai"]
+    assert provider_calls == ["v1-primary", "v1-openai", "lab-primary", "lab-openai"]
 
 
 def test_openai_response_refusal_markers_raise_terminal_permission_error() -> None:
@@ -318,29 +274,17 @@ def test_v1_and_lab_only_fail_over_for_classified_route_failures() -> None:
     assert alchemy_lab_llm._is_failover_eligible(alchemy_lab_llm.LabStructuredOutputError("bad JSON"))  # noqa: SLF001
 
 
-def test_lab_vision_route_stays_independent_of_text_gateway(monkeypatch) -> None:
-    monkeypatch.setattr(settings, "lab_vision_provider", "doubao")
-    monkeypatch.setattr(settings, "lab_doubao_vision_api_key", "vision-only-key")
-    monkeypatch.setattr(settings, "lab_doubao_vision_base_url", "https://vision.test/v1")
-    monkeypatch.setattr(settings, "lab_doubao_vision_model", "doubao-vision")
-
-    assert alchemy_lab_llm.lab_llm_status()["vision_provider"] == "doubao"
-    assert alchemy_lab_llm.lab_llm_status()["vision_configured"] is True
-
-
-def test_lab_kimi_vision_alias_keeps_legacy_route_and_model(monkeypatch) -> None:
-    monkeypatch.setattr(settings, "lab_vision_provider", "kimi")
-    monkeypatch.setattr(settings, "lab_kimi_api_key", "vision-only-key")
-    monkeypatch.setattr(settings, "lab_kimi_base_url", "https://kimi-vision.test/v1")
-    monkeypatch.setattr(settings, "kimi_llm_model", "kimi-for-coding")
-    monkeypatch.setattr(settings, "lab_doubao_vision_api_key", None)
-    monkeypatch.setattr(settings, "lab_openai_api_key", None)
-    monkeypatch.setattr(settings, "deepseek_llm_api_key", None)
-
-    assert alchemy_lab_llm._normalize_lab_provider("kimi") == "kimi"  # noqa: SLF001
-    assert alchemy_lab_llm._planner_candidates(image_paths=True) == [  # noqa: SLF001
-        {"provider": "kimi", "model": "kimi-for-coding"}
-    ]
+@pytest.mark.parametrize("legacy", ["kimi", "doubao", "openai"])
+def test_lab_vision_uses_gateway_even_with_legacy_key(monkeypatch, legacy):
+    monkeypatch.setattr(settings, "lab_vision_provider", legacy)
+    monkeypatch.setattr(settings, "lab_kimi_api_key", "old")
+    monkeypatch.setattr(settings, "llm_gateway_api_key", "gateway")
+    assert alchemy_lab_llm._planner_candidates(image_paths=True) == work_intensity._planner_candidates()
+    status = alchemy_lab_llm.lab_llm_status()
+    assert status["vision_model"] == status["model"] == "claude-sonnet-5-5"
+    monkeypatch.setattr(settings, "llm_gateway_api_key", None)
+    assert not alchemy_lab_llm.lab_llm_status()["vision_configured"]
+    assert not alchemy_lab_llm._planner_candidates(image_paths=True)
 
 
 def test_text_routes_fail_closed_when_unified_gateway_url_is_missing(monkeypatch) -> None:
@@ -699,7 +643,8 @@ def test_v1_claude_sonnet_55_sends_effort_and_omits_sampling_parameters(monkeypa
     assert not {"temperature", "top_p", "top_k"} & set(captured)
 
 
-def test_lab_kimi_k3_vision_keeps_lab_image_route_and_uses_compatible_chat_payload(monkeypatch, tmp_path) -> None:
+def test_lab_kimi_k3_vision_uses_gateway_and_compatible_chat_payload(monkeypatch, tmp_path) -> None:
+    monkeypatch.setattr(settings, "llm_gateway_api_key", "gateway")
     monkeypatch.setattr(settings, "lab_kimi_api_key", "lab-kimi-key")
     monkeypatch.setattr(settings, "lab_kimi_base_url", "https://kimi.example.test/v1")
     image = tmp_path / "reference.png"
@@ -719,7 +664,7 @@ def test_lab_kimi_k3_vision_keeps_lab_image_route_and_uses_compatible_chat_paylo
 
     monkeypatch.setitem(sys.modules, "openai", SimpleNamespace(AsyncOpenAI=FakeAsyncOpenAI))
     result = asyncio.run(alchemy_lab_llm._ask_provider_for_json(  # noqa: SLF001
-        provider="kimi", model="kimi-k3", system_prompt="Describe the image.",
+        provider="openai", model="kimi-k3", system_prompt="Describe the image.",
         user_payload={"task": "inspect"}, reasoning_effort="low", max_tokens=512,
         temperature=0.1, timeout_seconds=3, image_paths=[image],
     ))
@@ -729,8 +674,8 @@ def test_lab_kimi_k3_vision_keeps_lab_image_route_and_uses_compatible_chat_paylo
     assert captured["response_format"] == {"type": "json_object"}
     assert captured["messages"][1]["content"][1]["type"] == "image_url"
     assert "temperature" not in captured
-    assert client_config["api_key"] == "lab-kimi-key"
-    assert client_config["base_url"] == "https://kimi.example.test/v1"
+    assert client_config["api_key"] == "gateway"
+    assert client_config["base_url"] == settings.llm_gateway_base_url
 
 
 def test_lab_gpt6_responses_request_omits_sampling_fields(monkeypatch) -> None:

@@ -17,6 +17,7 @@ import time
 from typing import Any
 from uuid import uuid4
 
+from render_bridge_primary.thinking_models import KIMI, retryable as route_retryable
 from ..model_routing import build_v3_model_candidates, model_protocol, resolve_claude_model, v3_gateway_credentials
 from .contracts import (
     BRAIN_EXECUTION_BUDGET_DEFAULT_SECONDS,
@@ -449,7 +450,7 @@ class V3LLMBrainProvider:
         self.model = resolve_claude_model(_env("V3_LLM_BRAIN_MODEL") or "claude-sonnet-5-5", gateway_url)
         structured_model = _env("V3_LLM_BRAIN_STRUCTURED_CLAUDE_MODEL")
         self.structured_claude_model = resolve_claude_model(structured_model, gateway_url) if structured_model else None
-        self.backup_model = _env("V3_LLM_BRAIN_BACKUP_MODEL") or "kimi-k3"
+        self.backup_model = KIMI
         self.provider = _model_protocol(self.model) or "unsupported"
         self.backup_provider = _model_protocol(self.backup_model) or "unsupported"
         # A provider-specific reasoning control is opt-in. The collector can
@@ -673,34 +674,33 @@ class V3LLMBrainProvider:
             raise last_error
         raise BrainProviderUnavailable("no configured remote Brain model candidates")
 
-    def run_targeted_exploration_repair(self, request: BrainRunRequest, *, backup: bool) -> dict[str, Any]:
-        """One repair call through Claude or Kimi under the current Brain budget."""
+    def run_targeted_exploration_repair(self, request: BrainRunRequest, *, candidate_index: int) -> dict[str, Any]:
+        """One targeted repair in the same ordered route under the shared budget."""
         if request.stage != "provider_prompt_finalize" or not request._creative_exploration_repair:
             raise BrainPromptRequestContractInvalid("An internal exploration repair is required.")
         self._ensure_budget_available()
         candidate = copy.copy(self)
         primary_model = self._primary_model_for_request(request)
-        if backup:
-            candidate.provider, candidate.model = next(
-                (provider, model) for provider, model in build_v3_model_candidates(self.model, self.backup_model)
-                if model.lower().startswith("kimi-")
+        route = build_v3_model_candidates(primary_model, self.backup_model)
+        candidate.provider, candidate.model = route[candidate_index]
+        runner = (candidate._run_anthropic_compatible if candidate.provider == "anthropic"
+                  else candidate._run_openai_compatible)
+        budget = _ACTIVE_EXECUTION_BUDGET.get()
+        deadline = None
+        if budget is not None:
+            deadline = time.perf_counter() + budget.remaining_seconds() / (len(route) - candidate_index)
+        token = _ACTIVE_CANDIDATE_DEADLINE.set(deadline)
+        try:
+            result = _with_transport_receipt(
+                candidate._run_remote_attempt(runner, request, json_recovery=False),
+                attempts=1, json_recovery_attempted=False,
+                execution_budget=self.execution_budget_receipt(),
             )
-            runner = candidate._run_openai_compatible
-        else:
-            if _model_protocol(primary_model) != "anthropic":
-                raise BrainProviderUnavailable("The configured primary is not a Claude model.")
-            candidate.model = primary_model
-            candidate.provider = "anthropic"
-            runner = candidate._run_anthropic_compatible
-        result = _with_transport_receipt(
-            candidate._run_remote_attempt(runner, request, json_recovery=False),
-            attempts=1,
-            json_recovery_attempted=False,
-            execution_budget=self.execution_budget_receipt(),
-        )
+        finally:
+            _ACTIVE_CANDIDATE_DEADLINE.reset(token)
         result[_TRANSPORT_RECEIPT_KEY].update(
             primary_model=primary_model, selected_model=candidate.model,
-            selected_provider=candidate.provider, fallback_used=backup,
+            selected_provider=candidate.provider, fallback_used=candidate_index > 0,
         )
         return result
 
@@ -2423,20 +2423,7 @@ def _is_model_failover_eligible(error: BaseException) -> bool:
         response = getattr(item, "response", None)
         status = getattr(response, "status_code", None) or getattr(item, "status_code", None)
         if isinstance(status, int):
-            if status in _RETRYABLE_TRANSIENT_HTTP_STATUS_CODES:
-                return True
-            if status == 403:
-                try:
-                    body = response.json() if response is not None else getattr(item, "body", None)
-                except Exception:
-                    body = None
-                if not isinstance(body, dict):
-                    return False
-                error = body.get("error") if isinstance(body.get("error"), dict) else body
-                code = str(error.get("code") or error.get("type") or "").strip().lower()
-                scope = str(error.get("scope") or error.get("category") or "").strip().lower()
-                return code in {"model_not_found", "model_not_available", "model_access_denied", "model_permission"} and scope in {"model", "candidate"}
-            return False
+            return route_retryable(item)
         if _is_retryable_transient_provider_error(item):
             return True
     return False

@@ -1455,6 +1455,14 @@ def test_work_intensity_llm_planner_passes_reasoning_effort(monkeypatch):
     monkeypatch.setattr(settings, "openai_api_key", None)
     monkeypatch.setitem(sys.modules, "openai", SimpleNamespace(AsyncOpenAI=FakeClient))
 
+    async def primary_timeout(*args, **kwargs):
+        raise TimeoutError("offline Claude timeout")
+
+    async def kimi_timeout(**kwargs):
+        raise TimeoutError("offline Kimi timeout")
+
+    monkeypatch.setattr("app.services.work_intensity._ask_anthropic_for_prompt_plan", primary_timeout)
+    FakeClient.chat = SimpleNamespace(completions=SimpleNamespace(create=kimi_timeout))
     plan, summary = asyncio.run(
         apply_work_intensity(
             ImagePromptPlan(main_subject="生成 1 张精品咖啡海报", count=1),
@@ -1471,7 +1479,7 @@ def test_work_intensity_llm_planner_passes_reasoning_effort(monkeypatch):
     assert captured["client_kwargs"]["api_key"] == "sk-test-planner"
     assert captured["client_kwargs"]["base_url"] == "https://gateway.example.test/v1"
     assert captured["reasoning"]["effort"] == "high"
-    assert captured["model"] == "gpt-5.5-test"
+    assert captured["model"] == "gpt-6.1-sol"
     planner_payload = json.loads(captured["input"][1]["content"])
     assert planner_payload["asset_context"]["provider_input_plan"]["reference_image_count"] == 1
     assert planner_payload["asset_context_rule"].startswith("Use structured asset context")
@@ -1513,6 +1521,14 @@ def test_work_intensity_guard_removes_unrequested_no_text_for_reference(monkeypa
     monkeypatch.setattr(settings, "openai_api_key", None)
     monkeypatch.setitem(sys.modules, "openai", SimpleNamespace(AsyncOpenAI=FakeClient))
 
+    async def primary_timeout(*args, **kwargs):
+        raise TimeoutError("offline Claude timeout")
+
+    async def kimi_timeout(**kwargs):
+        raise TimeoutError("offline Kimi timeout")
+
+    monkeypatch.setattr("app.services.work_intensity._ask_anthropic_for_prompt_plan", primary_timeout)
+    FakeClient.chat = SimpleNamespace(completions=SimpleNamespace(create=kimi_timeout))
     plan, summary = asyncio.run(
         apply_work_intensity(
             ImagePromptPlan(main_subject="以这张图为原型，生成一张极具商业化风格的海报", count=1),
@@ -1582,6 +1598,11 @@ def test_work_intensity_uses_backup_llm_when_primary_fails(monkeypatch):
     monkeypatch.setattr(settings, "openai_api_key", None)
     monkeypatch.setitem(sys.modules, "openai", SimpleNamespace(AsyncOpenAI=FakeClient))
 
+    async def primary_timeout(*args, **kwargs):
+        captured["models"].append(kwargs["model"])
+        raise TimeoutError("offline Claude timeout")
+
+    monkeypatch.setattr("app.services.work_intensity._ask_anthropic_for_prompt_plan", primary_timeout)
     plan, summary = asyncio.run(
         apply_work_intensity(
             ImagePromptPlan(main_subject="生成 1 张精品咖啡海报", count=1),
@@ -1591,7 +1612,7 @@ def test_work_intensity_uses_backup_llm_when_primary_fails(monkeypatch):
         )
     )
 
-    assert captured["models"] == ["gpt-5.5-test", "kimi-k3"]
+    assert captured["models"] == ["claude-sonnet-5-5", "kimi-k3"]
     for client_kwargs in captured["client_kwargs"]:
         assert client_kwargs["api_key"] == "sk-test-planner"
         assert client_kwargs["base_url"] == "https://gateway.example.test/v1"
@@ -1601,7 +1622,7 @@ def test_work_intensity_uses_backup_llm_when_primary_fails(monkeypatch):
     assert summary["llm_model"] == "kimi-k3"
     assert summary["fallback_used"] is True
     assert [(attempt["model"], attempt["outcome"]) for attempt in summary["model_attempts"]] == [
-        ("gpt-5.5-test", "failed"),
+        ("claude-sonnet-5-5", "failed"),
         ("kimi-k3", "accepted"),
     ]
     assert summary["model_attempts"][0]["failure_class"] == "timeout"

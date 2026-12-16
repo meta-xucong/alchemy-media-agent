@@ -1,6 +1,8 @@
 """V2 pixel review using the configured model queue and one total deadline."""
 from __future__ import annotations
 
+from render_bridge_primary.thinking_models import GPT, retryable
+
 import asyncio
 import base64
 import io
@@ -249,7 +251,7 @@ async def _request_verdict(content: list[dict], model: str, *, timeout: float, f
         headers.update({"x-api-key": settings.llm_gateway_api_key, "anthropic-version": "2023-06-01"})
         endpoint = base + "/messages"
     else:
-        payload = {"model": model, "max_tokens": max(1024, 512 + 6 * field_count), "response_format": {"type": "json_object"},
+        payload = {"model": model, ("max_completion_tokens" if model == GPT else "max_tokens"): max(1024, 512 + 6 * field_count), "response_format": {"type": "json_object"},
                    "messages": [{"role": "user", "content": content}]}
         endpoint = base + "/chat/completions"
     # Each candidate is called once, using only the remaining shared budget.
@@ -282,22 +284,27 @@ async def _request_verdict(content: list[dict], model: str, *, timeout: float, f
                 provider_usage["thinking_tokens"] = thinking_tokens
     if model.startswith("claude-"):
         provider_reason = body.get("stop_reason")
-        if provider_reason == "refusal":
+        parts = body.get("content") or []
+        if not isinstance(parts, list) or not all(isinstance(p, dict) for p in parts):
+            raise ReviewModelError("review_invalid_response")
+        if provider_reason == "refusal" or any(p.get("type") == "refusal" for p in parts):
             raise ReviewModelError("review_refused", provider_reason=provider_reason, provider_usage=provider_usage)
         if provider_reason != "end_turn":
             raise ReviewModelError("review_incomplete", provider_reason=provider_reason or "missing", provider_usage=provider_usage)
-        text = "".join(item.get("text", "") for item in body.get("content", []) if item.get("type") == "text")
+        text = "".join(str(item.get("text") or "") for item in parts if item.get("type") == "text")
     else:
         try:
             choice = body["choices"][0]
         except (KeyError, IndexError, TypeError) as error:
             raise ReviewModelError("review_invalid_response") from error
-        if choice["message"].get("refusal"):
+        if not isinstance(choice, dict) or not isinstance(choice.get("message"), dict):
+            raise ReviewModelError("review_invalid_response")
+        if choice["message"].get("refusal") or choice.get("finish_reason") == "content_filter":
             raise ReviewModelError("review_refused", provider_reason="refusal", provider_usage=provider_usage)
         provider_reason = choice.get("finish_reason")
         if provider_reason != "stop":
             raise ReviewModelError("review_incomplete", provider_reason=provider_reason or "missing", provider_usage=provider_usage)
-        text = choice["message"]["content"]
+        text = choice["message"].get("content")
     try:
         payload = json.loads(text)
     except (json.JSONDecodeError, TypeError) as error:
@@ -340,18 +347,13 @@ async def review_generated_job(job: ImageJob) -> ImageJob:
                     model = candidate
                     attempt_started = time.perf_counter()
                     try:
-                        verdict = await _request_verdict(content, model, timeout=remaining, field_count=field_count)
+                        verdict = await _request_verdict(content, model, timeout=remaining / (len(models) - index), field_count=field_count)
                     except (httpx.HTTPError, TimeoutError, ValueError, KeyError, IndexError, TypeError, AttributeError) as error:
                         attempts.append({"model": model, "outcome": "failed", "failure_class": type(error).__name__,
                                          **_failure_diagnostics(error),
                                          "elapsed_ms": round((time.perf_counter() - attempt_started) * 1000)})
-                        stopped = (
-                            isinstance(error, ReviewModelError)
-                            and error.failure_code == "review_refused"
-                        ) or (
-                            isinstance(error, httpx.HTTPStatusError)
-                            and error.response.status_code in {401, 403}
-                        )
+                        stopped = (isinstance(error, ReviewModelError) and error.failure_code == "review_refused"
+                                   or not retryable(error, invalid_output=(ReviewModelError,)))
                         if stopped or index == len(models) - 1:
                             raise
                     else:

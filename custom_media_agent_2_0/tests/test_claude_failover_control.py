@@ -25,18 +25,15 @@ def configured(monkeypatch):
         "claude-code", "primary", {}, "offline"))
 
 
-@pytest.mark.parametrize("models,legacy,expected", [
-    (("custom-backup",), None, ["custom-backup"]),
-    ((), None, []),
-    (("gpt-6.1-sol", "kimi-k3"), None, ["gpt-6.1-sol", "kimi-k3"]),
-    (("primary", " custom ", "custom", ""), "legacy", ["custom", "legacy"]),
-    ((), "kimi-k3", ["kimi-k3"]),
-    (DEFAULT_CLAUDE_CODE_FALLBACK_MODELS, None, list(DEFAULT_CLAUDE_CODE_FALLBACK_MODELS)),
+@pytest.mark.parametrize("models,legacy", [
+    (("custom-backup",), None), ((), None), (("gpt-6.1-sol", "kimi-k3"), None),
+    (("primary", " custom ", "custom", ""), "legacy"), ((), "kimi-k3"),
+    (DEFAULT_CLAUDE_CODE_FALLBACK_MODELS, None),
 ])
-def test_queue_respects_configured_order_and_empty(monkeypatch, configured, models, legacy, expected):
+def test_queue_ignores_configured_order_and_empty(monkeypatch, configured, models, legacy):
     monkeypatch.setattr(c, "settings", replace(c.settings,
         claude_orchestrator_fallback_models=models, claude_orchestrator_fallback_model=legacy))
-    assert c._claude_code_model_fallback_queue() == expected
+    assert c._claude_code_model_fallback_queue() == ["kimi-k3", "gpt-6.1-sol"]
 
 
 def test_observer_claim_loss_prevents_next_stage_invocation(monkeypatch, configured, tmp_path):
@@ -153,8 +150,8 @@ def test_fallback_candidates_share_one_relay_budget(monkeypatch, configured, tmp
     monkeypatch.setattr(c, "_invoke_openai_compatible_stage_json", timeout)
     result, meta = c._invoke_claude_code_model_fallbacks(command=["never"], workspace=tmp_path,
         stage_name="intent", prompt="dummy", schema={}, deadline=clock[0] + parent_budget)
-    assert result is None and meta["attempts"] == 3
-    assert timeouts == pytest.approx([expected / 3] * 3)
+    assert result is None and meta["attempts"] == 2
+    assert timeouts == pytest.approx([expected / 2] * 2)
     assert clock[0] - 100 == pytest.approx(expected)
 
 
@@ -207,19 +204,16 @@ def test_summary_distinguishes_repeated_relay_starts_with_same_stage_name():
     assert _claude_progress_summary([first, first, second, second])["fallback_count"] == 2
 
 
-@pytest.mark.parametrize("failure,protocol", [
-    ("claude_process_cleanup_unconfirmed", "anthropic"),
-    ("openai_fallback_policy_refusal", "openai"),
-    ("openai_fallback_http_terminal", "openai"),
+@pytest.mark.parametrize("failure", [
+    "claude_process_cleanup_unconfirmed", "openai_fallback_policy_refusal", "openai_fallback_http_terminal",
 ])
-def test_terminal_backup_failure_does_not_restart_primary(monkeypatch, configured, tmp_path, failure, protocol):
+def test_terminal_backup_failure_does_not_restart_primary(monkeypatch, configured, tmp_path, failure):
     primary = Mock(side_effect=c.ClaudeInvocationError("claude_connection_error"))
     backup = Mock(side_effect=c.ClaudeInvocationError(failure, retryable=False))
     def claude(**kwargs):
         return backup(**kwargs) if kwargs.get("model_override") else primary(**kwargs)
     monkeypatch.setattr(c, "_invoke_claude_stage_json", claude)
     monkeypatch.setattr(c, "_invoke_openai_compatible_stage_json", backup)
-    monkeypatch.setattr(c, "_fallback_protocol_for_model", lambda _: protocol)
     with pytest.raises(c.ClaudeInvocationError, match=failure):
         c._invoke_checkpoint_stage_with_micro(command=["never"], workspace=tmp_path,
             stage_name="intent", schema={}, prompt="dummy", micro_prompt="micro", ultra_micro_prompt="ultra", trace=[])

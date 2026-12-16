@@ -4883,11 +4883,11 @@ def test_runtime_provider_settings_are_safe_and_take_effect(tmp_path):
         assert body["gemini_image_model"] == "gemini-image-test"
         assert body["gemini_image_base_url"] == "https://gemini-image.example.test"
         assert body["gemini_image_api_key_configured"] is True
-        assert body["default_llm_provider"] == "openai"
-        assert body["default_llm_model"] == "gpt-primary-test"
+        assert body["default_llm_provider"] == "anthropic"
+        assert body["default_llm_model"] == "claude-sonnet-5-5"
         assert body["openai_llm_model"] == "gpt-primary-test"
         assert body["kimi_llm_model"] == "kimi-for-coding-test"
-        assert body["backup_llm_model"] == "gpt-backup-test"
+        assert body["backup_llm_model"] == "kimi-k3"
         assert body["default_llm_model"] != body["default_image_model"]
         assert body["image_work_intensity"] == "studio"
         assert body["openai_base_url"] == "https://example.test/v1"
@@ -4954,7 +4954,7 @@ def test_runtime_provider_settings_are_safe_and_take_effect(tmp_path):
         settings.llm_gateway_base_url = original_gateway_base_url
 
 
-def test_runtime_provider_settings_accept_deepseek_route():
+def test_runtime_provider_settings_show_effective_route_after_legacy_update():
     client = TestClient(app)
     original_persist = settings.persist_runtime_settings
     original_llm_provider = settings.default_llm_provider
@@ -4984,12 +4984,12 @@ def test_runtime_provider_settings_accept_deepseek_route():
 
         assert response.status_code == 200
         body = response.json()
-        assert body["default_llm_provider"] == "openai"
-        assert body["default_llm_model"] == "deepseek-v4-pro-260425"
+        assert body["default_llm_provider"] == "anthropic"
+        assert body["default_llm_model"] == "claude-sonnet-5-5"
         assert body["backup_llm_provider"] == "openai"
-        assert body["backup_llm_model"] == "gpt-backup-test"
-        assert body["lab_llm_provider"] == "openai"
-        assert body["lab_llm_model"] == "deepseek-v4-pro-260425"
+        assert body["backup_llm_model"] == "kimi-k3"
+        assert body["lab_llm_provider"] == "anthropic"
+        assert body["lab_llm_model"] == "claude-sonnet-5-5"
     finally:
         settings.persist_runtime_settings = original_persist
         settings.default_llm_provider = original_llm_provider
@@ -5003,7 +5003,8 @@ def test_runtime_provider_settings_accept_deepseek_route():
         settings.lab_llm_model = original_lab_model
 
 
-def test_lab_text_uses_unified_models_and_image_planner_never_routes_to_deepseek():
+def test_lab_text_uses_unified_models_and_image_planner_never_routes_to_deepseek(monkeypatch):
+    monkeypatch.setattr(settings, "llm_gateway_base_url", "https://gateway.invalid/v1")
     original_lab_provider = settings.lab_llm_provider
     original_lab_vision_provider = settings.lab_vision_provider
     original_lab_doubao_key = settings.lab_doubao_vision_api_key
@@ -5037,9 +5038,9 @@ def test_lab_text_uses_unified_models_and_image_planner_never_routes_to_deepseek
             {"provider": "openai", "model": "kimi-k3"},
             {"provider": "openai", "model": "gpt-6.1-sol"},
         ]
-        assert [candidate["provider"] for candidate in image_candidates][:3] == ["doubao", "openai", "kimi"]
+        assert image_candidates == text_candidates
         assert "deepseek" not in {candidate["provider"] for candidate in image_candidates}
-        assert image_candidates[2]["model"] == "kimi-k2.6"
+        assert image_candidates[1]["model"] == "kimi-k3"
     finally:
         settings.lab_llm_provider = original_lab_provider
         settings.lab_vision_provider = original_lab_vision_provider
@@ -5054,15 +5055,17 @@ def test_lab_text_uses_unified_models_and_image_planner_never_routes_to_deepseek
         settings.llm_gateway_api_key = original_gateway_key
 
 
-def test_lab_status_reports_the_selected_openai_vision_route(monkeypatch):
+def test_lab_status_reports_the_effective_vision_route(monkeypatch):
+    monkeypatch.setattr(settings, "llm_gateway_api_key", "test")
+    monkeypatch.setattr(settings, "llm_gateway_base_url", "https://gateway.invalid/v1")
     monkeypatch.setattr(settings, "lab_vision_provider", "openai")
     monkeypatch.setattr(settings, "lab_openai_api_key", "sk-test-lab-openai")
     monkeypatch.setattr(settings, "openai_llm_model", "gpt-5.6-terra")
 
     status = alchemy_lab_llm_module.lab_llm_status()
 
-    assert status["vision_provider"] == "openai"
-    assert status["vision_model"] == "gpt-5.6-terra"
+    assert status["vision_provider"] == "anthropic"
+    assert status["vision_model"] == "claude-sonnet-5-5"
     assert status["vision_configured"] is True
 
 

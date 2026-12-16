@@ -8,7 +8,6 @@ import pytest
 
 from alchemy_creative_agent_3_0.app.llm_brain.adapter import V3LLMBrainAdapter  # noqa: F401
 from alchemy_creative_agent_3_0.app.product_api import service as service_module
-from alchemy_creative_agent_3_0.app.product_api import body_cross_view_review_provider as cross_view_module
 from alchemy_creative_agent_3_0.app.product_api.body_cross_view_review_provider import (
     OpenAICompatibleBodyCrossViewReviewProvider,
 )
@@ -20,41 +19,23 @@ from alchemy_creative_agent_3_0.app.visual_assets.body_proportion_evidence_profi
 )
 
 
-def test_factory_reads_existing_lab_vision_config_only_when_complete(monkeypatch) -> None:
-    values = {
-        "api_key": "configured",
-        "base_url": "https://vision.example/v1",
-        "model": "body-vision-model",
-    }
-    monkeypatch.setattr(
-        profile_module,
-        "_lab_vision_enabled",
-        lambda: True,
-    )
-    monkeypatch.setattr(profile_module, "_lab_vision_setting", values.get)
-
+def test_factory_reads_shared_gateway_only(monkeypatch):
+    monkeypatch.setenv("LLM_GATEWAY_API_KEY", "configured")
+    monkeypatch.setenv("LLM_GATEWAY_BASE_URL", "https://vision.example/v1")
+    monkeypatch.setenv("V3_LLM_BRAIN_MODEL", "kimi-k3")
     provider = profile_module.create_configured_body_source_analysis_provider()
-
     assert isinstance(provider, OpenAICompatibleBodySourceAnalysisProvider)
     assert provider.api_key == "configured"
     assert provider.base_url == "https://vision.example/v1"
-    assert provider.model == "body-vision-model"
+    assert provider.model == "claude-sonnet-5-5"
 
 
-@pytest.mark.parametrize("missing", ["api_key", "base_url", "model"])
-def test_factory_missing_any_lab_vision_setting_stays_unconfigured(
-    monkeypatch,
-    missing: str,
-) -> None:
-    values = {
-        "api_key": "configured",
-        "base_url": "https://vision.example/v1",
-        "model": "body-vision-model",
-    }
-    values[missing] = None
-    monkeypatch.setattr(profile_module, "_lab_vision_enabled", lambda: True)
-    monkeypatch.setattr(profile_module, "_lab_vision_setting", values.get)
-
+@pytest.mark.parametrize("missing", ["LLM_GATEWAY_API_KEY", "LLM_GATEWAY_BASE_URL"])
+def test_missing_gateway_stays_unconfigured(monkeypatch, missing):
+    monkeypatch.setenv("LLM_GATEWAY_API_KEY", "configured")
+    monkeypatch.setenv("LLM_GATEWAY_BASE_URL", "https://vision.example/v1")
+    monkeypatch.delenv(missing)
+    monkeypatch.setenv("LAB_VISION_PROVIDER", "kimi")
     assert profile_module.create_configured_body_source_analysis_provider() is None
 
 
@@ -72,15 +53,10 @@ def test_default_product_api_and_runtime_share_the_same_wired_analyzer(monkeypat
     assert service.scenario_runtime.body_proportion_source_analyzer is sentinel
 
 
-def test_default_product_api_wires_cross_view_reviewer_from_lab_vision_config(monkeypatch) -> None:
-    values = {
-        "api_key": "configured",
-        "base_url": "https://vision.example/v1",
-        "model": "body-vision-model",
-    }
-    monkeypatch.setattr(cross_view_module, "_lab_vision_enabled", lambda: True)
-    monkeypatch.setattr(cross_view_module, "_lab_vision_setting", values.get)
-
+def test_default_product_api_wires_cross_view_reviewer_from_gateway(monkeypatch):
+    monkeypatch.setenv("LLM_GATEWAY_API_KEY", "configured")
+    monkeypatch.setenv("LLM_GATEWAY_BASE_URL", "https://vision.example/v1")
+    monkeypatch.setenv("V3_LLM_BRAIN_MODEL", "gpt-6.1-sol")
     service = V3ProductApiService(body_proportion_source_analyzer=object())
 
     assert isinstance(
@@ -90,7 +66,7 @@ def test_default_product_api_wires_cross_view_reviewer_from_lab_vision_config(mo
     assert service.body_cross_view_review_provider.output_store is service.output_store
     assert service.body_cross_view_review_provider.api_key == "configured"
     assert service.body_cross_view_review_provider.base_url == "https://vision.example/v1"
-    assert service.body_cross_view_review_provider.model == "body-vision-model"
+    assert service.body_cross_view_review_provider.model == "claude-sonnet-5-5"
 
 
 def test_explicit_analyzer_injection_is_not_replaced_by_factory(monkeypatch) -> None:

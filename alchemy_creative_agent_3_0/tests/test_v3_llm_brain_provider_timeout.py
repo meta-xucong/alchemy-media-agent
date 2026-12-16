@@ -1080,7 +1080,7 @@ def test_stopped_timeout_gets_only_one_bounded_retry() -> None:
             )
         return {"ok": True}
 
-    provider._run_openai_compatible = one_transient_timeout
+    provider._run_anthropic_compatible = provider._run_openai_compatible = one_transient_timeout
     request = BrainRunRequest(
         user_input="Prepare one bounded Brain request.",
         stage="plan",
@@ -1199,7 +1199,7 @@ def test_real_image_provider_run_preserves_timeout_when_retry_hits_handoff_windo
             )
         return {"image_set_plan": {"image_count": 1, "shot_plan": ["complete"]}}
 
-    provider._run_openai_compatible = fake_openai_call
+    provider._run_anthropic_compatible = provider._run_openai_compatible = fake_openai_call
     request = BrainRunRequest(
         user_input="Prepare a real image.",
         stage="plan",
@@ -1245,7 +1245,7 @@ def test_real_image_provider_run_keeps_budget_when_shared_deadline_is_exhausted(
             first_content_observed=True,
         )
 
-    provider._run_openai_compatible = expires_shared_budget
+    provider._run_anthropic_compatible = provider._run_openai_compatible = expires_shared_budget
     request = BrainRunRequest(
         user_input="Prepare one bounded Brain request.",
         stage="plan",

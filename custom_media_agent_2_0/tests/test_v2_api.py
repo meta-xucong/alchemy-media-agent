@@ -3,6 +3,7 @@ from __future__ import annotations
 import base64
 import asyncio
 import json
+from dataclasses import replace as replace_settings
 import tempfile
 import zipfile
 from contextlib import contextmanager
@@ -1320,6 +1321,9 @@ def test_claude_inline_prompt_template_fast_path_compacts_to_single_case(tmp_pat
 
 
 def test_claude_inline_invocation_overrides_stale_output_token_env(monkeypatch, tmp_path: Path) -> None:
+    monkeypatch.setattr(claude_orchestrator_service, "settings", replace_settings(
+        settings, llm_gateway_base_url="https://gateway.invalid/v1", llm_gateway_api_key="offline",
+        claude_orchestrator_max_output_tokens=12288))
     old_limit = settings.claude_orchestrator_max_output_tokens
     object.__setattr__(settings, "claude_orchestrator_max_output_tokens", 12288)
     monkeypatch.setenv("CLAUDE_CODE_MAX_OUTPUT_TOKENS", "8192")
@@ -2633,8 +2637,8 @@ def test_runtime_model_settings_can_switch_v2_models() -> None:
     assert body["output_review_agent_enabled"] is True
     assert body["claude_orchestrator_enabled"] is True
     assert body["claude_orchestrator_model"] == "claude-sonnet-test"
-    assert body["claude_orchestrator_multimodal_model"] == "doubao-seed-2-0-lite-260428"
-    assert body["claude_orchestrator_fallback_models"] == ["gpt-6.1-sol", "gpt-custom-backup"]
+    assert body["claude_orchestrator_multimodal_model"] == "claude-sonnet-test"
+    assert body["claude_orchestrator_fallback_models"] == ["kimi-k3", "gpt-6.1-sol"]
     assert body["claude_checkpoint_orchestrator_enabled"] is True
     assert body["case_intelligence_provider"] == "claude-code"
     assert body["case_intelligence_model"] == "claude-sonnet-test"
@@ -2642,7 +2646,7 @@ def test_runtime_model_settings_can_switch_v2_models() -> None:
     status = client.get("/api/v2/orchestrator/status")
     assert status.status_code == 200
     assert status.json()["model"] == "claude-sonnet-test"
-    assert status.json()["multimodal_model"] == "doubao-seed-2-0-lite-260428"
+    assert status.json()["multimodal_model"] == "claude-sonnet-test"
     assert status.json()["timeout_seconds"] == settings.claude_orchestrator_timeout_seconds
     assert status.json()["max_output_tokens"] == settings.claude_orchestrator_max_output_tokens
     assert status.json()["checkpoint_enabled"] is True
@@ -5934,14 +5938,14 @@ def test_claude_failure_classifier_detects_reasoning_not_supported() -> None:
     assert failure == "claude_reasoning_not_supported"
 
 
-def test_claude_code_fallback_model_queue_uses_configured_selection() -> None:
+def test_claude_code_fallback_model_queue_rejects_configured_reordering() -> None:
     fresh_client()
     object.__setattr__(settings, "claude_orchestrator_fallback_model", None)
     object.__setattr__(settings, "claude_orchestrator_fallback_models", ("gpt-custom-backup", "gpt-6.1-sol"))
 
     queue = claude_orchestrator_service._claude_code_model_fallback_queue()
 
-    assert queue == ["gpt-custom-backup", "gpt-6.1-sol"]
+    assert queue == ["kimi-k3", "gpt-6.1-sol"]
 
 
 def test_selected_openai_model_fallback_uses_openai_compatible_checkpoint_lane(monkeypatch, tmp_path: Path) -> None:
@@ -6016,10 +6020,10 @@ def test_selected_openai_model_fallback_uses_openai_compatible_checkpoint_lane(m
     assert result is not None
     assert result["stage"] == "intent"
     assert result["mode"] == "smart_enhance"
-    assert meta["model"] == "gpt-6.1-sol"
+    assert meta["model"] == "kimi-k3"
     assert captured["url"] == "https://aiself.example.test/v1/chat/completions"
-    assert captured["payload"]["model"] == "gpt-6.1-sol"
-    assert captured["payload"]["reasoning_effort"] == "medium"
+    assert captured["payload"]["model"] == "kimi-k3"
+    assert captured["payload"]["reasoning_effort"] == "high"
     assert not {"temperature", "top_p", "top_k", "n", "presence_penalty", "frequency_penalty"} & set(captured["payload"])
     assert captured["payload"]["response_format"] == {"type": "json_object"}
     assert captured["headers"]["authorization"] == "Bearer one-unified-test-key"
@@ -6125,13 +6129,13 @@ def test_checkpoint_stage_emits_progress_events(monkeypatch, tmp_path) -> None:
     assert attempts == 1
     assert events[0]["status"] == "running"
     assert events[0]["stage_label"] == "意图与素材理解"
-    assert "Claude Code 主源" in str(events[0]["message"])
+    assert "主源 claude-sonnet-5-5" in str(events[0]["message"])
     assert events[-1]["status"] == "success"
     assert events[-1]["duration_ms"] >= 0
     assert "完成" in str(events[-1]["message"])
 
 
-def test_checkpoint_stage_external_primary_uses_isolated_no_effort_mode(monkeypatch, tmp_path) -> None:
+def test_checkpoint_stage_external_primary_cannot_override_claude(monkeypatch, tmp_path) -> None:
     fresh_client()
     object.__setattr__(settings, "claude_orchestrator_model", "deepseek-v4-pro-260425")
     calls: list[dict[str, object]] = []
@@ -6179,20 +6183,20 @@ def test_checkpoint_stage_external_primary_uses_isolated_no_effort_mode(monkeypa
         {
             "stage_name": "intent",
             "model_override": None,
-            "setting_sources_override": "project,local",
-            "include_effort": False,
-            "strip_model_fallback_env": True,
+            "setting_sources_override": None,
+            "include_effort": None,
+            "strip_model_fallback_env": None,
         }
     ]
     assert trace[-1]["provider"] == "claude-code-primary"
-    assert trace[-1]["model"] == "deepseek-v4-pro-260425"
+    assert trace[-1]["model"] == "claude-sonnet-5-5"
     assert events[0]["provider"] == "claude-code-primary"
-    assert events[0]["model"] == "deepseek-v4-pro-260425"
-    assert "主源 deepseek-v4-pro-260425" in str(events[0]["message"])
+    assert events[0]["model"] == "claude-sonnet-5-5"
+    assert "主源 claude-sonnet-5-5" in str(events[0]["message"])
     assert "Kimi 主源" not in str(events[0]["message"])
 
 
-def test_claude_source_selection_keeps_deepseek_for_text_only() -> None:
+def test_claude_source_selection_pins_claude_for_text_only() -> None:
     fresh_client()
     object.__setattr__(settings, "claude_orchestrator_model", "deepseek-v4-pro-260425")
     object.__setattr__(settings, "claude_orchestrator_multimodal_model", "doubao-seed-2-0-lite-260428")
@@ -6206,12 +6210,12 @@ def test_claude_source_selection_keeps_deepseek_for_text_only() -> None:
     )
 
     assert selection["provider"] == "claude-code-primary"
-    assert selection["model"] == "deepseek-v4-pro-260425"
+    assert selection["model"] == "claude-sonnet-5-5"
     assert selection["reason"] == "default_text_primary"
     assert selection["multimodal_requested"] is False
 
 
-def test_claude_source_selection_uses_doubao_for_uploaded_hard_reference() -> None:
+def test_claude_source_selection_pins_claude_for_uploaded_hard_reference() -> None:
     fresh_client()
     object.__setattr__(settings, "claude_orchestrator_model", "deepseek-v4-pro-260425")
     object.__setattr__(settings, "claude_orchestrator_multimodal_model", "doubao-seed-2-0-lite-260428")
@@ -6238,12 +6242,12 @@ def test_claude_source_selection_uses_doubao_for_uploaded_hard_reference() -> No
     )
 
     assert selection["provider"] == "claude-code-primary"
-    assert selection["model"] == "doubao-seed-2-0-lite-260428"
+    assert selection["model"] == "claude-sonnet-5-5"
     assert selection["reason"] == "provider_input_images_required"
     assert selection["multimodal_requested"] is True
 
 
-def test_checkpoint_stage_uses_workspace_multimodal_primary(monkeypatch, tmp_path) -> None:
+def test_checkpoint_stage_ignores_workspace_multimodal_primary(monkeypatch, tmp_path) -> None:
     fresh_client()
     object.__setattr__(settings, "claude_orchestrator_model", "deepseek-v4-pro-260425")
     (tmp_path / "claude_source_selection.json").write_text(
@@ -6301,17 +6305,17 @@ def test_checkpoint_stage_uses_workspace_multimodal_primary(monkeypatch, tmp_pat
     assert calls == [
         {
             "stage_name": "intent",
-            "model_override": "doubao-seed-2-0-lite-260428",
-            "setting_sources_override": "project,local",
-            "include_effort": False,
-            "strip_model_fallback_env": True,
+            "model_override": None,
+            "setting_sources_override": None,
+            "include_effort": None,
+            "strip_model_fallback_env": None,
         }
     ]
     assert trace[-1]["provider"] == "claude-code-primary"
-    assert trace[-1]["model"] == "doubao-seed-2-0-lite-260428"
+    assert trace[-1]["model"] == "claude-sonnet-5-5"
     assert trace[-1]["source_reason"] == "provider_input_images_required"
-    assert events[0]["model"] == "doubao-seed-2-0-lite-260428"
-    assert "主源 doubao-seed-2-0-lite-260428" in str(events[0]["message"])
+    assert events[0]["model"] == "claude-sonnet-5-5"
+    assert "主源 claude-sonnet-5-5" in str(events[0]["message"])
 
 
 def test_checkpoint_stage_required_multimodal_blocks_text_model_fallback_on_reasoning_error(
@@ -6361,7 +6365,7 @@ def test_checkpoint_stage_required_multimodal_blocks_text_model_fallback_on_reas
         )
 
     assert str(exc.value) == "claude_multimodal_required_unavailable:claude_reasoning_not_supported"
-    assert calls == [{"stage_name": "intent", "model_override": "doubao-seed-2-0-lite-260428"}]
+    assert calls == [{"stage_name": "intent", "model_override": None}]
     assert trace[-1]["text_fallback_blocked"] is True
     assert trace[-1]["failure_code"] == "claude_multimodal_required_unavailable:claude_reasoning_not_supported"
     assert all(item.get("provider") != "claude-code-model-fallback" for item in trace)
@@ -6417,8 +6421,8 @@ def test_checkpoint_stage_required_multimodal_structured_exhaustion_allows_check
     assert result is None
     assert attempts == 2
     assert calls == [
-        {"stage_name": "generation_decision", "model_override": "doubao-seed-2-0-lite-260428"},
-        {"stage_name": "generation_decision_micro_retry_1", "model_override": "doubao-seed-2-0-lite-260428"},
+        {"stage_name": "generation_decision", "model_override": None},
+        {"stage_name": "generation_decision_micro_retry_1", "model_override": None},
     ]
     assert trace[-1]["text_fallback_blocked"] is True
     assert trace[-1]["checkpoint_recovery_allowed"] is True
@@ -6426,7 +6430,7 @@ def test_checkpoint_stage_required_multimodal_structured_exhaustion_allows_check
     assert events[-1]["status"] == "missing_decision"
 
 
-def test_checkpoint_stage_kimi_primary_keeps_kimi_progress_label(monkeypatch, tmp_path) -> None:
+def test_checkpoint_stage_legacy_kimi_primary_reports_claude(monkeypatch, tmp_path) -> None:
     fresh_client()
     object.__setattr__(settings, "claude_orchestrator_model", "kimi-for-coding")
     events: list[dict[str, object]] = []
@@ -6458,9 +6462,9 @@ def test_checkpoint_stage_kimi_primary_keeps_kimi_progress_label(monkeypatch, tm
     )
 
     assert result is not None
-    assert events[0]["provider"] == "kimi"
-    assert events[0]["model"] == "kimi-for-coding"
-    assert "Kimi 主源" in str(events[0]["message"])
+    assert events[0]["provider"] == "claude-code-primary"
+    assert events[0]["model"] == "claude-sonnet-5-5"
+    assert "主源 claude-sonnet-5-5" in str(events[0]["message"])
 
 
 def test_checkpoint_stage_uses_claude_code_model_fallback_after_kimi_exhaustion(monkeypatch, tmp_path) -> None:

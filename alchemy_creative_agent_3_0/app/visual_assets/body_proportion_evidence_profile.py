@@ -8,6 +8,9 @@ adapter; when none is available the boundary fails closed.
 
 from __future__ import annotations
 
+from ..model_routing import v3_vision_gateway
+from ..structured_vision import visual_json
+
 import base64
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
@@ -490,9 +493,7 @@ class ConfiguredBodySourceAnalysisProvider:
 class OpenAICompatibleBodySourceAnalysisTransport:
     """Structured multimodal transport, separate from generated-output review.
 
-    This adapter has no review/output semantics and performs no retry or
-    fallback.  Image bytes are encoded only while constructing the upstream
-    request and the response is parsed immediately into a JSON object.
+    Inputs remain transient and unchanged across candidate attempts.
     """
 
     def __init__(
@@ -522,13 +523,6 @@ class OpenAICompatibleBodySourceAnalysisTransport:
         if not self.api_key or not self.base_url or not self.model:
             raise RuntimeError("body source analysis provider unavailable")
         try:
-            from openai import OpenAI
-
-            client = OpenAI(
-                api_key=self.api_key,
-                base_url=self.base_url,
-                max_retries=0,
-            )
             content: list[dict[str, Any]] = [
                 {"type": "input_text", "text": instructions}
             ]
@@ -540,31 +534,19 @@ class OpenAICompatibleBodySourceAnalysisTransport:
                         "image_url": f"data:{image.mime_type};base64,{encoded}",
                     }
                 )
-            response = client.responses.create(
-                model=self.model,
-                input=[{"role": "user", "content": content}],
-                text={
-                    "format": {
-                        "type": "json_schema",
-                        "name": (
-                            "body_morphology_analysis_v2"
-                            if self.profile_version == "v2"
-                            else "body_proportion_analysis_v1"
-                        ),
-                        "strict": True,
-                        "schema": (
-                            build_body_morphology_analysis_response_schema()
-                            if self.profile_version == "v2"
-                            else _build_body_analysis_response_schema()
-                        ),
-                    }
-                },
-                timeout=timeout_seconds,
-                max_output_tokens=1200,
+            return visual_json(
+                api_key=self.api_key, base_url=self.base_url, model=self.model,
+                timeout_seconds=timeout_seconds, content=content, max_tokens=1200,
+                schema=(build_body_morphology_analysis_response_schema()
+                        if self.profile_version == "v2" else _build_body_analysis_response_schema()),
+                parse=self._parse_output,
             )
+        except ValueError:
+            raise
         except Exception as exc:
             raise RuntimeError("body source analysis transport failed") from exc
-        output_text = str(getattr(response, "output_text", "") or "").strip()
+
+    def _parse_output(self, output_text: str) -> Mapping[str, Any]:
         shape_projector = (
             _safe_morphology_response_shape_projection
             if self.profile_version == "v2"
@@ -592,7 +574,16 @@ class OpenAICompatibleBodySourceAnalysisTransport:
             )
             raise ValueError("body source analysis response was empty")
         try:
-            return json.loads(output_text)
+            result = json.loads(output_text)
+            if self.profile_version == "v2":
+                parsed = OpenAICompatibleBodySourceAnalysisProvider._parse_morphology_response(result)
+                fields = build_body_morphology_analysis_response_schema()["properties"]
+                if any(parsed[key] not in prop["enum"] for key, prop in fields.items()):
+                    raise ValueError("invalid morphology band")
+            else:
+                parsed = OpenAICompatibleBodySourceAnalysisProvider._parse_response(result)
+                BodyProportionEvidenceBands.model_validate(parsed["allowed_bands"])
+            return parsed
         except (TypeError, ValueError) as exc:
             self.last_response_shape_projection["schema_code"] = (
                 "body_proportion_analysis_provider_unavailable"
@@ -600,7 +591,7 @@ class OpenAICompatibleBodySourceAnalysisTransport:
             self.last_response_value_projection["schema_code"] = (
                 "body_proportion_analysis_provider_unavailable"
             )
-            raise ValueError("body source analysis response was not valid JSON") from exc
+            raise ValueError("body source analysis response was invalid") from exc
 
 
 class OpenAICompatibleBodySourceAnalysisProvider:
@@ -958,41 +949,14 @@ class OpenAICompatibleBodySourceAnalysisProvider:
         return images
 
 
-def _lab_vision_enabled() -> bool:
-    """Read the existing V3 lab-vision enablement without owning its config."""
-
-    from ..shared_capabilities.visual_cluster.vision_provider import (
-        _lab_vision_enabled as read_lab_vision_enabled,
-    )
-
-    return bool(read_lab_vision_enabled())
-
-
-def _lab_vision_setting(field: str) -> Any:
-    """Read only the existing lab-vision route's safe setting fields."""
-
-    from ..shared_capabilities.visual_cluster.vision_provider import (
-        _lab_vision_setting as read_lab_vision_setting,
-    )
-
-    return read_lab_vision_setting(field)
-
-
 def create_configured_body_source_analysis_provider() -> (
     OpenAICompatibleBodySourceAnalysisProvider | None
 ):
     """Construct the Body analyzer only from a complete lab-vision route.
 
-    This is configuration wiring, not generated-output inspection.  It reads
-    only the existing lab-vision provider's credential/base/model resolution;
-    it never falls back to the DeepSeek text Brain or an image renderer.
+    A dedicated image renderer or legacy vision key cannot enable this provider.
     """
-
-    if not _lab_vision_enabled():
-        return None
-    api_key = _lab_vision_setting("api_key")
-    base_url = _lab_vision_setting("base_url")
-    model = _lab_vision_setting("model")
+    api_key, base_url, model = v3_vision_gateway()
     if not all(isinstance(value, str) and value.strip() for value in (api_key, base_url, model)):
         return None
     return OpenAICompatibleBodySourceAnalysisProvider(

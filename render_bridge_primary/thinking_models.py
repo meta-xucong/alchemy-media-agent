@@ -1,0 +1,63 @@
+"""Product-neutral inference policy. No rendering or product settings here."""
+from __future__ import annotations
+
+from urllib.parse import urlsplit
+
+import httpx
+
+CLAUDE = "claude-sonnet-5-5"
+STRUCTURED_CLAUDE = "claude-sonnet-5-5-alchemy-structured"
+KIMI = "kimi-k3"
+GPT = "gpt-6.1-sol"
+
+
+def is_aiself_gateway(base_url: str | None) -> bool:
+    gateway = urlsplit((base_url or "").strip())
+    return gateway.scheme == "https" and gateway.hostname == "aiself.vip"
+
+
+def claude_model(preferred: str | None, base_url: str | None) -> str:
+    if is_aiself_gateway(base_url):
+        return STRUCTURED_CLAUDE
+    name = (preferred or "").strip()
+    return name if name.lower().startswith("claude-") else CLAUDE
+
+
+def thinking_candidates(preferred: str | None, base_url: str | None) -> tuple[tuple[str, str], ...]:
+    """Only the Claude variant is configurable. Protocol is independent of rank."""
+    return (("anthropic", claude_model(preferred, base_url)), ("openai", KIMI), ("openai", GPT))
+
+
+def model_denied(body: object) -> bool:
+    if not isinstance(body, dict):
+        return False
+    error = body.get("error") if isinstance(body.get("error"), dict) else body
+    code = str(error.get("code") or error.get("type") or "").strip().lower()
+    scope = str(error.get("scope") or error.get("category") or "").strip().lower()
+    return code in {"model_not_found", "model_not_available", "model_access_denied", "model_permission"} and scope in {"model", "candidate"}
+
+
+def retryable(exc: BaseException, *, invalid_output: tuple[type[Exception], ...] = ()) -> bool:
+    """Advance only on a classified candidate failure, never on local errors."""
+    current = exc
+    for _ in range(8):
+        if isinstance(current, PermissionError) or not isinstance(current, Exception):
+            return False
+        response = getattr(current, "response", None)
+        status = getattr(response, "status_code", None) or getattr(current, "status_code", None)
+        if isinstance(status, int):
+            if status == 403:
+                try:
+                    return model_denied(response.json() if response is not None else getattr(current, "body", None))
+                except (ValueError, AttributeError, RuntimeError):
+                    return False
+            return status in (408, 425, 429) or 500 <= status < 600
+        if isinstance(current, (TimeoutError, httpx.TransportError, *invalid_output)):
+            return True
+        if type(current).__module__.startswith("openai") and type(current).__name__ in {"APIConnectionError", "APITimeoutError"}:
+            return True
+        cause = current.__cause__ or (None if current.__suppress_context__ else current.__context__)
+        if cause is None:
+            break
+        current = cause
+    return False

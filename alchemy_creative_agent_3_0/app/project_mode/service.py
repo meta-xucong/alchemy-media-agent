@@ -1102,10 +1102,8 @@ def doc281_general_source_registry_from_environment() -> Doc281GeneralSourceRegi
     ):
         return Doc281GeneralSourceRegistry()
     try:
-        from ..shared_capabilities.visual_cluster.vision_provider import _lab_vision_enabled, _lab_vision_setting
-        if not _lab_vision_enabled():
-            return Doc281GeneralSourceRegistry()
-        api_key, base_url, model = (_lab_vision_setting(field) for field in ("api_key", "base_url", "model"))
+        from ..model_routing import v3_vision_gateway
+        api_key, base_url, model = v3_vision_gateway()
         brain = OpenAICompatibleGeneralSourceSelectionBrain(
             api_key=api_key, base_url=base_url, model=model,
             timeout_seconds=float(os.getenv(

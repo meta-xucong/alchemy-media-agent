@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import json
-from types import SimpleNamespace
 
 import pytest
 
@@ -64,21 +63,14 @@ def test_doc281_source_evidence_text_parser_rejects_incomplete_private_or_invent
         semantic_response_from_text(raw)
 
 
-def test_doc281_chat_source_evidence_uses_strict_instruction_and_native_sampling() -> None:
+def test_doc281_source_evidence_uses_strict_instruction_and_native_sampling(monkeypatch) -> None:
     calls: list[dict[str, object]] = []
 
-    class _Completions:
-        def create(self, **kwargs: object) -> object:
-            calls.append(kwargs)
-            return SimpleNamespace(
-                choices=[
-                    SimpleNamespace(
-                        message=SimpleNamespace(content="```json\n" + _front_observation_text() + "\n```")
-                    )
-                ]
-            )
+    def observe(**kwargs):
+        calls.append(kwargs)
+        return "```json\n" + _front_observation_text() + "\n```"
 
-    client = SimpleNamespace(chat=SimpleNamespace(completions=_Completions()))
+    monkeypatch.setattr("alchemy_creative_agent_3_0.app.structured_vision._request_once", observe)
     analyzer = OpenAICompatibleSourceEvidenceAnalyzer(
         api_key="key",
         base_url="https://example.invalid/v1",
@@ -86,7 +78,7 @@ def test_doc281_chat_source_evidence_uses_strict_instruction_and_native_sampling
         preferred_protocol="chat",
     )
 
-    assert analyzer._call(client, "data:image/png;base64,AAAA") == {
+    assert analyzer.analyze(project_id="p", entries=[{"analysis_bytes": b"sample", "mime_type": "image/png"}])[0] == {
         "evidence_state": "observed",
         "subject_kind": "object_or_product",
         "view_kind": "front",
@@ -94,7 +86,7 @@ def test_doc281_chat_source_evidence_uses_strict_instruction_and_native_sampling
     }
     assert calls
     assert "temperature" not in calls[0]
-    message = calls[0]["messages"][0]["content"][0]["text"]  # type: ignore[index]
+    message = calls[0]["content"][0]["text"]  # type: ignore[index]
     assert "Allowed subject_kind values: object_or_product, person, brand_or_graphic." in message
     assert "Allowed affordances values: object_front_presentation" in message
 
@@ -109,11 +101,9 @@ def test_general_selection_uses_native_sampling_without_ecommerce_roles(monkeypa
 
     def observe(**kwargs):
         calls.append(kwargs)
-        return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=json.dumps(selection)))])
+        return json.dumps(selection)
 
-    monkeypatch.setattr("openai.OpenAI", lambda **kw: SimpleNamespace(
-        chat=SimpleNamespace(completions=SimpleNamespace(create=observe))
-    ))
+    monkeypatch.setattr("alchemy_creative_agent_3_0.app.structured_vision._request_once", observe)
     brain = OpenAICompatibleGeneralSourceSelectionBrain(
         api_key="test", base_url="https://example.invalid/v1", model="vision-test"
     )

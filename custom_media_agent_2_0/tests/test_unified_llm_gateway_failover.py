@@ -54,17 +54,14 @@ def test_v2_fallback_uses_selected_model_and_unified_gateway(monkeypatch) -> Non
         ),
     )
 
-    assert claude_orchestrator._claude_code_model_fallback_queue() == ["gpt-6.1-sol", "gpt-custom-backup"]  # noqa: SLF001
-    assert claude_orchestrator._claude_code_model_fallback_queue(exclude_model="gpt-6.1-sol") == ["gpt-custom-backup"]  # noqa: SLF001
-    assert claude_orchestrator._is_openai_compatible_fallback_model("gpt-custom-backup")  # noqa: SLF001
-    assert claude_orchestrator._is_openai_compatible_fallback_model("kimi-for-coding")  # noqa: SLF001
-    assert not claude_orchestrator._is_openai_compatible_fallback_model("claude-sonnet-5-5")  # noqa: SLF001
-    assert claude_orchestrator._fallback_protocol_for_model("claude-sonnet-5-5") == "anthropic"  # noqa: SLF001
-    assert claude_orchestrator._fallback_protocol_for_model("custom-model") is None  # noqa: SLF001
-    assert claude_orchestrator._claude_code_fallback_env_overrides() == {  # noqa: SLF001
-        "OPENAI_BASE_URL": "https://gateway.test/v1",
-        "OPENAI_API_KEY": "one-gateway-key",
-    }
+    assert claude_orchestrator._claude_code_model_fallback_queue() == ["kimi-k3", "gpt-6.1-sol"]  # noqa: SLF001
+    assert claude_orchestrator._claude_code_model_fallback_queue(exclude_model="gpt-6.1-sol") == ["kimi-k3", "gpt-6.1-sol"]  # noqa: SLF001
+    env = {"ANTHROPIC_MODEL": "kimi-k3", "CLAUDE_CODE_FALLBACK_MODEL": "custom-backup"}
+    claude_orchestrator._configure_wokey_cli(env, "claude-sonnet-5-5")
+    assert env["ANTHROPIC_MODEL"] == "claude-sonnet-5-5"
+    assert env["ANTHROPIC_API_KEY"] == "one-gateway-key"
+    assert env["ANTHROPIC_BASE_URL"] == "https://gateway.test"
+    assert "CLAUDE_CODE_FALLBACK_MODEL" not in env
     assert claude_orchestrator._claude_cli_gateway_base_url("https://gateway.test/v1") == "https://gateway.test"  # noqa: SLF001
 
 
@@ -89,7 +86,7 @@ def test_v2_claude_primary_requires_unified_gateway_before_cli_dispatch(monkeypa
         )
 
 
-def test_v2_legacy_fallback_appends_only_explicit_legacy_model(monkeypatch) -> None:
+def test_v2_legacy_fallback_cannot_add_another_model(monkeypatch) -> None:
     monkeypatch.setattr(
         claude_orchestrator,
         "settings",
@@ -101,8 +98,8 @@ def test_v2_legacy_fallback_appends_only_explicit_legacy_model(monkeypatch) -> N
     )
 
     assert claude_orchestrator._claude_code_model_fallback_queue() == [  # noqa: SLF001
+        "kimi-k3",
         "gpt-6.1-sol",
-        "gpt-4.1-legacy",
     ]
 
 
@@ -117,7 +114,6 @@ def test_v2_falls_through_kimi_to_gpt_after_eligible_kimi_failure(monkeypatch, t
     )
     monkeypatch.setattr(claude_orchestrator, "_claude_code_source_selection", lambda _workspace: SimpleNamespace(model="claude-sonnet-5-5"))
     monkeypatch.setattr(claude_orchestrator, "_claude_code_model_fallback_queue", lambda **_kwargs: ["kimi-k3", "gpt-6.1-sol"])
-    monkeypatch.setattr(claude_orchestrator, "_claude_code_fallback_env_overrides", lambda: {})
     calls: list[str] = []
 
     def invoke(*, model, **_kwargs):
@@ -146,7 +142,6 @@ def test_v2_kimi_timeout_keeps_a_bounded_slice_for_gpt(monkeypatch, tmp_path) ->
     )
     monkeypatch.setattr(claude_orchestrator, "_claude_code_source_selection", lambda _workspace: SimpleNamespace(model="claude-sonnet-5-5"))
     monkeypatch.setattr(claude_orchestrator, "_claude_code_model_fallback_queue", lambda **_kwargs: ["kimi-k3", "gpt-6.1-sol"])
-    monkeypatch.setattr(claude_orchestrator, "_claude_code_fallback_env_overrides", lambda: {})
     calls: list[tuple[str, float]] = []
     fake_clock = [0.0]
     monkeypatch.setattr(claude_orchestrator.time, "perf_counter", lambda: fake_clock[0])
@@ -252,7 +247,6 @@ def test_v2_model_fallback_stops_on_terminal_status_and_continues_on_transient(
     )
     monkeypatch.setattr(claude_orchestrator, "_claude_code_source_selection", lambda _workspace: SimpleNamespace(model="claude-sonnet-5-5"))
     monkeypatch.setattr(claude_orchestrator, "_claude_code_model_fallback_queue", lambda **_kwargs: ["gpt-6.1-sol", "gpt-custom-backup"])
-    monkeypatch.setattr(claude_orchestrator, "_claude_code_fallback_env_overrides", lambda: {})
     calls = []
 
     def invoke(*, model, **_kwargs):

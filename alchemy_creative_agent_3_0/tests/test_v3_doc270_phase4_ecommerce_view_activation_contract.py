@@ -9,7 +9,6 @@ from __future__ import annotations
 from copy import deepcopy
 import json
 from pathlib import Path
-import sys
 from types import SimpleNamespace
 from typing import Any
 
@@ -710,6 +709,8 @@ def test_doc270_phase4_environment_policy_rejects_static_profiles_and_missing_dy
         monkeypatch.delenv("ALCHEMY_DOC270_ECOMMERCE_SOURCE_ANALYSIS_API_KEY")
         monkeypatch.delenv("ALCHEMY_DOC270_ECOMMERCE_SOURCE_ANALYSIS_BASE_URL")
         monkeypatch.delenv("ALCHEMY_DOC270_ECOMMERCE_SOURCE_ANALYSIS_MODEL")
+        monkeypatch.delenv("LLM_GATEWAY_API_KEY", raising=False)
+        monkeypatch.delenv("LLM_GATEWAY_BASE_URL", raising=False)
         settings.lab_vision_enabled = False
         assert isinstance(issuer_from_environment(), DisabledEcommerceViewActivationIssuer)
 
@@ -718,6 +719,8 @@ def test_doc270_phase4_environment_policy_rejects_static_profiles_and_missing_dy
         settings.lab_doubao_vision_api_key = "test-lab-key"
         settings.lab_doubao_vision_base_url = "https://vision.example.test/v1"
         settings.lab_doubao_vision_model = "vision-test-model"
+        monkeypatch.setenv("LLM_GATEWAY_API_KEY", "example")
+        monkeypatch.setenv("LLM_GATEWAY_BASE_URL", "https://gateway.invalid/v1")
         configured = issuer_from_environment()
         health = ecommerce_view_activation_health()
     finally:
@@ -725,7 +728,7 @@ def test_doc270_phase4_environment_policy_rejects_static_profiles_and_missing_dy
             setattr(settings, key, value)
     assert isinstance(configured, ConfiguredEcommerceViewActivationIssuer)
     assert configured.capability(project_id="project_configured") == _CAPABILITY
-    assert configured.analyzer.preferred_protocol == "chat"
+    assert configured.analyzer.base_url == "https://gateway.invalid/v1"
     assert health == {
         "component": "doc270_ecommerce_source_analysis",
         "configured": True,
@@ -754,6 +757,8 @@ def test_doc270_bundled_policy_observes_independently_of_output_count(monkeypatc
         settings.lab_doubao_vision_api_key = "test-lab-key"
         settings.lab_doubao_vision_base_url = "https://vision.example.test/v1"
         settings.lab_doubao_vision_model = "vision-test-model"
+        monkeypatch.setenv("LLM_GATEWAY_API_KEY", "example")
+        monkeypatch.setenv("LLM_GATEWAY_BASE_URL", "https://gateway.invalid/v1")
         configured = issuer_from_environment()
     finally:
         for key, value in original.items():
@@ -764,176 +769,31 @@ def test_doc270_bundled_policy_observes_independently_of_output_count(monkeypatc
     assert not any(configured.supports_output_count(expected_output_count=n) for n in (False, 0, -1, 1.5))
 
 
-def test_doc270_phase4_analyzer_uses_chat_only_for_non_timeout_responses_rejection(monkeypatch) -> None:
-    calls: list[str] = []
+@pytest.mark.parametrize("failure,expected", [
+    (TimeoutError(), ["claude-sonnet-5-5", "kimi-k3"]),
+    (PermissionError(), ["claude-sonnet-5-5"]),
+    (RuntimeError("local"), ["claude-sonnet-5-5"]),
+])
+def test_doc270_compatibility_analyzer_keeps_gateway_order(monkeypatch, failure, expected):
+    calls = []
+    front = {"evidence_state": "observed", "subject_kind": "object_or_product",
+             "view_kind": "front", "affordances": ["object_front_presentation"]}
 
-    class BadRequestError(RuntimeError):
-        pass
+    def observe(**kwargs):
+        calls.append(kwargs["model"])
+        assert kwargs["max_tokens"] == E31_SOURCE_ANALYSIS_OUTPUT_TOKEN_BUDGET
+        assert "project_doc270" not in str(kwargs["content"])
+        assert "temperature" not in kwargs
+        if len(calls) == 1:
+            raise failure
+        return json.dumps(front)
 
-    class _Responses:
-        def create(self, **kwargs):  # noqa: ANN003
-            calls.append("responses")
-            assert kwargs["max_output_tokens"] == E31_SOURCE_ANALYSIS_OUTPUT_TOKEN_BUDGET
-            assert kwargs["max_output_tokens"] != 180
-            raise BadRequestError("responses endpoint unsupported")
-
-    class _ChatCompletions:
-        def create(self, **kwargs):  # noqa: ANN003
-            calls.append("chat")
-            assert kwargs["response_format"] == {"type": "json_object"}
-            assert kwargs["max_tokens"] == E31_SOURCE_ANALYSIS_OUTPUT_TOKEN_BUDGET
-            assert kwargs["max_tokens"] != 180
-            message = kwargs["messages"][0]["content"][0]["text"]
-            assert "exactly these four fields" in message
-            for field in ("evidence_state", "subject_kind", "view_kind", "affordances"):
-                assert field in message
-            for value in (
-                "object_or_product",
-                "person",
-                "brand_or_graphic",
-                "front",
-                "rear",
-                "detail_or_macro",
-                "environment_wide",
-                "packaging",
-                "object_front_presentation",
-                "object_back_or_structure",
-                "object_detail",
-                "environment",
-                "logo_or_mark",
-            ):
-                assert value in message
-            assert "project_doc270" not in message
-            return SimpleNamespace(
-                choices=[SimpleNamespace(message=SimpleNamespace(content=json.dumps({
-                    "evidence_state": "observed",
-                    "subject_kind": "object_or_product",
-                    "view_kind": "front",
-                    "affordances": ["object_front_presentation"],
-                })))]
-            )
-
-    class _Client:
-        responses = _Responses()
-        chat = SimpleNamespace(completions=_ChatCompletions())
-
-    monkeypatch.setitem(sys.modules, "openai", SimpleNamespace(OpenAI=lambda **_: _Client()))
+    monkeypatch.setattr("alchemy_creative_agent_3_0.app.structured_vision._request_once", observe)
     analyzer = OpenAICompatibleEcommerceSourceEvidenceAnalyzer(
-        api_key="test-key", base_url="https://vision.example.test/v1", model="vision-test"
-    )
-    result = analyzer.analyze(
-        project_id="project_doc270",
-        entries=[{"analysis_bytes": b"source", "mime_type": "image/png"}],
-    )
-    assert calls == ["responses", "chat"]
-    assert result == [{
-        "evidence_state": "observed",
-        "subject_kind": "object_or_product",
-        "view_kind": "front",
-        "affordances": ["object_front_presentation"],
-    }]
-
-
-def test_doc270_phase4_analyzer_does_not_resubmit_timeout_through_chat(monkeypatch) -> None:
-    calls: list[str] = []
-
-    class _Responses:
-        def create(self, **_kwargs):  # noqa: ANN003
-            calls.append("responses")
-            raise TimeoutError("request timed out")
-
-    class _ChatCompletions:
-        def create(self, **_kwargs):  # noqa: ANN003
-            calls.append("chat")
-            raise AssertionError("timeout must not be submitted through Chat")
-
-    class _Client:
-        responses = _Responses()
-        chat = SimpleNamespace(completions=_ChatCompletions())
-
-    monkeypatch.setitem(sys.modules, "openai", SimpleNamespace(OpenAI=lambda **_: _Client()))
-    analyzer = OpenAICompatibleEcommerceSourceEvidenceAnalyzer(
-        api_key="test-key", base_url="https://vision.example.test/v1", model="vision-test"
-    )
-    assert analyzer.analyze(
-        project_id="project_doc270",
-        entries=[{"analysis_bytes": b"source", "mime_type": "image/png"}],
-    ) is None
-    assert calls == ["responses"]
-
-
-def test_doc270_phase4_analyzer_does_not_resubmit_ordinary_responses_failure(monkeypatch) -> None:
-    calls: list[str] = []
-
-    class _Responses:
-        def create(self, **_kwargs):  # noqa: ANN003
-            calls.append("responses")
-            raise RuntimeError("upstream rejected this request")
-
-    class _ChatCompletions:
-        def create(self, **_kwargs):  # noqa: ANN003
-            calls.append("chat")
-            raise AssertionError("ordinary failure must not be submitted through Chat")
-
-    class _Client:
-        responses = _Responses()
-        chat = SimpleNamespace(completions=_ChatCompletions())
-
-    monkeypatch.setitem(sys.modules, "openai", SimpleNamespace(OpenAI=lambda **_: _Client()))
-    analyzer = OpenAICompatibleEcommerceSourceEvidenceAnalyzer(
-        api_key="test-key", base_url="https://vision.example.test/v1", model="vision-test"
-    )
-    assert analyzer.analyze(
-        project_id="project_doc270",
-        entries=[{"analysis_bytes": b"source", "mime_type": "image/png"}],
-    ) is None
-    assert calls == ["responses"]
-
-
-def test_doc270_phase4_lab_analyzer_uses_certified_chat_without_responses_attempt(monkeypatch) -> None:
-    calls: list[str] = []
-
-    class _Responses:
-        def create(self, **_kwargs):  # noqa: ANN003
-            calls.append("responses")
-            raise AssertionError("LAB route must use its certified Chat protocol directly")
-
-    class _ChatCompletions:
-        def create(self, **kwargs):  # noqa: ANN003
-            calls.append("chat")
-            assert kwargs["response_format"] == {"type": "json_object"}
-            assert kwargs["max_tokens"] == E31_SOURCE_ANALYSIS_OUTPUT_TOKEN_BUDGET
-            assert kwargs["max_tokens"] != 180
-            return SimpleNamespace(
-                choices=[SimpleNamespace(message=SimpleNamespace(content=json.dumps({
-                    "evidence_state": "observed",
-                    "subject_kind": "object_or_product",
-                    "view_kind": "front",
-                    "affordances": ["object_front_presentation"],
-                })))]
-            )
-
-    class _Client:
-        responses = _Responses()
-        chat = SimpleNamespace(completions=_ChatCompletions())
-
-    monkeypatch.setitem(sys.modules, "openai", SimpleNamespace(OpenAI=lambda **_: _Client()))
-    analyzer = OpenAICompatibleEcommerceSourceEvidenceAnalyzer(
-        api_key="test-key",
-        base_url="https://vision.example.test/v1",
-        model="vision-test",
-        preferred_protocol="chat",
-    )
-    assert analyzer.analyze(
-        project_id="project_doc270",
-        entries=[{"analysis_bytes": b"source", "mime_type": "image/png"}],
-    ) == [{
-        "evidence_state": "observed",
-        "subject_kind": "object_or_product",
-        "view_kind": "front",
-        "affordances": ["object_front_presentation"],
-    }]
-    assert calls == ["chat"]
+        api_key="test-key", base_url="https://vision.example.test/v1", model="kimi-k3", preferred_protocol="chat")
+    result = analyzer.analyze(project_id="project_doc270", entries=[{"analysis_bytes": b"abc", "mime_type": "image/png"}])
+    assert calls == expected
+    assert result == ([front] if len(expected) == 2 else None)
 
 
 @pytest.mark.parametrize(
@@ -961,20 +821,14 @@ def test_doc270_phase4_lab_analyzer_uses_certified_chat_without_responses_attemp
         },
     ],
 )
-def test_doc270_phase4_lab_chat_analyzer_rejects_noncompliant_json_without_retry(monkeypatch, payload) -> None:  # noqa: ANN001
+def test_doc270_phase4_analyzer_rejects_noncompliant_json_across_all_candidates(monkeypatch, payload) -> None:  # noqa: ANN001
     calls: list[dict[str, Any]] = []
 
-    class _ChatCompletions:
-        def create(self, **kwargs):  # noqa: ANN003
-            calls.append(kwargs)
-            return SimpleNamespace(
-                choices=[SimpleNamespace(message=SimpleNamespace(content=json.dumps(payload)))]
-            )
+    def observe(**kwargs):
+        calls.append(kwargs)
+        return json.dumps(payload)
 
-    class _Client:
-        chat = SimpleNamespace(completions=_ChatCompletions())
-
-    monkeypatch.setitem(sys.modules, "openai", SimpleNamespace(OpenAI=lambda **_: _Client()))
+    monkeypatch.setattr("alchemy_creative_agent_3_0.app.structured_vision._request_once", observe)
     analyzer = OpenAICompatibleEcommerceSourceEvidenceAnalyzer(
         api_key="test-key",
         base_url="https://vision.example.test/v1",
@@ -985,7 +839,7 @@ def test_doc270_phase4_lab_chat_analyzer_rejects_noncompliant_json_without_retry
         project_id="project_doc270",
         entries=[{"analysis_bytes": b"synthetic-64x64-png", "mime_type": "image/png"}],
     ) is None
-    assert len(calls) == 1
+    assert [call["model"] for call in calls] == ["claude-sonnet-5-5", "kimi-k3", "gpt-6.1-sol"]
 
 
 def test_doc270_phase4_private_store_freezes_nested_records_and_persists_outside_project_json(tmp_path) -> None:

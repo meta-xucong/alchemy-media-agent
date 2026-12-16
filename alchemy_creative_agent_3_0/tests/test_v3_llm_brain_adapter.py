@@ -419,7 +419,7 @@ def test_creative_exploration_finalizer_uses_delivered_concept_evidence(monkeypa
     ("wrong_axis", "valid", [False, True]),
     ("wrong_slot", "valid", [False, True]),
     ("bad_receipt", "valid", [False, True]),
-    ("wrong_axis", "wrong_axis", [False, True]),
+    ("wrong_axis", "wrong_axis", [0, 1, 2]),
         ("refused", "unused", [False]),
 ])
 def test_creative_exploration_targets_only_rejected_output(monkeypatch, claude_result, kimi_result, expected_calls):
@@ -475,8 +475,8 @@ def test_creative_exploration_targets_only_rejected_output(monkeypatch, claude_r
         full_calls.append(unchanged)
         return deepcopy(original)
 
-    def run_repair(repair, *, backup):
-        calls.append(backup)
+    def run_repair(repair, *, candidate_index):
+        calls.append(candidate_index)
         model_payload = json.loads(build_remote_payload(repair))
         wire_payloads.append(model_payload)
         assert repair.requested_image_count == 2
@@ -492,7 +492,7 @@ def test_creative_exploration_targets_only_rejected_output(monkeypatch, claude_r
         assert shapes["canonical_provider_prompts"]["items"]["properties"]["output_index"]["enum"] == [2]
         assert shapes["creative_exploration_contrasts"]["required"] == ["2"]
 
-        result = kimi_result if backup else claude_result
+        result = kimi_result if candidate_index else claude_result
         if result == "refused":
             raise BrainPolicyRefusalError("Provider refused")
         row = deepcopy(original["canonical_provider_prompts"][1])
@@ -549,8 +549,8 @@ def generic_brain_gateway(monkeypatch):
     ("claude-sonnet-5-5", "plan", False, True, "claude-sonnet-5-5-alchemy-structured"),
     ("claude-sonnet-5-5", "plan", False, False, "claude-sonnet-5-5"),
     ("claude-sonnet-5-5", "provider_prompt_human_naturalness_resign", True, True, "claude-sonnet-5-5"),
-    ("kimi-k3", "provider_prompt_finalize", True, True, "kimi-k3"),
-    ("kimi-k3", "plan", False, True, "kimi-k3"),
+    ("kimi-k3", "provider_prompt_finalize", True, True, "claude-sonnet-5-5-alchemy-structured"),
+    ("kimi-k3", "plan", False, True, "claude-sonnet-5-5-alchemy-structured"),
 ])
 def test_v3_first_brain_call_uses_structured_claude_route_only_when_applicable(
     monkeypatch, primary, stage, has_history, require_real_images, expected,
@@ -623,12 +623,13 @@ def test_targeted_exploration_repair_uses_one_attempt_per_configured_route(monke
 
     monkeypatch.setattr(V3LLMBrainProvider, "_run_remote_attempt", run_attempt)
     provider = V3LLMBrainProvider()
-    for backup, expected_model in ((False, "claude-sonnet-5-5-alchemy-structured"), (True, "kimi-k3")):
-        response = provider.run_targeted_exploration_repair(request, backup=backup)
+    for index, expected_model in enumerate(("claude-sonnet-5-5-alchemy-structured", "kimi-k3", "gpt-6.1-sol")):
+        response = provider.run_targeted_exploration_repair(request, candidate_index=index)
         assert pop_transport_receipt(response)["selected_model"] == expected_model
     assert calls == [
         ("claude-sonnet-5-5-alchemy-structured", "_run_anthropic_compatible"),
         ("kimi-k3", "_run_openai_compatible"),
+        ("gpt-6.1-sol", "_run_openai_compatible"),
     ]
 
 
@@ -2390,12 +2391,12 @@ def test_v3_terminal_failure_retains_bounded_four_model_attempts(monkeypatch) ->
     with pytest.raises(Unavailable) as failure:
         provider.run(request)
     receipt = providers.transport_failure_receipt(failure.value)
-    assert calls == ["claude-sonnet-5-5", "kimi-k3", "gpt-custom-backup", "gpt-6.1-sol"]
+    assert calls == ["claude-sonnet-5-5", "kimi-k3", "gpt-6.1-sol"]
     assert receipt["primary_model"] == "claude-sonnet-5-5"
     assert receipt["selected_model"] == "gpt-6.1-sol"
     assert receipt["fallback_used"] is True
-    assert [item["outcome"] for item in receipt["model_attempts"]] == ["failed"] * 4
-    assert [item["failure_class"] for item in receipt["model_attempts"]] == ["retryable_upstream"] * 4
+    assert [item["outcome"] for item in receipt["model_attempts"]] == ["failed"] * 3
+    assert [item["failure_class"] for item in receipt["model_attempts"]] == ["retryable_upstream"] * 3
     assert "Do not persist this prompt" not in str(receipt)
     assert "private upstream body" not in str(receipt)
     assert "secret" not in str(receipt)
@@ -2516,6 +2517,15 @@ def test_remote_brain_requires_explicit_gateway_base_url(monkeypatch) -> None:
         provider._credentials()
 
 
+def _openai_transport(model: str):
+    """Exercise one protocol adapter directly, without changing production routing."""
+    from alchemy_creative_agent_3_0.app.llm_brain.providers import _configured_reasoning_effort
+    provider = V3LLMBrainProvider()
+    provider.model, provider.provider = model, "openai"
+    provider.reasoning_effort = _configured_reasoning_effort(provider.provider)
+    return provider
+
+
 def test_unified_gpt_fallback_uses_chat_completions_transport(monkeypatch) -> None:
     """GPT-6.1-sol uses the same canonical key on the compatible chat route."""
 
@@ -2538,7 +2548,7 @@ def test_unified_gpt_fallback_uses_chat_completions_transport(monkeypatch) -> No
     monkeypatch.setenv("V3_LLM_BRAIN_TRANSPORT", "chat_stream")
     monkeypatch.setattr(brain_providers, "_collect_openai_chat_completion_stream", fake_stream)
 
-    provider = V3LLMBrainProvider()
+    provider = _openai_transport("gpt-6.1-sol")
     result = provider._run_openai_compatible(  # noqa: SLF001 - provider transport contract
         BrainRunRequest(user_input="Create one remote photography direction.")
     )
@@ -2572,7 +2582,7 @@ def test_v3_kimi_k3_uses_supported_chat_controls_without_sampling_fields(monkeyp
     monkeypatch.setenv("LLM_GATEWAY_BASE_URL", "https://brain.example.test/v1")
     monkeypatch.setattr(brain_providers, "_collect_openai_chat_completion_stream", fake_stream)
 
-    provider = V3LLMBrainProvider()
+    provider = _openai_transport("kimi-k3")
     assert provider._run_openai_compatible(  # noqa: SLF001
         BrainRunRequest(user_input="Make a visual plan.")
     ) == {"remote": True}
@@ -2610,7 +2620,7 @@ def test_v3_kimi_k3_nonstream_payload_keeps_legal_effort_and_token_field(monkeyp
     monkeypatch.setenv("LLM_GATEWAY_BASE_URL", "https://brain.example.test/v1")
     monkeypatch.setitem(sys.modules, "openai", SimpleNamespace(OpenAI=FakeOpenAI))
 
-    result = V3LLMBrainProvider().run(BrainRunRequest(user_input="Create a visual plan."))
+    result = _openai_transport("kimi-k3")._run_single_model(BrainRunRequest(user_input="Create a visual plan."))
 
     assert result["remote"] is True
     assert len(calls) == 1
@@ -2698,7 +2708,7 @@ def test_v3_gpt6_responses_transport_uses_responses_effort_and_no_sampling_field
     monkeypatch.setenv("LLM_GATEWAY_BASE_URL", "https://brain.example.test/v1")
     monkeypatch.setitem(sys.modules, "openai", SimpleNamespace(OpenAI=FakeOpenAI))
 
-    provider = V3LLMBrainProvider()
+    provider = _openai_transport("gpt-6.1-sol")
     assert provider._run_openai_compatible(  # noqa: SLF001
         BrainRunRequest(user_input="Make a visual plan.")
     ) == {"remote": True}
@@ -2757,7 +2767,7 @@ def test_openai_brain_negotiates_chat_when_gateway_rejects_responses(monkeypatch
     monkeypatch.setitem(sys.modules, "openai", SimpleNamespace(OpenAI=FakeOpenAI))
     monkeypatch.setattr(brain_providers, "_collect_openai_chat_completion_stream", fake_stream)
 
-    result = V3LLMBrainProvider().run(
+    result = _openai_transport("gpt-5.6-terra")._run_single_model(
         BrainRunRequest(user_input="Create one remote photography direction.")
     )
 
@@ -2807,7 +2817,7 @@ def test_openai_brain_uses_portable_chat_transport_by_default(monkeypatch) -> No
     monkeypatch.setitem(sys.modules, "openai", SimpleNamespace(OpenAI=FakeOpenAI))
     monkeypatch.setattr(brain_providers, "_collect_openai_chat_completion_stream", fake_stream)
 
-    result = V3LLMBrainProvider()._run_openai_compatible(  # noqa: SLF001 - transport contract
+    result = _openai_transport("gpt-6.1-sol")._run_openai_compatible(  # noqa: SLF001 - transport contract
         BrainRunRequest(user_input="Create one remote photography direction.")
     )
 
@@ -3473,7 +3483,7 @@ def test_openai_brain_can_use_codex_compatible_complete_chat_transport(monkeypat
     monkeypatch.setattr(settings, "openai_llm_model", "gpt-5.6-terra")
     monkeypatch.setitem(sys.modules, "openai", SimpleNamespace(OpenAI=FakeOpenAI))
 
-    result = V3LLMBrainProvider().run(
+    result = _openai_transport("gpt-5.6-terra")._run_single_model(
         BrainRunRequest(user_input="Create one remote photography direction.")
     )
 
@@ -3524,7 +3534,7 @@ def test_gpt6_nonstream_chat_uses_max_completion_tokens(monkeypatch) -> None:
     monkeypatch.setattr(settings, "default_llm_provider", "openai")
     monkeypatch.setitem(sys.modules, "openai", SimpleNamespace(OpenAI=FakeOpenAI))
 
-    result = V3LLMBrainProvider().run(BrainRunRequest(user_input="Create a visual plan."))
+    result = _openai_transport("gpt-6.1-sol")._run_single_model(BrainRunRequest(user_input="Create a visual plan."))
 
     assert result["remote"] is True
     assert len(calls) == 1
@@ -3844,7 +3854,7 @@ def test_remote_brain_stops_after_one_output_token_truncation(monkeypatch) -> No
     }
 
 
-def test_remote_brain_model_id_selects_protocol_and_uses_unified_credentials(monkeypatch) -> None:
+def test_remote_brain_uses_claude_first_and_uses_unified_credentials(monkeypatch) -> None:
     from app.config import settings
 
     monkeypatch.setenv("V3_LLM_BRAIN_PROVIDER", "openai")
@@ -3858,20 +3868,20 @@ def test_remote_brain_model_id_selects_protocol_and_uses_unified_credentials(mon
 
     provider = V3LLMBrainProvider()
 
-    assert provider.provider == "openai"
-    assert provider.model == "gpt-6.1-sol"
+    assert provider.provider == "anthropic"
+    assert provider.model == "claude-sonnet-5-5"
     api_key, base_url = provider._credentials()  # noqa: SLF001 - configuration boundary assertion
     assert api_key == "unified-key"
     assert base_url == "https://unified.example.test/v1"
 
 
-def test_remote_brain_unknown_model_route_fails_closed(monkeypatch) -> None:
+def test_remote_brain_unknown_model_cannot_override_primary(monkeypatch) -> None:
     monkeypatch.setenv("V3_LLM_BRAIN_REMOTE_ENABLED", "true")
     monkeypatch.setenv("V3_LLM_BRAIN_MODEL", "custom-unmapped-model")
     provider = V3LLMBrainProvider()
 
-    assert provider.provider == "unsupported"
-    assert provider.availability(force=True)["reason_code"] == "unsupported_model_route"
+    assert provider.provider == "anthropic"
+    assert provider.model == "claude-sonnet-5-5"
 
 
 def test_remote_brain_rejects_internally_inconsistent_image_set_plan(monkeypatch) -> None:

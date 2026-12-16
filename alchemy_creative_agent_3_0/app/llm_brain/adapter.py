@@ -60,7 +60,9 @@ from .finalizer_lifecycle import (
     build_remote_brain_finalizer_lifecycle,
     safe_remote_brain_finalizer_lifecycle,
 )
+from ..model_routing import build_v3_model_candidates
 from .providers import (
+    _is_model_failover_eligible,
     BrainCreativeExplorationRepairExhausted,
     BrainCreativeExplorationSignoffInvalid,
     BrainDevelopmentalAgeDecisionMissing,
@@ -936,10 +938,12 @@ class V3LLMBrainAdapter:
             "V3 creative exploration targeted repair: job=%s outputs=%s", request.job_id, errors,
         )
         last_failure: Exception = first_error
-        for attempt, backup in enumerate((False, True), start=1):
+        route = build_v3_model_candidates(None, None)
+        for candidate_index in range(len(route)):
+            attempt = 1 + candidate_index
             started = time.perf_counter()
             try:
-                partial = run_repair(repair_request, backup=backup)
+                partial = run_repair(repair_request, candidate_index=candidate_index)
                 receipt = _with_elapsed_transport_receipt(
                     pop_transport_receipt(partial) if isinstance(partial, dict) else {},
                     stage=request.stage, elapsed_ms=_elapsed_ms(started),
@@ -950,6 +954,8 @@ class V3LLMBrainAdapter:
             except (BrainPolicyRefusalError, BrainExecutionBudgetExceeded, BrainPromptRequestContractInvalid):
                 raise
             except (BrainProviderError, BrainProviderUnavailable) as failure:
+                if not isinstance(failure, BrainPromptContractInvalid) and not _is_model_failover_eligible(failure):
+                    raise
                 last_failure = failure
                 continue
             return signed, {
@@ -957,10 +963,11 @@ class V3LLMBrainAdapter:
                 "canonical_prompt_signoff_recovery_attempted": True,
                 "canonical_prompt_signoff_recovery_succeeded": True,
                 "creative_exploration_repaired_output_indices": indices,
-                "creative_exploration_repair_used_kimi": backup,
+                "creative_exploration_repair_used_kimi": candidate_index == 1,
+                "creative_exploration_repair_model": receipt.get("selected_model") or route[candidate_index][1],
             }
         raise BrainCreativeExplorationRepairExhausted(
-            "Neither targeted exploration repair passed validation."
+            "No targeted exploration repair passed validation."
         ) from last_failure
 
     def _validate_finalizer_response(

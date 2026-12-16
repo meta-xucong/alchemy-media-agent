@@ -4,6 +4,7 @@ import json
 import os
 from typing import Any
 
+from app.services.model_routing import configured_fallback_models, resolve_claude_model, visual_review_models
 from app.config import settings
 from app.schemas import V2RuntimeModelSettingsRequest, V2RuntimeModelSettingsResponse
 
@@ -85,18 +86,18 @@ def get_runtime_model_settings() -> V2RuntimeModelSettingsResponse:
         gemini_base_url_configured=bool(settings.gemini_base_url),
         default_agent_model=settings.default_agent_model,
         output_review_agent_enabled=settings.output_review_agent_enabled,
-        output_review_agent_model=settings.output_review_agent_model,
+        output_review_agent_model=visual_review_models(settings)[0],
         claude_orchestrator_enabled=settings.claude_orchestrator_enabled,
         claude_orchestrator_cli=settings.claude_orchestrator_cli,
-        claude_orchestrator_model=settings.claude_orchestrator_model,
-        claude_orchestrator_multimodal_model=settings.claude_orchestrator_multimodal_model,
-        claude_orchestrator_fallback_model=settings.claude_orchestrator_fallback_model,
+        claude_orchestrator_model=resolve_claude_model(settings, settings.claude_orchestrator_model),
+        claude_orchestrator_multimodal_model=visual_review_models(settings)[0],
+        claude_orchestrator_fallback_model=configured_fallback_models(settings)[0],
         claude_orchestrator_effort=settings.claude_orchestrator_effort,
         claude_orchestrator_tools=settings.claude_orchestrator_tools,
         claude_orchestrator_timeout_seconds=settings.claude_orchestrator_timeout_seconds,
         claude_orchestrator_max_output_tokens=settings.claude_orchestrator_max_output_tokens,
         claude_checkpoint_orchestrator_enabled=settings.claude_checkpoint_orchestrator_enabled,
-        claude_orchestrator_fallback_models=list(settings.claude_orchestrator_fallback_models),
+        claude_orchestrator_fallback_models=configured_fallback_models(settings),
         llm_gateway_api_key_configured=bool(settings.llm_gateway_api_key),
         llm_gateway_base_url=settings.llm_gateway_base_url,
         case_intelligence_provider=settings.case_intelligence_provider,  # type: ignore[arg-type]

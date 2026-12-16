@@ -2,9 +2,7 @@
 from __future__ import annotations
 
 import json
-from types import SimpleNamespace
 
-import openai
 import pytest
 
 from app import main as gateway
@@ -37,14 +35,14 @@ def setup_case(tmp_path, monkeypatch, observations, *, model="vision-test"):
     monkeypatch.delenv("ALCHEMY_DOC270_ECOMMERCE_VIEW_POLICY_PATH", raising=False)
     for suffix in ("API_KEY", "BASE_URL", "MODEL"):
         monkeypatch.delenv("ALCHEMY_DOC270_ECOMMERCE_SOURCE_ANALYSIS_" + suffix, raising=False)
-    monkeypatch.setattr(
-        "alchemy_creative_agent_3_0.app.project_mode.ecommerce_view_activation._existing_v3_lab_vision_route",
-        lambda: ("fake", "https://example.invalid/v1", model),
-    )
+    monkeypatch.setenv("LLM_GATEWAY_API_KEY", "fake")
+    monkeypatch.setenv("LLM_GATEWAY_BASE_URL", "https://example.invalid/v1")
+    monkeypatch.setenv("V3_LLM_BRAIN_MODEL", model)
     calls = []
 
     def observe(**kw):
-        index = len(calls)
+        # A retry is another observation of the same original.
+        index = sum(call["protocol"] == "anthropic" for call in calls) - int(kw["protocol"] != "anthropic")
         calls.append(kw)
         item = observations[index]
         if isinstance(item, Exception):
@@ -53,13 +51,9 @@ def setup_case(tmp_path, monkeypatch, observations, *, model="vision-test"):
             raise Rejected("sampling control rejected")
         subject, view, affordance = item
         data = dict(evidence_state="observed", subject_kind=subject, view_kind=view, affordances=[affordance])
-        return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=json.dumps(data)))])
+        return json.dumps(data)
 
-    def client(**kw):
-        assert kw["max_retries"] == 0
-        return SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=observe)))
-
-    monkeypatch.setattr(openai, "OpenAI", client)
+    monkeypatch.setattr("alchemy_creative_agent_3_0.app.structured_vision._request_once", observe)
     monkeypatch.setattr(h.project_service, "ecommerce_view_activation_issuer", issuer_from_environment())
     monkeypatch.setattr(gateway, "v3_route_handlers", h)
     monkeypatch.setattr(h.service.scenario_runtime, "generate_job", lambda *a, **k: pytest.fail("image call"))
@@ -159,7 +153,11 @@ def test_source_failure_survives_planning_poll_and_reopen_without_dispatch(tmp_p
         assert item.get("failure_code") == code
         assert "private provider content" not in str(item)
     assert not ps._require_project(pid).job_ids
-    assert len(calls) == 1
+    assert [call["model"] for call in calls] == (
+        ["claude-sonnet-5-5", "kimi-k3", "gpt-6.1-sol"]
+        if isinstance(failure, TimeoutError) or getattr(failure, "status_code", 0) in {429, 503}
+        else ["claude-sonnet-5-5"]
+    )
     assert not ps.project_store.list_private_records(pid, "doc270_phase4_resolution_decisions")
 
 
