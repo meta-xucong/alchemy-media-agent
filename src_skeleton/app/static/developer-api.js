@@ -362,7 +362,7 @@ export async function runV3({ mode, taskFile, apiKey: API_KEY, prompt: PROMPT = 
       jobId = op.job_id;
     }
     const jobPath = root + "/jobs/" + jobId;
-    const job = await call(jobPath, { stage: "generation", taskId: jobId },
+    const job = await call(fresh ? jobPath : jobPath + "?read_only=true", { stage: "generation", taskId: jobId },
       d => d.job_id === jobId && d.status ? "" : "job_id / status");
     console.log("job", jobId, job.status);
     if (["generated", "selected", "completed"].includes(job.status)) {

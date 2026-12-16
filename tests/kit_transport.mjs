@@ -71,7 +71,10 @@ globalThis.fetch = async (uri, opts) => {
   if (route === "GET /v1/image/jobs/job1")
     return reply({id:"job1",status:"ready",outputs:[{url:"/v1/outputs/out1/download"}]});
   if (route === "GET " + v3 + "/projects/p1/planning-operations/op1") return reply({operation_id:"op1",job_id:"job1"});
-  if (route === "GET " + v3 + "/jobs/job1") return reply({job_id:"job1",status:"generated"});
+  if (route === "GET " + v3 + "/jobs/job1") {
+    assert.equal(url.search, "?read_only=true");
+    return reply({job_id:"job1",status:"generated"});
+  }
   if (route === "GET " + v3 + "/jobs/job1/export")
     return reply({manifest:{generated_assets:[{download_url:v3+"/outputs/out1/download"}]}});
   if (route === "GET /v1/outputs/out1/download" || route === "GET " + v3 + "/outputs/out1/download") return new Response(png);

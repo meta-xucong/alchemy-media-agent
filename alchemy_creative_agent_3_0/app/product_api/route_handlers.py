@@ -1004,6 +1004,9 @@ class V3ProductRouteHandlers:
     def get_job(self, job_id: str) -> dict[str, Any]:
         return self.service.get_job(job_id).model_dump(mode="json")
 
+    def read_job_status(self, job_id: str) -> dict[str, Any]:
+        return self.service.get_job(job_id, read_only=True).model_dump(mode="json")
+
     def get_mcp_materialization(self, handoff_id: str) -> dict[str, Any]:
         return self.service.mcp_materialization_store.public_view(handoff_id)
 

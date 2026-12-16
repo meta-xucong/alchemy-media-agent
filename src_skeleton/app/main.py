@@ -2738,8 +2738,13 @@ async def v3_create_job_endpoint(request: Request, authorization: str = Header(d
 
 
 @app.get("/api/v3/creative-agent/jobs/{job_id}")
-async def v3_get_job_endpoint(job_id: str, request: Request, authorization: str = Header(default="")):
+async def v3_get_job_endpoint(
+    job_id: str, request: Request, authorization: str = Header(default=""), read_only: bool = False,
+):
     owner_user_id = await _require_v3_job_read_visible(request, job_id, authorization)
+    if read_only:
+        # Receipt recovery cannot run the watchdog or activate a planned handoff.
+        return await _run_v3_handler_threaded(v3_route_handlers.read_job_status, job_id)
     status = await _run_v3_handler_threaded(v3_route_handlers.get_job, job_id)
     metadata = status.get("metadata") if isinstance(status, dict) else None
     project_id = str(metadata.get("project_id") or "").strip() if isinstance(metadata, dict) else ""

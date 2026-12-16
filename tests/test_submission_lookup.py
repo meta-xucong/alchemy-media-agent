@@ -105,6 +105,29 @@ def test_conflicting_concurrent_creation_has_one_owner(scope, v3):
     assert not s.scheduled
 
 
+def test_read_only_job_poll_cannot_start_a_lost_handoff_or_expire_work(scope, monkeypatch):
+    service = scope.main.v3_route_handlers.service
+    record = Mock(status="planned")
+    record.request.metadata = {"veyra_user_id": 101}
+    status = {"job_id": "held", "status": "planned", "metadata": {"project_id": "project1"}}
+    projection = Mock()
+    projection.model_dump.return_value = status
+    watchdog = Mock()
+    handoff = Mock(return_value=status)
+    monkeypatch.setattr(service.job_store, "get", lambda job_id: record)
+    monkeypatch.setattr(service, "_expire_background_generation_if_due", watchdog)
+    monkeypatch.setattr(service, "_partial_output_recovery_status", lambda _: projection)
+    monkeypatch.setattr(scope.main, "_recover_v3_planned_auto_generation", handoff)
+    url = V3 + "/jobs/held"
+    assert scope.client.get(url + "?read_only=true", headers=scope.other).status_code == 404
+    assert scope.client.get(url + "?read_only=true", headers=scope.owner).json()["status"] == "planned"
+    watchdog.assert_not_called()
+    handoff.assert_not_called()
+    assert scope.client.get(url, headers=scope.owner).status_code == 200
+    watchdog.assert_called_once()
+    handoff.assert_called_once()
+
+
 def test_historical_project_without_creation_digest_is_read_only(scope):
     s = scope
     payload = {"user_goal": "Original"}

@@ -658,7 +658,7 @@ class VersionedTools:
         if not job_id:
             return result
         self._receipt_id(job_id)
-        job = self._request("GET", f"{_V3_PATH}/jobs/{job_id}")
+        job = self._request("GET", f"{_V3_PATH}/jobs/{job_id}?read_only=true")
         if job.get("job_id") != job_id:
             raise VersionedToolError("workbench_run_id_mismatch")
         status = job.get("status")

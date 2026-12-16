@@ -139,7 +139,7 @@ node run.mjs lab --resume order-lab
 - V2 的 `POST /api/v2/creative/runs`、`/api/v2/image/jobs`、`/api/v2/outputs/{output_id}/revisions` 以及创意和改图的 `/async` 入口均支持可选的 UUID v4。直连与队列共用同一账号下的键。换操作、原图或请求体继续用旧键会返回 409。创意和改图回执返回 `run_id`，图片任务返回 `job_id`，用对应编号查进度。旧版可以不传键，但每次提交都可能新建付费任务。
 - `request.json` 保存原请求信息。V2 和 Lab 若缺 `receipt.json`，按原键请求 `GET /api/v2/creative/submissions/{uuid}` 或 `GET /api/lab/rare-style-explorer/submissions/{uuid}`。一次 404 无法判断是否入队，核对账户和编号，等待后重查。不要换键重发。
 - V1 用会话请求头的原键查 `GET /v1/session-submissions/{uuid}`。已有 `image.json` 时，用里面的 `session_id` 和原始 `idempotency_key` 查 `GET /v1/sessions/{session_id}/image-submissions/{key}`，凭返回的 `job_id` 继续。单有会话不能证明已提交生图。若缺生图请求文件，程序会显示会话编号并停止。
-- V3 保存 `v3.json`、`v3.json.project`、`v3.json.job`。按 `projectKey` 查 `GET /api/v3/creative-agent/project-submissions/{uuid}`，按 `jobKey` 查 `GET /api/v3/creative-agent/projects/{project_id}/job-submissions/{uuid}`。第二个接口适用于带 `auto_generate` 的请求。已知项目编号时直接查第二个接口。只跟踪返回的 `operation_id` 或 `job_id`。
+- V3 保存 `v3.json`、`v3.json.project`、`v3.json.job`。按 `projectKey` 查 `GET /api/v3/creative-agent/project-submissions/{uuid}`，按 `jobKey` 查 `GET /api/v3/creative-agent/projects/{project_id}/job-submissions/{uuid}`。第二个接口适用于带 `auto_generate` 的请求。已知项目编号时直接查第二个接口。只跟踪返回的 `operation_id` 或 `job_id`。 恢复查询使用 `GET /api/v3/creative-agent/jobs/{job_id}?read_only=true`，仅查看状态，不启动待执行的任务或处理超时。普通查询仍保留原来的自动恢复行为。
 - 缺回执时对原目录执行 `--resume`，只用 GET 找回并保存原编号。旧目录不会自动补交任务。查不到时核对账户和原键，稍后再查。历史项目缺少创建请求摘要时可按键查询，重交会返回 409。上传中断时先查 `upload.json` 的素材编号和状态。请勿重建丢失的原请求。
 - 若单独运行网页复制的 V3 脚本，保存为 `v3.mjs`。直接运行不联网。付费入口为 `node v3.mjs --generate task.json`，只读入口为 `node v3.mjs --resume task.json`。省略文件名时使用脚本旁的 `alchemy-v3-task.json`。保持原文件名，勿混用文件模式和资料包的目录模式。
 

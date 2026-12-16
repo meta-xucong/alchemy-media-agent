@@ -3522,14 +3522,15 @@ class V3ProductApiService:
     def read_uploaded_asset_content(self, asset_id: str) -> tuple[bytes, str] | None:
         return self.asset_store.read_content(asset_id)
 
-    def get_job(self, job_id: str) -> ProductJobStatus:
+    def get_job(self, job_id: str, *, read_only: bool = False) -> ProductJobStatus:
         record = self.job_store.get(job_id)
         if record is None:
             restored = self._status_from_output_store(job_id)
             return restored or self._not_found_status(job_id)
         if _failed_artifact_expired(record):
             return self._not_found_status(job_id, expired_failure_artifact=True)
-        self._expire_background_generation_if_due(record)
+        if not read_only:
+            self._expire_background_generation_if_due(record)
         return self._partial_output_recovery_status(record) or self._status_from_record(record)
 
     @staticmethod
