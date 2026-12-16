@@ -1,16 +1,22 @@
 from __future__ import annotations
 
+import asyncio
 import base64
 import hashlib
 import hmac
 import json
+import logging
 import time
 from dataclasses import dataclass
 from typing import Any
 
 import httpx
+from anyio.lowlevel import RunVar
 
 from app.config import settings
+
+log = logging.getLogger(__name__)
+_account_client = RunVar("veyra_account_client", default=None)
 
 
 class VeyraAuthError(RuntimeError):
@@ -113,29 +119,85 @@ async def load_billing_rule(rule_key: str | None = None, *, require_versioned: b
     return VeyraBillingRule(key=rule_key, enabled=False, charge_amount=0.0, source=rule_key)
 
 
+def _new_account_client() -> httpx.AsyncClient:
+    return httpx.AsyncClient(transport=_bridge_transport(), trust_env=False,
+                             timeout=settings.veyra_request_timeout_seconds)
+
+
+async def start_account_client() -> None:
+    if settings.veyra_auth_enabled and _account_client.get() is None:
+        _account_client.set(_new_account_client())
+
+
+async def close_account_client() -> None:
+    client = _account_client.get()
+    if client is not None:
+        _account_client.set(None)
+        await client.aclose()
+
+
+async def _account_get(client: httpx.AsyncClient, user_id: int) -> httpx.Response:
+    """One deadline for the original GET and, only on transient failure, one more GET."""
+    url = settings.veyra_sub2api_base_url.rstrip("/") + f"/api/veyra/internal/users/{int(user_id)}/account"
+    headers = {"X-Veyra-Internal-Token": str(settings.veyra_internal_token)}
+    loop = asyncio.get_running_loop()
+    start = loop.time()
+    budget = settings.veyra_request_timeout_seconds
+    # Keep only the phase name. Trace details can contain the internal token.
+    async def phase_changed(event, _details):
+        nonlocal phase
+        if event.endswith(".started"):
+            name = event.split(".")[-2]
+            if name in {"connect_tcp", "start_tls", "send_request_headers", "receive_response_headers",
+                        "receive_response_body"}:
+                phase = name
+
+    for attempt, deadline in enumerate((start + budget * 2 / 3, start + budget), 1):
+        phase = "pool"
+        try:
+            async with asyncio.timeout_at(deadline):
+                # Explicit requests share sockets but never send another account's cookies.
+                request = httpx.Request("GET", url, headers=headers, extensions={"trace": phase_changed})
+                response = await client.send(request)
+            if response.status_code not in (502, 503, 504) or "retry-after" in response.headers:
+                return response
+            reason = f"http_{response.status_code}"
+        except (TimeoutError, httpx.ConnectTimeout, httpx.ReadTimeout, httpx.WriteTimeout,
+                httpx.NetworkError, httpx.RemoteProtocolError) as exc:
+            reason = type(exc).__name__
+        except httpx.HTTPError as exc:
+            raise VeyraAuthError("Account lookup failed.") from exc
+        remaining = start + budget - loop.time()
+        log.warning("account_lookup attempt=%d phase=%s reason=%s elapsed_ms=%d",
+                    attempt, phase, reason, int((loop.time() - start) * 1000))
+        if attempt == 2 or remaining <= 0:
+            break
+        await asyncio.sleep(min(0.1, remaining / 10))
+    raise VeyraAuthError("Account lookup failed.")
+
+
 async def load_account(user_id: int) -> VeyraAccount:
     _ensure_bridge_enabled()
-    base_url = settings.veyra_sub2api_base_url.rstrip("/")
-    try:
-        async with httpx.AsyncClient(
-            timeout=settings.veyra_request_timeout_seconds,
-            transport=_bridge_transport(),
-        ) as client:
-            response = await client.get(
-                base_url + f"/api/veyra/internal/users/{int(user_id)}/account",
-                headers={"X-Veyra-Internal-Token": str(settings.veyra_internal_token or "")},
-            )
-    except httpx.HTTPError as exc:
-        raise VeyraAuthError(str(exc)) from exc
+    client = _account_client.get()
+    if client is None:  # Standalone callers have no ASGI lifespan.
+        async with _new_account_client() as temporary:
+            response = await _account_get(temporary, user_id)
+    else:
+        response = await _account_get(client, user_id)
+    if response.is_redirect:
+        raise VeyraAuthError("Unexpected account redirect.")
     data = _checked_data(response)
-    return VeyraAccount(
-        user_id=int(data.get("user_id") or 0),
-        email=str(data.get("email") or ""),
-        role=str(data.get("role") or ""),
-        balance=float(data.get("balance") or 0),
-        status=str(data.get("status") or ""),
-        concurrency=int(data.get("concurrency") or 0),
-    )
+    try:
+        return VeyraAccount(
+            user_id=int(data.get("user_id") or 0),
+            email=str(data.get("email") or ""),
+            role=str(data.get("role") or ""),
+            balance=float(data.get("balance") or 0),
+            status=str(data.get("status") or ""),
+            concurrency=int(data.get("concurrency") or 0),
+        )
+    except (ValueError, TypeError, OverflowError) as exc:
+        raise VeyraAuthError("Invalid account data.") from exc
 
 
 async def ensure_sufficient_balance(*, user_id: int, amount: float) -> VeyraAccount:

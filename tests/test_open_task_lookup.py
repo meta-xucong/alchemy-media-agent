@@ -160,6 +160,46 @@ def test_task_recovery_is_passive_bound_and_sanitized(native, browser, width, la
         page.close()
 
 
+@pytest.mark.parametrize("width,lang", [(390, "zh-CN"), (1280, "en")])
+def test_pasted_error_uses_its_own_product_without_network(native, browser, width, lang):
+    page, calls, errors = open_ui(native, browser, width=width, path="/open-platform#developer")
+    try:
+        page.select_option("[data-alchemy-language]", lang)
+        page.locator("#taskLookup summary").click()
+        page.select_option("#lookupProduct", "v2")
+        page.select_option("#lookupKind", "diagnostic")
+        for raw, expected in [
+            ({"product": "v2", "diagnostic": {"product": "V1"}}, "v1"),
+            ({"product": "v3"}, "v3"),
+            ({"product": "lab", "diagnostic": {}}, "lab"),
+            ({"diagnostic": {"product": "access"}}, "access"),
+            ({"diagnostic": {"product": "__proto__"}}, "lab"),
+            ({"product": ["v1"]}, "lab"),
+            ({"diagnostic": {"product": "alk_live_secret"}}, "lab"),
+            ({"diagnostic": {"product": "v2"}}, "v2"),
+        ]:
+            raw.get("diagnostic", raw).update(code="account_verification_unavailable", http_status=502)
+            page.fill("#lookupError", json.dumps(raw))
+            page.locator("#lookupButton").click()
+            expect(page.locator("#copyLookup")).to_be_visible()
+            page.locator("#copyLookup").click()
+            summary = json.loads(page.evaluate("window.__clipboardValue"))
+            assert summary["product"] == expected and summary["http_status"] == 502
+            result = page.locator("#lookupResult").inner_text()
+            assert expected.upper() + " · HTTP 502" in result
+            assert not any(x in result + json.dumps(summary) for x in ("__proto__", "alk_live_secret"))
+            assert page.input_value("#lookupError") == "" and page.input_value("#lookupKind") == "diagnostic"
+            assert page.input_value("#lookupProduct") == ("lab" if expected == "access" else expected)
+        page.fill("#lookupError", "rate_limited")
+        page.locator("#lookupButton").click()
+        expect(page.locator("#lookupResult")).to_contain_text("V2 ·")
+        page.locator("#switchLookup").click()
+        assert page.input_value("#lookupKind") == "run"
+        assert not errors and not [u for m, u in calls if m != "GET" or u.startswith(("/api/", "/v1/"))]
+    finally:
+        page.close()
+
+
 @pytest.mark.parametrize("product", ["v1", "v3"])
 def test_browser_follows_the_original_persisted_binding_only(scope, browser, product):
     # The fixture replaces the schedule boundary with a list. The public UI

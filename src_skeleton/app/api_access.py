@@ -1,5 +1,6 @@
 """Account-bound access-key UI endpoints; all product work stays in V3."""
 from __future__ import annotations
+import asyncio
 from functools import partial
 import re
 import sqlite3
@@ -136,6 +137,28 @@ def _ui_write(request):
 
 
 def install_api_access(app, *, session_user, account_loader, admin_resolver):
+    pending = RunVar("pending_key_account_reads", default=None)
+
+    async def verify_read(owner):
+        # Share only overlapping reads. Each key still resolves its own scope
+        # and passes the post-verification revocation check in record_use.
+        checks = pending.get()
+        if checks is None:
+            checks = {}
+            pending.set(checks)
+        task = checks.get(owner)
+        if task is None or task.done():
+            task = checks[owner] = asyncio.create_task(account_loader(owner))
+
+            def finished(done):
+                if checks.get(owner) is done:
+                    del checks[owner]
+                if not done.cancelled():
+                    done.exception()  # All waiters may have disconnected.
+
+            task.add_done_callback(finished)
+        return await asyncio.shield(task)
+
     async def account_for(request):
         if not settings.veyra_auth_enabled:
             raise HTTPException(503, detail={"code": "account_login_not_configured"})
@@ -176,7 +199,8 @@ def install_api_access(app, *, session_user, account_loader, admin_resolver):
             elif not key_allows(request.method, request.url.path, surfaces):
                 return _error("api_key_route_not_allowed", 403)
             try:
-                account = await account_loader(identity["owner_id"])
+                verify = verify_read if request.method == "GET" else account_loader
+                account = await verify(identity["owner_id"])
                 if account.user_id != identity["owner_id"] or account.status != "active":
                     return _error("account_inactive", 403)
                 await _key_db(store.record_use, identity["id"], pool="usage",

@@ -136,7 +136,9 @@ from app.services.veyra_auth import (
     VeyraAuthError,
     VeyraAuthMisconfigured,
     VeyraAuthUnauthorized,
+    close_account_client,
     load_account,
+    start_account_client,
     verify_session_token,
 )
 from app.services.veyra_usage import list_veyra_usage
@@ -1815,6 +1817,10 @@ def _recover_v3_interrupted_background_generations() -> int:
     return recovered
 
 
+app.on_event("startup")(start_account_client)
+app.on_event("shutdown")(close_account_client)
+
+
 @app.on_event("startup")
 def _recover_interrupted_v1_and_lab_work_on_startup() -> None:
     try:
@@ -3201,8 +3207,9 @@ async def _veyra_history_context(request: Request, authorization: str = "") -> d
     if not settings.veyra_auth_enabled:
         return {"authenticated": False, "user_id": None, "is_admin": False}
     user_id = _veyra_user_id_from_request(request, authorization)
-    account = await _veyra_account(user_id)
-    admin = getattr(request.state, "alchemy_api_user_id", None) is None and _is_veyra_admin_account(account)
+    # Key middleware already checked this owner for this request. A key never grants admin.
+    admin = (getattr(request.state, "alchemy_api_user_id", None) is None
+             and _is_veyra_admin_account(await _veyra_account(user_id)))
     return {"authenticated": True, "user_id": user_id, "is_admin": admin}
 
 

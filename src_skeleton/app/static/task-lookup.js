@@ -56,6 +56,7 @@
   function controls() {
     clear();
     const type = kind.value, p = product.value, local = type === "diagnostic";
+    $("productLabel").textContent = local ? t("未标明时使用", "Fallback product") : t("产品", "Product");
     const context = (type === "submission" && ["v1", "v3"].includes(p)) || type === "operation";
     $("parentControl").hidden = !context;
     $("parentLabel").textContent = p === "v1" ? "session_id" : "project_id";
@@ -76,7 +77,6 @@
 
   function setup(reset) {
     const selected = reset ? "" : kind.value;
-    $("productLabel").textContent = t("产品", "Product");
     $("kindLabel").textContent = t("查询方式", "Lookup by");
     kind.replaceChildren(...[...kinds[product.value], "diagnostic"].map(k => new Option(t(...labels[k]), k)));
     if (selected) kind.value = selected;
@@ -154,13 +154,19 @@
     add("strong", label);
     add("p", advice(info));
     if (wait !== undefined) add("p", t("建议至少等待 " + wait + " 秒再查询。", "Wait at least " + wait + " seconds before checking again."));
-    add("code", [product.value.toUpperCase(), status && "HTTP " + status, stage, state, code].filter(Boolean).join(" · "));
+    add("code", [info.product.toUpperCase(), status && "HTTP " + status, stage, state, code].filter(Boolean).join(" · "));
     for (const [key, identifier] of Object.entries(ids)) add("code", key + " = " + identifier);
     for (const field of info.fields || []) add("code", field.path + " · " + field.type);
     if (rid) add("code", "request_id = " + rid);
     latest = JSON.stringify(info, null, 2);
     $("lookupOutput").hidden = false;
     copy.hidden = false;
+  }
+
+  function diagnosticProduct(value) {
+    if (typeof value !== "string") return;
+    const name = value.trim().toLowerCase();
+    if (name === "access" || Object.hasOwn(kinds, name)) return name;
   }
 
   // Never copy server prose, arbitrary field names, resource IDs, request bodies or raw JSON.
@@ -172,7 +178,8 @@
     const known = typeof code === "string" && (Object.hasOwn(localErrors, code)
       || Object.hasOwn(spec["x-alchemy-errors"] || {}, code));
     const safe = {
-      product: product.value, state, http_status: status,
+      product: read ? product.value : diagnosticProduct(d.product) || diagnosticProduct(raw?.product) || product.value,
+      state, http_status: status,
       code: known ? code : (!read || code || status >= 400 ? "unknown_error" : undefined),
       stage: stages.has(d.stage) ? d.stage : read?.stage,
       action: actions.has(d.action) ? d.action : undefined,
@@ -362,7 +369,12 @@
     if (active !== current) return;
     active = null;
     button.disabled = false;
-    present(spec, report(spec, raw, read), ids);
+    const info = report(spec, raw, read);
+    if (local && info.product !== product.value && Object.hasOwn(kinds, info.product)) {
+      product.value = info.product;
+      setup(false); // Keep diagnostic mode and prepare the correct task lookup options.
+    }
+    present(spec, info, ids);
   }
 
   copy.addEventListener("click", async () => {
