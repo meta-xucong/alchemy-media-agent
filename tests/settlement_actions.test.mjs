@@ -20,7 +20,8 @@ function surface() {
 
 for (const [product, data, path] of [
   ["V1", {id:"j", status:"generating", error:held}, "/v1/image/jobs/j/resume"],
-  ["V2", {run_id:"r", generation_jobs:[{job_id:"v2", status:"failed", error:held}]}, "/image/jobs/v2/resume"],
+  ["V2", {run_id:"r", generation_jobs:[{job_id:"v2", status:"failed", error:held}]}, "/image/jobs/v2/resume?settlement_only=true"],
+  ["Lab", {id:"s", status:"running", variants:[{status:"running", error:held, provider_metadata:{job_id:"j2"}}]}, "/api/lab/rare-style-explorer/sessions/s/resume?job_id=j2"],
   ["Lab", {id:"s", status:"running", variants:[{status:"running", error:held}]}, "/api/lab/rare-style-explorer/sessions/s/resume"],
   ["V3", {job_id:"p", metadata:{image_billing:{status:"pending", resume_required:true}}}, "/jobs/p/resume"],
 ]) {
@@ -36,7 +37,14 @@ for (const [product, data, path] of [
     const row = root.children[0];
     const button = row.children[1];
     assert.match(button.textContent, /settlement/i);
+    let wake = 0;
+    const waiting = ctx.waitForAlchemySettlement(product, data).then(() => { wake++; });
+    await Promise.resolve();
+    assert.equal(wake, 0);
     await Promise.all([button.onclick(),button.onclick()]);
+    await waiting;
+    assert.equal(wake, 1);
+    await button.onclick();
     assert.deepEqual(calls, [[path,"POST"]]);
     assert.ok(!sync({...data, status:"completed", error:null, variants:[], generation_jobs:[], metadata:{}}));
     assert.ok(row.removed);

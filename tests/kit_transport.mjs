@@ -31,6 +31,22 @@ globalThis.fetch = async (uri, opts) => {
   if (route === "GET " + root) return reply({
     asset_id: scenario === "wrong-id" ? "asset2" : "asset1", status: scenario === "unready" ? "stored" : "ready"
   });
+  if (scenario === "held") {
+    const padding = "x".repeat(1_100_000);
+    const error = {detail:{state:"billing_finalization_paused"}};
+    if (["POST /v1/image/jobs","GET /v1/image/jobs/job1"].includes(route))
+      return reply({id:"job1",status:"generating",error,padding});
+    if (["POST /api/v2/creative/runs/async","GET /api/v2/creative/runs/run1"].includes(route))
+      return reply({run_id:"run1",status:"failed",generation_jobs:[{job_id:"j1",status:"failed",error}],padding});
+    if (route.includes("/rare-style-explorer/sessions"))
+      return reply({session:{id:"lab1",status:"running",variants:[
+        {status:"succeeded",asset:{output_id:"out1",url:"/api/lab/outputs/out1/download"}},
+        {status:"running",error,provider_metadata:{job_id:"j1"}}]},padding});
+    if (route === "GET /api/lab/outputs/out1/download") return new Response(png);
+    if (route === "POST /api/v3/creative-agent/projects/p1/jobs") return reply({job_id:"job1"});
+    if (route === "GET /api/v3/creative-agent/jobs/job1")
+      return reply({job_id:"job1",status:"generated",metadata:{image_billing:{status:"pending",resume_required:true}},padding});
+  }
   if (route === "POST /api/v2/creative/runs/async") {
     const input = JSON.parse(opts.body);
     assert.deepEqual(input.assets, [{

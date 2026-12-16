@@ -10,6 +10,7 @@ from uuid import uuid4
 from starlette.datastructures import Headers, MutableHeaders
 from starlette.responses import JSONResponse
 
+from alchemy_settlement import settlement_notice
 from app.integrations.render_bridge.attention import MESSAGES as BRIDGE_MESSAGES
 
 log = logging.getLogger(__name__)
@@ -245,11 +246,10 @@ _FAILED = {
 }
 
 
-def _task_issue(data):
+def _task_issue(data, product=None):
     """Only task states are authoritative. Review flags on an output do not fail its job."""
     task = _obj(data.get("session")) or data
     metadata = _obj(task.get("metadata"))
-    bill = _obj(metadata.get("image_billing"))
     op = _obj(metadata.get("current_operation"))
     rows = [task, *_rows(task.get("generation_jobs")), *_rows(task.get("variants"))]
     lab = task is not data
@@ -267,13 +267,19 @@ def _task_issue(data):
             ]
     if op.get("terminal"):
         rows.append(op)
-    paused = bill.get("status") == "pending" and bill.get("resume_required") is True
+    if product is None:
+        product = "lab" if lab else "v3" if "image_billing" in metadata else "v2" if "generation_jobs" in task else "v1"
+    notice = settlement_notice(product, data)
+    paused = notice is not None
+    if paused:
+        data.pop("settlement", None)
+        if notice:
+            data["settlement"] = notice
     issue = None
     errors = []
     for row in rows:
         state = str(row.get("status") or row.get("state") or "")
         err = _obj(row.get("error"))
-        paused |= _obj(err.get("detail")).get("state") == "billing_finalization_paused"
         failure = row.get("failure_code")
         if row.get("terminal") and failure in ("planning_request_invalid", "planning_unavailable"):
             issue = failure
@@ -358,7 +364,7 @@ def _project(body, status, headers, scope, product, request_id):
         status = 502
         data, code, message, fields = _http_error({"detail": {"code": "v2_invalid_response"}}, status)
     else:
-        failure = _task_issue(data)
+        failure = _task_issue(data, product)
         if not failure:
             if product == "lab" and data.get("item_errors"):
                 return JSONResponse(data, status_code=status, headers={

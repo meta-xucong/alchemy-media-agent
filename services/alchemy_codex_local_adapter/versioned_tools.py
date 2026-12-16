@@ -18,6 +18,11 @@ from urllib.parse import urlencode, urlsplit
 from uuid import uuid4
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
+if __package__ == "alchemy_api_mcp":
+    from .alchemy_settlement import with_settlement
+else:
+    from alchemy_settlement import with_settlement
+
 MAX_UPLOAD_BYTES = 12 * 1024 * 1024
 MAX_RESPONSE_BYTES = 8 * 1024 * 1024
 _ID = r"^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$"
@@ -579,7 +584,7 @@ class VersionedTools:
             exc.context.update(selection_id=key, product=product)
             raise
         return {**result, "selection_id": key,
-                "follow_up": "Poll alchemy_get_workbench_run with this product, run_id and project_id when present. When terminal, "
+                "follow_up": result.get("follow_up") or "Poll alchemy_get_workbench_run with this product, run_id and project_id when present. When terminal, "
                              "send each output with alchemy_read_workbench_image, rendition=both."}
 
     @staticmethod
@@ -682,7 +687,7 @@ class VersionedTools:
                         result["outputs"].append({"output_id": output, "needs_review": needs_review, "review": review})
             if metadata.get("post_generation_review"):
                 result["review"] = metadata["post_generation_review"]
-        return result
+        return with_settlement("v3", job, result, workbench=True)
 
     @staticmethod
     def _workbench_run(product, payload, expected_id=None):
@@ -741,7 +746,7 @@ class VersionedTools:
                         and isinstance(message, str)):
                     result["error"] = {"code": code, "message": message}
                     break
-        return result
+        return with_settlement(product, payload, result, workbench=True)
 
     def _read_v2_run(self, run_id: str, *, compact=False) -> dict[str, Any]:
         path = f"/api/v2/creative/runs/{run_id}"
@@ -878,4 +883,7 @@ class VersionedTools:
                 if key in args:
                     exc.context[key] = str(args[key])
             raise
-        return _compact(result)
+        public = _compact(result)
+        if isinstance(result, dict) and name.startswith(("alchemy_v1_", "alchemy_v2_", "alchemy_lab_")):
+            return with_settlement(name.split("_")[1], result, public)
+        return public

@@ -11578,7 +11578,10 @@ async function recoverV3GeneratedJob(
         throw new Error("v3_project_recovery_replaced");
       }
       if (followToTerminal && job?.job_id !== jobId) continue;
-      globalThis.syncAlchemySettlement?.("V3", job, (path, options) => request(`${v3ApiBase}${path}`, options));
+      if (globalThis.syncAlchemySettlement?.("V3", job, (path, options) => request(`${v3ApiBase}${path}`, options))) {
+        await globalThis.waitForAlchemySettlement("V3", job);
+        continue;
+      }
       outputProjectionSignature = v3JobOutputProjectionSignature(job);
       outputProjectionChanged = Boolean(
         outputProjectionSignature
@@ -13515,7 +13518,7 @@ function scheduleLabPolling() {
       const payload = await readWithTimeout(request, `/api/lab/rare-style-explorer/sessions/${encodeURIComponent(sessionId)}`);
       if (labState.currentSession?.id !== sessionId) return;
       labState.currentSession = payload.session;
-      globalThis.syncAlchemySettlement?.("Lab", payload.session, request);
+      const settlementPaused = globalThis.syncAlchemySettlement?.("Lab", payload.session, request);
       labState.currentBoard = payload.board;
       renderLabIntentSummary(payload.session?.intent_plan);
       renderLabBoard(payload.board);
@@ -13523,6 +13526,10 @@ function scheduleLabPolling() {
       if (isLabTerminalStatus(payload.session?.status || payload.board?.status)) {
         await finishLabPolling(payload.board);
         return;
+      }
+      if (settlementPaused) {
+        await globalThis.waitForAlchemySettlement("Lab", payload.session);
+        if (labState.currentSession !== payload.session) return;
       }
       if (labState.pollAttempt === labPollMaxAttempts) {
         updateLabNotice(payload.session?.progress?.message || "任务仍在后台串行生成，页面会继续查询同一任务。", "warning");
@@ -19663,7 +19670,9 @@ async function waitForV1ImageJob(initialJob, { actionLabel = "生成", onJobUpda
   for (let attempt = 0; ; attempt += 1) {
     state.currentJob = job;
     onJobUpdate?.(job);
-    globalThis.syncAlchemySettlement?.("V1", job, request);
+    if (globalThis.syncAlchemySettlement?.("V1", job, request)) {
+      await globalThis.waitForAlchemySettlement("V1", job);
+    }
     const bridgeTimedOut = job?.error?.code === "bridge_codex_turn_timed_out";
     const bridgeTimeoutUnconfirmed = job?.error?.code === "bridge_codex_turn_timeout_unconfirmed";
     setStatus(bridgeTimedOut ? "Codex 超时，名额已释放" : bridgeTimeoutUnconfirmed ? "Codex 超时，名额待对账" : job?.status || "生成中", job?.outputs?.length || 0, job?.trace_id || "-");

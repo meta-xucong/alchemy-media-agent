@@ -20,6 +20,7 @@ def main() -> None:
         f"{PACKAGE}/server.py": (ADAPTER / "standalone_api_mcp.py").read_bytes(),
         f"{PACKAGE}/product_tools.py": (ADAPTER / "product_tools.py").read_bytes(),
         f"{PACKAGE}/versioned_tools.py": (ADAPTER / "versioned_tools.py").read_bytes(),
+        f"{PACKAGE}/alchemy_settlement.py": (ROOT / "alchemy_settlement.py").read_bytes(),
         f"{PACKAGE}/workbench_panel.py": (ADAPTER / "workbench_panel.py").read_bytes(),
         f"{PACKAGE}/workbench_panel_host.js": (ADAPTER / "workbench_panel_host.js").read_bytes(),
         "README.md": (ROOT / "docs" / "ALCHEMY_MCP_INSTALL.md").read_bytes(),

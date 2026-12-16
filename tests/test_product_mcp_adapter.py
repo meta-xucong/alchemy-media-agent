@@ -265,5 +265,10 @@ def test_product_adapter_has_no_business_backend_dependencies():
     import inspect
     tree = ast.parse(inspect.getsource(tools))
     imported = {n.module.split(".")[0] for n in ast.walk(tree) if isinstance(n, ast.ImportFrom) and n.module}
-    assert imported <= {"__future__", "http", "pathlib", "typing", "urllib"}
+    assert imported <= {"__future__", "http", "pathlib", "typing", "urllib", "alchemy_settlement"}
+    # The shared wire contract must also be usable on its own in the public zip.
+    import alchemy_settlement
+    contract = ast.parse(inspect.getsource(alchemy_settlement))
+    assert not any(isinstance(n, ast.ImportFrom) for n in ast.walk(contract))
+    assert {a.name for n in ast.walk(contract) if isinstance(n, ast.Import) for a in n.names} <= {"re"}
     assert "V3ProductApiService" not in inspect.getsource(tools)

@@ -94,3 +94,8 @@ All four workbench products support 1:1, 2:3, 3:2, 3:4, 4:3, 4:5, 5:4, 9:16, and
 - Read-only checks do not create image tasks. Generation can change account data and is billed under your existing account rules.
 - If a write times out and the result is uncertain, check for the existing project or task before resubmitting.
 - Revoke keys you no longer use from Alchemy's **Open Platform** page.
+
+
+## Paused payments
+
+When `polling_paused` is true, stop polling even if `terminal` is false. Keep the original IDs and any delivered images. Check the account and confirm the original settlement in Alchemy. A payment requires explicit user consent. Never submit another generation or automatically call a payment endpoint. After confirmation, read the same task again.

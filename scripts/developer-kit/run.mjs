@@ -227,32 +227,48 @@ async function execute(product, key, action, dir, input, query = "") {
     ? request.headers["Idempotency-Key"] : JSON.parse(request.body).idempotency_key;
   requireValue(validId(submission), "Missing original submission key.");
   let receipt = await load("receipt"), initial;
-  if (!receipt) {
-    let id;
-    if (!fresh) {
-      // Reopening an order never authorizes a second write, including on 404.
-      if (product === "v1") id = (await recoverV1Task(BASE_URL, key, request)).job_id;
-      else if (product === "v2") id = await recoverV2Task(BASE_URL, key, request);
-      else {
-        initial = await labResult(recoverLabTask(BASE_URL, key, request));
-        id = initial.session.id;
+  try {
+    if (!receipt) {
+      let id;
+      if (!fresh) {
+        // Reopening an order never authorizes a second write, including on 404.
+        if (product === "v1") id = (await recoverV1Task(BASE_URL, key, request)).job_id;
+        else if (product === "v2") id = await recoverV2Task(BASE_URL, key, request);
+        else {
+          initial = await labResult(recoverLabTask(BASE_URL, key, request));
+          id = initial.session.id;
+        }
+      } else {
+        requireValue(action === "--generate", "Only --generate can submit.");
+        if (product === "v2") id = await submitV2Task(BASE_URL, key, request);
+        else {
+          const sent = submitSavedTask(BASE_URL, key, request);
+          initial = product === "lab" ? await labResult(sent) : await sent;
+          id = product === "lab" ? initial.session.id : initial.id;
+        }
       }
-    } else {
-      requireValue(action === "--generate", "Only --generate can submit.");
-      if (product === "v2") id = await submitV2Task(BASE_URL, key, request);
-      else {
-        const sent = submitSavedTask(BASE_URL, key, request);
-        initial = product === "lab" ? await labResult(sent) : await sent;
-        id = product === "lab" ? initial.session.id : initial.id;
-      }
+      requireValue(validId(id), "Invalid task receipt.");
+      receipt = await remember("receipt", { submission, id });
     }
-    requireValue(validId(id), "Invalid task receipt.");
-    receipt = await remember("receipt", { submission, id });
+    requireValue(receipt.submission === submission && validId(receipt.id), "Mismatched receipt.");
+    console.log(product, "task", receipt.id);
+    const paths = await poll(product, receipt.id, key, call, initial);
+    return saveImages(BASE_URL, key, paths, join(dir, "image"), product, receipt.id);
+  } catch (error) {
+    const held = error.diagnostic?.settlement;
+    if (!held || held.product !== product || (receipt && receipt.id !== held.task_id)) throw error;
+    if (!receipt) await remember("receipt", { submission, id:held.task_id });
+    // A paid sibling can already be delivered. Never download the unpaid child.
+    const paths = product === "lab" ? labImages(error.result)
+      : product === "v2" ? (error.result.generation_jobs || [])
+        .filter(j => j.status === "completed" && j.run_id === held.task_id)
+        .flatMap(j => (j.outputs || []).map(o => o.url)) : [];
+    if (paths.length) {
+      try { await saveImages(BASE_URL, key, paths, join(dir, "image"), product, held.task_id); }
+      catch (download) { console.error(download.message); }
+    }
+    throw error;
   }
-  requireValue(receipt.submission === submission && validId(receipt.id), "Mismatched receipt.");
-  console.log(product, "task", receipt.id);
-  const paths = await poll(product, receipt.id, key, call, initial);
-  return saveImages(BASE_URL, key, paths, join(dir, "image"), product, receipt.id);
 }
 
 async function main([product, action, dir, ...rest]) {

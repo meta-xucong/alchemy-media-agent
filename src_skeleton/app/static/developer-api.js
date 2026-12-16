@@ -5,6 +5,8 @@
 
   // Include only the active language in each self-contained example.
   const messages = {
+    paused: ["图片已保存，结算暂停。先核对原任务，用户确认后才能继续原结算。","Images saved. Settlement paused. Verify the original task and obtain user confirmation before payment."],
+    verify: ["无法核实结算对象，请核对原回执，勿重发。","Cannot verify the settlement target. Check the original receipt. Do not resubmit."],
     read: ["只重查原任务，勿另建任务。","Look up the original task. Do not create a new one."],
     submit: ["先查原任务，切勿换键重发。","Check the original task first. Do not retry with a new key."],
     lookup: ["仅重试查询。","Retry only this lookup."],
@@ -49,7 +51,7 @@
   }
   const clientText = diagnosticText(false);
   function requestSource(en, downloads = false) {
-    const helpers = [responseEvidence, alchemyJson];
+    const helpers = [responseEvidence, settlementAction, alchemyJson];
     if (downloads) helpers.push(downloadError, downloadEvidence, originalRequest, downloadOriginal);
     return "const clientText = " + JSON.stringify(diagnosticText(en), null, 2) + ";\n\n" + helpers.join("\n\n");
   }
@@ -62,6 +64,53 @@
     if (requestId && /^[\da-f-]{16,64}$/i.test(requestId)) evidence.request_id = requestId;
     const delay = response.headers.get("retry-after");
     if (delay && /^\d{1,7}$/.test(delay)) evidence.retry_after_seconds = Number(delay);
+  }
+
+  // Large successful responses can bypass the optional gateway diagnostic.
+  // Derive the action only from native state and locally constructed paths.
+  function settlementAction(path, value, expected) {
+    const task = value?.session || value;
+    const held = row => row?.error?.detail?.state === "billing_finalization_paused";
+    const valid = id => typeof id === "string" && /^(?!alk_|awb_)[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(id);
+    const lab = "/api/lab/rare-style-explorer/sessions/";
+    const v3 = "/api/v3/creative-agent/jobs/";
+    let product, parent, target, read, resume;
+    if (path.startsWith("/v1/") && task?.status === "generating" && held(task)) {
+      product = "v1";
+      parent = target = task.id;
+      read = "/v1/image/jobs/" + parent;
+      resume = read + "/resume";
+    } else if (path.startsWith("/api/v2/")) {
+      const run = Array.isArray(task?.generation_jobs);
+      const jobs = (run ? task.generation_jobs : [task]).filter(j => j?.status === "failed" && held(j));
+      if (!jobs.length) return null;
+      if (jobs.length !== 1 || run && jobs[0].run_id != null && jobs[0].run_id !== task.run_id) return {};
+      product = "v2";
+      target = jobs[0].job_id;
+      parent = run ? task.run_id : target;
+      const job = "/api/v2/image/jobs/" + target;
+      read = run ? "/api/v2/creative/runs/" + parent + "?view=compact" : job;
+      resume = job + "/resume?settlement_only=true";
+    } else if (path.startsWith("/api/lab/") && task?.status === "running") {
+      const child = task.variants?.find(v => !["succeeded","failed"].includes(v.status));
+      if (child?.status !== "running" || !held(child)) return null;
+      product = "lab";
+      parent = task.id;
+      target = child.provider_metadata?.job_id;
+      read = lab + parent;
+      resume = read + "/resume?job_id=" + target;
+      if (value.board?.session_id && value.board.session_id !== parent) return {};
+    } else if (path.startsWith(v3) || path.startsWith("/api/v3/creative-agent/projects/")) {
+      const bill = task?.metadata?.image_billing;
+      if (bill?.status !== "pending" || bill.resume_required !== true) return null;
+      product = "v3";
+      parent = target = task.job_id;
+      read = v3 + parent + "?read_only=true";
+      resume = v3 + target + "/resume";
+    } else return null;
+    if (!valid(parent) || !valid(target) || expected && expected !== parent) return {};
+    return { state: "billing_finalization_paused", product, task_id: parent, target_id: target,
+      requires_confirmation: true, automatic_retry: false, method: "POST", resume_path: resume, status_path: read };
   }
 
   async function alchemyJson(baseUrl, apiKey, path, options = {}, validate = () => "") {
@@ -113,6 +162,15 @@
       fail("invalid_json", clientText.invalidJson);
     }
     const d = value?.diagnostic;
+    const hold = response.ok && settlementAction(url.pathname, value, options.taskId);
+    if (hold || response.ok && d?.code === "billing_finalization_paused") {
+      if (options.projectId && [value?.metadata?.project_id, value?.project_id].some(id => id != null && id !== options.projectId))
+        fail("settlement_target_unverified", clientText.verify, { action:"check_original", stage:"settlement" });
+      if (!hold?.target_id) fail("settlement_target_unverified", clientText.verify, { action:"check_original", stage:"settlement" });
+      fail(hold.state, clientText.paused, { action:"check_settlement", stage:"settlement",
+        product:hold.product, task_id:hold.task_id, settlement:hold,
+        hint:"POST " + hold.resume_path + " → GET " + hold.status_path }, value);
+    }
     // Older gateways could promote an individual failure to a session failure.
     const stillRunning = response.ok && ["running","queued"].includes(value?.session?.status)
       && value.session.variants?.some(v => v.status === "failed");
@@ -342,11 +400,17 @@ export async function runV3({ mode, taskFile, apiKey: API_KEY, prompt: PROMPT = 
   // 2. ${en ? "Submit or resume one generation" : "提交或恢复生图任务"}
   const root = "/api/v3/creative-agent";
   const project = root + "/projects/" + projectId;
+  let paused;
   const accepted = await receipt(".job", task.jobKey, async () => {
     const result = await call(project + "/jobs", {
       method: "POST", stage: "submit",
-      headers: { "Idempotency-Key": task.jobKey }, body: task.jobBody,
-    }, data => id(data.job_id) || id(data.metadata?.current_operation?.operation_id) ? "" : "job_id / operation_id");
+      headers: { "Idempotency-Key": task.jobKey }, body: task.jobBody, projectId,
+    }, data => id(data.job_id) || id(data.metadata?.current_operation?.operation_id) ? "" : "job_id / operation_id")
+      .catch(error => {
+        if (!error.diagnostic?.settlement || !id(error.result?.job_id)) throw error;
+        paused = error;
+        return error.result;
+      });
     return { projectId, operationId: result.metadata?.current_operation?.operation_id, jobId: result.job_id };
   }, async () => {
     const result = await call(project + "/job-submissions/" + encodeURIComponent(task.jobKey),
@@ -354,6 +418,7 @@ export async function runV3({ mode, taskFile, apiKey: API_KEY, prompt: PROMPT = 
         && (!d.job_id || id(d.job_id)) ? "" : "project_id / operation_id / job_id");
     return { projectId, operationId: result.operation_id, jobId: result.job_id };
   }, r => r?.projectId === projectId && (id(r.jobId) || id(r.operationId)));
+  if (paused) throw paused;
   let jobId = id(accepted.jobId) ? accepted.jobId : null;
   console.log("project", projectId, "operation", accepted.operationId || "-", "job", jobId || "-");
   // 3. ${en ? "Only follow this operation. Stop polling after 20 minutes." : "只跟踪本次操作，20 分钟后停止轮询。"}
@@ -367,9 +432,13 @@ export async function runV3({ mode, taskFile, apiKey: API_KEY, prompt: PROMPT = 
       jobId = op.job_id;
     }
     const jobPath = root + "/jobs/" + jobId;
-    const job = await call(fresh ? jobPath : jobPath + "?read_only=true", { stage: "generation", taskId: jobId },
+    const job = await call(fresh ? jobPath : jobPath + "?read_only=true", { stage: "generation", taskId: jobId, projectId },
       d => d.job_id === jobId && d.status ? "" : "job_id / status");
     console.log("job", jobId, job.status);
+    if (job.metadata?.delivery_settling || job.metadata?.image_billing?.status === "pending") {
+      await wait(5000);
+      continue;
+    }
     if (["generated", "selected", "completed"].includes(job.status)) {
       const result = await call(jobPath + "/export", { stage: "export", taskId: jobId },
         d => d.manifest?.generated_assets?.[0]?.download_url ? "" : "manifest.generated_assets[0].download_url");

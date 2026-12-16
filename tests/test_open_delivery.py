@@ -65,3 +65,80 @@ def test_lab_partial_keeps_receipt_and_downloads_only_delivered(tmp_path, run_ki
     _, calls = run_kit(*args, "--resume", "order", scenario="lab-partial")
     assert all(c.startswith("GET ") and "/submissions/" not in c for c in calls)
     assert len(list((tmp_path/"order").glob("*.png"))) == 1
+
+
+HELD = {"detail": {"state": "billing_finalization_paused"}}
+V3 = "/api/v3/creative-agent"
+V2 = "/api/v2/creative/runs/r1"
+
+
+@pytest.mark.parametrize("product,path,payload,confirm", [
+    ("v1", "/v1/image/jobs/j1", {"id":"j1","status":"generating","error":HELD}, "/v1/image/jobs/j1/resume"),
+    ("v2", V2, {"run_id":"r1","status":"failed","generation_jobs":[
+        {"job_id":"j1","status":"failed","error":HELD}]}, "/api/v2/image/jobs/j1/resume?settlement_only=true"),
+    ("lab", LAB, {"session":{"id":"lab1","status":"running","variants":[
+        {"status":"succeeded","asset":{"output_id":"delivered"}},
+        {"status":"running","error":HELD,"provider_metadata":{"job_id":"j1"}}]}}, LAB + "/resume?job_id=j1"),
+    ("v3", V3 + "/jobs/j1", {"job_id":"j1","status":"generated","metadata":{
+        "image_billing":{"status":"pending","resume_required":True}}}, V3 + "/jobs/j1/resume"),
+])
+def test_paused_projects_same_action_with_or_without_gateway(product, path, payload, confirm):
+    small = project(payload, product, path)
+    assert small["diagnostic"]["action"] == "check_settlement"
+    action = small["settlement"]
+    assert action["requires_confirmation"] and action["resume_path"] == confirm
+    assert action["status_path"].startswith(path) and action["automatic_retry"] is False
+    prefix = [{"operation_id":"op1","job_id":"j1","terminal":True}] if product == "v3" else []
+    for source in (small, dict(payload, padding="x" * 1_100_000)):
+        result, calls = workbench(product, *prefix, source)
+        assert result["polling_paused"] and not result["terminal"]
+        assert result["settlement"] == action and "confirm" in result["follow_up"]
+        assert all(c.args[0] == "GET" for c in calls)
+        if product == "lab":
+            assert result["outputs"][0]["output_id"] == "delivered"
+
+
+@pytest.mark.parametrize("product", ["v1", "v2", "lab", "v3"])
+def test_kit_stops_on_native_hold_and_reopens_read_only(tmp_path, run_kit, product):
+    args = ["run.mjs", product]
+    extra = {"lab":["--style","ink_1"], "v2":["--case","coffee_1"]}.get(product, [])
+    for mode in (["--generate","order","--prompt","fixture",*extra], ["--resume","order"]):
+        output, calls = run_kit(*args, *mode, scenario="held")
+        assert "billing_finalization_paused" in output and "/resume" in output
+        assert "POST " in output and "GET " in output
+        assert all("/resume" not in c and "/export" not in c for c in calls)
+        if mode[0] == "--resume":
+            assert all(c.startswith("GET ") for c in calls)
+        if product == "lab":
+            assert len(list((tmp_path/"order").glob("*.png"))) == 1
+        if product != "v3":
+            assert (tmp_path/"order/receipt.json").exists()
+
+
+def test_independent_zip_has_no_server_imports(tmp_path):
+    from pathlib import Path
+    import subprocess
+    import sys
+    from zipfile import ZipFile
+    archive = Path(__file__).parents[1] / "src_skeleton/app/static/downloads/alchemy-api-mcp-v1.zip"
+    with ZipFile(archive) as package:
+        package.extractall(tmp_path)
+    subprocess.run([sys.executable, "-I", "-B", "-c", """
+import sys
+sys.path.insert(0, ".")
+from alchemy_api_mcp import server, versioned_tools
+task = {"id":"j", "status":"generating", "error":{"detail":{"state":"billing_finalization_paused"}}}
+assert versioned_tools.VersionedTools._workbench_run("v1", task)["polling_paused"]
+"""], check=True, cwd=tmp_path)
+
+
+def test_settlement_never_offers_a_different_job_or_requeued_charge():
+    row = {"job_id":"j1","status":"failed","run_id":"other","error":HELD}
+    for jobs in ([row], [dict(row, run_id="r1"),dict(row, run_id="r1", job_id="j2")]):
+        payload = {"run_id":"r1","generation_jobs":jobs,"status":"failed"}
+        result, _ = workbench("v2",payload)
+        assert result["polling_paused"] and "settlement" not in result
+        assert "settlement" not in project(payload,"v2",V2)
+    active = {"run_id":"r1","status":"queued","generation_jobs":[dict(row, run_id="r1", status="queued")]}
+    assert "diagnostic" not in project(active,"v2",V2)
+    assert "polling_paused" not in workbench("v2", active)[0]

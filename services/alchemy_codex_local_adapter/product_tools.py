@@ -15,6 +15,11 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode, urlsplit
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
+if __package__ == "alchemy_api_mcp":
+    from .alchemy_settlement import with_settlement
+else:
+    from alchemy_settlement import with_settlement
+
 API = "/api/v3/creative-agent"
 MAX_UPLOAD_BYTES = 16 * 1024 * 1024  # V3 asset limit shared with Render Bridge references.
 MAX_RESPONSE_BYTES = 8 * 1024 * 1024
@@ -230,7 +235,7 @@ class ProductTools:
         except ProductToolError as exc:
             exc.context.update({key: args[key] for key in ("project_id", "job_id") if key in args})
             raise
-        public = _compact(result)
+        public = with_settlement("v3", result, _compact(result))
         if "project_id" in args:
             public.setdefault("project_id", args["project_id"])
         return public
