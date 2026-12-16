@@ -14,6 +14,54 @@ for (const [dir, script] of [["static", "app.js"], ["mobile_static", "mobile.js"
     vm.runInNewContext(read("static/task-submission.js") + "\n" + code, context);
     return context;
   };
+  for (const product of ["v1", "revision", "v3"]) {
+    test(dir + " " + product + " survives two lost replies and a restart with only exact reads", async () => {
+      const data = new Map(), sent = [], reads = [];
+      const v3 = product === "v3";
+      const mode = v3 ? "v3" : "v1";
+      const parent = v3 ? "project1" : "session1";
+      const path = v3 ? "/api/v3/creative-agent/projects/project1/jobs" :
+        product === "revision" ? "/v1/image/jobs/source/revise" : "/v1/image/jobs";
+      const receipt = v3 ? {project_id:parent, operation_id:"op", job_id:"original"} :
+        {session_id:parent, job_id:"original"};
+      const job = v3 ? {job_id:"original", metadata:{project_id:parent}, status:"generated"} :
+        {id:"original", session_id:parent, status:"ready", outputs:[{}]};
+      const open = (owner = 12) => {
+        const ctx = setup(async (url, init) => {
+          if (init.method === "POST") {
+            sent.push(v3 ? init.headers["Idempotency-Key"] : JSON.parse(init.body).idempotency_key);
+            throw new TypeError("lost");
+          }
+          reads.push(url);
+          return {ok:true, json:async () => url.includes("submissions/") ? receipt : job};
+        });
+        ctx.localStorage = {getItem:k=>data.get(k), setItem:(k,v)=>data.set(k,v), removeItem:k=>data.delete(k)};
+        ctx.AlchemyReceipts.bind(owner, ctx.getVeyraToken);
+        return ctx;
+      };
+      const submit = ctx => ctx.request(path, {method:"POST", taskSubmission:mode, submissionParent:parent,
+        body:{prompt:"private text", ...(!v3 && product !== "revision" ? {session_id:parent} : {})}});
+      const first = open();
+      await assert.rejects(submit(first), e => e.pendingReceipt);
+      assert.equal(sent.length, 2);
+      assert.equal(sent[0], sent[1]);
+      assert.doesNotMatch(JSON.stringify([...data]), /private text|alice/);
+      const next = open();
+      await assert.rejects(submit(next), e => e.pendingReceipt);
+      assert.equal(sent.length, 2);
+      assert.ok(!open(13).AlchemyReceipts.original(mode, parent));
+      const lookup = () => next.AlchemyReceipts.checkOriginal(mode, parent, next.request);
+      job[v3 ? "job_id" : "id"] = "wrong";
+      await assert.rejects(lookup);
+      assert.ok(next.AlchemyReceipts.original(mode, parent));
+      job[v3 ? "job_id" : "id"] = "original";
+      assert.equal(await lookup(), job);
+      assert.ok(!next.AlchemyReceipts.original(mode, parent));
+      assert.ok(reads[0].endsWith("/" + parent + (v3 ? "/job-submissions/" : "/image-submissions/") + sent[0]));
+      assert.ok(reads[1].endsWith("/original?read_only=true"));
+      assert.equal(sent.length, 2);
+    });
+  }
   test(dir + " uses one UUID per V3 action and repeats the same body only on a lost receipt", async () => {
     assert.ok(shell.indexOf("/static/task-submission.js") >= 0);
     const body = { auto_generate: { count: 2 } };

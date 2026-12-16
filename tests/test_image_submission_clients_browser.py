@@ -312,3 +312,53 @@ def test_lab_button_and_v3_busy_project(client_page):
     }""", width < 500)
     assert result["files"] == 1 and not result["loading"], result
     assert result["count"] == 1 and result["key"] and "草稿" in result["notice"], result
+
+
+@pytest.mark.parametrize("product", ["v1", "v3"])
+def test_lost_receipt_reopens_only_the_original_job(client_page, product):
+    page, width = client_page
+    probe = page.evaluate("""async ([mobile, product]) => {
+        const v3 = product === "v3";
+        const model = mobile ? mobileV3State : v3State;
+        model.currentProject = {project_id:"p1", primary_template_id:"general_template"};
+        const button = v3 ? (mobile ? "mobileV3GenerateBtn" : "v3CreateJobBtn") : "generateBtn";
+        const storage = new Map();
+        Object.defineProperty(window, "localStorage", {value:{
+            setItem:(k,v)=>storage.set(k,v), getItem:k=>storage.get(k), removeItem:k=>storage.delete(k)
+        }, configurable:true});
+        getVeyraToken = () => "fixture";
+        AlchemyReceipts.bind(17, getVeyraToken);
+        let posts = 0;
+        const keys = [];
+        const reads = [];
+        window.fetch = async (url, init) => {
+            if (init.method === "POST") {
+                posts++;
+                keys.push(v3 ? init.headers["Idempotency-Key"] : JSON.parse(init.body).idempotency_key);
+                throw new TypeError("lost receipt");
+            }
+            reads.push(url);
+            if (url.includes("submissions/")) return Response.json(v3 ?
+                {project_id:"p1",operation_id:"op",job_id:"exact"} : {session_id:"old",job_id:"exact"});
+            if (url.includes("read_only=true")) return Response.json(v3 ?
+                {metadata:{project_id:"p1"},job_id:"exact",status:"failed"} :
+                {session_id:"old",id:"exact",status:"failed",outputs:[]});
+            return Response.json({outputs:[]});
+        };
+        const send = () => request(v3 ? "/api/v3/creative-agent/projects/p1/jobs" : "/v1/image/jobs",
+            {taskSubmission:product, method:"POST", body:{session_id:"old",prompt:"private"}}).catch(e => e.pendingReceipt);
+        const guarded = await send();
+        AlchemyReceipts.bind("", getVeyraToken);
+        state.sessionId = "new";
+        AlchemyReceipts.bind(17, getVeyraToken);
+        await send();
+        const panel = document.getElementById(button + "Original");
+        if (!panel) return {missing:true, posts, guarded};
+        const promptExcluded = !panel.textContent.includes("private") && !JSON.stringify([...storage]).includes("private");
+        await panel.querySelector("button").onclick();
+        return {guarded, posts, keys, reads, promptExcluded, cleared:!document.getElementById(button + "Original"),
+                job:v3 ? model.currentJob?.job_id : state.currentJob?.id};
+    }""", [width < 500, product])
+    assert probe.get("guarded") and probe["posts"] == 2 and probe.get("cleared"), probe
+    assert probe["keys"][0] == probe["keys"][1] and probe["job"] == "exact" and probe["promptExcluded"]
+    assert probe["reads"][0].endswith("/" + probe["keys"][0]) and probe["reads"][1].endswith("/exact?read_only=true")

@@ -2276,6 +2276,7 @@ function syncV3WorkspaceRoute() {
 }
 
 function renderV3WorkspaceMode() {
+  globalThis.AlchemyReceipts?.renderOriginals?.();
   const professional = v3State.workspaceMode === "professional";
   const v3HomeHref = "/creative-agent-v3?home=1";
   document.body.dataset.v3Workspace = professional ? "professional" : "standard";
@@ -11217,6 +11218,10 @@ async function recoverV3PlannedJob(projectId, operationId, { shouldContinue = nu
 async function createV3Job() {
   const projectId = v3State.currentProject?.project_id;
   if (!projectId || v3State.loading || v3State.followingGeneration?.projectId === projectId) return;
+  if (globalThis.AlchemyReceipts?.original?.("v3", projectId)) {
+    globalThis.AlchemyReceipts.renderOriginals();
+    return;
+  }
   if (v3State.projectVisualAssetBindingState === "blocked") {
     await openV3VisualAssetBindingDialog();
     showGlobalToast("当前绑定的视觉资产需要先处理。请在弹窗里选择其他已启用资产，或解除绑定后再继续生成。", "warning");
@@ -11279,11 +11284,13 @@ async function createV3Job() {
       if (!shouldContinue()) return;
       if (!planningResult?.job) {
         if (planningResult?.operation?.state === "planning_failed") {
+          globalThis.AlchemyReceipts?.observe?.("v3", projectId, planningResult.operation, operationId);
           updateV3Notice("本次规划未完成。项目已保留，请确认需求和参考后再明确点击生成。", "warning");
         }
         return;
       }
       created = planningResult.job;
+      globalThis.AlchemyReceipts?.observe?.("v3", projectId, created, operationId);
       v3State.currentJob = created;
       syncV3ProjectOutputsFromPayload(created);
     }
@@ -11351,6 +11358,10 @@ async function createV3Job() {
     updateV3Notice(v3IsTerminalJob(created) ? (terminalFailure || "本次未获得可交付图片。项目和原始参考已保留，请确认需求后再次尝试。") : "已理解需求，可以继续生成图片。", v3IsTerminalJob(created) ? "warning" : "success");
   } catch (error) {
     if (!shouldContinue()) return;
+    if (error?.pendingReceipt) {
+      updateV3Notice(error.message);
+      return;
+    }
     if (error?.status === 409 && error.message.includes("workbench_project_planning_in_progress")) {
       if (v3State.selectedScenario === "ecommerce") v3SettleEcommerceSubmissionError(error);
       const message = "项目正在规划，本次需求尚未提交。草稿和参考图已保留，请稍后重试。";
@@ -11378,6 +11389,7 @@ async function createV3Job() {
         clearV3RecoverPolling();
         clearV3ProgressTimer();
         setV3Busy(false);
+        globalThis.AlchemyReceipts?.renderOriginals?.();
       }
     }
   }
@@ -11391,6 +11403,7 @@ async function completeV3GeneratedJob(
 ) {
   if (typeof shouldContinue === "function" && !shouldContinue()) return null;
   v3State.currentJob = generated;
+  globalThis.AlchemyReceipts?.observe?.("v3", receiptProjectId(), generated);
   v3SettleEcommerceTerminalReceipt(generated);
   v3State.activeProjectStep = "compose";
   syncV3ProjectOutputsFromPayload(generated);
@@ -12229,6 +12242,7 @@ function maybeUpdateV3LongRunningProgress() {
 }
 
 function renderV3Job(job) {
+  globalThis.AlchemyReceipts?.renderOriginals?.();
   v3SettleEcommerceTerminalReceipt(job);
   const ambiguousProviderRequestHold = v3SettleEcommerceAmbiguousProviderRequestHold();
   if (ambiguousProviderRequestHold) job = null;
@@ -14510,6 +14524,10 @@ function snapshotV1Context() {
 }
 
 async function runV1SimpleMode() {
+  if (globalThis.AlchemyReceipts?.original?.("v1")) {
+    globalThis.AlchemyReceipts.renderOriginals();
+    return;
+  }
   const files = Array.from(simpleModeState.v1.files || []);
   const prompt = simplePromptOrFallback("v1", els.v1SimplePromptInput?.value || "", files);
   if (!prompt) {
@@ -14555,8 +14573,10 @@ async function runV1SimpleMode() {
       finishSimpleProgress("v1", "failed", `V1 未完成：${jobErrorMessage(completedJob)}`, "error");
       updateSimpleNotice("v1", `V1 未完成：${jobErrorMessage(completedJob)}`, "error");
     } else {
-      finishSimpleProgress("v1", "failed", "V1 生成链路未返回结果，请查看页面提示。", "error");
-      updateSimpleNotice("v1", "V1 生成链路未返回结果，请查看页面提示。", "error");
+      const pending = globalThis.AlchemyReceipts?.original?.("v1");
+      const message = pending ? (document.documentElement.lang.startsWith("en") ? "Check your previous submission." : "上次提交待确认，请先查询原任务。") : "V1 生成链路未返回结果，请查看页面提示。";
+      finishSimpleProgress("v1", pending ? "generating" : "failed", message, pending ? "warning" : "error");
+      updateSimpleNotice("v1", message, pending ? "warning" : "error");
     }
   } catch (error) {
     finishSimpleProgress("v1", "failed", `V1 极简生成失败：${friendlyError(error)}`, "error");
@@ -19682,6 +19702,7 @@ async function waitForV1ImageJob(initialJob, { actionLabel = "生成", onJobUpda
       showNotice(bridgeMessage, ["execution_unknown", "bridge_submission_unknown", "awaiting_user", "codex_turn_timed_out", "codex_turn_timeout_unconfirmed", "execution_reconciliation_overdue"].includes(bridgeState) ? "warning" : "info");
     }
     if (v1ImageJobReady(job) || v1ImageJobTerminal(job)) {
+      globalThis.AlchemyReceipts?.observe?.("v1", job.session_id, job);
       return job;
     }
     if (!job?.id) {
@@ -19705,6 +19726,10 @@ async function waitForV1ImageJob(initialJob, { actionLabel = "生成", onJobUpda
 }
 
 async function generateImage(options = {}) {
+  if (globalThis.AlchemyReceipts?.original?.("v1")) {
+    globalThis.AlchemyReceipts.renderOriginals();
+    return null;
+  }
   if (options instanceof Event) options = {};
   const showProfessionalProgress = options.progressTarget !== "simple-v1";
   const prompt = els.promptInput.value.trim();
@@ -19823,7 +19848,7 @@ async function generateImage(options = {}) {
     await refreshV1GenerationSideEffects();
     return completedJob;
   } catch (error) {
-    const submitted = Boolean(submittedJob?.id);
+    const submitted = Boolean(submittedJob?.id || error?.pendingReceipt);
     if (showProfessionalProgress) {
       finishImageProgress(submitted ? "queued" : "failed", submitted ? friendlyError(error) : `生成失败：${friendlyError(error)}`, submitted ? "warning" : "error");
     }
@@ -19840,6 +19865,10 @@ async function generateImage(options = {}) {
 }
 
 async function reviseSelectedOutput() {
+  if (globalThis.AlchemyReceipts?.original?.("v1")) {
+    globalThis.AlchemyReceipts.renderOriginals();
+    return;
+  }
   if (!state.currentJob || !state.selectedOutputId) {
     showNotice("请先在结果区选择一张图片。", "warning");
     return;
@@ -19871,6 +19900,7 @@ async function reviseSelectedOutput() {
     submittedJob = await request(`/v1/image/jobs/${sourceJobId}/revise`, {
       method: "POST",
       taskSubmission: "v1",
+      submissionParent: source.session_id || state.sessionId,
       body: {
         output_id: state.selectedOutputId,
         feedback,
@@ -19905,7 +19935,7 @@ async function reviseSelectedOutput() {
     scrollV1GalleryIntoView();
     await refreshV1GenerationSideEffects();
   } catch (error) {
-    const submitted = Boolean(submittedJob?.id);
+    const submitted = Boolean(submittedJob?.id || error?.pendingReceipt);
     finishImageProgress(submitted ? "queued" : "failed", submitted ? friendlyError(error) : `修改失败：${friendlyError(error)}`, submitted ? "warning" : "error");
     showNotice(submitted ? friendlyError(error) : `修改失败：${friendlyError(error)}`, submitted ? "warning" : "error");
   } finally {
@@ -21340,6 +21370,7 @@ function setStatus(status, outputs, traceId) {
 
 function toggleBusy(isBusy) {
   els.generateBtn.disabled = isBusy;
+  globalThis.AlchemyReceipts?.renderOriginals?.();
   updateRevisionState();
   els.generateBtn.textContent = isBusy ? "生成中..." : "生成图片";
   els.reviseBtn.textContent = isBusy ? "处理中..." : "生成修改版本";
@@ -21405,6 +21436,35 @@ async function retryV3Read(read, owns, { delayFirst = false } = {}) {
     }
   }
   return null;
+}
+
+function receiptBusy(product) {
+  return product === "v1" ? els.generateBtn?.disabled : Boolean(v3State.followingGeneration?.projectId === receiptProjectId());
+}
+
+function receiptProjectId() {
+  return v3State.currentProject?.project_id || "";
+}
+
+function showOriginalTask(product, job) {
+  const en = document.documentElement.lang.startsWith("en");
+  const active = en ? "Original task found. Check again later." : "已找到原任务，稍后可继续查询。";
+  const found = en ? "Original task retrieved." : "已找回原任务。";
+  if (product === "v1") {
+    state.currentJob = job;
+    setStatus(job.status, job.outputs?.length || 0, job.trace_id);
+    if (v1ImageJobReady(job)) renderGallery(job.outputs);
+    showNotice(v1ImageJobTerminal(job) ? found : active, "info");
+    return;
+  }
+  if (!job.job_id) {
+    updateV3Notice(job.state === "planning_failed" ? (en ? "Planning failed." : "原任务规划失败。") : active);
+    return;
+  }
+  v3State.currentJob = job;
+  syncV3ProjectOutputsFromPayload(job);
+  renderV3Job(job);
+  updateV3Notice(v3JobHasTerminalOutcome(job) ? found : active);
 }
 
 async function request(path, options = {}) {
