@@ -27,6 +27,31 @@ def selection(product, ratio="3:4", **kwargs):
                 user_confirmed=True, prompt=PROMPT, **kwargs)
 
 
+@pytest.mark.parametrize("product,responses,expected", [
+    ("v1", [{"session_id": "session"}, {"session_id": "session", "job_id": "job"}, {"id": "job", "status": "ready"}], "job"),
+    ("v2", [{"run_id": "run_original"}, RUN], "run_original"),
+    ("v3", [{"project_id": "project"}, {"project_id": "project", "operation_id": "op"}], "op"),
+    ("lab", [SESSION], "lab_original"),
+])
+def test_recover_selection_without_submitting(client, product, responses, expected):
+    client._request.side_effect = responses
+    args = {"product": product, "selection_id": KEY.upper()}
+    result = client.call("alchemy_get_workbench_run", args)
+    assert result["run_id"] == expected
+    calls = client._request.call_args_list
+    assert len(calls) == len(responses) and all(c.args[0] == "GET" for c in calls)
+    assert calls[0].args[1].endswith("/" + KEY)
+    with pytest.raises(VersionedToolError):
+        client.call("alchemy_get_workbench_run", {**args, "run_id": "different"})
+
+
+def test_recover_existing_project_rejects_another_parent(client):
+    client._request.return_value = {"project_id": "other", "operation_id": "op"}
+    with pytest.raises(VersionedToolError):
+        client.call("alchemy_get_workbench_run", {"product":"v3", "project_id":"p1", "selection_id":KEY})
+    client._request.assert_called_once_with("GET", "/api/v3/creative-agent/projects/p1/job-submissions/" + KEY)
+
+
 @pytest.fixture
 def client():
     tools = VersionedTools("https://offline.invalid", "fixture", opener=Mock())
@@ -113,6 +138,7 @@ def test_uncertain_workbench_creation_does_not_resend(product):
         client.call("alchemy_generate_workbench", selection(product, asset_ids=["asset"]))
     error = exc.value.as_dict()
     assert error["outcome_unknown"] and not error["automatic_retry"] and error["selection_id"] == KEY
+    assert "alchemy_get_workbench_run" in error["instruction"]
     assert opener.open.call_count == (2 if product == "v1" else 1)
     request = opener.open.call_args.args[0]
     assert (request.get_header("Idempotency-key") or json.loads(request.data)["idempotency_key"]) == KEY

@@ -281,7 +281,7 @@ export async function runV3({ mode, taskFile, apiKey: API_KEY, prompt: PROMPT = 
   if (!account.user_id || !account.surfaces?.includes("v3")) throw new Error("Check V3 access at /api-access.");
   const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-  let task;
+  let task, fresh = false;
   try {
     task = JSON.parse(await readFile(taskFile, "utf8"));
   } catch (error) {
@@ -303,18 +303,18 @@ export async function runV3({ mode, taskFile, apiKey: API_KEY, prompt: PROMPT = 
       }),
     };
     await writeFile(taskFile, JSON.stringify(task, null, 2), { flag: "wx", mode: 0o600 });
+    fresh = true;
   }
   if (task.baseUrl !== BASE_URL || task.owner !== account.user_id || !task.projectKey || !task.jobKey || !task.projectBody || !task.jobBody) throw new Error("${en ? "Use the original service URL and task file" : "请使用原服务地址和任务文件"}");
 
   // ${en ? "Reuse each confirmed receipt. Never select the newest project job." : "回执保存后只查询原操作，项目里的其他任务互不影响。"}
-  async function receipt(suffix, key, send, valid) {
+  async function receipt(suffix, key, send, recover, valid) {
     const path = typeof taskFile === "string" ? taskFile + suffix : new URL(taskFile.href + suffix);
     let saved;
     try { saved = JSON.parse(await readFile(path, "utf8")); }
     catch (e) {
       if (e.code !== "ENOENT") throw e;
-      if (mode !== "--generate") throw new Error("Missing " + suffix + " receipt. No submission made. Check the original task first.");
-      saved = { key, data: await send() };
+      saved = { key, data: fresh ? await send() : await recover() };
       if (!valid(saved.data)) throw new Error("Invalid receipt. Check the original task.");
       await writeFile(path, JSON.stringify(saved), { flag: "wx", mode: 0o600 });
     }
@@ -329,6 +329,10 @@ export async function runV3({ mode, taskFile, apiKey: API_KEY, prompt: PROMPT = 
       headers: { "Idempotency-Key": task.projectKey }, body: task.projectBody,
     }, data => id(data.project?.project_id) ? "" : "project.project_id");
     return created.project.project_id;
+  }, async () => {
+    const result = await call("/api/v3/creative-agent/project-submissions/" + encodeURIComponent(task.projectKey),
+      { stage: "receipt" }, d => id(d.project_id) ? "" : "project_id");
+    return result.project_id;
   }, id);
   // 2. ${en ? "Submit or resume one generation" : "提交或恢复生图任务"}
   const root = "/api/v3/creative-agent";
@@ -339,6 +343,11 @@ export async function runV3({ mode, taskFile, apiKey: API_KEY, prompt: PROMPT = 
       headers: { "Idempotency-Key": task.jobKey }, body: task.jobBody,
     }, data => id(data.job_id) || id(data.metadata?.current_operation?.operation_id) ? "" : "job_id / operation_id");
     return { projectId, operationId: result.metadata?.current_operation?.operation_id, jobId: result.job_id };
+  }, async () => {
+    const result = await call(project + "/job-submissions/" + encodeURIComponent(task.jobKey),
+      { stage: "receipt" }, d => d.project_id === projectId && id(d.operation_id)
+        && (!d.job_id || id(d.job_id)) ? "" : "project_id / operation_id / job_id");
+    return { projectId, operationId: result.operation_id, jobId: result.job_id };
   }, r => r?.projectId === projectId && (id(r.jobId) || id(r.operationId)));
   let jobId = id(accepted.jobId) ? accepted.jobId : null;
   console.log("project", projectId, "operation", accepted.operationId || "-", "job", jobId || "-");

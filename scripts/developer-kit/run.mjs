@@ -5,7 +5,7 @@ import { basename, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { BASE_URL, alchemyJson, saveImages, runV3 } from "./v3.mjs";
 import { prepareV2Task, submitV2Task, recoverV2Task, readV2Task } from "./v2.mjs";
-import { prepareV1Session, prepareV1Image, prepareLabSession, submitSavedTask, recoverLabTask } from "./v1-lab.mjs";
+import { prepareV1Session, prepareV1Image, prepareLabSession, submitSavedTask, recoverV1Task, recoverLabTask } from "./v1-lab.mjs";
 
 const uploads = {
   v1: "/v1/assets", v2: "/api/v2/uploads",
@@ -189,7 +189,10 @@ async function execute(product, key, action, dir, input, query = "") {
   if (product === "v1") {
     request = await load("image");
     if (!request) {
-      requireValue(action === "--generate", "No V1 session receipt. Check original before replaying.");
+      if (!fresh) {
+        const { session_id } = await recoverV1Task(BASE_URL, key, task.session);
+        throw new Error("Recovered V1 session " + session_id + ". Missing image.json. Locate the original image request. No submission made.");
+      }
       const session = await submitSavedTask(BASE_URL, key, task.session);
       requireValue(validId(session.id), "Missing V1 session.id");
       request = await remember("image", prepareV1Image(session.id, task.prompt, task.assetIds));
@@ -201,12 +204,13 @@ async function execute(product, key, action, dir, input, query = "") {
   let receipt = await load("receipt");
   if (!receipt) {
     let id;
-    if (!fresh && product !== "v1") {
-      // Never send a second V2 / Lab POST on a missing receipt, even after a 404.
-      id = product === "v2" ? await recoverV2Task(BASE_URL, key, request)
-        : (await recoverLabTask(BASE_URL, key, request)).session.id;
+    if (!fresh) {
+      // Reopening an order never authorizes a second write, including on 404.
+      if (product === "v1") id = (await recoverV1Task(BASE_URL, key, request)).job_id;
+      else if (product === "v2") id = await recoverV2Task(BASE_URL, key, request);
+      else id = (await recoverLabTask(BASE_URL, key, request)).session.id;
     } else {
-      requireValue(action === "--generate", "Missing V1 receipt. Check original before replaying.");
+      requireValue(action === "--generate", "Only --generate can submit.");
       if (product === "v2") id = await submitV2Task(BASE_URL, key, request);
       else {
         const result = await submitSavedTask(BASE_URL, key, request);

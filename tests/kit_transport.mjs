@@ -57,6 +57,24 @@ globalThis.fetch = async (uri, opts) => {
   }
   if (route.startsWith("GET /api/v2/creative/submissions/") ||
       route.startsWith("GET /api/lab/rare-style-explorer/submissions/")) return reply({}, 404);
+  const v3 = "/api/v3/creative-agent";
+  if (route.includes("submissions/")) {
+    if (!["wrong-parent","recovered"].includes(scenario)) return reply({}, 404);
+    const wrong = scenario === "wrong-parent";
+    if (route.startsWith("GET /v1/session-submissions/")) return reply({session_id:"session1"});
+    if (route.startsWith("GET /v1/sessions/session1/image-submissions/"))
+      return reply({session_id:wrong ? "other" : "session1",job_id:"job1"});
+    if (route.startsWith("GET " + v3 + "/project-submissions/")) return reply({project_id:"p1"});
+    if (route.startsWith("GET " + v3 + "/projects/p1/job-submissions/"))
+      return reply({project_id:wrong ? "other" : "p1",operation_id:"op1"});
+  }
+  if (route === "GET /v1/image/jobs/job1")
+    return reply({id:"job1",status:"ready",outputs:[{url:"/v1/outputs/out1/download"}]});
+  if (route === "GET " + v3 + "/projects/p1/planning-operations/op1") return reply({operation_id:"op1",job_id:"job1"});
+  if (route === "GET " + v3 + "/jobs/job1") return reply({job_id:"job1",status:"generated"});
+  if (route === "GET " + v3 + "/jobs/job1/export")
+    return reply({manifest:{generated_assets:[{download_url:v3+"/outputs/out1/download"}]}});
+  if (route === "GET /v1/outputs/out1/download" || route === "GET " + v3 + "/outputs/out1/download") return new Response(png);
   if (route === "POST /v1/sessions") return reply({id:"session1"});
   if (route === "POST /api/v3/creative-agent/projects") return reply({project:{project_id:"p1"}});
   if (route === "POST /v1/image/jobs" || route === "POST /api/v3/creative-agent/projects/p1/jobs" ||

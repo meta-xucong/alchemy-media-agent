@@ -48,6 +48,8 @@ V3 中选择已有项目后，点「继续所选项目 · 带到 Codex」会在�
 
 Codex 使用 `alchemy_get_workbench_run` 查询同一任务。V3 要同时传回执里的项目 ID。任务完成后用 `alchemy_read_workbench_image` 的 `both` 取预览和原图附件，并展示可用的审核结果。若在 MCP 中把 `ALCHEMY_WORKBENCH_OUTPUT_DIR` 配为已存在且可写的本机绝对目录，原图会原样保存并附入会话。
 
+如果工作台提交后断线，尚未拿到任务编号，可用 `alchemy_get_workbench_run`，传 `product` 和原 `selection_id`。续做 V3 已有项目时同时传原 `project_id`。找回编号后改用 `run_id` 查询，两个键不要同时传。旧客户端仍可按任务编号查询。旧版若没有发送键，请先核对历史。一次 404 不能证明提交失败，请勿重发。
+
 ## 已有安装如何升级
 
 已有的服务名、密钥和输出目录可以继续使用。将新版 ZIP 解压到新目录，把现有 `alchemy_api` 的 `cwd` 指向包含 `alchemy_api_mcp` 的目录，然后重启 Codex。只保留一个同名服务。用 `alchemy_list_capabilities` 验证连接，打开工作台即可检查画幅选项，无需提交生图。旧版的素材编号列表和已保存的选型仍可使用。新参数需要更新本机安装包，自建站请先更新服务端。

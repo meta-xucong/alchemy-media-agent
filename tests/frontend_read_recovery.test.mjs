@@ -201,6 +201,10 @@ test("copied V3 script restarts with the saved project and job keys after losing
         }
         return json({ job_id: "original_job" });
       }
+      if (path.includes("/job-submissions/")) {
+        assert.ok(jobs.has(path.split("/").at(-1)));
+        return json({ project_id: "original_project", operation_id: "original_op", job_id: "original_job" });
+      }
       if (path.endsWith("/export")) {
         return json({ manifest: { generated_assets: [{ download_url: "/api/v3/creative-agent/outputs/original/download" }] } });
       }
@@ -218,13 +222,12 @@ test("copied V3 script restarts with the saved project and job keys after losing
     await assert.rejects(run("first", "--generate"), /network_error/);
     const saved = readFileSync(taskFile, "utf8");
     assert.equal(saved.includes("test-key"), false);
-    await assert.rejects(run("lookup", "--resume"), /Missing .job receipt/);
+    assert.deepEqual(await run("lookup", "--resume"), [taskFile + ".image-1.png"]);
     assert.equal(requests.length, 2);
     assert.deepEqual(await run("retry", "--generate"), [taskFile + ".image-1.png"]);
     assert.deepEqual(await run("download", "--resume"), [taskFile + ".image-1.png"]);
     assert.equal(readFileSync(taskFile, "utf8"), saved);
-    assert.equal(requests.length, 3);
-    assert.deepEqual(requests[1], requests[2]);
+    assert.equal(requests.length, 2);
     assert.equal(requests.filter(x => x.path.endsWith("/projects")).length, 1);
     assert.equal(projects.size, 1);
     assert.equal(jobs.size, 1);

@@ -176,8 +176,8 @@ if (run.status === "completed") {
       <p>V1 可由应用自行生成项目编号，省略 projectId 会自动生成 UUID。Lab 的风格编号可在资料包中运行 node run.mjs lab --list 查询。</p>
       <p>先保存请求，再提交。超时先找原回执，拿到编号后只查询原任务。</p>
       <ul>
-        <li><strong>V1</strong> 先保存并提交 prepareV1Session(projectId) 的返回值。用会话 id 准备生图。生图的幂等键保存在 JSON 的 idempotency_key 字段，查询时用生图返回的 id。</li>
-        <li><strong>V3</strong> 项目创建和带 auto_generate 的生图提交各用独立的幂等键。按 operation_id 获取 job_id，再跟踪该任务。已返回 job_id 时直接查询。</li>
+        <li><strong>V1</strong> 先用 prepareV1Session(projectId) 准备会话，再用 prepareV1Image 准备生图。回执丢失时将原请求交给 recoverV1Task。会话用请求头的键，生图用请求体里的 idempotency_key。</li>
+        <li><strong>V3</strong> 创建项目和提交 auto_generate 任务各用独立的键。用 --resume 和原任务目录找回项目和操作编号，只查询该操作返回的 job_id。</li>
         <li><strong>LAB</strong> 准备 <code>prepareLabSession(idea, styleId)</code> 并提交，按返回的 <code>session.id</code> 查询。丢失回执时调用 <code>recoverLabTask</code>。</li>
       </ul>
       <pre class="access-code"><code id="v1-lab-api-submit-example">import { randomUUID } from "node:crypto";
@@ -226,6 +226,18 @@ export async function submitSavedTask(baseUrl, apiKey, task) {
   return alchemyJson(baseUrl, apiKey, task.path, {
     method: "POST", headers: task.headers, body: task.body,
   }, d => lab ? (d.session?.id ? "" : "session.id") : (d.id ? "" : "id"));
+}
+
+export async function recoverV1Task(baseUrl, apiKey, task) {
+  const valid = value => typeof value === "string" &amp;&amp; /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(value);
+  if (task.path === "/v1/sessions" &amp;&amp; valid(task.headers?.["Idempotency-Key"])) {
+    return alchemyJson(baseUrl, apiKey, "/v1/session-submissions/" + task.headers["Idempotency-Key"],
+      { stage: "receipt" }, d => valid(d.session_id) ? "" : "session_id");
+  }
+  const { session_id, idempotency_key } = JSON.parse(task.body);
+  if (task.path !== "/v1/image/jobs" || !valid(session_id) || !valid(idempotency_key)) throw new Error("Check original V1 request");
+  return alchemyJson(baseUrl, apiKey, "/v1/sessions/" + session_id + "/image-submissions/" + idempotency_key,
+    { stage: "receipt" }, d => d.session_id === session_id &amp;&amp; valid(d.job_id) ? "" : "session_id / job_id");
 }
 
 export async function recoverLabTask(baseUrl, apiKey, task) {

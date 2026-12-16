@@ -1,4 +1,5 @@
 """The published integration kit must match the on-page examples and be safe to try."""
+import json
 import os
 from pathlib import Path
 import re
@@ -184,10 +185,38 @@ def test_read_only_resume_never_submits_on_missing_receipt(tmp_path, run_kit, pr
         args = ["--style", "ink_1"] if product == "lab" else []
         output, _ = run_kit("run.mjs", product, "--generate", "order-" + product, "--prompt", "example", *args)
         assert "timeout" in output
-    for mode in (["--resume", "--generate"] if product in ("v2", "lab") else ["--resume"]):
+    for mode in ["--resume", "--generate"]:
         _, calls = run_kit("run.mjs", product, mode, "order-" + product)
         assert all(c.startswith("GET ") for c in calls)
-        if product in ("v2", "lab"):
-            assert "/submissions/" in calls[-1]
-        else:
-            assert calls == ["GET /api/access/capabilities"]
+        assert "submissions/" in calls[-1]
+
+
+@pytest.mark.parametrize("product", ["v1", "v3"])
+def test_recover_missing_receipts_and_follow_original_only(tmp_path, run_kit, product):
+    order = tmp_path / "recover"
+    _, initial = run_kit("run.mjs", product, "--generate", order.name, "--prompt", "example")
+    assert sum(call.startswith("POST ") for call in initial) == 2
+    if product == "v3":
+        (order / "v3.json.project").unlink()
+        task = json.loads((order / "v3.json").read_text(encoding="utf-8"))
+        expected = ["/project-submissions/" + task["projectKey"], "/projects/p1/job-submissions/" + task["jobKey"]]
+    else:
+        request = json.loads((order / "image.json").read_text(encoding="utf-8"))
+        expected = ["/sessions/session1/image-submissions/" + json.loads(request["body"])["idempotency_key"]]
+    for scenario in ["other-owner", "wrong-parent", "recovered"]:
+        _, calls = run_kit("run.mjs", product, "--resume", order.name, scenario=scenario, success=scenario=="recovered")
+        assert all(call.startswith("GET ") for call in calls)
+        if scenario == "wrong-parent":
+            assert all(any(call.endswith(path) for call in calls) for path in expected)
+            assert not any("/jobs/job1" in call for call in calls)
+    assert any("/jobs/job1" in call for call in calls)
+    assert calls[-1].endswith("/outputs/out1/download")
+    assert (order / ("v3.json.job" if product == "v3" else "receipt.json")).exists()
+
+
+def test_retrieve_session_without_original_v1_image_never_starts_a_job(tmp_path, run_kit):
+    run_kit("run.mjs", "v1", "--generate", "order", "--prompt", "example")
+    (tmp_path / "order/image.json").unlink()
+    output, calls = run_kit("run.mjs", "v1", "--resume", "order", scenario="recovered")
+    assert "session1" in output and "image.json" in output
+    assert len(calls) == 2 and calls[-1].startswith("GET /v1/session-submissions/")

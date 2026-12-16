@@ -168,8 +168,9 @@ VERSIONED_TOOL_SCHEMAS.extend([
           "Read the original workbench run. If not terminal, continue polling this same ID without resubmitting. "
           "For each terminal output, call alchemy_read_workbench_image with rendition=both and return the preview "
           "and original attachment to the user, including when the result needs review. "
-          "V3 needs the project_id from its submission receipt.",
-          ["product", "run_id"], product=_WORKBENCH_PRODUCT, run_id=_ID_SCHEMA, project_id=_ID_SCHEMA),
+          "Use run_id OR recover a lost receipt with the original selection_id (GET only). "
+          "For V3 supply project_id when using an existing project or polling by run_id.",
+          ["product"], product=_WORKBENCH_PRODUCT, run_id=_ID_SCHEMA, project_id=_ID_SCHEMA, selection_id=_SUBMISSION_ID),
 ])
 VERSIONED_TOOL_SCHEMAS.append(_tool(
     WORKBENCH_IMAGE_TOOL,
@@ -201,7 +202,8 @@ class VersionedToolError(ValueError):
                 instruction = ("Use alchemy_lab_get_session with the same selection_id to recover the receipt. "
                                "A missing receipt is not proof of failure. Do not submit again.")
             elif "selection_id" in self.context:
-                instruction = "Only recover with the same selection_id and identical request, including all settings and references."
+                instruction = ("Use alchemy_get_workbench_run with product and the same selection_id. "
+                               "Include the original project_id for an existing V3 project. Do not submit again.")
             else:
                 instruction = "Do not repeat the write; query the existing resource first."
             result.update({"outcome_unknown": True, "instruction": instruction})
@@ -614,6 +616,34 @@ class VersionedTools:
         return {"product": "v3", "project_id": project_id, "run_id": run_id,
                 "status": operation.get("state"), "terminal": False, "outputs": []}
 
+    def _recover_workbench(self, product, key, project_id=None):
+        if product == "lab":
+            payload = self._request("GET", "/api/lab/rare-style-explorer/submissions/" + key)
+            return self._workbench_run(product, payload)
+        if product == "v1":
+            session = self._request("GET", "/v1/session-submissions/" + key)
+            parent = self._receipt_id(session.get("session_id"))
+            record = self._request("GET", f"/v1/sessions/{parent}/image-submissions/{key}")
+            if record.get("session_id") != parent:
+                raise VersionedToolError("workbench_run_id_mismatch")
+            job_id = self._receipt_id(record.get("job_id"))
+            return self._workbench_run(product, self._request("GET", "/v1/image/jobs/" + job_id), job_id)
+        if product == "v2":
+            record = self._request("GET", "/api/v2/creative/submissions/" + key)
+            if record.get("job_id") and not record.get("run_id"):
+                return {"product": product, "job_id": self._receipt_id(record["job_id"]),
+                        "follow_up": "Read this original job with alchemy_v2_get_image_job."}
+            run_id = self._receipt_id(record.get("run_id"))
+            return self._workbench_run(product, self._read_v2_run(run_id, compact=True), run_id)
+        if not project_id:
+            project = self._request("GET", f"{_V3_PATH}/project-submissions/{key}")
+            project_id = self._receipt_id(project.get("project_id"))
+        record = self._request("GET", f"{_V3_PATH}/projects/{project_id}/job-submissions/{key}")
+        if record.get("project_id") != project_id:
+            raise VersionedToolError("workbench_run_id_mismatch")
+        return {"product": product, "project_id": project_id, "run_id": self._receipt_id(record.get("operation_id")),
+                "terminal": False, "follow_up": "Use alchemy_get_workbench_run with this project_id and run_id for status."}
+
     def _read_v3_workbench_run(self, project_id, run_id):
         if not project_id:
             raise VersionedToolError("workbench_project_id_required")
@@ -732,8 +762,12 @@ class VersionedTools:
             elif name == "alchemy_generate_workbench":
                 result = self._generate_workbench(args)
             elif name == "alchemy_get_workbench_run":
-                product, run_id = args["product"], args["run_id"]
-                if product == "v3":
+                product, run_id = args["product"], args.get("run_id")
+                if ("run_id" in args) == ("selection_id" in args):
+                    raise VersionedToolError("versioned_tool_invalid_arguments")
+                if "selection_id" in args:
+                    result = self._recover_workbench(product, args["selection_id"].lower(), args.get("project_id"))
+                elif product == "v3":
                     result = self._read_v3_workbench_run(args.get("project_id"), run_id)
                 elif product == "v2":
                     result = self._workbench_run(product, self._read_v2_run(run_id, compact=True), run_id)

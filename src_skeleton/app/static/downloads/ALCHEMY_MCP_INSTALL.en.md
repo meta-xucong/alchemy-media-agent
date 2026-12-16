@@ -48,6 +48,8 @@ For V3, select a project to include its name in a continuation draft or choose *
 
 Codex submits a generation request with `alchemy_generate_workbench` after you ask it to generate. If the receipt is lost, keep the same selection ID, request, and reference assets. Use `alchemy_get_workbench_run` to check the original task. For V3, also supply the project ID from the receipt.
 
+If you lost a workbench receipt before you got a run ID, call `alchemy_get_workbench_run` with `product` and the original `selection_id`. Include `project_id` when continuing an existing V3 project. Once recovered, poll with `run_id` instead of `selection_id`. Older clients still support lookup by run ID. If a legacy client sent no key, check history. A single 404 does not prove the submission failed. Do not resubmit.
+
 When the task finishes, use `alchemy_read_workbench_image` with `both` to retrieve the preview and original and show available review results. Setting `ALCHEMY_WORKBENCH_OUTPUT_DIR` to an existing, writable absolute path saves original images to that folder and attaches them to the chat.
 
 ## Upgrading an existing installation
