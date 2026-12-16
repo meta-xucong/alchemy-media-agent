@@ -11,6 +11,8 @@ from starlette.datastructures import Headers, MutableHeaders
 from starlette.responses import JSONResponse
 
 from alchemy_settlement import settlement_notice
+from app.developer_contract import surface_for_path
+from app.developer_messages import translate, wants_english
 from app.integrations.render_bridge.attention import MESSAGES as BRIDGE_MESSAGES
 
 log = logging.getLogger(__name__)
@@ -42,6 +44,8 @@ _CODES = {
     "invalid_submission_id": "Idempotency-Key 必须是单个标准 UUID v4。",
     "idempotency_conflict": "该幂等键已用于不同的请求，请核对首次保存的请求体。",
     "image_submission_conflict": "图片任务编号已绑定不同的请求。",
+    "image_submission_not_found": "该会话暂未查到原图任务。请核对 session_id 和原请求体中的 idempotency_key。",
+    "exploration_session_not_found": "当前账户暂未查到对应的 Lab 会话。",
     "exploration_submission_not_found": "当前账户暂未查到该 Lab 提交，请核对原账户和提交编号。",
     "lab_submission_conflict": "该 Lab 提交编号已绑定其他请求。",
     "provider_not_configured": "当前生图服务尚未配置，请联系管理员并提供任务编号。",
@@ -165,7 +169,7 @@ def _fields(detail):
             if isinstance(part, int):
                 safe_loc.append(part)
                 path += f"[{part}]"
-            elif re.fullmatch(r"(?!alk_|awb_)[a-zA-Z_][a-zA-Z0-9_-]{0,47}", str(part)):
+            elif re.fullmatch(r"(?i)(?!alk_|awb_|awt_|sk-|bearer|token)[a-z_][a-z0-9_-]{0,47}", str(part)):
                 safe_loc.append(part)
                 path += ("." if path else "") + str(part)
         reason = _FIELD_RULES.get(kind, "字段值或格式不符合要求")
@@ -183,7 +187,7 @@ def _fields(detail):
 def _action(status, code, read):
     if code == "billing_finalization_paused":
         return "check_settlement", "只处理原任务结算，不要重新生图。"
-    if status < 300 or status == 409 or code in {"submission_not_found", "exploration_submission_not_found"}:
+    if status < 300 or status == 409 or code in {"submission_not_found", "image_submission_not_found", "exploration_submission_not_found"}:
         return "check_original", _WRITE_HINT
     if code in ("lab_asset_forbidden", "lab_reference_forbidden", "veyra_asset_forbidden", "veyra_output_forbidden"):
         return "check_access", "请使用该产品原上传账户授权的素材或结果，不要尝试切换到其他账户的资源。"
@@ -384,16 +388,25 @@ def _project(body, status, headers, scope, product, request_id):
         "request_id": request_id, "product": product, "http_status": status, "stage": phase,
         "code": code, "message": message, "action": action, "hint": hint, "fields": fields,
     }
-    if isinstance(task_id, str) and re.fullmatch(r"(?!alk_|awb_)[a-zA-Z0-9_-]{1,128}", task_id):
+    if isinstance(task_id, str) and re.fullmatch(r"(?i)(?!alk_|awb_|awt_|sk-|bearer)[a-z0-9_-]{1,128}", task_id):
         diagnostic["task_id"] = task_id
     if re.fullmatch(r"[0-9]{1,7}", headers.get("retry-after", "")):
         diagnostic["retry_after_seconds"] = int(headers["retry-after"])
+    elif type(_obj(data.get("detail")).get("retry_after_seconds")) is int:
+        wait = data["detail"]["retry_after_seconds"]
+        if 0 <= wait <= 9999999:
+            diagnostic["retry_after_seconds"] = wait
+    english = wants_english(Headers(raw=scope.get("headers", [])).get("accept-language", ""))
+    if english:
+        translate(diagnostic)
     data["diagnostic"] = diagnostic
     log.warning("api request_id=%s product=%s method=%s status=%s stage=%s code=%s",
                 request_id, product, scope["method"], status, phase, code)
     # Never propagate an upstream cookie, stale ETag or body length on a rewritten response.
     keep = {k: v for k, v in headers.items() if k.lower() in {
         "x-request-id", "retry-after", "cache-control", "vary", "allow", "www-authenticate"}}
+    keep["content-language"] = "en" if english else "zh-CN"
+    keep["vary"] = ", ".join(filter(None, (keep.get("vary"), "Accept-Language")))
     return JSONResponse(data, status_code=status, headers=keep)
 
 
@@ -415,7 +428,12 @@ class DeveloperDiagnostics:
         # A missing or unrecognized credential should get guidance on a 401,
         # without changing successful browser sessions.
         anonymous = product and not key and "cookie" not in request and not invalid
-        if not (key or product and invalid or anonymous):
+        # A signed-in user can explicitly request safe diagnostics on a passive
+        # task lookup. This never grants access or substitutes a key for a session.
+        inspect = (product and scope["method"] == "GET" and request.get("x-alchemy-diagnostics") == "1"
+                   and (_TASK_ROUTES.search(scope["path"]) or "-submissions/" in scope["path"])
+                   and surface_for_path("GET", scope["path"]) == product)
+        if not (key or product and invalid or anonymous or inspect):
             return await self.app(scope, receive, send)
         request_id = uuid4().hex
         scope.setdefault("state", {})["developer_request_id"] = request_id
@@ -445,7 +463,7 @@ class DeveloperDiagnostics:
         async def respond(event):
             nonlocal start, started
             if event["type"] == "http.response.start":
-                if anonymous and event["status"] != 401:
+                if anonymous and not inspect and event["status"] != 401:
                     started = True
                     return await send(event)
                 h = MutableHeaders(scope=event)

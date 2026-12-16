@@ -1,0 +1,157 @@
+"""Exercise the published key contract independently of browser or provider credentials."""
+from pathlib import Path
+import json
+import re
+import sys
+import zipfile
+
+import pytest
+
+from test_api_access_keys import native, headers
+
+
+DOWNLOADS = Path(__file__).resolve().parents[1]/"src_skeleton/app/static/downloads"
+SPEC = DOWNLOADS/"ALCHEMY_OPENAPI.json"
+
+
+def test_published_operations_match_policy_and_packaged_tools():
+    from app.api_access import key_allows
+    from app.developer_contract import OPERATIONS, sample_path
+
+    spec = json.loads(SPEC.read_text(encoding="utf-8"))
+    operations = {(verb.upper(), path): op for path, item in spec["paths"].items() for verb, op in item.items()}
+    assert set(operations) == set(OPERATIONS)
+    assert len({op["operationId"] for op in operations.values()}) == len(operations)
+    for (method, path), op in operations.items():
+        product = OPERATIONS[method, path]
+        assert key_allows(method, sample_path(path), [product])
+        if product != "access":
+            assert not key_allows(method, sample_path(path), [])
+        assert op["security"] == ([] if path == "/api/v2/health" else [{"BearerAuth": []}])
+        assert op["x-alchemy-billing"] in {"none", "generation", "settlement", "existing"}
+        assert op["x-alchemy-idempotency"] in {"none", "header.Idempotency-Key", "body.idempotency_key"}
+        assert "default" in op["responses"]
+    assert operations["POST", "/v1/image/jobs"]["x-alchemy-idempotency"] == "body.idempotency_key"
+    assert operations["POST", "/api/v2/creative/runs/async"]["x-alchemy-idempotency"] == "header.Idempotency-Key"
+    for p in ("v1","v2","v3","lab"):
+        flow = spec["x-alchemy-recovery"][p]
+        assert flow["lookup"] and flow["wait"] and flow["resume"]
+    assert "veyra_user_id" not in json.dumps(spec["components"]["schemas"])
+    with zipfile.ZipFile(DOWNLOADS/"alchemy-developer-kit.zip") as z:
+        assert json.loads(z.read(SPEC.name)) == spec
+    with zipfile.ZipFile(DOWNLOADS/"alchemy-api-mcp-v1.zip") as z:
+        assert z.testzip() is None
+    from scripts.build_alchemy_public_api import mcp_index
+    assert spec["x-alchemy-mcp"] == mcp_index()
+
+
+@pytest.mark.parametrize("method,path", [
+    ("GET","/api/v3/creative-agent/templates"), ("GET","/api/lab/outputs/x/thumbnail"),
+    ("GET","/api/v2/task-queue/status"), ("POST","/api/v2/resource-providers/test/sync"),
+    ("GET","/api/v2/runtime/model-settings"), ("POST","/api/access/keys"),
+    ("GET","/api/v2/structured-templates/media/abcd/012/grid"),
+])
+def test_private_or_missing_routes_are_never_offered(method,path):
+    from app.api_access import key_allows
+    assert not key_allows(method, path, ["lab","v1","v2","v3"])
+
+
+def test_capabilities_are_projected_by_product(native):
+    secret = native.store.create(101,"one",["v2"])["secret"]
+    caps = native.client.get("/api/access/capabilities",headers=headers(secret)).json()
+    assert set(caps["api"]) == set(caps["mcp"]) == {"v2"}
+    assert "alchemy_v2_create_creative_run" in caps["mcp"]["v2"]
+    assert "alchemy_get_workbench_run" in caps["shared_mcp"]
+    assert caps["openapi"] == "/static/downloads/" + SPEC.name
+    assert "GET /api/v2/creative/submissions/{submission_id}" in caps["operations"]
+    assert all(url.split(" ")[1].startswith(("/api/v2/","/api/access/")) for url in caps["operations"])
+
+
+def test_v1_passive_read_never_reconciles(native, monkeypatch):
+    from types import SimpleNamespace
+    from app.services import primary_image_transport as transport
+    job = SimpleNamespace(id="job_a", job_type="image", session_id="s1", raw_response_summary={transport.KEY:{}})
+    calls = []
+    async def allow(*args): pass
+    async def resume(*args):
+        calls.append("resume")
+        return job
+    monkeypatch.setattr(native.main, "_require_v1_session_access", allow)
+    monkeypatch.setattr(native.main.repository, "get_job", lambda _: job)
+    monkeypatch.setattr(transport, "overdue_bridge_task_ids", lambda _: ["task"])
+    monkeypatch.setattr(transport, "resume_primary_job", resume)
+    monkeypatch.setattr(transport, "public_image_job", lambda _: {"id":"job_a","status":"queued"})
+    path = "/v1/image/jobs/job_a"
+    auth = headers(native.store.create(101, "test")["secret"])
+    assert native.client.get(path+"?read_only=true",headers=auth).status_code == 200
+    assert calls == []
+    assert native.client.get(path,headers=auth).status_code == 200
+    assert calls == ["resume"]
+
+
+def test_english_diagnostics_keep_legacy_shape_and_safe_details(native, monkeypatch):
+    import httpx
+    monkeypatch.setenv("ALCHEMY_ACCESS_BRIDGE_SECRET","isolated")
+    async def invalid(*args, **kwargs):
+        return httpx.Response(422, json={"detail":[{"type":"too_long","loc":["body","assets",0],
+            "input":"private-value","ctx":{"max_length":4},"msg":"private-message"}]})
+    monkeypatch.setattr(httpx.AsyncClient, "request", invalid)
+    auth = headers(native.store.create(101, "test")["secret"])
+    url = "/api/v2/creative/runs/async"
+    zh = native.client.post(url, headers=auth, json={})
+    en = native.client.post(url, headers={**auth,"Accept-Language":"en-US,en;q=0.9"},json={})
+    assert zh.status_code == en.status_code == 422
+    assert en.json()["detail"] == zh.json()["detail"]
+    d = en.json()["diagnostic"]
+    assert d["code"] == "request_validation_error" and d["action"] == "fix_request"
+    assert not re.search(r"[\u4e00-\u9fff]", json.dumps(d,ensure_ascii=False))
+    assert d["fields"][0]["path"] == "body.assets[0]" and "4" in d["fields"][0]["reason"]
+    assert "private-" not in en.text
+    assert "accept-language" in en.headers.get("vary","").lower()
+
+
+def test_documented_recovery_is_passive_and_references_resolve():
+    from app.developer_api import _CODES
+    from app.developer_contract import OPERATIONS
+    from app.developer_messages import wants_english
+
+    spec = json.loads(SPEC.read_text(encoding="utf-8"))
+    assert set(_CODES) <= spec["x-alchemy-errors"].keys()
+    assert wants_english("zh-CN;q=0.2,en-US;q=0.9") and not wants_english("en;q=0,zh")
+    for key in re.findall(r'"\$ref": "#/components/schemas/([^"]+)"', json.dumps(spec)):
+        assert key in spec["components"]["schemas"]
+    for product, flow in spec["x-alchemy-recovery"].items():
+        for lookup in flow["lookup"]:
+            method, url = lookup.split(" ")
+            route, _, query = url.partition("?")
+            assert method == "GET" and OPERATIONS[method, route] == product
+            op = spec["paths"][route]["get"]
+            if op["x-alchemy-billing"] == "existing":
+                assert query == "read_only=true"
+                assert any(p["name"] == "read_only" for p in op["parameters"])
+            else:
+                assert op["x-alchemy-billing"] == "none"
+    for route, ops in spec["paths"].items():
+        for method, op in ops.items():
+            params = op.get("parameters", [])
+            assert {p["name"] for p in params if p["in"] == "path"} == set(re.findall(r"{(\w+)}", route))
+            assert not any(p["name"].lower() == "authorization" for p in params)
+            if method == "POST" and route.endswith("/resume"):
+                assert op["x-alchemy-billing"] == ("existing" if route.startswith("/api/v2") else "settlement")
+            if method == "POST" and route.endswith("/generate"):
+                assert op["x-alchemy-billing"] == "generation"
+
+
+def test_session_opt_in_is_scoped_and_never_grants_access(native):
+    path = "/v1/session-submissions/4dda0a67-7ae1-4520-a1d5-cbd92c0817be"
+    auth = {"Authorization": "Bearer session-a", "Accept-Language": "en"}
+    ordinary = native.client.get(path, headers=auth)
+    assert ordinary.status_code == 404 and "diagnostic" not in ordinary.json()
+    trace = {"X-Alchemy-Diagnostics": "1"}
+    response = native.client.get(path, headers={**auth, **trace})
+    assert response.status_code == 404
+    diagnostic = response.json()["diagnostic"]
+    assert diagnostic["request_id"] == response.headers["x-request-id"]
+    assert diagnostic["code"] == "session_not_found"
+    assert native.client.get(path, headers=trace).status_code == 401
+    assert native.client.get("/api/access/keys", headers=trace).status_code == 401

@@ -65,7 +65,7 @@ The example accepts one PNG, JPEG or WebP, up to 8 MiB in the kit. Place it in t
 2. Append `/{asset_id}` to the root. PUT JSON with `content_base64` and `mime_type` to its `/content`, without a data URL prefix. Expect `stored`.
 3. POST `{}` to the asset's `/complete` and GET the asset. Verify `ready` and matching IDs on both responses. Read `id` on V1 records and `asset_id` elsewhere. See `upload` in `run.mjs`.
 
-V2 `assets` supports string IDs or objects as shown in the [public schema](https://github.com/meta-xucong/alchemy-media-agent/blob/main/custom_media_agent_2_0_docs/specs/openapi.yaml). `--mode` defaults to `preserve`. Use `extract_content` for menu details, `style_only` for style guidance or `replace_slot` for slot replacement. The field is `notes`, plural.
+V2 `assets` supports string IDs or objects as shown in the [public schema](ALCHEMY_OPENAPI.json). `--mode` defaults to `preserve`. Use `extract_content` for menu details, `style_only` for style guidance or `replace_slot` for slot replacement. The field is `notes`, plural.
 
 ```json
 {"assets":[{"asset_id":"READY_ASSET_ID","role":"subject_reference","reference_mode":"extract_content","notes":"Keep each item and its price"}]}
@@ -198,3 +198,21 @@ On `billing_finalization_paused`, keep the receipt and delivered files. Stop aut
 Keep the project receipt, operation ID and job ID together. Read the exact planning operation. If its ID is missing in a legacy response, verify the project, operation and job through the original job submission key. The example checks every output and download path on the authenticated job export before downloading the first image. Older exports may supply the output ID through the canonical download path. An empty list or a conflicting ID stops delivery. Keep the original files and use `--resume` after checking the task.
 
 For manual inspection, append `?include_review=true` to the original job's `/export` GET. Keep `manifest.review_items` separate from formal `manifest.generated_assets`. The kit downloads formal results only.
+
+## Recover an existing task and diagnose errors
+
+The [public OpenAPI 3.1 specification](ALCHEMY_OPENAPI.json) ships with the kit. Use `Authorization: Bearer YOUR_API_KEY` only on your server. Read `GET /api/access/capabilities` and check `operations` for the methods and paths available to this key. The specification covers all products eligible for delegation. Administrative operations are excluded.
+
+Before sending, save the product, account, original body, a separate key for each operation and the resulting receipts. Create one UUID v4 with `crypto.randomUUID()` per new operation. For an intentional retry of the same operation, reuse the original key and unchanged body. V1 image keys go in the body. Other supported operations use the `Idempotency-Key` header. Never blindly replay a write without idempotency support.
+
+| Product | Look up a missing receipt using GET | Follow the original binding using GET |
+| --- | --- | --- |
+| V1 | Use the session key at `/v1/session-submissions/{key}`. Use the original session and the image body's `idempotency_key` at `/v1/sessions/{session_id}/image-submissions/{key}`. | Read `/v1/image/jobs/{job_id}?read_only=true`. Keep legacy image keys unchanged. |
+| V2 | Use the submission key at `/api/v2/creative/submissions/{submission_id}`. | Follow a `run_id` to `/api/v2/creative/runs/{run_id}?view=compact` or a `job_id` to `/api/v2/image/jobs/{job_id}`. Never interchange them. |
+| V3 | Prefix paths with `/api/v3/creative-agent`. Use the project key at `/project-submissions/{key}`. Use the generation key at `/projects/{project_id}/job-submissions/{key}`. | Check `/projects/{project_id}/planning-operations/{operation_id}`, then `/jobs/{job_id}?read_only=true`. Only follow the bound job. This asynchronous receipt applies to active templates with `auto_generate`. |
+| Lab | Use the submission key at `/api/lab/rare-style-explorer/submissions/{submission_id}`. | Save `session.id` and read `/api/lab/rare-style-explorer/sessions/{session_id}`. Keep delivered variants on partial success. |
+
+- Sign in with the original account on [Open Platform](https://alchemy.aiself.vip/open-platform#developer) to look up a task without entering an API key. A session or project receipt alone does not identify an image job. Use an existing job ID if the submission key is missing. Never guess from the latest result.
+- Run `--resume` with the original directory for reads and downloads only. Independent workers can still finish and settle authorized work. Ordinary V1 job reads can reconcile progress. A normal V3 job or full project read may wake the original authorized handoff after planning. Use the passive queries above for inspection. Never poll by calling `generate`.
+- On 429, timeout, interrupted responses or 5xx, check the original task. Wait for `Retry-After` or `diagnostic.retry_after_seconds`. Otherwise increase the interval, stop at a deadline and keep the receipt. A 404 does not rule out acceptance. Stop on 409 or a mismatched ID. Check account and access on 401 or 403, and `fields` on 422. For paused settlement, verify the original target and ask the user before finalizing payment. Use `settlement_only=true` for settlement-only V2 recovery.
+- Check task state even on HTTP success. Use `diagnostic.code`, `stage`, `action` and `fields`. Request English diagnostics with `Accept-Language: en` or set `ALCHEMY_LANGUAGE=en` for the kit. For support, copy only the sanitized summary with the request ID. Keep keys, payloads, prompts, download links and full receipts private.

@@ -123,3 +123,21 @@ An extended writer lock left the event loop responsive but exposed a second wait
 - These timings describe the isolated test host. No live credentials, deployment, image generation or real billing were used. The change needs only a normal server release. No migration, new service, client upgrade or UI change is required.
 
 Next address issue 12 on the public API contract, allowed operations and recovery guidance.
+
+## Follow-up audit of cc374221 · offline phase 6
+
+### 12 · Public contract, diagnostics and original task recovery
+
+The objective is one reliable integration path for V1, V2, V3 and Lab. The previously linked V2 service document includes private operations and omits important public calls. The gateway's regex list also admitted a nonexistent V3 templates route and an unsupported Lab thumbnail variant. The capability response used fixed tool names for all products, regardless of the key. The recovery examples were scattered, and a default V3 job or full project read can revive an authorized operation.
+
+- Use an explicit, method-specific public route inventory as the access policy. Generate the downloadable OpenAPI description from that policy and the two separately loaded applications. Verify it against both route sets, project only reachable schemas, and derive the MCP index from the distributed tools. Never infer grants from internal OpenAPI documents. Keep existing public aliases. Preserve the narrow workbench catalog grant.
+- Use service-owned error messages, field rules and next steps for both languages. Keep legacy response shapes, stable codes and request IDs. Never echo raw requests, provider prose or credentials into a support report.
+- Let the signed-in user choose their product and the original ID or submission key. Follow only explicit receipt bindings via fixed same-origin reads. Check every ID before continuing. Never load the latest job as a substitute, poll automatically, submit, resume payment or trigger generation. For V1 and V3 use a passive job snapshot. Distinguish independent background work, reads that may reconcile authorized work, and new billable submissions.
+- Exercise isolated accounts, stale and mismatched IDs, partial and paused tasks, missing permissions, malicious error fields and localized layouts. Use synthetic data only. Keep production and live image generation outside this phase.
+
+### Public contract and diagnostics
+
+- A positive list of 107 method and path pairs now drives both delegated access and the downloadable OpenAPI document. Hidden upload aliases remain available. The workbench ticket catalog has its own narrower policy. No administrative rights were added.
+- Run `python scripts/build_alchemy_public_api.py --check` in the web environment with both app environments installed. To republish after an intentional change, build the MCP archive first if its tools changed, rebuild the schema without `--check`, then run `python scripts/build_alchemy_developer_kit.py`. The public file and the ZIP contain the same contract. Gateway access never depends on paths read from that file.
+- The diagnostic projection localizes safe error details and keeps legacy fields. The V1 recovery command requests a passive snapshot, as V3 already did. A regular status read remains compatible.
+- Offline checks passed for 290 access, receipt, kit and MCP tests plus 35 JavaScript example tests. Next verify the signed-in lookup and local diagnostic panel, including the integrated browser and delivery suites. No deployment or live generation in this phase.

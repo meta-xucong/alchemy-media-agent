@@ -5,6 +5,7 @@
 
   // Include only the active language in each self-contained example.
   const messages = {
+    language: ["zh-CN", "en"],
     paused: ["图片已保存，结算暂停。先核对原任务，用户确认后才能继续原结算。","Images saved. Settlement paused. Verify the original task and obtain user confirmation before payment."],
     verify: ["无法核实结算对象，请核对原回执，勿重发。","Cannot verify the settlement target. Check the original receipt. Do not resubmit."],
     read: ["只重查原任务，勿另建任务。","Look up the original task. Do not create a new one."],
@@ -55,7 +56,11 @@
   function requestSource(en, downloads = false) {
     const helpers = [responseEvidence, settlementAction, alchemyJson];
     if (downloads) helpers.push(downloadError, downloadEvidence, originalRequest, downloadOriginal);
-    return "const clientText = " + JSON.stringify(diagnosticText(en), null, 2) + ";\n\n" + helpers.join("\n\n");
+    if (en) return "const clientText = " + JSON.stringify(diagnosticText(true), null, 2) + ";\n\n" + helpers.join("\n\n");
+    const choice = 'typeof process !== "undefined" && process.env?.ALCHEMY_LANGUAGE';
+    return "const clientText = /^en(?:-|$)/i.test(" + choice + ") ? "
+      + JSON.stringify(diagnosticText(true), null, 2) + " : "
+      + JSON.stringify(diagnosticText(false), null, 2) + ";\n\n" + helpers.join("\n\n");
   }
 
   function responseEvidence(response, evidence) {
@@ -147,7 +152,7 @@
     let response, text;
     try {
       response = await fetch(url, { method, body: options.body, signal: timeout, redirect: "error",
-        headers: { "Content-Type": "application/json", ...options.headers, Authorization: "Bearer " + apiKey } });
+        headers: { "Content-Type": "application/json", "Accept-Language": clientText.language, ...options.headers, Authorization: "Bearer " + apiKey } });
       responseEvidence(response, evidence);
       text = await response.text();
       evidence.bytes = new TextEncoder().encode(text).length;
@@ -253,7 +258,7 @@
     try {
       // Node's manual mode exposes the status without following the redirect.
       response = await fetch(url, { method: "GET", redirect: "manual", signal: timeout,
-        headers: { Authorization: "Bearer " + key, "X-Alchemy-Verify-Original": "1" } });
+        headers: { Authorization: "Bearer " + key, "X-Alchemy-Verify-Original": "1", "Accept-Language": clientText.language } });
     } catch (e) {
       if (timeout.aborted || e?.name === "TimeoutError") throw downloadError(evidence, "timeout", clientText.downloadTimeout);
       throw downloadError(evidence, "network_error", clientText.network);

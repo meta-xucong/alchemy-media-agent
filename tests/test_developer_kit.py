@@ -17,6 +17,7 @@ def test_public_kit_matches_website_and_default_commands_are_offline(tmp_path):
     assert OUTPUT.read_bytes() == build(), "Run python scripts/build_alchemy_developer_kit.py"
     with zipfile.ZipFile(OUTPUT) as archive:
         assert sorted(archive.namelist()) == [
+            "ALCHEMY_OPENAPI.json",
             "README.en.md", "README.md", "check.mjs", "demo.mjs", "run.mjs", "v1-lab.mjs", "v2.mjs", "v3.mjs",
         ]
         archive.extractall(tmp_path)
@@ -46,7 +47,8 @@ process.on('exit', () => assert.equal(count, process.argv[2] === '--live' ? 1 : 
             capture_output=True, check=True, encoding="utf-8", timeout=15,
         )
         assert expected in run.stdout and "fixture-secret" not in run.stdout + run.stderr
-    assert not list(tmp_path.glob("*.json"))
+    assert list(tmp_path.glob("*.json")) == [tmp_path / "ALCHEMY_OPENAPI.json"]
+    assert (tmp_path / "ALCHEMY_OPENAPI.json").read_bytes() == (OUTPUT.parent / "ALCHEMY_OPENAPI.json").read_bytes()
 
 
 @pytest.fixture
@@ -84,7 +86,8 @@ def test_novice_commands_from_readme_only(tmp_path, run_kit, lang):
         assert label in output
         assert set(calls) <= {"GET /api/access/capabilities", "POST /api/v2/prompt-cases/search",
                               "GET /api/lab/rare-style-explorer/styles"}
-    assert not list(tmp_path.glob("*.json"))
+    assert list(tmp_path.glob("*.json")) == [tmp_path / "ALCHEMY_OPENAPI.json"]
+    assert (tmp_path / "ALCHEMY_OPENAPI.json").read_bytes() == (OUTPUT.parent / "ALCHEMY_OPENAPI.json").read_bytes()
 
 
 @pytest.mark.parametrize("lang", ["", ".en"])

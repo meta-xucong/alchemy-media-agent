@@ -11,6 +11,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from app.config import settings
 from app.developer_api import DeveloperDiagnostics
+from app.developer_contract import ID as _ID, capabilities_for, surface_for_path as _surface_for_path
 from app.storage import media_store
 from app.services.api_keys import (
     ALL_SURFACES,
@@ -78,68 +79,7 @@ async def _key_db(operation, /, *args, pool="management", **kwargs):
         return await to_thread.run_sync(partial(operation, *args, **kwargs), limiter=limits[pool])
 
 
-_ID = r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}"
-_WORKBENCH_SURFACES = {"v1", "v2", "v3", "lab"}
-# Only the already documented product surface. No administration or handoff.
-_PRODUCT_PATHS = {
-    "GET": [r"projects", rf"projects/{_ID}", "project-outputs", "templates", "workbench-projects",
-        rf"projects/{_ID}/planning-operations/{_ID}",
-        rf"project-submissions/{_ID}", rf"projects/{_ID}/job-submissions/{_ID}",
-        rf"jobs/{_ID}(?:/export)?", rf"uploads/{_ID}", rf"uploads/{_ID}/content",
-        rf"outputs/{_ID}/(?:download|preview|thumbnail)"],
-    "POST": ["projects", rf"jobs/{_ID}/resume", rf"projects/{_ID}/jobs", rf"projects/{_ID}/jobs/{_ID}/select",
-        rf"projects/{_ID}/jobs/{_ID}/generate", "uploads", rf"uploads/{_ID}/complete"],
-    "PUT": [rf"uploads/{_ID}/content"],
-}
-
-
-# A new product route is private until its method and path are intentionally added.
-# Account keys are not browser sessions or operator credentials.
-_DELEGATED = {
-    "/v1/": ("v1", {
-        "GET": [rf"sessions/{_ID}/events", rf"assets/{_ID}(?:/content)?",
-                rf"session-submissions/{_ID}", rf"sessions/{_ID}/image-submissions/{_ID}",
-                rf"image/jobs/{_ID}", "image/history", "veyra/usage", "providers",
-                rf"outputs/{_ID}/(?:download|thumbnail|preview)"],
-        "POST": ["sessions", rf"sessions/{_ID}/messages", "assets/upload-url",
-                 rf"assets/(?:upload-url/)?{_ID}/complete", rf"assets/{_ID}/masks", "image/jobs",
-                 rf"image/jobs/{_ID}/(?:resume|cancel|revise)"],
-        "PUT": [rf"assets/(?:upload-url/)?{_ID}/content", rf"assets/{_ID}/intent", rf"image/history/{_ID}/favorite"],
-        "DELETE": [rf"image/history/{_ID}"],
-    }),
-    "/api/v2/": ("v2", {
-        "GET": ["health", "veyra/history", "veyra/usage", "provider-capabilities",
-                rf"creative/(?:runs|submissions)/{_ID}", rf"uploads/{_ID}(?:/content)?",
-                rf"(?:prompt-cases|case-profiles)/{_ID}", "templates(?:/page|/index)?",
-                "structured-templates(?:/references)?",
-                r"structured-templates/media/[0-9a-f]{16}/[1-9][0-9]*/(?:grid|preview|sample-grid|original)",
-                r"case-(?:thumbnails|assets)/(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_-][A-Za-z0-9_.-]*",
-                rf"image/jobs/{_ID}", "image/history", rf"image/history/{_ID}/(?:thumbnail|preview)",
-                rf"outputs/{_ID}/download"],
-        "POST": ["creative/runs(?:/async)?", "uploads", rf"uploads/{_ID}/complete", "prompt-cases/search",
-                 "image/jobs", rf"image/jobs/{_ID}/(?:resume|cancel)", rf"image/history/{_ID}/reference-asset",
-                 rf"outputs/{_ID}/(?:feedback|revisions(?:/async)?)"],
-        "PUT": [rf"uploads/{_ID}/content", rf"image/history/{_ID}/favorite"],
-        "DELETE": [rf"image/history/{_ID}"],
-    }),
-    "/api/lab/": ("lab", {
-        "GET": ["modules", "history", rf"uploads/{_ID}(?:/content)?", "rare-style-explorer/(?:history|styles)",
-                rf"rare-style-explorer/(?:sessions|submissions)/{_ID}", rf"outputs/{_ID}/(?:download|preview|thumbnail)"],
-        "POST": ["uploads", rf"uploads/{_ID}/complete", "rare-style-explorer/(?:styles/search|sessions)",
-                 rf"rare-style-explorer/sessions/{_ID}/(?:cancel|resume|favorites)"],
-        "PUT": [rf"uploads/{_ID}/content"],
-    }),
-    "/api/v3/creative-agent/": ("v3", _PRODUCT_PATHS),
-}
-
-
-def _surface_for_path(method: str, path: str) -> str | None:
-    if (method, path) in {("GET", "/api/access/capabilities"), ("POST", "/api/access/workbench/open")}:
-        return "capabilities"
-    for prefix, (product, routes) in _DELEGATED.items():
-        if path.startswith(prefix) and any(re.fullmatch(pattern, path[len(prefix):]) for pattern in routes.get(method, ())):
-            return product
-    return None
+_WORKBENCH_SURFACES = set(ALL_SURFACES)
 
 
 def _workbench_catalog_surface(method, path):
@@ -290,18 +230,7 @@ def install_api_access(app, *, session_user, account_loader, admin_resolver):
             "developer_guide": "/static/downloads/ALCHEMY_DEVELOPER_API.md",
             "available_lifetime_days": list(AVAILABLE_LIFETIME_DAYS),
             "default_lifetime_days": DEFAULT_LIFETIME_DAYS,
-            "api": {
-                "v1": "/v1",
-                "v2": "/api/v2",
-                "v3": "/api/v3/creative-agent",
-                "lab": "/api/lab",
-            },
-            "mcp": {
-                "v1": ["alchemy_v1_create_session", "alchemy_v1_upload_asset", "alchemy_v1_create_image_job", "alchemy_v1_get_image_job", "alchemy_v1_list_history", "alchemy_v1_revise_image"],
-                "v2": ["alchemy_v2_create_creative_run", "alchemy_v2_get_creative_run", "alchemy_v2_upload_asset", "alchemy_v2_create_image_job", "alchemy_v2_get_image_job", "alchemy_v2_list_history", "alchemy_v2_search_cases", "alchemy_v2_get_case"],
-                "v3": ["alchemy_create_project", "alchemy_upload_asset", "alchemy_create_generation", "alchemy_get_generation", "alchemy_list_outputs", "alchemy_select_outputs"],
-                "lab": ["alchemy_lab_list_modules", "alchemy_lab_list_styles", "alchemy_lab_search_styles", "alchemy_lab_upload_reference", "alchemy_lab_create_session", "alchemy_lab_get_session", "alchemy_lab_list_history", "alchemy_lab_update_favorites"],
-            },
+            **await to_thread.run_sync(capabilities_for, surfaces),
         }
 
     @router.post("/workbench/open")

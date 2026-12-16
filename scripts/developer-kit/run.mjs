@@ -150,11 +150,12 @@ function labImages(data) {
   return paths;
 }
 
-async function poll(product, id, key, call, initial) {
+async function poll(product, id, key, call, initial, fresh) {
   const deadline = Date.now() + 1200000;
   while (Date.now() < deadline) {
     if (product === "v1") {
-      const job = await call("/v1/image/jobs/" + id, { taskId: id });
+      const path = "/v1/image/jobs/" + id;
+      const job = await call(fresh ? path : path + "?read_only=true", { taskId: id });
       requireValue(job.id === id && job.status, "V1 job mismatch.");
       if (job.status === "ready") return job.outputs.map(o => o.url);
     } else if (product === "v2") {
@@ -252,7 +253,7 @@ async function execute(product, key, action, dir, input, query = "") {
     }
     requireValue(receipt.submission === submission && validId(receipt.id), "Mismatched receipt.");
     console.log(product, "task", receipt.id);
-    const paths = await poll(product, receipt.id, key, call, initial);
+    const paths = await poll(product, receipt.id, key, call, initial, fresh);
     return saveImages(BASE_URL, key, paths, join(dir, "image"), product, receipt.id);
   } catch (error) {
     const held = error.diagnostic?.settlement;

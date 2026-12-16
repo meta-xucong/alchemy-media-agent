@@ -65,7 +65,7 @@ node run.mjs lab --list
 2. 在根路径后接 `/{asset_id}`。向其 `/content` 执行 PUT，JSON 包含 `content_base64` 和 `mime_type`，不带 data URL 前缀。确认 `stored`。
 3. 向同一素材的 `/complete` POST `{}`，再 GET 该素材。确认两次都为 `ready` 且编号一致。V1 记录中读取 `id`，其余读取 `asset_id`。实现见 `run.mjs` 的 `upload`。
 
-V2 的 `assets` 可传字符串编号，也可按[公开规范](https://github.com/meta-xucong/alchemy-media-agent/blob/main/custom_media_agent_2_0_docs/specs/openapi.yaml)传对象。`--mode` 默认 `preserve`，提取菜单明细用 `extract_content`，只参考风格用 `style_only`，替换槽位用 `replace_slot`。素材说明字段是复数 `notes`。
+V2 的 `assets` 可传字符串编号，也可按[公开规范](ALCHEMY_OPENAPI.json)传对象。`--mode` 默认 `preserve`，提取菜单明细用 `extract_content`，只参考风格用 `style_only`，替换槽位用 `replace_slot`。素材说明字段是复数 `notes`。
 
 ```json
 {"assets":[{"asset_id":"READY_ASSET_ID","role":"subject_reference","reference_mode":"extract_content","notes":"Keep each item and its price"}]}
@@ -220,3 +220,21 @@ V1、V2、V3 和 Lab 的原图使用同一套校验。资料包自动完成，�
 一起保留项目回执、规划操作编号和任务编号。只查原规划操作。旧回包缺少操作编号时，示例会用原提交键查证项目、操作和任务。下载第一张前会先核对原任务导出清单中所有图片编号及下载路径。旧清单可由原任务的标准下载路径补全图片编号。清单为空或编号冲突时停止交付，保留原文件，核对原单后用 `--resume` 恢复。
 
 手动检查时，可在原任务的 `/export` GET 路径后加 `?include_review=true`。待复核项 `manifest.review_items` 与正式交付 `manifest.generated_assets` 分开返回。资料包仅下载正式交付。
+
+## 查原任务与诊断故障
+
+[公开 OpenAPI 3.1 规范](ALCHEMY_OPENAPI.json) 与示例包一起发布。只在自己的服务端使用 `Authorization: Bearer YOUR_API_KEY`。先读 `GET /api/access/capabilities`，用 `operations` 核对当前密钥可用的方法和路径。规范列出所有产品可授权的范围，管理接口不在其中。旧服务规范供内部开发参考。
+
+首次请求前，保存产品、账户、原请求体、每一步各自的键和回执。新操作用 `crypto.randomUUID()` 生成一个 UUID v4。只有确认重试同一操作时才复用原键、原请求体。V1 生图的键放在请求体，其他支持幂等的操作用请求头 `Idempotency-Key`。没有幂等声明的写入不要盲目重发。
+
+| 产品 | 丢失回执后按顺序查询（全为 GET） | 查到后的处理 |
+| --- | --- | --- |
+| V1 | 会话键查 `/v1/session-submissions/{key}`。用原会话和生图请求体的 `idempotency_key` 查 `/v1/sessions/{session_id}/image-submissions/{key}` | 用返回的 `job_id` 查 `/v1/image/jobs/{job_id}?read_only=true`。旧版生图键按保存的原值填写。 |
+| V2 | 用原提交键查 `/api/v2/creative/submissions/{submission_id}` | 收到 `run_id` 查 `/api/v2/creative/runs/{run_id}?view=compact`，收到 `job_id` 查 `/api/v2/image/jobs/{job_id}`。不要把二者互换。 |
+| V3 | 路径前缀为 `/api/v3/creative-agent`。先用项目键查 `/project-submissions/{key}`。用生图提交键查 `/projects/{project_id}/job-submissions/{key}` | 有操作号时查 `/projects/{project_id}/planning-operations/{operation_id}`，再查 `/jobs/{job_id}?read_only=true`。只认这次操作绑定的任务。只有启用模板并传入 `auto_generate` 的项目任务使用这套异步回执。 |
+| Lab | 用原提交键查 `/api/lab/rare-style-explorer/submissions/{submission_id}` | 保存 `session.id`，查 `/api/lab/rare-style-explorer/sessions/{session_id}`。部分成功时保留已交付结果。 |
+
+- 在[开放平台](https://alchemy.aiself.vip/open-platform#developer)使用原账户登录后查询。页面不需要 API 密钥，只读取原回执或状态。查到项目或会话不等于查到了生图任务。没有保存提交键时用已有任务编号，不要猜最近一条。
+- 用原目录执行 `--resume` 只请求查询与下载。独立运行的后台仍可完成原授权的工作和结算。V1 普通任务读取可能恢复进度。V3 普通任务或完整项目读取可唤醒规划完成后中断的原授权流程，属于原任务。只排查时用上表的只读参数。不要把 `generate` 当作轮询接口。
+- 429、超时、响应中断或 5xx 先查原任务，按 `Retry-After` 或 `diagnostic.retry_after_seconds` 等待。没有建议时间就逐步延长间隔，到时停止并保留回执。404 不证明没受理，409 或编号不一致时停止核对。401、403 核对原账户和权限。422 查看 `fields`。结算暂停时只有核实对象并得到用户确认才能处理原结算。V2 仅结算须带 `settlement_only=true`。
+- 按 `diagnostic.code`、`stage`、`action` 和 `fields` 处理，即使 HTTP 成功也要检查任务状态。需要英文诊断可发送 `Accept-Language: en`，示例包可设环境变量 `ALCHEMY_LANGUAGE=en`。提交排障信息只复制脱敏摘要，保留请求编号，勿分享密钥、请求体、提示词、下载链接或完整回执。

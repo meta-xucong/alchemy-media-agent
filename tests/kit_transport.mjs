@@ -28,6 +28,8 @@ const products = ["v1", "v2", "v3", "lab"];
 globalThis.fetch = async (uri, opts) => {
   const url = new URL(uri);
   const route = opts.method + " " + url.pathname;
+  if (process.argv.includes("--resume") && route === "GET /v1/image/jobs/job1")
+    assert.equal(url.search, "?read_only=true");
   const download = url.pathname.endsWith("/download");
   appendFileSync("calls.log", route + (download ? url.search : "") + "\n");
   assert.equal(url.origin, "https://alchemy.aiself.vip");

@@ -24,6 +24,7 @@ def build():
         ["node", "--input-type=module", "-e", EXTRACT], cwd=ROOT, encoding="utf-8",
     ))
     files = {
+        "ALCHEMY_OPENAPI.json": (DOWNLOADS / "ALCHEMY_OPENAPI.json").read_text(encoding="utf-8"),
         "README.md": (DOWNLOADS / "ALCHEMY_DEVELOPER_API.md").read_text(encoding="utf-8"),
         "README.en.md": (DOWNLOADS / "ALCHEMY_DEVELOPER_API.en.md").read_text(encoding="utf-8"),
         **{name: (ROOT / "scripts/developer-kit" / name).read_text(encoding="utf-8")

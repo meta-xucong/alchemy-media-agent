@@ -4112,7 +4112,9 @@ async def favorite_image_history_item(output_id: str, body: FavoriteImageRequest
 
 
 @app.get("/v1/image/jobs/{job_id}")
-async def get_image_job(job_id: str, request: Request, authorization: str = Header(default="")):
+async def get_image_job(
+    job_id: str, request: Request, authorization: str = Header(default=""), read_only: bool = False,
+):
     job = repository.get_job(job_id)
     if not job or job.job_type != "image":
         raise HTTPException(status_code=404, detail={"code": "job_not_found", "message": "Image job not found."})
@@ -4120,7 +4122,7 @@ async def get_image_job(job_id: str, request: Request, authorization: str = Head
     from app.services.primary_image_transport import KEY, overdue_bridge_task_ids, public_image_job, resume_primary_job
     # Preserve the legacy status reconciliation for a *known* remote task only.
     # A status read must never retry a frozen debit.
-    if overdue_bridge_task_ids(job) and not job.raw_response_summary[KEY].get("debit"):
+    if not read_only and overdue_bridge_task_ids(job) and not job.raw_response_summary[KEY].get("debit"):
         job = await resume_primary_job(job.id) or job
     return public_image_job(job)
 
