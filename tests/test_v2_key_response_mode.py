@@ -100,8 +100,13 @@ def test_real_key_resolution_and_gateway_only_default_v2_run_reads(native, monke
     assert get(run + "?view=compact", full["secret"]) == {"view": ["compact"]}
     assert get(run, full["secret"]).get("view", ["full"]) == ["full"]
     assert not get(run, "session-a")
-    for path in ("/api/v2/templates", "/api/v2/outputs/out_a/download", "/api/v2/image/jobs/job_1"):
+    for path in ("/api/v2/templates", "/api/v2/image/jobs/job_1"):
         assert not get(path, compact["secret"])
+    # Download transport and the default task view are independent.
+    download = "/api/v2/outputs/out_a/download"
+    for key in (compact, full):
+        assert get(download, key["secret"]) == {"direct": ["true"]}
+    assert not get(download, "session-a")
     assert native.client.post("/api/v2/creative/runs/async", json={}, headers=headers(compact["secret"])).is_success
     assert calls[-1][1].query == ""
     for mode in ("full", "compact"):
