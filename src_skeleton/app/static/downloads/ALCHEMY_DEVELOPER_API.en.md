@@ -191,7 +191,7 @@ Report the product, time zone, route pattern, error code, original task ID and `
 On `billing_finalization_paused`, keep the receipt and delivered files. Stop automatic polling, even for V2 `failed` or V3 `generated`. The example also reads native fields when a large response has no diagnostic. A pending V3 payment without `resume_required: true` is still processing. Wait before exporting.
 
 1. Check the original account and balance. Use GET on `settlement.status_path`. The example exposes this as `error.diagnostic.settlement`. The kit prints the paths. `--resume` only reads the original order.
-2. Only after the user confirms the original payment, send **one** authenticated POST with no body to the verified `resume_path` on the same Alchemy origin. This can charge the original order. Never create a new generation. V1 and V3 use the original job. V2 uses its image job with `?settlement_only=true`. Lab uses the session with `?job_id=` identifying the paused variant.
+2. Only after the user confirms the original payment, send **one** authenticated POST with no body to the verified `resume_path` on the same Alchemy origin. This can charge the original order. Never create a new generation. V1 and V3 use the original job. V2 uses its image job with `?settlement_only=true`. For Lab, pass the confirmed child's `?job_id=` exactly once. Only a single-image session may omit it. A multi-image session always requires it, even for the last image. On 409, check the original session again. Never transfer approval to another image.
 3. After a timeout, 409 or success, check the original GET or use `--resume` on the same directory. Do not repeat the POST automatically. If the target cannot be verified, keep the receipt and contact support.
 
 

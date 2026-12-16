@@ -3060,7 +3060,10 @@ async def get_rare_style_explorer_session(session_id: str, request: Request, aut
 
 @app.post("/api/lab/rare-style-explorer/sessions/{session_id}/resume")
 async def resume_lab_settlement(session_id: str, request: Request, authorization: str = Header(default=""),
-                                job_id: str | None = None):
+                                job_id: Annotated[str | None, Query(description=(
+                                    "Pass the confirmed paused child job_id exactly once. Required for every "
+                                    "multi-image session, even if only one image remains. Optional for legacy single images."
+                                ))] = None):
     from app.services.alchemy_lab import publish_lab_settlement
     from app.services.image_recovery import settlement_paused
 
@@ -3069,14 +3072,27 @@ async def resume_lab_settlement(session_id: str, request: Request, authorization
     session = await _run_sqlite_api_call(get_exploration_session, session_id, veyra_user_id=owner, is_admin=False)
     if not session or not owner or session.veyra_user_id != owner:
         raise HTTPException(404, detail={"code": "exploration_session_not_found"})
+    # A delayed confirmation must never drift to the next paused child.
+    # Only a session that has always contained one variant has an implicit target.
+    if (job_id is None and len(session.variants) > 1
+            or request is not None and len(request.query_params.getlist("job_id")) > 1):
+        raise HTTPException(409, detail={"code": "lab_settlement_target_required"})
     current = next((v for v in session.variants if v.status not in {"succeeded", "failed"}), None)
-    child_id = (current.provider_metadata or {}).get("job_id") if current else None
-    job = await _run_sqlite_api_call(repository.get_job, child_id) if child_id else None
-    if (not session.primary_transport or session.status != "running" or not settlement_paused(job)
-            or (job_id is not None and job_id != child_id)
+    metadata = (current.provider_metadata or {}) if current else {}
+    child_id = metadata.get("job_id")
+    if (not session.primary_transport or session.status != "running" or not current
+            or current.status != "running" or not child_id
+            or (job_id is not None and job_id != child_id)):
+        raise HTTPException(409, detail={"code": "settlement_not_paused"})
+    job = await _run_sqlite_api_call(repository.get_job, child_id)
+    prefix = f"lab:{session_id}:{current.id}:attempt:"
+    if (not settlement_paused(job) or job.id != child_id
             or job.session_id != f"ses_{session_id}"
-            or not str(job.idempotency_key).startswith(f"lab:{session_id}:{current.id}:attempt:")
-            or job.raw_response_summary["primary_image_transport"]["debit"]["user_id"] != owner):
+            or not str(job.idempotency_key).startswith(prefix)
+            or ("attempt" in metadata and job.idempotency_key != prefix + str(metadata["attempt"]))):
+        raise HTTPException(409, detail={"code": "settlement_not_paused"})
+    debit = job.raw_response_summary["primary_image_transport"]["debit"]
+    if debit.get("user_id") != owner or debit.get("reference_id") != child_id:
         raise HTTPException(409, detail={"code": "settlement_not_paused"})
     from app.services.primary_image_transport import resume_primary_job
     settled = await resume_primary_job(job.id, settlement_owner=owner)

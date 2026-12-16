@@ -213,7 +213,7 @@ V1、V2、V3 和 Lab 的原图使用同一套校验。资料包自动完成，�
 出现 `billing_finalization_paused` 时保留回执和已交付原图，暂停自动轮询。V2 可能显示 `failed`，V3 可能显示 `generated`。大响应没有诊断字段时，示例也会检查原生状态。V3 仅显示结算中且没有 `resume_required: true` 时，等待结算完成再导出。
 
 1. 核对原账号和余额，用 GET 查询 `settlement.status_path`。示例可读取 `error.diagnostic.settlement`，资料包会打印路径。`--resume` 只读原单。
-2. 用户明确同意继续原结算后，才可向同一 Alchemy 主站核实过的 `resume_path` 发**一次**带原鉴权、无请求体的 POST。这可能扣除原单费用。V1 和 V3 使用原任务，V2 使用原图片任务并带 `?settlement_only=true`，Lab 使用原会话并以 `?job_id=` 锁定暂停的子任务。
+2. 用户明确同意继续原结算后，才可向同一 Alchemy 主站核实过的 `resume_path` 发**一次**带原鉴权、无请求体的 POST。这可能扣除原单费用。V1 和 V3 使用原任务，V2 使用原图片任务并带 `?settlement_only=true`。Lab 只传一次已确认子任务的 `?job_id=`。仅单图会话可省略，多图会话即使只剩最后一张也必须传。遇到 409 先查原会话，不能把上张图的确认用于下一张。
 3. 无论成功、超时或返回 409，均用原 GET 或原目录的 `--resume` 再查。不要自动重复 POST，勿重新生图。无法核实结算对象时保留回执，联系支持。
 
 

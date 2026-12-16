@@ -77,6 +77,7 @@ MESSAGES = {
     "primary_output_count_mismatch": "The number of delivered images differs from the request.",
     "billing_finalization_paused": "Payment is paused. Some images may already be available.",
     "settlement_not_paused": "Manual payment recovery is unavailable for this task.",
+    "lab_settlement_target_required": "Check the paused image in the original session. Confirm that image and pass its job_id exactly once. Never reuse a previous image's confirmation.",
     "delivery_identity_mismatch": "The manifest IDs do not match the receipt. Download stopped.",
     "delivery_pending": "Payment or delivery is in progress. Check the same task later.",
     "veyra_insufficient_balance": "Insufficient balance. Check the original payment.",

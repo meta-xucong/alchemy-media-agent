@@ -121,7 +121,7 @@ RECOVERY = {
     "lab": {
         "lookup": ["GET /api/lab/rare-style-explorer/submissions/{submission_id}",
                    "GET /api/lab/rare-style-explorer/sessions/{session_id}"],
-        "resume": "Use the original session. Only resume eligible work on that session and the affected job. Preserve delivered variants.",
+        "resume": "Confirm the paused child in the original session. Pass its job_id exactly once. Only legacy single-image sessions may omit it. Preserve delivered variants.",
     },
 }
 V3_BODIES = {

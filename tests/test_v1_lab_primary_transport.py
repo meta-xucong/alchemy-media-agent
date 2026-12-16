@@ -852,6 +852,37 @@ def test_wallet_hold_survives_ticks_and_owner_can_resume(runtime, monkeypatch, p
                 with pytest.raises(main.HTTPException) as stale:
                     await main.resume_lab_settlement(target.id, None, "", job_id=bound)
                 assert stale.value.status_code == 409
+                if declined:
+                    # A has settled. Hold B too, then deliver delayed confirmations for A.
+                    funded = False
+                    await tick(target.id)
+                    held = lab.lab_store.get(target.id)
+                    assert [v.status for v in held.variants] == ["succeeded", "running"]
+                    second = held.variants[1].provider_metadata["job_id"]
+                    assert second != bound and len(calls) == 3
+                    funded = True
+                    for wrong_id in (bound, "", None):
+                        with pytest.raises(main.HTTPException) as wrong:
+                            await main.resume_lab_settlement(target.id, None, "", job_id=wrong_id)
+                        assert wrong.value.status_code == 409
+                    from starlette.requests import Request
+                    duplicate = Request({"type": "http", "query_string": f"job_id={bound}&job_id={second}".encode()})
+                    with pytest.raises(main.HTTPException) as ambiguous:
+                        await main.resume_lab_settlement(target.id, duplicate, "", job_id=second)
+                    assert ambiguous.value.status_code == 409 and len(calls) == 3
+                    # Concurrent confirmations may only settle the original frozen debit once.
+                    results = await asyncio.gather(*(
+                        main.resume_lab_settlement(target.id, None, "", job_id=second) for _ in range(2)
+                    ), return_exceptions=True)
+                    assert any(isinstance(result, dict) for result in results)
+                    assert all(isinstance(result, dict) or (isinstance(result, main.HTTPException)
+                               and result.status_code == 409) for result in results)
+                    assert len(calls) == 4 and calls[2] == calls[3]
+                    assert [row["reference_id"] for row in calls] == [bound, bound, second, second]
+                    assert calls[0]["idempotency_key"] != calls[2]["idempotency_key"]
+                    assert not await tick(target.id)
+                    assert lab.lab_store.get(target.id).status == "completed" and runtime[0].creates == 2
+                    return
                 assert not await tick(target.id)
                 assert lab.lab_store.get(target.id).status == "completed"
                 assert runtime[0].creates == 2 and len(calls) == (3 if declined else 4)

@@ -66,6 +66,28 @@ def test_capabilities_are_projected_by_product(native):
     assert all(url.split(" ")[1].startswith(("/api/v2/","/api/access/")) for url in caps["operations"])
 
 
+def test_lab_multi_confirmation_must_identify_the_paused_child(native, monkeypatch):
+    from types import SimpleNamespace
+
+    path = "/api/lab/rare-style-explorer/sessions/lab_a/resume"
+    session = SimpleNamespace(veyra_user_id=101, variants=[
+        SimpleNamespace(status="succeeded"),
+        SimpleNamespace(status="running", provider_metadata={"job_id": "job_b"}),
+    ], primary_transport=True, status="running")
+    monkeypatch.setattr(native.main, "get_exploration_session", lambda *a, **k: session)
+    monkeypatch.setattr(native.main.repository, "get_job", lambda *_: pytest.fail("unbound settlement"))
+    auth = headers(native.store.create(101, "owner", ["lab"])["secret"])
+    other = headers(native.store.create(202, "other", ["lab"])["secret"])
+    assert native.client.post(path, headers=other).status_code == 404
+    for query in ("", "?job_id=job_a&job_id=job_b"):
+        response = native.client.post(path + query, headers={**auth, "Accept-Language": "en"})
+        assert response.status_code == 409
+        d = response.json()["diagnostic"]
+        assert d["code"] == "lab_settlement_target_required" and "job_id" in d["message"]
+        assert d["stage"] == "settlement" and d["action"] == "check_settlement"
+    assert native.client.post(path + "?job_id=job_a", headers=auth).status_code == 409
+
+
 def test_v1_passive_read_never_reconciles(native, monkeypatch):
     from types import SimpleNamespace
     from app.services import primary_image_transport as transport

@@ -2888,6 +2888,7 @@
         "operationId": "lab_post_rare_style_explorer_sessions_session_id_resume",
         "parameters": [
           {
+            "description": "Pass the confirmed paused child job_id exactly once. Required for every multi-image session, even if only one image remains. Optional for legacy single images.",
             "in": "query",
             "name": "job_id",
             "required": false,
@@ -2900,6 +2901,7 @@
                   "type": "null"
                 }
               ],
+              "description": "Pass the confirmed paused child job_id exactly once. Required for every multi-image session, even if only one image remains. Optional for legacy single images.",
               "title": "Job Id"
             }
           },
@@ -8225,6 +8227,10 @@
       "en": "Complete the Lab reference upload and wait for ready status.",
       "zh-CN": "请先完成 Lab 参考图上传和确认，状态应为 ready。"
     },
+    "lab_settlement_target_required": {
+      "en": "Check the paused image in the original session. Confirm that image and pass its job_id exactly once. Never reuse a previous image's confirmation.",
+      "zh-CN": "请重新核对原会话中暂停结算的图片。确认后只传一次该图片的 job_id，不能沿用上一张的确认。"
+    },
     "lab_submission_conflict": {
       "en": "This Lab submission ID belongs to a different request.",
       "zh-CN": "该 Lab 提交编号已绑定其他请求。"
@@ -8487,7 +8493,7 @@
         "GET /api/lab/rare-style-explorer/submissions/{submission_id}",
         "GET /api/lab/rare-style-explorer/sessions/{session_id}"
       ],
-      "resume": "Use the original session. Only resume eligible work on that session and the affected job. Preserve delivered variants.",
+      "resume": "Confirm the paused child in the original session. Pass its job_id exactly once. Only legacy single-image sessions may omit it. Preserve delivered variants.",
       "wait": "Respect Retry-After or diagnostic.retry_after_seconds. Back off on 429, timeout and 5xx. Retry only the original lookup. A missing receipt is not proof that a request failed."
     },
     "v1": {

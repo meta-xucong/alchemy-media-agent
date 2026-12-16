@@ -101,6 +101,7 @@ _CODES = {
     "primary_output_count_mismatch": "上游交付数量与请求不一致，需核对原任务。",
     "billing_finalization_paused": "原任务的结算已暂停，可能已有图片。请核对余额和结算状态。",
     "settlement_not_paused": "该任务不处于可人工恢复结算的状态。",
+    "lab_settlement_target_required": "请重新核对原会话中暂停结算的图片。确认后只传一次该图片的 job_id，不能沿用上一张的确认。",
     "delivery_identity_mismatch": "交付清单与原任务或图片编号不一致，已停止下载。请保留原回执。",
     "delivery_pending": "原任务仍在结算或交付中，请稍后只查原任务。",
     "veyra_insufficient_balance": "账户余额不足。请核对余额和原任务结算情况。",
@@ -185,7 +186,7 @@ def _fields(detail):
 
 
 def _action(status, code, read):
-    if code == "billing_finalization_paused":
+    if code in {"billing_finalization_paused", "lab_settlement_target_required"}:
         return "check_settlement", "只处理原任务结算，不要重新生图。"
     if status < 300 or status == 409 or code in {"submission_not_found", "image_submission_not_found", "exploration_submission_not_found"}:
         return "check_original", _WRITE_HINT
@@ -338,7 +339,7 @@ def _task_issue(data, product=None):
 def _phase(status, code, path):
     if code == "original_image_invalid":
         return "delivery"
-    if code == "billing_finalization_paused":
+    if code in {"billing_finalization_paused", "lab_settlement_target_required", "settlement_not_paused"}:
         return "settlement"
     if status in (401, 403):
         return "authorization"
