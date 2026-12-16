@@ -137,6 +137,39 @@
 .platform-key-links { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 20px; font-size: 14px; }
 .platform-key-links a { display: inline-flex; align-items: center; min-height: 32px; }
 .platform-key-links[hidden] { display: none; }
+/* Only the rows scroll. Keep creation, refresh and paging outside this region. */
+.platform-key-list {
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+  grid-auto-rows: max-content;
+  align-content: start;
+  overflow-wrap: anywhere;
+}
+.platform-key-list:has(> article) {
+  height: clamp(220px, 45vh, 380px);
+  height: clamp(220px, 45svh, 380px);
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+  scroll-padding-block: 8px;
+}
+.platform-key-list:focus-visible {
+  outline: 2px solid var(--ui-focus);
+  outline-offset: 2px;
+}
+.platform-key-pages:not([hidden]) {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: center;
+  text-align: center;
+  font-size: 13px;
+  color: var(--ui-muted);
+}
+@media (max-width: 600px) {
+  .platform-key-pages:not([hidden]) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .platform-key-pages span { grid-area: 1 / 1 / 2 / -1; }
+  .platform-key-pages button { padding-inline: 6px; min-height: 40px; }
+}
 .platform-secret a { display: inline-flex; align-items: center; color: var(--ui-accent); min-height: 40px; }
 .platform-secret p { margin: 14px 0 8px; font-size: 13px; color: var(--ui-muted); }
 @media (max-width: 800px) {

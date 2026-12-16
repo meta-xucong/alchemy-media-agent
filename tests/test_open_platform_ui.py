@@ -16,6 +16,112 @@ from test_api_access_ui import browser, open_ui, EVIDENCE
 STATIC = Path(__file__).resolve().parents[1] / "src_skeleton/app/static"
 
 
+@pytest.fixture
+def key_history(native):
+    # An active key can be older than a whole page of revoked keys.
+    for i in range(21):
+        native.clock[0] += 1
+        key = native.store.create(101, "x" * 50 if i == 20 else f"Key {i}")["key"]
+        if 0 < i < 20:
+            native.store.revoke(key["id"], owner_id=101, actor_id=101)
+    return native
+
+
+@pytest.mark.parametrize("path,width,lang", [
+    ("/?desktop=1", 1280, "zh-CN"), ("/h5", 390, "en"),
+    ("/api-access", 1280, "en"), ("/api-access", 360, "zh-CN"),
+    ("/admin/api-access", 390, "en"),
+])
+def test_key_history_scrolls_in_place_and_keeps_older_keys_reachable(key_history, browser, path, width, lang):
+    inline = path in ("/?desktop=1", "/h5")
+    page, calls, errors = open_ui(key_history, browser, width=width, path=path, admin=path.startswith("/admin"))
+    try:
+        page.set_viewport_size({"width": width, "height": 780})
+        page.locator("[data-alchemy-language]").select_option(lang)
+        if inline:
+            page.locator("#mobileHeaderAccountBtn" if path == "/h5" else "#headerAccountBtn").click()
+            page.locator("#accountOpenAccessBtn").click()
+        listing = page.locator("#accountAccessKeyList" if inline else "#keyList")
+        rows = listing.locator("article")
+        expect(rows).to_have_count(20)
+        size = listing.evaluate("el => [el.clientHeight, el.scrollHeight, el.scrollWidth - el.clientWidth]")
+        assert 180 <= size[0] <= 390 and size[1] > size[0] and size[2] <= 1, size
+        expect(listing).to_have_accessible_name(re.compile("keys|密钥", re.I))
+        EVIDENCE.mkdir(parents=True, exist_ok=True)
+        listing.screenshot(path=str(EVIDENCE / f"scroll-{'account' if inline else 'keys'}-{width}-{lang}.png"))
+        listing.focus()
+        listing.press("End")
+        expect(rows.last).to_be_in_viewport()
+        assert listing.evaluate("el => el.scrollTop > 0")
+        pager = page.locator("#accountAccessKeyPagination" if inline else "#keyPagination")
+        expect(pager).to_be_visible()
+        expect(pager).to_contain_text("21")
+        previous, following = pager.get_by_role("button").all()
+        expect(previous).to_be_disabled()
+        if lang == "en":
+            expect(following).to_have_text("Next page")
+        following.click()
+        expect(rows).to_have_count(1)
+        expect(rows.first.locator("strong")).to_have_text("Key 0")
+        expect(following).to_be_disabled()
+        assert listing.evaluate("el => el.clientHeight") == size[0]
+        assert listing.evaluate("el => el.scrollTop") == 0
+        expect(rows.first.get_by_role("button")).to_be_enabled()
+        previous.click()
+        expect(rows).to_have_count(20)
+        assert listing.evaluate("el => el.scrollTop") == 0
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth + 1")
+        assert not [method for method, url in calls if url.startswith("/api/access/") and method != "GET"]
+        assert not errors
+    finally:
+        page.close()
+
+
+@pytest.mark.parametrize("inline", [False, True])
+def test_key_history_keeps_last_good_page_and_returns_to_new_key(key_history, browser, inline):
+    failed = False
+    def fail_once(route, _page):
+        nonlocal failed
+        if not failed and "/api/access/keys?offset=20" in route.request.url:
+            failed = True
+            route.fulfill(status=503, content_type="application/json", body="{}")
+            return True
+
+    page, calls, errors = open_ui(key_history, browser, path="/h5" if inline else "/api-access",
+                                  width=390, failure=fail_once)
+    try:
+        if inline:
+            page.locator("#mobileHeaderAccountBtn").click()
+            page.locator("#accountOpenAccessBtn").click()
+        listing = page.locator("#accountAccessKeyList" if inline else "#keyList")
+        rows = listing.locator("article")
+        notice = page.locator("#accountAccessNotice" if inline else "#accessAlert")
+        following = page.locator("#accountAccessNextKeys" if inline else "#nextKeys")
+        expect(rows).to_have_count(20)
+        following.click()
+        expect(notice).to_contain_text("503")
+        expect(rows).to_have_count(20)
+        following.click()
+        expect(rows).to_have_count(1)
+        expect(notice).to_be_hidden()
+        with page.expect_response(lambda r: "/api/access/keys?offset=20" in r.url):
+            page.locator("#accountAccessRefreshBtn" if inline else "#refreshKeys").click()
+        expect(rows.first.locator("strong")).to_have_text("Key 0")
+        key_history.clock[0] += 1
+        if not inline:
+            page.locator(".access-options summary").click()
+        page.locator("#accountAccessKeyName" if inline else "#keyName").fill("New key")
+        page.locator("#accountAccessCreateBtn" if inline else "#createKeyButton").click()
+        expect(page.locator("#accountAccessSecretDialog" if inline else "#secretDialog")).to_be_visible()
+        page.keyboard.press("Escape")
+        expect(rows.first.locator("strong")).to_have_text("New key")
+        assert listing.evaluate("el => el.scrollTop") == 0
+        assert [c for c in calls if c[0] == "POST" and c[1].startswith("/api/access/")] == [("POST", "/api/access/keys")]
+        assert not errors
+    finally:
+        page.close()
+
+
 @pytest.mark.parametrize("width,lang,theme", [
     (1280, "zh-CN", "light"), (390, "zh-CN", "light"),
     (320, "en", "dark"), (1280, "en", "dark"),

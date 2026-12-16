@@ -12,6 +12,9 @@
     creating: false,
     loading: false,
     activeCount: 0,
+    offset: 0,
+    pageSize: 0,
+    hasMore: false,
     secret: "",
     revokeTarget: null,
     epoch: 0,
@@ -138,11 +141,17 @@
       create.textContent = state.creating ? "创建中…" : state.activeCount >= 5 ? "已达上限，请先停用" : "创建密钥";
     }
     if (refresh) refresh.disabled = !state.ready || state.loading;
+    const busy = !state.ready || state.loading || state.creating;
+    $("#accountAccessPrevKeys").disabled = busy || !state.offset;
+    $("#accountAccessNextKeys").disabled = busy || !state.hasMore;
   }
 
   function renderSignedOut(error = null) {
     state.ready = false;
     state.activeCount = 0;
+    state.offset = 0;
+    state.hasMore = false;
+    $("#accountAccessKeyPagination").hidden = true;
     const connectionFailed = Boolean(error?.unknown && !error?.status);
     setStateLabel(connectionFailed ? "连接失败" : error?.status === 403 ? "访问受限" : "未登录");
     const list = $("#accountAccessKeyList");
@@ -151,10 +160,11 @@
     setControls();
   }
 
-  function renderKeys(payload) {
+  function renderKeys(payload, resetScroll) {
     state.activeCount = Number(payload?.summary?.active || 0);
     const list = $("#accountAccessKeyList");
     if (!list) return;
+    const scrollTop = resetScroll || payload.offset !== state.offset ? 0 : list.scrollTop;
     list.replaceChildren();
     const items = Array.isArray(payload?.items) ? payload.items : [];
     if (!items.length) {
@@ -178,18 +188,24 @@
       row.append(info, revoke);
       list.append(row);
     }
+    list.scrollTop = scrollTop;
+    state.offset = payload.offset;
+    state.pageSize = payload.limit;
+    state.hasMore = payload.has_more;
+    $("#accountAccessKeyPagination").hidden = !state.offset && !state.hasMore;
+    $("#accountAccessPageCount").textContent = `第 ${Math.floor(state.offset / state.pageSize) + 1} 页 · 共 ${payload.total} 把`;
     setControls();
   }
 
-  async function loadKeys({ showErrors = true } = {}) {
+  async function loadKeys({ showErrors = true, offset = state.offset, resetScroll = false } = {}) {
     if (state.loading || !state.ready) return;
     state.loading = true;
     setControls();
     const epoch = state.epoch;
     try {
-      const payload = await request("/api/access/keys?offset=0&q=");
+      const payload = await request(`/api/access/keys?offset=${offset}`);
       if (state.ready && epoch === state.epoch) {
-        renderKeys(payload);
+        renderKeys(payload, resetScroll);
         if (showErrors) showNotice("");
       }
     } catch (error) {
@@ -286,7 +302,7 @@
       $("#accountAccessSecretInput").value = state.secret;
       $("#accountAccessKeyName").value = "";
       $("#accountAccessSecretDialog").showModal();
-      await loadKeys({ showErrors: false });
+      await loadKeys({ showErrors: false, offset: 0, resetScroll: true });
     } catch (error) {
       if (error.status === 401 || error.status === 403) renderSignedOut(error);
       else showNotice(error.unknown || error.message === "invalid_response" ? "没有收到完整密钥，创建可能已成功。请先刷新列表确认，不要连续重复点击。" : friendly(error));
@@ -341,6 +357,8 @@
     window.AlchemyV2Mode?.createBefore($("#accountAccessCreateBtn"));
     $("#accountAccessKeyForm")?.addEventListener("submit", createKey);
     $("#accountAccessRefreshBtn")?.addEventListener("click", () => refresh());
+    $("#accountAccessPrevKeys")?.addEventListener("click", () => loadKeys({ offset: Math.max(0, state.offset - state.pageSize) }));
+    $("#accountAccessNextKeys")?.addEventListener("click", () => loadKeys({ offset: state.offset + state.pageSize }));
     $("#accountAccessConfirmRevoke")?.addEventListener("click", revoke);
     document.querySelectorAll("[data-account-access-close-secret]").forEach((button) => button.addEventListener("click", () => { clearSecret(); $("#accountAccessSecretDialog")?.close(); }));
     document.querySelectorAll("[data-account-access-cancel-revoke]").forEach((button) => button.addEventListener("click", () => $("#accountAccessRevokeDialog")?.close()));

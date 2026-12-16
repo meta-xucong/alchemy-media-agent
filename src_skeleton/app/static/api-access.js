@@ -7,6 +7,7 @@
   if (!app && !overview) return;
   const admin = location.pathname === "/admin/api-access";
   let sessionEpoch = 0;
+  let pageSize = 0, hasMore = false;
   let secret = "", offset = 0, query = "", ready = false, creating = false, loading = false, activeCount = 0, revokeTarget = null;
   const copyFeedbackStates = new WeakMap();
   const messages = {
@@ -56,6 +57,7 @@
     sessionEpoch += 1; ready = false; clearSecret(); if ($("secretDialog")?.open) $("secretDialog").close();
     if ($("revokeDialog")?.open) $("revokeDialog").close();
     $("keyList").replaceChildren(text("p", "登录后才能查看密钥。", "access-empty"));
+    $("keyPagination").hidden = true;
     $("adminSummary").replaceChildren(); $("adminLink").hidden = true;
     $("accountLabel").textContent = error.status === 403 ? "访问受限" : "未登录"; $("loginLink").hidden = error.status !== 401;
     notice(friendly(error)); controls();
@@ -64,6 +66,8 @@
     $("createKeyButton").disabled = !ready || creating || activeCount >= 5;
     $("createKeyButton").textContent = creating ? "创建中…" : activeCount >= 5 ? "已达上限，请先停用" : "创建密钥";
     $("refreshKeys").disabled = !ready || loading;
+    $("prevKeys").disabled = !ready || loading || creating || !offset;
+    $("nextKeys").disabled = !ready || loading || creating || !hasMore;
   }
   function stats(target, summary) {
     target.replaceChildren();
@@ -71,9 +75,11 @@
       const cell = text("div", "", "access-stat"); cell.append(text("strong", Number(summary[key] || 0).toLocaleString()), text("span", label)); target.append(cell);
     }
   }
-  function render(payload) {
+  function render(payload, resetScroll) {
     activeCount = payload.summary.active;
-    const list = $("keyList"); list.replaceChildren();
+    const list = $("keyList");
+    const scrollTop = resetScroll || payload.offset !== offset ? 0 : list.scrollTop;
+    list.replaceChildren();
     if (!payload.items.length) list.append(text("p", query ? "没有找到对应密钥，试试其他名称或账户 ID。" : "还没有密钥。创建一把，就能连接其他工具。", "access-empty"));
     for (const item of payload.items) {
       const row = text("article", "", "access-key"), info = text("div", "", "access-key-info"), title = text("div", "", "access-key-title");
@@ -86,19 +92,33 @@
       const button = text("button", "停用", "access-button secondary"); button.type = "button"; button.disabled = item.status !== "active";
       button.setAttribute("aria-label", `停用 ${item.name}`); button.addEventListener("click", () => openRevoke(item)); row.append(info, button); list.append(row);
     }
-    $("keyPagination").hidden = !offset && !payload.has_more;
-    $("prevKeys").disabled = offset === 0; $("nextKeys").disabled = !payload.has_more;
-    $("pageCount").textContent = `第 ${Math.floor(offset / 20) + 1} 页 · 共 ${payload.total} 把`;
+    list.scrollTop = scrollTop;
+    offset = payload.offset;
+    pageSize = payload.limit;
+    hasMore = payload.has_more;
+    $("keyPagination").hidden = !offset && !hasMore;
+    $("pageCount").textContent = `第 ${Math.floor(offset / pageSize) + 1} 页 · 共 ${payload.total} 把`;
     if (admin) { $("adminSummary").hidden = false; stats($("adminSummary"), payload.summary); }
     controls();
   }
-  async function loadKeys() {
+  async function loadKeys({ start = offset, filter = query, resetScroll = false } = {}) {
     if (loading || !ready) return;
     loading = true; controls();
     const epoch = sessionEpoch;
-    try { const result = await request(`/api/access/${admin ? "admin/" : ""}keys?offset=${offset}&q=${encodeURIComponent(query)}`); if (ready && epoch === sessionEpoch) render(result); }
-    catch (error) { if (error.status === 401 || error.status === 403) signedOut(error); else { $("keyList").replaceChildren(text("p", "读取失败，未清空您的密钥。请点击刷新重试。", "access-empty")); notice(friendly(error)); } }
-    finally { loading = false; controls(); }
+    try {
+      const result = await request(`/api/access/${admin ? "admin/" : ""}keys?offset=${start}&q=${encodeURIComponent(filter)}`);
+      if (ready && epoch === sessionEpoch) {
+        if (start !== offset || filter !== query || resetScroll) notice("");
+        query = filter;
+        render(result, resetScroll);
+      }
+    } catch (error) {
+      if (error.status === 401 || error.status === 403) signedOut(error);
+      else {
+        if (!$("keyList").querySelector("article")) $("keyList").replaceChildren(text("p", "读取失败，未清空您的密钥。请点击刷新重试。", "access-empty"));
+        notice(friendly(error));
+      }
+    } finally { loading = false; controls(); }
   }
   async function createKey(event) {
     event.preventDefault(); if (creating || !ready || activeCount >= 5) return;
@@ -115,7 +135,7 @@
       if (!/^alk_(?:v3|live)_[A-Za-z0-9_-]{43}$/.test(payload.secret || "")) throw new Error("invalid_response");
       secret = payload.secret; $("newSecret").value = secret; $("secretFeedback").textContent = "";
       $("manualCopy").hidden = true; $("secretDialog").showModal(); $("copySecret").focus();
-      $("keyName").value = ""; offset = 0; await loadKeys();
+      $("keyName").value = ""; await loadKeys({ start: 0, resetScroll: true });
     } catch (error) {
       if (error.status === 401) signedOut(error);
       else notice(error.unknown || error.message === "invalid_response"
@@ -210,9 +230,9 @@
     window.AlchemyV2Mode?.createBefore($("createKeyButton"));
     $("createKeyForm").addEventListener("submit", createKey);
     $("refreshKeys").addEventListener("click", () => { notice(""); loadKeys(); });
-    $("adminSearch").addEventListener("submit", (event) => { event.preventDefault(); if (loading) return; query = $("keySearch").value.trim(); offset = 0; loadKeys(); });
-    $("prevKeys").addEventListener("click", () => { if (loading) return; offset = Math.max(0, offset - 20); loadKeys(); });
-    $("nextKeys").addEventListener("click", () => { if (loading) return; offset += 20; loadKeys(); });
+    $("adminSearch").addEventListener("submit", (event) => { event.preventDefault(); loadKeys({ start: 0, filter: $("keySearch").value.trim(), resetScroll: true }); });
+    $("prevKeys").addEventListener("click", () => loadKeys({ start: Math.max(0, offset - pageSize) }));
+    $("nextKeys").addEventListener("click", () => loadKeys({ start: offset + pageSize }));
     $("closeSecret").addEventListener("click", () => { clearSecret(); $("secretDialog").close(); });
     $("secretDialog").addEventListener("cancel", clearSecret);
     $("secretDialog").addEventListener("close", clearSecret);

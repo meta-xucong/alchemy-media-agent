@@ -1291,7 +1291,7 @@
                 </section>
                 <section class="account-access-card">
                   <div class="account-access-card-head">
-                    <div><h4>我的 API 密钥</h4><p>完整密钥只在创建成功时显示一次；列表只保留脱敏信息。</p></div>
+                    <div><h4 id="accountAccessKeyTitle">我的 API 密钥</h4><p>完整密钥只在创建成功时显示一次；列表只保留脱敏信息。</p></div>
                     <button id="accountAccessRefreshBtn" class="button compact ghost" type="button">刷新</button>
                   </div>
                   <form id="accountAccessKeyForm" class="account-access-create-form">
@@ -1299,7 +1299,12 @@
                     <label class="field"><span>有效期</span><select id="accountAccessKeyLifetime"><option value="">永久有效（默认）</option><option value="30">30 天</option><option value="90">90 天</option><option value="180">180 天</option><option value="365">365 天</option></select></label>
                     <button id="accountAccessCreateBtn" class="button primary" type="submit">创建密钥</button>
                   </form>
-                  <div id="accountAccessKeyList" class="account-access-key-list" aria-live="polite"></div>
+                  <div id="accountAccessKeyList" class="account-access-key-list platform-key-list" role="region" aria-labelledby="accountAccessKeyTitle" aria-live="polite" tabindex="0"></div>
+                  <div id="accountAccessKeyPagination" class="platform-key-pages" hidden>
+                    <button id="accountAccessPrevKeys" class="button compact secondary" type="button" aria-controls="accountAccessKeyList">上一页</button>
+                    <span id="accountAccessPageCount" aria-live="polite"></span>
+                    <button id="accountAccessNextKeys" class="button compact secondary" type="button" aria-controls="accountAccessKeyList">下一页</button>
+                  </div>
                 </section>
               </section>
             </div>

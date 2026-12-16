@@ -55,8 +55,12 @@
       <div class="access-card-head"><div><span class="access-step">02 / 管理</span><h2 id="listTitle">我的密钥</h2></div><button id="refreshKeys" class="access-button secondary" type="button" disabled>刷新</button></div>
       <form id="adminSearch" class="access-search" hidden><label for="keySearch">按名称或账户 ID 查找</label><div><input id="keySearch" maxlength="50" placeholder="名称 / 账户 ID"><button class="access-button secondary" type="submit">查找</button></div></form>
       <p class="access-muted" id="listHelp">这里不会再次显示完整密钥。忘记密钥时，停用旧密钥后新建即可。</p>
-      <div id="keyList" class="access-key-list" aria-live="polite"><p class="access-empty">正在读取…</p></div>
-      <div id="keyPagination" class="access-pagination" hidden><button id="prevKeys" class="access-button secondary" type="button">上一页</button><span id="pageCount"></span><button id="nextKeys" class="access-button secondary" type="button">下一页</button></div>
+      <div id="keyList" class="access-key-list platform-key-list" role="region" aria-labelledby="listTitle" aria-live="polite" tabindex="0"><p class="access-empty">正在读取…</p></div>
+      <div id="keyPagination" class="access-pagination platform-key-pages" hidden>
+        <button id="prevKeys" class="access-button secondary" type="button" aria-controls="keyList">上一页</button>
+        <span id="pageCount" aria-live="polite"></span>
+        <button id="nextKeys" class="access-button secondary" type="button" aria-controls="keyList">下一页</button>
+      </div>
     </section>
     <details id="usageHelp" class="access-card access-help"><summary>第一次使用？只需两步</summary><p>① 创建后保存密钥。② 在调用工具中填入本页的服务地址和密钥。</p><p>首次连接 Codex 时，请打开 <a href="/mcp-download">MCP 下载与安装</a>。已安装的用户可将「本机连接配置」填入已有 MCP 服务的环境变量。</p><p>API 密钥可调用授权范围内的产品接口，V2 案例示例见下方。密钥停用后，新请求立即被拒绝；已受理任务沿用原任务流程。</p><label for="serviceAddress">服务地址</label><input id="serviceAddress" readonly><button id="copyAddress" class="access-button secondary" type="button">复制地址</button></details>
     <details id="developer-guide" class="access-card access-help">
