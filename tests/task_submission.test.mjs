@@ -14,6 +14,27 @@ for (const [dir, script] of [["static", "app.js"], ["mobile_static", "mobile.js"
     vm.runInNewContext(read("static/task-submission.js") + "\n" + code, context);
     return context;
   };
+  test(dir + " checks V3 operation ownership when planning finishes between two reads", async () => {
+    const store = new Map(), paths = [];
+    const ctx = setup(async (path, init) => {
+      assert.equal(init.method, "GET");
+      paths.push(path);
+      const body = path.includes("job-submissions") ? {project_id:"p", operation_id:"op"} :
+        path.includes("planning-operations") ? {project_id:"p", operation_id:"op", job_id:"exact", state:"completed"} :
+        {job_id:"exact", status:"generated", metadata:{project_id:"p", operation_id:"op"}};
+      return {ok:true,json:async()=>body};
+    });
+    ctx.localStorage = {getItem:k=>store.get(k),setItem:(k,v)=>store.set(k,v),removeItem:k=>store.delete(k)};
+    ctx.AlchemyReceipts.bind(5,ctx.getVeyraToken);
+    const create = async () => ({status:"planning", metadata:{current_operation:{operation_id:"op"}}});
+    await ctx.postAlchemyTask(create, "/projects/p/jobs", {taskSubmission:"v3",method:"POST",body:{}},ctx.getVeyraToken);
+    assert.ok(!ctx.AlchemyReceipts.original("v3","different"));
+    const result = await ctx.AlchemyReceipts.checkOriginal("v3","p",ctx.request);
+    assert.equal(result.status,"generated");
+    assert.equal(paths.length,3);
+    assert.ok(paths[2].endsWith("/jobs/exact?read_only=true"));
+    assert.ok(!ctx.AlchemyReceipts.original("v3","p"));
+  });
   for (const product of ["v1", "revision", "v3"]) {
     test(dir + " " + product + " survives two lost replies and a restart with only exact reads", async () => {
       const data = new Map(), sent = [], reads = [];

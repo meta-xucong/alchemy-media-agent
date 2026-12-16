@@ -223,7 +223,12 @@ def pending_direct_ids() -> list[str]:
         return [row[0] for row in conn.execute("SELECT task_id FROM v2_submissions WHERE start_json IS NOT NULL")]
 
 
-def direct_state(identifier, owner, image):
+def _lease_live(conn, token):
+    return bool(token and conn.execute("SELECT 1 FROM resource_leases WHERE owner_token=? AND lease_until>?",
+                                       (token, time.time())).fetchone() and not local_owner.exited(token))
+
+
+def direct_state(identifier, owner, image, *, running=False):
     if not settings.task_queue_db_path.is_file():
         return None
     with _connect(read_only=True) as conn:
@@ -232,6 +237,12 @@ def direct_state(identifier, owner, image):
         row = conn.execute("SELECT * FROM v2_submissions WHERE resource_id=? AND owner IS ? AND queued=0",
                            (identifier, owner)).fetchone()
         if row and (row["kind"] == "image_job") == image:
+            if running:
+                # Only an interrupted handoff leaves a token without a start.
+                if ("start_token" not in row.keys() or not row["start_token"]
+                        or row["start_json"] or _lease_live(conn, row["start_token"])):
+                    return None
+                return "pending_confirmation"
             return "queued" if "start_json" in row.keys() and row["start_json"] else "pending_confirmation"
     return None
 
@@ -244,8 +255,7 @@ def claim_direct_start(task_id: str, token: str):
                            (task_id,)).fetchone()
         if not row:
             return None
-        if conn.execute("SELECT 1 FROM resource_leases WHERE owner_token=? AND lease_until>?",
-                        (row["start_token"], time.time())).fetchone() and not local_owner.exited(row["start_token"]):
+        if _lease_live(conn, row["start_token"]):
             raise GenerationCapacityExceeded("Direct admission still has an active executor.")
         start = json.loads(row["start_json"])
         if any(start.get(k) != row[k] for k in ("task_id", "owner", "kind", "digest", "resource_id")):
@@ -261,14 +271,14 @@ class DirectStart:
     handed_off: bool = False
 
     def finish(self):
-        if not self.handed_off:
-            with _connect() as conn:
-                self._consume(conn)
-            self.handed_off = True
+        with _connect() as conn:
+            self._consume(conn, finished=True)
+        self.handed_off = True
 
-    def _consume(self, conn):
-        if not conn.execute("UPDATE v2_submissions SET start_token=NULL, start_json=NULL "
-                            "WHERE task_id=? AND start_token=?", (self.task_id, self.token)).rowcount:
+    def _consume(self, conn, *, finished=False):
+        if not conn.execute("UPDATE v2_submissions SET start_token=?, start_json=NULL "
+                            "WHERE task_id=? AND start_token=?",
+                            (None if finished else self.token, self.task_id, self.token)).rowcount:
             raise StaleTaskClaim("Direct admission superseded.")
 
     def persist(self, operation):
@@ -276,7 +286,7 @@ class DirectStart:
         # provider dispatch. Fence stale planners and consume the start here.
         with _connect() as conn:
             conn.execute("BEGIN IMMEDIATE")
-            if not conn.execute("SELECT 1 FROM v2_submissions WHERE task_id=? AND start_token=?",
+            if not conn.execute("SELECT 1 FROM v2_submissions WHERE task_id=? AND start_token=? AND start_json IS NOT NULL",
                                 (self.task_id, self.token)).fetchone():
                 raise StaleTaskClaim("Direct admission superseded.")
             result = operation()

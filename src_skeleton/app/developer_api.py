@@ -248,6 +248,7 @@ _TASK_ROUTES = re.compile(
 _FAILED = {
     "failed": "task_failed", "error": "task_failed", "rejected": "task_blocked", "blocked": "task_blocked",
     "blocked_by_policy": "task_blocked", "waiting_for_user": "task_waiting",
+    "pending_confirmation": "task_waiting",
     "provider_not_configured": "provider_not_configured",
     "partial": "task_partial", "partial_success": "task_partial", "partially_failed": "task_partial",
     "cancelled": "task_cancelled", "canceled": "task_cancelled",

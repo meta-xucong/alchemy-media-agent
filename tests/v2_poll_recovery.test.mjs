@@ -46,6 +46,16 @@ for (const file of ["static/app.js", "mobile_static/mobile.js"]) {
     return {calls,waits,storage,env,run};
   }
 
+  test(file+" pauses an uncertain original instead of starting or polling indefinitely",async()=>{
+    const original = setup([queued, {...queued, status:"pending_confirmation"}]);
+    await assert.rejects(original.run(), e=>e.pollPaused===true);
+    assert.equal(original.calls.length,2);
+    assert.deepEqual([...original.storage.values()],["run:original"]);
+    const reopened = setup([{...queued, status:"pending_confirmation"}], original.storage);
+    await assert.rejects(reopened.run(), e=>e.pollPaused===true);
+    assert.deepEqual(reopened.calls.map(c=>c[0]),["GET"]);
+  });
+
   for (const [code,limit] of [[401,1],[403,1],[404,3],[422,1],[429,5],[503,5],[502,5],[0,5]]) {
     test(file+" pauses on "+code+" and restores the same run across reload without a POST",async()=>{
       const error=code ? {code} : new DOMException("network", "TimeoutError");

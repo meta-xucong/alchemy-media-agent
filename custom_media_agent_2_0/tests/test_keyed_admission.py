@@ -273,6 +273,33 @@ def test_interruption_after_handoff_and_old_receipts_never_redispatch(isolated, 
     assert len(f.calls) == len(f.debits) == 1
 
 
+def test_orphaned_running_api_is_not_a_receipt_for_resubmission(isolated, monkeypatch):
+    f = isolated
+    from app.services import render_bridge_primary
+    monkeypatch.setattr(render_bridge_primary, "load_frozen", lambda *a: None)
+
+    async def lost_after_dispatch(request, *, job_id):
+        job = ImageJob(job_id=job_id, status="running", veyra_user_id=request.veyra_user_id,
+                       prompt_plan=request.prompt_plan, model="fixture", provider_id="api",
+                       created_at=utc_now(), updated_at=utc_now())
+        queue.persist_claimed_operation(lambda: main.repository.save_image_job(job))
+        assert main._submission_result(queue.Receipt("image_job", job_id, False), 25).status == "running"
+        f.calls.append(job_id)
+        raise TimeoutError("uncertain dispatch")
+
+    monkeypatch.setattr(main, "create_image_job", lost_after_dispatch)
+    with pytest.raises(TimeoutError):
+        f.client.post(IMAGE, headers=f.headers, json=PLAN)
+    job_id = f.client.get(f.lookup).json()["job_id"]
+    assert not queue.pending_direct_ids()
+    assert not asyncio.run(main._recover_direct_submission(main._submission_task_id(f.key, 25)))
+    for response in [f.client.get(IMAGE+"/"+job_id), f.client.post(IMAGE, headers=f.headers, json=PLAN)]:
+        assert response.status_code == 202
+        assert response.json()["status"] == "pending_confirmation"
+        assert response.json()["error"]["retryable"] is False
+    assert f.calls == [job_id] and not f.debits
+
+
 def test_direct_expired_owner_cannot_write_after_takeover(isolated):
     sub = queue.Submission.from_request("task", 25, "image_job", PLAN)
     queue.admit_direct(sub, "job", {**PLAN, "veyra_user_id": 25}, "abandoned")

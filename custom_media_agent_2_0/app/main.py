@@ -743,21 +743,35 @@ def _submission_result(receipt: Receipt, owner: int | None):
         job = repository.get_image_job(identifier)
         if job is not None:
             _require_image_job_owner(job, owner)
-            return job
+            return _direct_projection(job, owner, True)
     else:
         run = get_run_snapshot(identifier) if receipt.queued else repository.get_creative_run(identifier)
         if run is not None:
             if owner is not None and not _run_owned_by(run, owner):
                 raise HTTPException(404, detail={"error_code": "run_not_found"})
-            return run
+            return run if receipt.queued else _direct_projection(run, owner, False)
     # The admission may have committed immediately before the first snapshot.
     # An absent projection never grants permission to start another operation.
     return _pending_direct(identifier, owner, receipt.kind == "image_job") or JSONResponse(
         {**receipt.identifiers(), "status": "queued"}, status_code=202, headers={"Cache-Control": "no-store"})
 
 
-def _pending_direct(identifier, owner, image):
-    status = task_queue.direct_state(identifier, owner, image)
+def _direct_projection(snapshot, owner, image):
+    if snapshot.status not in ({"running"} if image else {"generating", "safety_checking"}):
+        return snapshot
+    identifier = snapshot.job_id if image else snapshot.run_id
+    pending = _pending_direct(identifier, owner, image, running=True)
+    if pending:
+        from app.services import render_bridge_primary
+        # A frozen request belongs to the existing bridge reconciliation path.
+        jobs = [snapshot] if image else snapshot.generation_jobs
+        if not any(render_bridge_primary.load_frozen(job.job_id) for job in jobs):
+            return pending
+    return snapshot
+
+
+def _pending_direct(identifier, owner, image, *, running=False):
+    status = task_queue.direct_state(identifier, owner, image, running=running)
     if not status:
         return None
     data = {"job_id" if image else "run_id": identifier, "status": status}
@@ -792,8 +806,7 @@ async def _execute_direct(body, **kwargs):
 async def _start_direct(start, body, identifier):
     with task_queue.direct_start(start):
         result = await _execute_direct(body, **{"job_id" if isinstance(body, CreateImageJobRequest) else "run_id": identifier})
-        if not start.handed_off:
-            await asyncio.to_thread(start.finish)
+        await asyncio.to_thread(start.finish)
         return result
 
 
@@ -1159,6 +1172,8 @@ async def get_creative_run(
     if not run or run.run_id != run_id or (settings.veyra_auth_enabled and not _run_owned_by(run, user_id)):
         raise HTTPException(status_code=404, detail={"error_code": "run_not_found", "message": "Creative run not found."})
     response.headers["Cache-Control"] = "private, no-store"
+    if run.status in {"generating", "safety_checking"}:
+        run = await _run_sqlite_read_api_call(_direct_projection, run, user_id, False)
     return _public_run(run, view)
 
 
@@ -1678,7 +1693,7 @@ def get_image_job(job_id: str, request: Request, authorization: str = Header(def
             if active_job:
                 job = job.model_copy(update={"status": active_job.status, "error": active_job.error,
                                              "updated_at": active_job.updated_at})
-    return job
+    return _direct_projection(job, user_id, True)
 
 
 @app.get("/api/v2/outputs/{output_id}/download")

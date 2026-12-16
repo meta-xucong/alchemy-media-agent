@@ -261,6 +261,8 @@ globalThis.AlchemyReceipts = (() => {
       if (!same(ctx) || pendingId(ctx) !== id || watching.get(ctx.slot) !== ctx) pause(accountNotice);
     }
     function finished(run) {
+      if (run.status === "pending_confirmation") pause(language(
+        "原任务执行情况待核实，请保留编号，不要重新提交。", "Keep the original ID for manual verification. Do not resubmit."));
       if (settlement(run)) pause("图片已保留，结算已暂停。处理后请继续查询原任务。");
       if (!terminal(run)) return false;
       remember(ctx, null);
@@ -378,17 +380,30 @@ globalThis.AlchemyReceipts = (() => {
     const receipt = await read(base + (v3 ? "/job-submissions/" : "/image-submissions/") + encodeURIComponent(saved.key));
     if ((v3 ? receipt?.project_id : receipt?.session_id) !== saved.parent ||
         (saved.job && receipt.job_id !== saved.job) || (saved.op && receipt.operation_id !== saved.op)) throw unconfirmed();
-    if (v3 && receipt.operation_id && !receipt.job_id) {
+    let jobId = receipt.job_id;
+    if (v3 && !receipt.operation_id) throw unconfirmed();
+    if (v3 && !jobId) {
       const op = await read(base + "/planning-operations/" + encodeURIComponent(receipt.operation_id));
-      if (op?.operation_id !== receipt.operation_id) throw unconfirmed();
-      if (op.state === "planning_failed") save(slot, null);
-      return op;
+      if (op?.operation_id !== receipt.operation_id || (op.project_id && op.project_id !== saved.parent)) throw unconfirmed();
+      if (op.state !== "completed") {
+        if (op.job_id) throw unconfirmed();
+        save(slot, op.state === "planning_failed" ? null : {...saved, op:receipt.operation_id});
+        return op;
+      }
+      // Planning can finish after the receipt read. Follow only this
+      // operation's bound job, never the current project or its latest job.
+      jobId = op.job_id;
     }
-    if (!receipt.job_id) throw unconfirmed();
-    const job = await read(root + (v3 ? "/jobs/" : "/image/jobs/") + encodeURIComponent(receipt.job_id) + "?read_only=true");
-    const owner = v3 ? job?.metadata?.project_id || job?.project_id : job?.session_id;
-    if ((v3 ? job?.job_id : job?.id) !== receipt.job_id || (owner && owner !== saved.parent) || !job?.status) throw unconfirmed();
-    save(slot, terminal(product, job) ? null : {...saved, job:receipt.job_id});
+    if (!jobId) throw unconfirmed();
+    const job = await read(root + (v3 ? "/jobs/" : "/image/jobs/") + encodeURIComponent(jobId) + "?read_only=true");
+    if ((v3 ? job?.job_id : job?.id) !== jobId || !job?.status) throw unconfirmed();
+    if (v3) {
+      for (const field of [job, job.metadata]) {
+        if ((field?.project_id && field.project_id !== saved.parent) ||
+            (field?.operation_id && field.operation_id !== receipt.operation_id)) throw unconfirmed();
+      }
+    } else if (job.session_id && job.session_id !== saved.parent) throw unconfirmed();
+    save(slot, terminal(product, job) ? null : {...saved, job:jobId, op:receipt.operation_id});
     return job;
   }
 
