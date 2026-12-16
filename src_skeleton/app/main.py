@@ -3127,7 +3127,13 @@ async def _proxy_v2_request(path: str, request: Request) -> Response:
     headers = _v2_proxy_request_headers(request)
     api_user_id = getattr(getattr(request, "state", None), "alchemy_api_user_id", None)
     api_surfaces = getattr(getattr(request, "state", None), "alchemy_api_key_surfaces", None)
+    key_download = False
     if type(api_user_id) is int and "v2" in set(api_surfaces or ()):
+        # Stored output URLs and older clients omit direct. Media replication
+        # must never turn a key-authenticated original into a cross-host 302.
+        key_download = request.method == "GET" and path.startswith("outputs/") and path.endswith("/download")
+        if key_download:
+            query = request.url.include_query_params(direct="true").query
         if (
             request.method == "GET"
             and request.url.path.rpartition("/")[0] == "/api/v2/creative/runs"
@@ -3169,6 +3175,8 @@ async def _proxy_v2_request(path: str, request: Request) -> Response:
             status_code=502,
             detail={"code": "v2_proxy_unavailable", "message": "V2 local API is not reachable."},
         ) from exc
+    if key_download and upstream.status_code in (301, 302, 303, 307, 308):
+        raise HTTPException(status_code=502, detail={"code": "v2_download_redirect"})
     return Response(
         content=upstream.content,
         status_code=upstream.status_code,

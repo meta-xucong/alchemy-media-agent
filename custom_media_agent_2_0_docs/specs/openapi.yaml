@@ -409,17 +409,32 @@ paths:
                 $ref: "#/components/schemas/ImageJob"
   /outputs/{output_id}/download:
     get:
-      summary: Download the original at generation_jobs[].outputs[].url
+      summary: Read the original image from the Alchemy API origin
+      description: |
+        Use the same account and output_id from generation_jobs[].outputs[].
+        Send direct=true on every download, including delayed reads and retries.
+        The API key gateway also enforces direct delivery for legacy URLs.
+        Do not follow redirects or forward credentials to a storage host.
+        Keep the original task and retry only this GET if the transfer fails.
       operationId: downloadOriginal
       security: [{ApiKey: []}]
       parameters:
         - {name: output_id, in: path, required: true, schema: {type: string}}
+        - name: direct
+          in: query
+          description: Return bytes on this origin. API key requests always use true.
+          schema: {type: boolean, default: true}
       responses:
         "200":
           description: Original image bytes
           content:
             "image/*":
               schema: {type: string, format: binary}
+        "401": {description: Check the original bearer key.}
+        "403": {description: Verify V2 access and ownership.}
+        "404": {description: Check the original task and output ID.}
+        "502": {description: The gateway could not retrieve the original or blocked an unexpected redirect.}
+        "504": {description: The gateway timed out while retrieving the original.}
   /outputs/{output_id}/feedback:
     post:
       tags: [feedback]
@@ -642,7 +657,7 @@ components:
                   properties:
                     output_id: {type: string}
                     job_id: {type: string}
-                    url: {type: string, description: Resolve against the service origin and send the same bearer token.}
+                    url: {type: string, description: Use the original API origin with direct=true and reject redirects.}
                     created_at: {type: string, format: date-time}
                     metadata: {type: object}
                     review:
@@ -1125,6 +1140,7 @@ components:
           type: string
         url:
           type: string
+          description: Use the original API origin with direct=true and reject redirects.
         metadata:
           type: object
           additionalProperties: true

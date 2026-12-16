@@ -46,6 +46,43 @@ RUN = "/api/v2/creative/runs"
 PRIVATE = "private-validation-sample"
 
 
+@pytest.mark.parametrize("query", ["", "?direct=true", "?direct=false", "?direct=1&direct=0&version=2"])
+def test_key_download_stays_on_origin_even_after_media_sync(native, monkeypatch, query):
+    from urllib.parse import parse_qs, urlsplit
+
+    monkeypatch.setenv("ALCHEMY_ACCESS_BRIDGE_SECRET", "offline-test")
+    path = "/api/v2/outputs/out_old/download"
+    requests = []
+
+    async def send(client, verb, url, **opts):
+        assert not client.follow_redirects and verb == "GET"
+        params = parse_qs(urlsplit(url).query)
+        requests.append(params)
+        if params.get("direct") != ["true"]:
+            return httpx.Response(302, headers={"Location": "https://media.invalid/private"})
+        return httpx.Response(200, headers={"Content-Type": "image/png"}, content=b"original")
+
+    monkeypatch.setattr(httpx.AsyncClient, "request", send)
+    key = create(native)["secret"]
+    response = native.client.get(path + query, headers=headers(key), follow_redirects=False)
+    assert response.status_code == 200 and response.content == b"original"
+    assert response.headers["x-request-id"] and "location" not in response.headers
+    assert requests == [{"direct": ["true"], **({"version": ["2"]} if "version" in query else {})}]
+    # Native session requests keep their existing media acceleration contract.
+    browser = native.client.get(path, headers=headers(), follow_redirects=False)
+    assert browser.status_code == 302 and requests[-1] == {}
+
+
+def test_unexpected_download_redirect_never_exposes_location_or_repeats(proxy):
+    result = proxy(httpx.Response(302, headers={"Location": "https://media.invalid/" + PRIVATE}),
+                   path="/api/v2/outputs/out_a/download", follow_redirects=False)
+    assert result.status_code == 502 and "location" not in result.headers
+    diagnostic = result.json()["diagnostic"]
+    assert diagnostic["code"] == "v2_download_redirect"
+    assert diagnostic["request_id"] == result.headers["x-request-id"]
+    assert diagnostic["action"] == "retry_read"
+
+
 @pytest.fixture
 def proxy(native, monkeypatch):
     monkeypatch.setenv("ALCHEMY_ACCESS_BRIDGE_SECRET", "offline-test")
@@ -224,6 +261,9 @@ def test_public_guide_and_recovery_spec_are_reachable(native):
     recovery = spec["paths"]["/creative/submissions/{submission_id}"]
     assert list(recovery) == ["get"]
     assert set(recovery["get"]["responses"]) == {"200", "401", "404", "422"}
+    download = spec["paths"]["/outputs/{output_id}/download"]["get"]
+    direct, = [p for p in download["parameters"] if p["name"] == "direct"]
+    assert direct["in"] == "query" and direct["schema"] == {"type": "boolean", "default": True}
 
 
 def test_template_rule_preserves_the_public_type_and_correct_entry_point(proxy):

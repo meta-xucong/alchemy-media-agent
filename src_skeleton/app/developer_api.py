@@ -87,6 +87,7 @@ _CODES = {
     "storage_busy": "文件存储暂时繁忙。",
     "v2_proxy_timeout": "网关等待 V2 响应超时，任务可能仍在运行。",
     "v2_proxy_unavailable": "网关未能连接 V2 服务。",
+    "v2_download_redirect": "V2 原图直出异常，网关已阻止跳转。请保留原任务，稍后只重试下载。",
     "v2_invalid_response": "网关没有收到完整的 V2 JSON 对象。",
     "provider_timeout": "等待生图服务响应超时，原任务可能已有结果。",
     "bridge_wait": "原任务仍在等待生图节点确认。",
