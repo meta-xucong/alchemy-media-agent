@@ -146,6 +146,15 @@ node run.mjs lab --resume order-lab
 - 若单独运行网页复制的 V3 脚本，保存为 `v3.mjs`。直接运行不联网。付费入口为 `node v3.mjs --generate task.json`，只读入口为 `node v3.mjs --resume task.json`。省略文件名时使用脚本旁的 `alchemy-v3-task.json`。保持原文件名，勿混用文件模式和资料包的目录模式。
 
 
+### 原图校验与保存
+
+V1、V2、V3 和 Lab 的原图使用同一套校验。资料包自动完成，无需安装依赖。主站解码原图后直接返回原文件。自行接入时，用同一账户的密钥请求完整原图，校验 HTTP 200、完整响应和以下两个响应头。计算对象为去除 HTTP 传输压缩后的原文件字节，不要对像素、Base64 或重新编码的图片计算摘要。
+
+- `X-Alchemy-Original-Bytes` 是原文件的十进制字节数。
+- `X-Alchemy-Original-SHA256` 是原文件 SHA-256 的小写十六进制值。
+
+资料包先在同一目录写入临时文件，回读一致后才保存为正式文件。请使用支持硬链接的本地目录。自建服务先升级主站，再更新资料包。旧版仍可用原任务编号下载。新版收到缺少校验信息的响应会停止保存。
+
 ### 已完成的任务下载失败
 
 如果旧版隔一段时间后只显示 `fetch failed`，解压新版资料包，保留原任务目录及其中的回执。进入新版资料包目录，运行 `node run.mjs v2 --resume "../原目录/order-v2"`，把引号内的示例路径换成原任务目录的实际路径。这个操作只发 GET，不会再次生图或扣费。不要换目录用 `--generate` 重提。
@@ -157,6 +166,8 @@ node run.mjs lab --resume order-lab
 | `invalid_download_url`、`download_redirect`、`v2_download_redirect` | 检查主站地址、产品路径和 V2 的 `direct=true`。不要放开跳转限制。 |
 | `network_error`、`timeout`、`body_interrupted` | 检查网络、代理超时和传输是否中断。修复后只重试原任务的下载。 |
 | `empty_response`、`html_response`、`invalid_image` | 检查登录页、网关、响应类型和文件长度，勿将错误页保存成图片。 |
+| `original_image_invalid`、`original_integrity_failed` | 主站无法读出原图或文件校验失败。保留回执，使用 `--resume` 下载原任务。重复失败时提供请求编号。 |
+| `original_verification_missing` | 检查主站版本及代理是否保留上述两个响应头。 |
 | `file_conflict`、`file_write_failed` | 同名同内容文件可复用。内容不同时先备份并移开冲突文件，检查磁盘空间和写入权限后再恢复。 |
 
 ## 如何展示具体错误

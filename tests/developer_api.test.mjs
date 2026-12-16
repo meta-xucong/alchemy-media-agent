@@ -4,6 +4,7 @@ import { readFile, mkdtemp, writeFile, unlink, rmdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { pathToFileURL } from "node:url";
 import { join } from "node:path";
+import { originalResponse, png } from "./original_fixture.mjs";
 
 const base = "https://ui.test", key = "alk_live_privateExample";
 import { loadGuideExample as example, alchemyJson, apiGenerationExample } from "../scripts/developer_api_examples.mjs";
@@ -71,7 +72,6 @@ test("V2 lost response, lookup and compact read use one POST with the saved body
 });
 
 const output = "/api/v2/outputs/out_a/download";
-const png = Buffer.from("89504e470d0a1a0a", "hex");
 const download = path => v2.downloadV2Original(base, key, path, "run_a");
 
 test("copied V2 download works with historical, full and compact URLs without following redirects", async () => {
@@ -79,7 +79,8 @@ test("copied V2 download works with historical, full and compact URLs without fo
   globalThis.fetch = (url, options) => {
     requests.push([options.method, options.redirect, url.href]);
     assert.equal(options.headers.Authorization, "Bearer " + key);
-    return new Response(png, { headers: { "Content-Type": "image/png" } });
+    assert.equal(options.headers["X-Alchemy-Verify-Original"], "1");
+    return originalResponse();
   };
   for (const path of [output, base + output + "?direct=true", output + "?direct=false&direct=0#old"]) {
     const { data, ext } = await download(path);
@@ -92,6 +93,19 @@ test("copied V2 download works with historical, full and compact URLs without fo
     await assert.rejects(download(path), e => e.diagnostic?.code === "invalid_download_url");
   }
   assert.equal(requests.length, 3);
+});
+
+test("copied original download preserves the native JPEG and WebP bytes", async () => {
+  for (const [path, mime, ext] of [
+    ["mobile_static/showcase/city-poster.jpg", "image/jpeg", "jpg"],
+    ["static/alchemy-logo/00.webp", "image/webp", "webp"],
+  ]) {
+    const bytes = await readFile(new URL("../src_skeleton/app/" + path, import.meta.url));
+    globalThis.fetch = () => originalResponse(bytes, {"Content-Type":mime});
+    assert.deepEqual(await download(output), { data:bytes, ext });
+    globalThis.fetch = () => originalResponse(bytes.subarray(0, -3), {"Content-Type":mime});
+    await assert.rejects(download(output), e => e.diagnostic?.code === "invalid_image");
+  }
 });
 
 const errorHeaders = {"X-Request-ID":uuid, "Retry-After":"12"};
@@ -108,6 +122,12 @@ for (const [code, reply, status] of [
   ["body_interrupted", () => new Response(png, {headers:{...errorHeaders,"Content-Length":"12345"}}),200],
   ["empty_response", () => new Response(null, {headers:errorHeaders}),200],
   ["invalid_image", () => new Response(key, {headers:errorHeaders}),200],
+  ["invalid_image", () => originalResponse(png.subarray(0,8), errorHeaders),200],
+  ["body_interrupted", () => originalResponse(png, {...errorHeaders, "Content-Range":"bytes 0-67/100"}),200],
+  ["original_verification_missing", () => new Response(png, {headers:errorHeaders}),200],
+  ["original_integrity_failed", () => originalResponse(png, {...errorHeaders, "X-Alchemy-Original-Bytes":"69"}),200],
+  ["original_integrity_failed", () => originalResponse(png, {...errorHeaders, "X-Alchemy-Original-SHA256":"0".repeat(64)}),200],
+  ["original_image_invalid", () => Response.json({diagnostic:{code:"original_image_invalid", message:key}}, {status:502,headers:errorHeaders}),502],
 ]) {
   test("original download " + status + " " + code + " has safe diagnostics and no replay", async () => {
     const attempts = [];
@@ -175,7 +195,7 @@ test("V3 copied example reopened after interruption follows saved operation only
       if (path.endsWith("/outputs/o1/download")) {
         assert.equal(options.redirect, "manual");
         assert.equal(options.headers.Authorization, "Bearer " + key);
-        return new Response(Buffer.from("89504e470d0a1a0a", "hex"));
+        return originalResponse();
       }
       throw new Error("Unexpected path");
     };

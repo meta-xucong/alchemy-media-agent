@@ -9,6 +9,7 @@ import zipfile
 
 import pytest
 
+from original_fixture import PNG
 from scripts.build_alchemy_developer_kit import OUTPUT, build
 
 
@@ -93,7 +94,7 @@ def test_read_only_v2_original_snippet_from_guide(tmp_path, run_kit, lang):
     (tmp_path / "read.mjs").write_text(snippet.replace("RUN_ID", "run1"), encoding="utf-8")
     output, calls = run_kit("read.mjs", success=True)
     assert calls == ["GET /api/v2/creative/runs/run1", "GET /api/v2/outputs/out1/download?direct=true"]
-    assert "out1 png 8" in output
+    assert f"out1 png {len(PNG)}" in output
 
 
 def test_flags_and_permissions_fail_closed(run_kit):
@@ -163,9 +164,19 @@ def test_delayed_v2_download_and_failed_transfer_only_read_the_original_order(tm
     assert calls == expected and not image.exists()
     for field in ["v2", "download_redirect", "302", "0123456789abcdef", "run1", "out1", "--resume"]:
         assert field in message
+    request = (order / "request.json").read_bytes()
+    for scenario, code in [
+        ("bad-png", "invalid_image"), ("bad-hash", "original_integrity_failed"),
+        ("no-proof", "original_verification_missing"), ("full-disk", "file_write_failed"),
+        ("short-write", "file_write_failed"),
+    ]:
+        message, calls = run_kit(*args, scenario=scenario)
+        assert calls == expected and code in message and "--resume" in message
+        assert receipt.read_bytes() == saved and (order / "request.json").read_bytes() == request
+        assert sorted(p.name for p in order.iterdir()) == ["receipt.json", "request.json"]
     for _ in range(2):
         _, calls = run_kit(*args, scenario="delayed", success=True)
-        assert calls == expected and image.read_bytes() == bytes.fromhex("89504e470d0a1a0a")
+        assert calls == expected and image.read_bytes() == PNG
     image.write_bytes(b"local edits")
     message, calls = run_kit(*args)
     assert calls == expected and "file_conflict" in message and image.read_bytes() == b"local edits"

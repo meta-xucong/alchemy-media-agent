@@ -104,3 +104,9 @@ When `polling_paused` is true, stop polling even if `terminal` is false. Keep th
 ## Looking up older V3 images
 
 Call `alchemy_get_workbench_run` with the original project ID and the operation ID as `run_id`. The workbench reads the exact job export, including images outside the latest 60. Treat `needs_review: true` as a separate review item. A missing manifest or conflicting identity stops delivery. Keep the original receipt and verify that job before trying another read. Never substitute the project's latest image.
+
+## Verify original downloads
+
+The server decodes originals for V1, V2, V3 and Lab. MCP checks `X-Alchemy-Original-Bytes` and `X-Alchemy-Original-SHA256` before returning an attachment. Previews do not require these headers. For self-hosted installations, update the server first and ensure the proxy forwards both headers.
+
+If you set `ALCHEMY_WORKBENCH_OUTPUT_DIR`, use a local folder that supports hard links. MCP reads back the temporary file before saving. It reuses identical files and stops if a different file already has the same name. Keep the existing file and choose another folder in that case. After fixing any verification, storage or write error, retry only `alchemy_read_workbench_image` with the same `product`, `output_id` and `rendition=original`. Do not generate again.

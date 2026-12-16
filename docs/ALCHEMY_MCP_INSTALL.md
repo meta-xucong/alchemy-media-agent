@@ -102,3 +102,9 @@ Codex 使用 `alchemy_get_workbench_run` 查询同一任务。V3 要同时传回
 ## 找回 V3 旧图
 
 用原项目编号和原规划操作编号查询 `alchemy_get_workbench_run`，其中 `run_id` 填规划操作编号。工作台按这次任务读取清单，超过最近 60 项的图片也能找回。带 `needs_review: true` 的图片单独提示待复核。清单缺失或编号冲突时停止交付，保留回执并核对原任务，不取项目最新图代替。
+
+## 原图下载校验
+
+V1、V2、V3 和 Lab 的原图由主站解码检查，MCP 核对响应头 `X-Alchemy-Original-Bytes` 和 `X-Alchemy-Original-SHA256` 后才返回附件。预览不需要这两个响应头。自建服务请先升级主站并确保代理保留这两个响应头。
+
+若设置了 `ALCHEMY_WORKBENCH_OUTPUT_DIR`，使用支持硬链接的本地目录。MCP 先回读校验临时文件，内容相同的已有文件可复用。遇到同名不同内容的文件会停止保存，请保留原文件并另选目录。校验失败、空间不足或写入中断时，修复后只用原来的 `product` 和 `output_id` 调用 `alchemy_read_workbench_image`，设置 `rendition=original`。不要再提交生图。

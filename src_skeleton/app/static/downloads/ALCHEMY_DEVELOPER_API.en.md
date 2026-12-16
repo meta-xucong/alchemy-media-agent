@@ -146,6 +146,15 @@ node run.mjs lab --resume order-lab
 - For the standalone V3 copy, save as `v3.mjs`. Running it alone stays offline. The paid command is `node v3.mjs --generate task.json`. Read only with `node v3.mjs --resume task.json`. The default file is `alchemy-v3-task.json` next to the script. Keep the original name and do not mix standalone files with kit task directories.
 
 
+### Verify and save originals
+
+The kit checks originals from V1, V2, V3 and Lab automatically, with no extra dependencies. The server decodes the image and returns the original file unchanged. For a custom client, request the full original with the same account key. Require HTTP 200, a complete response and both headers below. Check the file bytes after HTTP decompression. Decoded pixels, Base64 and re-encoded images have different hashes.
+
+- `X-Alchemy-Original-Bytes` gives the file length in decimal bytes.
+- `X-Alchemy-Original-SHA256` gives the SHA-256 digest in lowercase hexadecimal.
+
+The kit writes a temporary file in the same directory and reads it back before publishing the final file. Use a local folder that supports hard links. For self-hosted installations, update the server before the kit. Older clients can still download by original task ID. The new kit stops if verification headers are missing.
+
 ### If a completed task fails to download
 
 If an older kit reports `fetch failed` on a later download, extract the updated kit and keep the original task folder and receipts. From the new kit folder, run `node run.mjs v2 --resume "../old-kit/order-v2"`, replacing the quoted path with the location of the original order. This uses GET only. It cannot generate or charge again. Do not use `--generate` with a new folder.
@@ -157,6 +166,8 @@ Download errors have `error.diagnostic.stage` set to `download`. Identify the or
 | `invalid_download_url`, `download_redirect`, `v2_download_redirect` | Verify the API origin, product route and V2's `direct=true`. Keep redirects disabled. |
 | `network_error`, `timeout`, `body_interrupted` | Check connectivity, proxy timeouts and interrupted transfers. Retry only the original download. |
 | `empty_response`, `html_response`, `invalid_image` | Check for login pages, gateway errors, response type and file length. Never save an error page as an image. |
+| `original_image_invalid`, `original_integrity_failed` | The server could not decode the original or verification failed. Keep the receipt and use `--resume` on the original task. Report the request ID if it persists. |
+| `original_verification_missing` | Check the server version and confirm your proxy forwards both verification headers. |
 | `file_conflict`, `file_write_failed` | Identical files are reused. Back up and move aside any conflicting file. Check available disk space and write permissions before resuming. |
 
 ## Show useful errors

@@ -44,7 +44,9 @@
     downloadFailed: ["无法下载原图，请凭请求编号核对服务状态。","Could not download the original. Check the service using the request ID."],
     badImage: ["响应不是可识别的 PNG、JPEG 或 WebP 原图，请检查网关和响应格式。","Expected a PNG, JPEG or WebP image. Check the gateway and response format."],
     fileConflict: ["同名文件内容不同，已保留原文件。请先备份并移开冲突文件。","A different file already exists. Back it up and move it aside. The existing file was preserved."],
-    fileWrite: ["无法保存原图，请检查目录写入权限和可用空间。","Could not save the original. Check folder permissions and available disk space."],
+    fileWrite: ["原图未能安全保存。请检查磁盘空间和写入权限，使用支持硬链接的本地目录。","Could not save the original safely. Check free space and write access. Use a local folder that supports hard links."],
+    missingProof: ["原图缺少校验信息。请核对主站版本和代理是否保留原图响应头。","Missing original verification headers. Check the server version and proxy settings."],
+    integrity: ["原图不完整或校验失败，未保存。请只重试下载，重复失败请提供请求编号。","The original is incomplete or failed verification. Retry the download only. If it persists, provide the request ID."],
   };
   function diagnosticText(en) {
     return Object.fromEntries(Object.entries(messages).map(([id, pair]) => [id, pair[en ? 1 : 0]]));
@@ -251,7 +253,7 @@
     try {
       // Node's manual mode exposes the status without following the redirect.
       response = await fetch(url, { method: "GET", redirect: "manual", signal: timeout,
-        headers: { Authorization: "Bearer " + key } });
+        headers: { Authorization: "Bearer " + key, "X-Alchemy-Verify-Original": "1" } });
     } catch (e) {
       if (timeout.aborted || e?.name === "TimeoutError") throw downloadError(evidence, "timeout", clientText.downloadTimeout);
       throw downloadError(evidence, "network_error", clientText.network);
@@ -269,8 +271,9 @@
     }
     evidence.bytes = data.length;
     const length = response.headers.get("content-length");
-    if (response.status === 206 || (!response.headers.has("content-encoding") &&
-        length !== null && /^\d+$/.test(length) && Number(length) !== data.length)) {
+    const encoded = (response.headers.get("content-encoding") || "identity").toLowerCase() !== "identity";
+    if (response.status === 206 || response.headers.has("content-range") ||
+        (!encoded && length !== null && (!/^\d+$/.test(length) || Number(length) !== data.length))) {
       throw downloadError(evidence, "body_interrupted", clientText.interrupted);
     }
     if (/^\s*</.test(data.toString("utf8", 0, 128))) {
@@ -284,7 +287,8 @@
       }
       const id = value?.diagnostic?.code || value?.detail?.error_code || value?.detail?.code;
       const code = typeof id === "string" && /^(?!alk_|awb_)[a-z][a-z0-9_]{1,64}$/.test(id) ? id : "http_error";
-      const reason = code === "v2_download_redirect" ? clientText.redirect : ({
+      const reason = code === "v2_download_redirect" ? clientText.redirect :
+        code === "original_image_invalid" ? clientText.integrity : ({
         401: clientText.auth, 403: clientText.forbidden, 404: clientText.notFound, 429: clientText.limit,
         504: clientText.downloadTimeout,
       })[response.status];
@@ -295,8 +299,43 @@
     const ext = data.subarray(0, 8).toString("hex") === "89504e470d0a1a0a" ? "png"
       : data.subarray(0, 3).toString("hex") === "ffd8ff" ? "jpg"
       : data.toString("ascii", 0, 4) === "RIFF" && data.toString("ascii", 8, 12) === "WEBP" ? "webp" : "";
-    if (!ext) throw downloadError(evidence, "invalid_image", clientText.badImage);
+    const complete = ext === "png" ? data.subarray(-12).toString("hex") === "0000000049454e44ae426082"
+      : ext === "jpg" ? data.subarray(-2).toString("hex") === "ffd9"
+      : ext === "webp" && data.readUInt32LE(4) === data.length - 8;
+    if (!complete) throw downloadError(evidence, "invalid_image", clientText.badImage);
+    const size = response.headers.get("X-Alchemy-Original-Bytes");
+    const digest = response.headers.get("X-Alchemy-Original-SHA256");
+    if (!size || !digest) throw downloadError(evidence, "original_verification_missing", clientText.missingProof);
+    const { createHash } = await import("node:crypto");
+    if (response.status !== 200 || size !== String(data.length) || digest !== createHash("sha256").update(data).digest("hex")) {
+      throw downloadError(evidence, "original_integrity_failed", clientText.integrity);
+    }
     return { data, ext };
+  }
+
+  async function publishOriginal(file, data) {
+    const temporary = file + "." + randomUUID() + ".part";
+    const handle = await open(temporary, "wx", 0o600);
+    try {
+      try {
+        await handle.writeFile(data);
+        await handle.sync();
+      } finally {
+        await handle.close();
+      }
+      if (!(await readFile(temporary)).equals(data)) throw new Error("short write");
+      // A hard link publishes the checked file atomically without replacing a racing writer.
+      try {
+        await link(temporary, file);
+        return true;
+      } catch (e) {
+        if (e.code !== "EEXIST") throw e;
+        const stat = await lstat(file);
+        return stat.isFile() && stat.size === data.length && (await readFile(file)).equals(data);
+      }
+    } finally {
+      await unlink(temporary);
+    }
   }
 
   async function saveImages(base, key, paths, prefix, product = "v3", taskId) {
@@ -309,12 +348,10 @@
       seen.add(request.url.href);
       const { data, ext } = await downloadOriginal(key, request);
       const file = prefix + "-" + (files.length + 1) + "." + ext;
-      try { await writeFile(file, data, { flag: "wx", mode: 0o600 }); }
-      catch (e) {
-        const existing = e.code === "EEXIST" && await readFile(file).catch(() => null);
-        if (!existing) throw downloadError(request.evidence, "file_write_failed", clientText.fileWrite, "check_file");
-        if (!existing.equals(data)) throw downloadError(request.evidence, "file_conflict", clientText.fileConflict, "check_file");
-      }
+      const saved = await publishOriginal(file, data).catch(() => {
+        throw downloadError(request.evidence, "file_write_failed", clientText.fileWrite, "check_file");
+      });
+      if (!saved) throw downloadError(request.evidence, "file_conflict", clientText.fileConflict, "check_file");
       files.push(file);
     }
     return files;
@@ -326,13 +363,14 @@
 // ${en ? "Save as a UTF-8 .mjs file and run with Node.js. By default, alchemy-v3-task.json is saved next to this script." : "保存为 UTF-8 的 .mjs 文件，再用 node 运行。默认在脚本旁保存 alchemy-v3-task.json。"}
 // ${en ? "Read only: node v3.mjs --resume task.json. Paid: node v3.mjs --generate task.json. Reuse the original file." : "只读查询用 node v3.mjs --resume task.json。付费运行用 node v3.mjs --generate task.json。重试沿用原文件。"}
 import { randomUUID } from "node:crypto";
-import { readFile, writeFile } from "node:fs/promises";
+import { link, lstat, open, readFile, unlink, writeFile } from "node:fs/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 export const BASE_URL = ${JSON.stringify(origin)};
 // ${en ? "Set ALCHEMY_API_KEY in your server environment. Do not put it into the script." : "请先在服务端配置环境变量 ALCHEMY_API_KEY，勿将密钥写入脚本。"}
 const sample = "A clean studio product image of a red apple on a white ceramic plate";
 ${requestSource(en, true)}
+${publishOriginal.toString()}
 ${saveImages.toString()}
 export { alchemyJson, saveImages };
 

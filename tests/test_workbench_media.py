@@ -1,12 +1,16 @@
 import base64
 from email.message import Message
+from hashlib import sha256
 from io import BytesIO
+import json
 from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
 from urllib.error import HTTPError, URLError
 import unittest
 from unittest.mock import patch
+
+from original_fixture import PNG
 
 BUNDLE = Path(__file__).resolve().parents[1] / "src_skeleton/app/static/downloads/alchemy-api-mcp-v1.zip"
 sys.path.insert(0, str(BUNDLE))
@@ -18,7 +22,6 @@ finally:
     sys.path.remove(str(BUNDLE))
 
 
-PNG = b"\x89PNG\r\n\x1a\nfixture-original"
 WEBP = b"RIFF\x14\x00\x00\x00WEBPfixture-preview"
 
 
@@ -27,6 +30,9 @@ class MediaResponse(BytesIO):
         super().__init__(payload)
         self.headers = Message()
         self.headers["Content-Type"] = content_type
+        if content_type == "image/png":
+            self.headers["X-Alchemy-Original-Bytes"] = str(len(payload))
+            self.headers["X-Alchemy-Original-SHA256"] = sha256(payload).hexdigest()
 
 
 class Opener:
@@ -403,6 +409,7 @@ class WorkbenchMediaTests(unittest.TestCase):
                 self.assertEqual(resource["uri"], f"alchemy://original/{product}/out_x.png")
                 request = self.opener.requests[-1]
                 self.assertEqual(request.full_url, "https://alchemy.example" + path)
+                self.assertEqual(request.get_header("X-alchemy-verify-original"), "1")
                 self.assertEqual(request.get_header("Authorization"), "Bearer test-key")
                 self.assertEqual(request.get_method(), "GET")
 
@@ -432,6 +439,31 @@ class WorkbenchMediaTests(unittest.TestCase):
                 self.assertIs(fetch.call_args_list[0].args[0], fetch.call_args_list[1].args[0])
                 self.assertEqual(fetch.call_args_list[1].args[0].get_method(), "GET")
 
+    def test_gateway_integrity_failure_returns_download_only_guidance(self):
+        failure = {"detail": {"code": "original_image_invalid", "message": "private-message"}}
+        response = HTTPError("test", 502, "", {}, BytesIO(json.dumps(failure).encode()))
+        with patch.object(self.opener, "open", side_effect=response) as fetch:
+            with self.assertRaisesRegex(VersionedToolError, "workbench_original_integrity_failed") as error:
+                self.tools.call(WORKBENCH_IMAGE_TOOL, {"product": "lab", "output_id": "out_x", "rendition": "original"})
+            self.assertEqual(fetch.call_count, 1)
+            self.assertIn("Do not generate again", error.exception.as_dict()["instruction"])
+            self.assertNotIn("private-message", str(error.exception.as_dict()))
+
+    def test_other_original_formats_use_exact_bytes(self):
+        app = BUNDLE.parents[2]
+        for path, mime in (("mobile_static/showcase/city-poster.jpg", "image/jpeg"),
+                           ("static/alchemy-logo/00.webp", "image/webp")):
+            data = (app / path).read_bytes()
+            response = MediaResponse(data, mime)
+            response.headers["X-Alchemy-Original-Bytes"] = str(len(data))
+            response.headers["X-Alchemy-Original-SHA256"] = sha256(data).hexdigest()
+            with patch.object(self.opener, "open", return_value=response):
+                result = self.tools.call(WORKBENCH_IMAGE_TOOL, {
+                    "product": "v3", "output_id": "out_x", "rendition": "original",
+                })["content"]
+                self.assertEqual(json.loads(result[0]["text"])["sha256"], sha256(data).hexdigest())
+                self.assertEqual(base64.b64decode(result[1]["resource"]["blob"]), data)
+
     def test_partial_response_is_not_saved_as_original(self):
         parts = [MediaResponse(PNG, "image/png"), MediaResponse(PNG, "image/png")]
         for part in parts:
@@ -450,6 +482,41 @@ class WorkbenchMediaTests(unittest.TestCase):
             with patch.object(self.opener, "open", return_value=MediaResponse(body, mime)):
                 with self.assertRaises(VersionedToolError):
                     self.tools.call(WORKBENCH_IMAGE_TOOL, {"product": "lab", "output_id": "out_x", "rendition": "original"})
+
+    def test_original_requires_complete_and_verified_bytes_before_resource_or_file(self):
+        args = {"product": "v2", "output_id": "out_x", "rendition": "original"}
+        for case in ("signature", "partial", "range", "missing", "size", "hash"):
+            part = MediaResponse(PNG[:8] if case == "signature" else PNG, "image/png")
+            if case == "partial":
+                part.status = 206
+            if case == "range":
+                part.headers["Content-Range"] = "bytes 0-67/99"
+            if case == "missing":
+                del part.headers["X-Alchemy-Original-SHA256"]
+            if case == "size":
+                part.headers.replace_header("X-Alchemy-Original-Bytes", "99")
+            if case == "hash":
+                part.headers.replace_header("X-Alchemy-Original-SHA256", "0" * 64)
+            with self.subTest(case=case), patch.object(self.opener, "open", return_value=part) as fetch:
+                with self.assertRaises(VersionedToolError) as error:
+                    self.tools.call(WORKBENCH_IMAGE_TOOL, args)
+                self.assertIn("Do not generate again", error.exception.as_dict()["instruction"])
+                self.assertEqual(fetch.call_count, 1)
+                self.assertEqual(fetch.call_args.args[0].get_method(), "GET")
+
+    def test_local_write_failure_allows_only_the_same_original_to_be_retried(self):
+        with TemporaryDirectory() as directory:
+            tools = VersionedTools("https://alchemy.example", "test-key", opener=self.opener,
+                                   output_directory=directory)
+            args = {"product": "v1", "output_id": "out_x", "rendition": "original"}
+            for failure in (patch("os.fsync", side_effect=OSError("disk full")),
+                            patch("os.link", side_effect=OSError("unsupported filesystem"))):
+                with failure, self.assertRaisesRegex(VersionedToolError, "workbench_original_save_failed"):
+                    tools.call(WORKBENCH_IMAGE_TOOL, args)
+                self.assertEqual(list(Path(directory).iterdir()), [])
+            tools.call(WORKBENCH_IMAGE_TOOL, args)
+            self.assertEqual((Path(directory) / "v1-out_x.png").read_bytes(), PNG)
+            self.assertEqual([r.get_method() for r in self.opener.requests], ["GET"] * 3)
 
     def test_saves_byte_identical_local_file_without_overwriting(self):
         with TemporaryDirectory() as directory:

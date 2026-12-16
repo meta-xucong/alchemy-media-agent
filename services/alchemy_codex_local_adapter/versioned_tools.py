@@ -7,11 +7,13 @@ queue, or storage implementation.
 from __future__ import annotations
 
 import base64
+from hashlib import sha256
 from http.client import HTTPException as HTTPClientError
 import json
 import os
 from pathlib import Path
 import re
+from tempfile import NamedTemporaryFile
 from typing import Any
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode, urlsplit
@@ -216,6 +218,15 @@ class VersionedToolError(ValueError):
         elif self.code in {"workbench_run_id_mismatch", "workbench_delivery_unavailable"}:
             result["instruction"] = ("Keep the original receipt. Verify the operation and delivery on this same job. "
                                      "Do not generate again or substitute a different output.")
+        elif self.code in {"workbench_original_integrity_failed", "workbench_original_verification_missing",
+                           "workbench_original_save_failed", "workbench_output_already_exists"}:
+            reason = {
+                "workbench_original_verification_missing": "Check server version and original verification headers.",
+                "workbench_original_save_failed": "Check free space, write access and local hard link support.",
+                "workbench_output_already_exists": "Preserve the existing file and choose a different directory.",
+            }.get(self.code, "The original failed verification.")
+            result["instruction"] = (reason + " Retry alchemy_read_workbench_image with the same product, "
+                                     "output_id and rendition=original. Do not generate again.")
         elif self.http_status == 401:
             result["instruction"] = "Use a valid Alchemy API key or existing account session."
         return result
@@ -356,10 +367,17 @@ class VersionedTools:
             "Authorization": "Bearer " + self._token,
             "Accept": "image/png, image/jpeg, image/webp",
         })
+        if original:
+            request.add_header("X-Alchemy-Verify-Original", "1")
         mime_extensions = {"image/png": "png", "image/jpeg": "jpg", "image/webp": "webp"}
         for attempt in range(2):
             try:
                 with self._opener.open(request, timeout=30) as response:
+                    if original:
+                        if getattr(response, "status", 200) != 200 or "Content-Range" in response.headers:
+                            raise VersionedToolError("workbench_original_integrity_failed")
+                        size = response.headers.get("X-Alchemy-Original-Bytes")
+                        digest = response.headers.get("X-Alchemy-Original-SHA256")
                     mime = response.headers.get_content_type()
                     if mime not in mime_extensions:
                         raise VersionedToolError("workbench_image_type_invalid")
@@ -372,7 +390,20 @@ class VersionedTools:
                         raise HTTPClientError("incomplete image")
                 break
             except HTTPError as exc:
-                exc.close()
+                try:
+                    if original and exc.code == 502:
+                        # A rejected original is conclusive, unlike a transport outage.
+                        try:
+                            body = json.loads(exc.read(65536).decode("utf-8"))
+                        except (OSError, ValueError, HTTPClientError):
+                            body = None
+                        if isinstance(body, dict) and any(
+                            isinstance(item, dict) and item.get("code") == "original_image_invalid"
+                            for item in (body.get("diagnostic"), body.get("detail"))
+                        ):
+                            raise VersionedToolError("workbench_original_integrity_failed", http_status=502) from None
+                finally:
+                    exc.close()
                 if attempt == 0 and exc.code in {408, 502, 503, 504}:
                     continue
                 raise VersionedToolError("workbench_image_unavailable", http_status=exc.code) from None
@@ -387,6 +418,16 @@ class VersionedTools:
         receipt = {"product": product, "output_id": output_id, "rendition": "original" if original else "preview",
                    "bytes": len(content)}
         if original:
+            if not size or not digest:
+                raise VersionedToolError("workbench_original_verification_missing")
+            complete = {
+                "image/png": content.endswith(b"\x00\x00\x00\x00IEND\xaeB\x60\x82"),
+                "image/jpeg": content.endswith(b"\xff\xd9"),
+                "image/webp": int.from_bytes(content[4:8], "little") == len(content) - 8,
+            }
+            if not complete[mime] or size != str(len(content)) or digest != sha256(content).hexdigest():
+                raise VersionedToolError("workbench_original_integrity_failed")
+            receipt["sha256"] = digest
             filename = output_id + "." + mime_extensions[mime]
             if self._output_directory:
                 saved = self._save_workbench_original(product, filename, content)
@@ -410,15 +451,24 @@ class VersionedTools:
             if not directory.is_dir():
                 raise ValueError
             path = directory / (product + "-" + filename)
-            if path.is_symlink():
-                raise ValueError
+            stream = NamedTemporaryFile(dir=directory, suffix=".part", delete=False)
+            temporary = Path(stream.name)
             try:
-                with path.open("xb") as stream:
+                with stream:
                     stream.write(content)
-            except FileExistsError:
-                with path.open("rb") as stream:
-                    if stream.read(len(content) + 1) != content:
+                    stream.flush()
+                    os.fsync(stream.fileno())
+                if temporary.read_bytes() != content:
+                    raise VersionedToolError("workbench_original_save_failed")
+                try:
+                    # Publish only the verified bytes, never replace an existing destination.
+                    os.link(temporary, path)
+                except FileExistsError:
+                    if (path.is_symlink() or not path.is_file()
+                            or path.stat().st_size != len(content) or path.read_bytes() != content):
                         raise VersionedToolError("workbench_output_already_exists") from None
+            finally:
+                temporary.unlink(missing_ok=True)
         except (OSError, ValueError) as exc:
             if isinstance(exc, VersionedToolError):
                 raise

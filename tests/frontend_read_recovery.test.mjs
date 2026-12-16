@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { originalResponse } from "./original_fixture.mjs";
 import { existsSync, mkdtempSync, readFileSync, rmdirSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -211,7 +212,7 @@ test("copied V3 script restarts with the saved project and job keys after losing
       if (path.endsWith("/original/download")) {
         assert.equal(options.method, "GET");
         assert.equal(url.search, "");
-        return new Response(Buffer.from("89504e470d0a1a0a", "hex"));
+        return originalResponse();
       }
       return json({ job_id: "original_job", status: "generated" });
     };

@@ -1,5 +1,6 @@
 // Local transport for the exact same four flows. No network, key or real image.
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { mkdtemp, readFile, readdir, rmdir, unlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -7,7 +8,7 @@ import { join } from "node:path";
 export async function simulate(product, execute) {
   const dir = await mkdtemp(join(tmpdir(), "alchemy-offline-"));
   const task = join(dir, "task"), image = join(dir, "fixture.png");
-  const bytes = Buffer.from("89504e470d0a1a0a00000000", "hex"); // signature only
+  const bytes = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=", "base64");
   const root = { v1: "/v1/assets", v2: "/api/v2/uploads", v3: "/api/v3/creative-agent/uploads", lab: "/api/lab/uploads" }[product];
   const resource = root + "/asset1";
   const url = root.slice(0, root.lastIndexOf("/")) + "/outputs/out1/download";
@@ -40,7 +41,10 @@ export async function simulate(product, execute) {
     }
     assert(confirmed);
     if (path === resource) return reply({ ...ref, status:"ready" });
-    if (path === url) return new Response(bytes, {headers:{"Content-Type":"image/png"}});
+    if (path === url) return new Response(bytes, {headers:{
+      "Content-Type":"image/png", "X-Alchemy-Original-Bytes":String(bytes.length),
+      "X-Alchemy-Original-SHA256":createHash("sha256").update(bytes).digest("hex"),
+    }});
     if (path === "/v1/sessions") {
       assert(body.project_id);
       return reply({id:"session1"});

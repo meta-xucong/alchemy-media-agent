@@ -2,11 +2,28 @@
 // This transport stays in the test suite, separate from the demo supplied to customers.
 import assert from "node:assert/strict";
 import { appendFileSync } from "node:fs";
+import fs from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
+import { originalResponse, png } from "./original_fixture.mjs";
 
 const scenario = process.env.KIT_SCENARIO;
 const reply = (data, status = 200) => new Response(JSON.stringify(data), { status });
 const root = "/api/v2/uploads/asset1";
-const png = Buffer.from("89504e470d0a1a0a", "hex");
+if (["full-disk", "short-write"].includes(scenario)) {
+  const open = fs.open;
+  fs.open = async (...args) => {
+    const handle = await open(...args);
+    if (String(args[0]).endsWith(".part")) {
+      const write = handle.writeFile.bind(handle);
+      handle.writeFile = async data => {
+        await write(data.subarray(0, 8));
+        if (scenario === "full-disk") throw Object.assign(new Error("disk full"), {code:"ENOSPC"});
+      };
+    }
+    return handle;
+  };
+  syncBuiltinESMExports();
+}
 const products = ["v1", "v2", "v3", "lab"];
 globalThis.fetch = async (uri, opts) => {
   const url = new URL(uri);
@@ -42,7 +59,7 @@ globalThis.fetch = async (uri, opts) => {
       return reply({session:{id:"lab1",status:"running",variants:[
         {status:"succeeded",asset:{output_id:"out1",url:"/api/lab/outputs/out1/download"}},
         {status:"running",error,provider_metadata:{job_id:"j1"}}]},padding});
-    if (route === "GET /api/lab/outputs/out1/download") return new Response(png);
+    if (route === "GET /api/lab/outputs/out1/download") return originalResponse();
     if (route === "POST /api/v3/creative-agent/projects/p1/jobs") return reply({job_id:"job1"});
     if (route === "GET /api/v3/creative-agent/jobs/job1")
       return reply({job_id:"job1",status:"generated",metadata:{image_billing:{status:"pending",resume_required:true}},padding});
@@ -69,7 +86,10 @@ globalThis.fetch = async (uri, opts) => {
         Location:"https://media.invalid/fixture-secret", "X-Request-ID":"0123456789abcdef",
       } });
     }
-    return new Response(png);
+    if (scenario === "bad-png") return originalResponse(png.subarray(0, 8));
+    if (scenario === "bad-hash") return originalResponse(png, {"X-Alchemy-Original-SHA256": "a".repeat(64)});
+    if (scenario === "no-proof") return new Response(png);
+    return originalResponse();
   }
   if (scenario.startsWith("lab-")) {
     const receipt = route.startsWith("GET /api/lab/rare-style-explorer/submissions/");
@@ -86,7 +106,7 @@ globalThis.fetch = async (uri, opts) => {
         diagnostic:{code:pending?"task_failed":"task_partial",message:"Check delivery"}
       });
     }
-    if (route === "GET /api/lab/outputs/good/download") return new Response(png);
+    if (route === "GET /api/lab/outputs/good/download") return originalResponse();
   }
   if (route.startsWith("GET /api/v2/creative/submissions/") ||
       route.startsWith("GET /api/lab/rare-style-explorer/submissions/")) return reply({}, 404);
@@ -112,7 +132,7 @@ globalThis.fetch = async (uri, opts) => {
       if (mode === "legacy") return reply({manifest:{generated_assets:images.map(({download_url}) => ({download_url}))}});
       return reply({manifest:{project_id:"p1",job_id:mode === "foreign-export" ? "other" : "job1",generated_assets:images}});
     }
-    if (download) return new Response(png);
+    if (download) return originalResponse();
   }
   if (route.includes("submissions/")) {
     if (!["wrong-parent","recovered"].includes(scenario)) return reply({}, 404);
@@ -133,7 +153,7 @@ globalThis.fetch = async (uri, opts) => {
   }
   if (route === "GET " + v3 + "/jobs/job1/export")
     return reply({manifest:{generated_assets:[{download_url:v3+"/outputs/out1/download"}]}});
-  if (route === "GET /v1/outputs/out1/download" || route === "GET " + v3 + "/outputs/out1/download") return new Response(png);
+  if (route === "GET /v1/outputs/out1/download" || route === "GET " + v3 + "/outputs/out1/download") return originalResponse();
   if (route === "POST /v1/sessions") return reply({id:"session1"});
   if (route === "POST /api/v3/creative-agent/projects") return reply({project:{project_id:"p1"}});
   if (route === "POST /v1/image/jobs" || route === "POST /api/v3/creative-agent/projects/p1/jobs" ||
