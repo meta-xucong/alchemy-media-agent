@@ -9,7 +9,7 @@ from collections import OrderedDict
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from typing import Annotated, Literal
-from uuid import UUID
+from uuid import UUID, uuid4
 from weakref import WeakValueDictionary
 
 from fastapi import FastAPI, Header, HTTPException, Query, Request, Response
@@ -155,6 +155,7 @@ async def _run_sqlite_read_api_call(function, *args, **kwargs):
 
 
 _direct_recovery = RecoveryTasks()
+_direct_executions: set[asyncio.Task] = set()
 _publication_recovery = RecoveryTasks()
 _direct_resume_locks: WeakValueDictionary[str, asyncio.Lock] = WeakValueDictionary()
 
@@ -212,6 +213,9 @@ async def lifespan(_: FastAPI):
     try:
         yield
     finally:
+        # A short HTTP response does not end the direct operation. Drain its
+        # lease before stopping the watchers it can hand off to.
+        await asyncio.gather(*tuple(_direct_executions), return_exceptions=True)
         await _direct_recovery.close()
         await _publication_recovery.close()
     if startup_sync_task and not startup_sync_task.done():
@@ -812,11 +816,19 @@ def _pending_direct(identifier, owner, image, *, running=False):
     status = task_queue.direct_state(identifier, owner, image, running=running)
     if not status:
         return None
+    return _direct_receipt(identifier, image, status)
+
+
+def _direct_receipt(identifier, image, status="queued"):
     data = {"job_id" if image else "run_id": identifier, "status": status}
+    resource = "image/jobs" if image else "creative/runs"
+    headers = {"Cache-Control": "private, no-store", "Location": f"/api/v2/{resource}/{identifier}"}
     if status == "pending_confirmation":
         data["error"] = {"error_code": "direct_outcome_unknown", "retryable": False,
                          "message": "Original submission found. Execution is unconfirmed. Keep the original ID and do not resubmit."}
-    return JSONResponse(data, status_code=202, headers={"Cache-Control": "private, no-store"})
+    else:
+        headers["Retry-After"] = "2"
+    return JSONResponse(data, status_code=202, headers=headers)
 
 
 async def _replay(submission: Submission | None):
@@ -877,7 +889,7 @@ async def _recover_direct_submission(task_id: str) -> bool:
         return True
 
 
-async def _run_direct(submission, *, body):
+async def _run_direct(submission, *, body, admitted=None):
     async def start_once():
         if submission is None:
             return await _execute_direct(body)
@@ -888,6 +900,10 @@ async def _run_direct(submission, *, body):
                                               body.model_dump(mode="json"), token)
         if previous is not None:
             return await _run_sqlite_api_call(_submission_result, previous, submission.owner)
+        if admitted is not None:
+            # Only the SQLite winner can publish an ID. The existing lease
+            # remains held through planning, provider dispatch and settlement.
+            admitted.set_result(identifier)
         return await _start_direct(task_queue.DirectStart(submission.task_id, token), body, identifier)
 
     try:
@@ -900,6 +916,50 @@ async def _run_direct(submission, *, body):
         raise _generation_capacity_http_error() from exc
     except GenerationCapacityStorageBusy as exc:
         raise _local_database_busy_http_error() from exc
+
+
+# Pre-receipt clients often read the complete plan or output inline. Give
+# those unkeyed calls a bounded legacy window, never the proxy's full budget.
+_LEGACY_DIRECT_INLINE_SECONDS = 5.0
+
+
+async def _submit_direct(submission, body, kind):
+    """Return a durable receipt without making HTTP own the execution lifetime."""
+    inline_seconds = _LEGACY_DIRECT_INLINE_SECONDS if submission is None else 0.25
+    if submission is None:
+        # Legacy requests without a key stay independent, including identical
+        # prompts. Only a caller-saved key can recover a lost initial response.
+        owner = body.veyra_user_id
+        submission = Submission.from_request(_submission_task_id(str(uuid4()), owner), owner, kind,
+                                             body.model_dump(mode="json"))
+    admitted = asyncio.get_running_loop().create_future()
+    work = asyncio.create_task(_run_direct(submission, body=body, admitted=admitted))
+    _direct_executions.add(work)
+
+    def detached_result(task):
+        if not task.cancelled() and (exc := task.exception()) is not None:
+            logger.error("Detached V2 direct execution stopped (%s)", type(exc).__name__)
+            # Only a still-unconsumed, validated start is recoverable. The
+            # original receipt is fenced before the first provider handoff.
+            if admitted.done():
+                _direct_recovery.watch("v2-start", submission.task_id, _recover_direct_submission)
+
+    work.add_done_callback(_direct_executions.discard)
+    try:
+        # wait() neither cancels the owner on a disconnect nor releases its
+        # capacity when we stop waiting. Reject invalid/busy calls as before.
+        await asyncio.wait((work, admitted), return_when=asyncio.FIRST_COMPLETED)
+        if not work.done():
+            # Preserve inline results for quick legacy operations, never wait
+            # for a slow planner, image provider, or review to finish.
+            await asyncio.wait((work,), timeout=inline_seconds)
+        if work.done():
+            return work.result()
+    except asyncio.CancelledError:
+        work.add_done_callback(detached_result)
+        raise
+    work.add_done_callback(detached_result)
+    return _direct_receipt(admitted.result(), kind == "image_job")
 
 
 async def _creative_request(body, request, authorization, key):
@@ -926,7 +986,7 @@ async def create_creative_run(body: CreateCreativeRunRequest, request: Request, 
     if previous is not None:
         return _public_run(previous, view)
 
-    return _public_run(await _run_direct(submission, body=run_request), view)
+    return _public_run(await _submit_direct(submission, run_request, "creative_run"), view)
 
 
 _DIRECT_BRIDGE_RESUME_BUDGET_SECONDS = 600.0
@@ -1440,7 +1500,7 @@ async def image_job(body: CreateImageJobRequest, request: Request, authorization
             item.model_copy(update={"source_url": None}) for item in job_body.input_images
         ]})
 
-    return await _run_direct(submission, body=job_body)
+    return await _submit_direct(submission, job_body, "image_job")
 
 
 @app.get("/api/v2/image/history", response_model=ImageHistoryResponse)
@@ -1785,4 +1845,4 @@ async def _revision(output_id, body, request, authorization, key, *, queued):
     plan = plan.model_copy(update={"veyra_user_id": owner})
     if queued:
         return await _enqueue_creative_run(plan, kind="revision_run", submission=submission)
-    return await _run_direct(submission, body=plan)
+    return await _submit_direct(submission, plan, "revision_run")

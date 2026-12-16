@@ -120,9 +120,10 @@ def test_delegated_low_level_input_uses_owned_upload_only(delegate, monkeypatch)
     client, _ = delegate
     calls = []
 
-    async def capture(job):
+    async def capture(job, *, job_id):
+        assert job_id.startswith("job_")
         calls.append(job)
-        return SimpleNamespace(status="completed")
+        return SimpleNamespace(status="completed", job_id=job_id)
 
     async def offline(handler):
         return await handler()

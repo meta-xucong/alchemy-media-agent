@@ -897,13 +897,13 @@ def test_direct_run_keeps_other_routes_live_and_waits_for_pixels(isolated, monke
             finally:
                 release.set()
                 deliver.set()
-                if boundary == "disconnect":
-                    with pytest.raises(asyncio.CancelledError):
-                        await asyncio.wait_for(first, timeout=5)
+                if first.cancelled():
+                    assert boundary == "disconnect"
                 else:
-                    done = (await asyncio.wait_for(first, timeout=5)).json()
-            if boundary == "disconnect":
-                done = (await client.get(endpoint + "/" + rid)).json()
+                    response = await asyncio.wait_for(first, timeout=5)
+                    assert response.status_code == 202 and response.json()["run_id"] == rid
+                await asyncio.wait_for(asyncio.gather(*tuple(main._direct_executions)), timeout=5)
+            done = (await client.get(endpoint + "/" + rid)).json()
             assert done["status"] == "completed" and done["run_id"] == rid
             if boundary != "bridge_wait":
                 assert released == [True], f"billing and receipt reads stalled behind {boundary}"
@@ -980,7 +980,8 @@ def test_sync_creative_run_resumes_same_direct_bridge_job_and_updates_projection
         assert _qr_preservation_enabled is False
         return completed
 
-    async def manager_run(_request):
+    async def manager_run(_request, *, run_id):
+        assert run_id == req.run_id
         return run
 
     async def run_capacity(operation):
@@ -988,6 +989,7 @@ def test_sync_creative_run_resumes_same_direct_bridge_job_and_updates_projection
 
     monkeypatch.setattr(main, "create_image_job", create_image_job)
     monkeypatch.setattr(main.creative_manager, "run", manager_run)
+    monkeypatch.setattr(main, "new_id", lambda prefix: req.run_id)
     # The creative entry accepts a creative request. The frozen provider job
     # below is a separate, lower-level object used only for reconciliation.
     monkeypatch.setattr(main, "_with_veyra_user", lambda body, *_: body.model_copy(update={"veyra_user_id": 17}))

@@ -7,6 +7,7 @@ from dataclasses import replace
 from types import SimpleNamespace
 from uuid import uuid4
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 
@@ -84,6 +85,93 @@ def isolated(tmp_path, monkeypatch):
 
 async def _no_preflight():
     return None
+
+
+def test_legacy_inline_result_or_bounded_handoff_without_reusing_unkeyed_requests(isolated, monkeypatch):
+    f = isolated
+    assert f.client.post(RUN, json=REQUEST).json()["generation_jobs"][0]["outputs"]
+    original = main.creative_manager.run
+    release = asyncio.Event()
+
+    async def slow(body, *, run_id):
+        await release.wait()
+        return await original(body, run_id=run_id)
+
+    monkeypatch.setattr(main.creative_manager, "run", slow)
+    monkeypatch.setattr(main, "_LEGACY_DIRECT_INLINE_SECONDS", 0.01)
+
+    async def scenario():
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=main.app), base_url="http://offline",
+                                     headers={"Authorization": "Bearer 25"}) as client:
+            try:
+                response = await asyncio.wait_for(client.post(RUN, json=REQUEST), 2)
+                assert response.status_code == 202 and response.json()["status"] == "queued"
+                assert response.json()["run_id"] not in f.calls
+            finally:
+                release.set()
+                await asyncio.gather(*tuple(main._direct_executions))
+            assert (await client.get(response.headers["Location"])).json()["status"] == "completed"
+            assert len(set(f.calls)) == len(set(f.debits)) == 2
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("route,body", [(RUN, REQUEST), (REV, {"feedback": "blue"}), (IMAGE, PLAN)])
+def test_slow_direct_receipt_survives_client_exit_and_keeps_capacity(isolated, monkeypatch, route, body):
+    """Replay the 120 s proxy / 401 s delivery ordering without sleeping for either."""
+    f = isolated
+    monkeypatch.setattr(queue, "settings", replace(queue.settings, max_concurrent_image_generations=1))
+    target, name = (main, "create_image_job") if route == IMAGE else (main.creative_manager, "run")
+    original = getattr(target, name)
+    started, release, delivered = asyncio.Event(), asyncio.Event(), asyncio.Event()
+    executions = []
+
+    async def blocked(request, **ids):
+        executions.append(ids)
+        started.set()
+        await release.wait()
+        result = await original(request, **ids)
+        delivered.set()
+        return result
+
+    monkeypatch.setattr(target, name, blocked)
+
+    def client():
+        return httpx.AsyncClient(transport=httpx.ASGITransport(app=main.app),
+                                 base_url="http://offline", headers={"Authorization": "Bearer 25"})
+
+    async def scenario():
+        try:
+            async with client() as first:
+                submit = asyncio.create_task(first.post(route, json=body, headers=f.headers))
+                await asyncio.wait_for(started.wait(), 4)
+                assert (await asyncio.wait([submit], timeout=1.5))[0], "POST still waits for completion"
+                response = submit.result()
+                assert response.status_code == 202 and response.json()["status"] == "queued"
+                assert response.headers["Retry-After"] and "no-store" in response.headers["Cache-Control"]
+            # Discard the HTTP connection and recover solely from the saved key.
+            async with client() as reader:
+                ids = (await reader.get(f.lookup)).json()
+                assert executions == [ids]
+                url = (IMAGE if route == IMAGE else RUN) + "/" + next(iter(ids.values()))
+                assert response.headers["Location"] == url
+                assert (await reader.get(url)).json() == {**ids, "status": "queued"}
+                assert (await reader.get(url, headers={"Authorization": "Bearer 29"})).status_code == 404
+                assert (await reader.post(route, json=body, headers=f.headers)).json() == {**ids, "status": "queued"}
+                other = str(uuid4())
+                assert (await reader.post(RUN, json=REQUEST, headers={"Idempotency-Key": other})).status_code == 429
+                assert (await reader.get(ROOT + "/creative/submissions/" + other)).status_code == 404
+                assert not f.debits and not queue_worker.process_next_task_once(f.worker, "queue")
+                release.set()
+                await asyncio.wait_for(delivered.wait(), 4)
+                assert (await reader.get(url)).json()["status"] == "completed"
+                assert executions == [ids] and len(f.calls) == len(f.debits) == 1
+        finally:
+            release.set()
+            await asyncio.gather(submit, return_exceptions=True)
+            await asyncio.gather(*list(getattr(main, "_direct_executions", ())), return_exceptions=True)
+
+    asyncio.run(asyncio.wait_for(scenario(), 12))
 
 
 @pytest.mark.parametrize("route,body", [(RUN, REQUEST), (REV, {"feedback": "blue"})])
