@@ -11,10 +11,11 @@ const products = ["v1", "v2", "v3", "lab"];
 globalThis.fetch = async (uri, opts) => {
   const url = new URL(uri);
   const route = opts.method + " " + url.pathname;
-  appendFileSync("calls.log", route + "\n");
+  const download = url.pathname.endsWith("/download");
+  appendFileSync("calls.log", route + (download ? url.search : "") + "\n");
   assert.equal(url.origin, "https://alchemy.aiself.vip");
   assert.equal(opts.headers.Authorization, "Bearer fixture-secret");
-  assert.equal(opts.redirect, "error");
+  assert.equal(opts.redirect, download ? "manual" : "error");
   if (route === "GET /api/access/capabilities")
     return reply({ user_id: scenario === "other-owner" ? 7 : 1, surfaces: scenario === "denied" ? [] : products });
   if (route === "POST /api/v2/prompt-cases/search")
@@ -42,9 +43,18 @@ globalThis.fetch = async (uri, opts) => {
     assert.equal(url.searchParams.get("view"), "compact");
     const path = "/api/v2/outputs/out1/download";
     const output = scenario === "wrong-product" ? "/v1/outputs/out1/download" : path;
-    return reply({run_id:"run1", status:"completed", generation_jobs:[{outputs:[{url:output}]}]});
+    const outputs = [{ output_id:"out1", url:output }];
+    if (scenario === "delayed") outputs.push({ url:path+"?direct=false&direct=true" });
+    return reply({run_id:"run1", status:"completed", generation_jobs:[{outputs}]});
   }
-  if (route === "GET /api/v2/outputs/out1/download") return new Response(png);
+  if (route === "GET /api/v2/outputs/out1/download") {
+    if (url.search !== "?direct=true" || scenario === "redirect") {
+      return new Response(null, { status:302, headers:{
+        Location:"https://media.invalid/fixture-secret", "X-Request-ID":"0123456789abcdef",
+      } });
+    }
+    return new Response(png);
+  }
   if (route.startsWith("GET /api/v2/creative/submissions/") ||
       route.startsWith("GET /api/lab/rare-style-explorer/submissions/")) return reply({}, 404);
   if (route === "POST /v1/sessions") return reply({id:"session1"});

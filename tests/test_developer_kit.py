@@ -85,6 +85,16 @@ def test_novice_commands_from_readme_only(tmp_path, run_kit, lang):
     assert not list(tmp_path.glob("*.json"))
 
 
+@pytest.mark.parametrize("lang", ["", ".en"])
+def test_read_only_v2_original_snippet_from_guide(tmp_path, run_kit, lang):
+    text = (tmp_path / f"README{lang}.md").read_text(encoding="utf-8")
+    snippet, = re.findall(r"\x60{3}js\n(import \{ readV2Task, downloadV2Original .*?)\n\x60{3}", text, re.S)
+    (tmp_path / "read.mjs").write_text(snippet.replace("RUN_ID", "run1"), encoding="utf-8")
+    output, calls = run_kit("read.mjs", success=True)
+    assert calls == ["GET /api/v2/creative/runs/run1", "GET /api/v2/outputs/out1/download?direct=true"]
+    assert "out1 png 8" in output
+
+
 def test_flags_and_permissions_fail_closed(run_kit):
     for command in [
         "v3.mjs --live", "v3.mjs --generate --resume", "check.mjs --generate",
@@ -120,17 +130,45 @@ def test_v2_from_guide_only_submits_with_a_confirmed_asset_and_reuses_receipt(tm
         return
     assert calls.count("POST /api/v2/creative/runs/async") == 1
     if scenario == "wrong-product":
-        assert "Unexpected download URL" in result and not any("/outputs/" in c for c in calls)
+        assert "invalid_download_url" in result and not any("/outputs/" in c for c in calls)
     else:
         assert (tmp_path / "order-v2/image-1.png").is_file()
     _, again = run_kit(*args)
     assert again == ["GET /api/access/capabilities"]
     for mode in ("--generate", "--resume"):
         _, reads = run_kit("run.mjs", "v2", mode, "order-v2", success=True)
-        assert reads[-1] == "GET /api/v2/outputs/out1/download" and all(c.startswith("GET ") for c in reads)
+        assert reads[-1] == "GET /api/v2/outputs/out1/download?direct=true" and all(c.startswith("GET ") for c in reads)
     _, calls = run_kit("run.mjs", "v2", "--resume", "order-v2", scenario="other-owner")
     assert calls == ["GET /api/access/capabilities"]
     assert all("fixture-secret" not in p.read_text(encoding="utf-8") for p in (tmp_path / "order-v2").glob("*.json"))
+
+
+def test_delayed_v2_download_and_failed_transfer_only_read_the_original_order(tmp_path, run_kit):
+    import json
+
+    order = tmp_path / "saved order"
+    order.mkdir()
+    (order / "request.json").write_text(json.dumps({
+        "origin": "https://alchemy.aiself.vip", "owner": 1, "product": "v2", "original": {"key": "original"},
+    }), encoding="utf-8")
+    receipt = order / "receipt.json"
+    receipt.write_text(json.dumps({"id": "run1", "submission": "original"}), encoding="utf-8")
+    saved = receipt.read_bytes()
+    args = ["run.mjs", "v2", "--resume", order.name]
+    expected = ["GET /api/access/capabilities", "GET /api/v2/creative/runs/run1",
+                "GET /api/v2/outputs/out1/download?direct=true"]
+    image = order / "image-1.png"
+    message, calls = run_kit(*args, scenario="redirect")
+    assert calls == expected and not image.exists()
+    for field in ["v2", "download_redirect", "302", "0123456789abcdef", "run1", "out1", "--resume"]:
+        assert field in message
+    for _ in range(2):
+        _, calls = run_kit(*args, scenario="delayed", success=True)
+        assert calls == expected and image.read_bytes() == bytes.fromhex("89504e470d0a1a0a")
+    image.write_bytes(b"local edits")
+    message, calls = run_kit(*args)
+    assert calls == expected and "file_conflict" in message and image.read_bytes() == b"local edits"
+    assert receipt.read_bytes() == saved and len(list(order.iterdir())) == 3
 
 
 @pytest.mark.parametrize("product", ["v1", "v2", "v3", "lab"])

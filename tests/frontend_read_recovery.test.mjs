@@ -170,22 +170,18 @@ test("official V1 and LAB examples submit saved tasks using the correct idempote
 });
 
 test("copied V3 script restarts with the saved project and job keys after losing the job receipt", async () => {
-  const originalKey = process.env.ALCHEMY_API_KEY;
   const directory = mkdtempSync(join(tmpdir(), "alchemy-v3-api-"));
   const script = join(directory, "example.mjs");
   const taskFile = join(directory, "alchemy-v3-task.json");
   const moduleUrl = pathToFileURL(script).href;
   const originalFetch = globalThis.fetch;
   const originalLog = console.log;
-  const originalArgv = process.argv;
   const requests = [];
   const projects = new Set();
   const jobs = new Set();
   let loseReceipt = true;
   try {
-    process.env.ALCHEMY_API_KEY = "test-key";
     writeFileSync(script, apiGenerationExample("https://alchemy.example"));
-    process.argv = [process.execPath, script];
     console.log = () => {};
     globalThis.fetch = async (url, options) => {
       const path = new URL(url).pathname;
@@ -206,14 +202,26 @@ test("copied V3 script restarts with the saved project and job keys after losing
         return json({ job_id: "original_job" });
       }
       if (path.endsWith("/export")) {
-        return json({ manifest: { generated_assets: [{ download_url: "/original.png" }] } });
+        return json({ manifest: { generated_assets: [{ download_url: "/api/v3/creative-agent/outputs/original/download" }] } });
+      }
+      if (path.endsWith("/original/download")) {
+        assert.equal(options.method, "GET");
+        assert.equal(url.search, "");
+        return new Response(Buffer.from("89504e470d0a1a0a", "hex"));
       }
       return json({ job_id: "original_job", status: "generated" });
     };
-    await assert.rejects(import(moduleUrl + "?first"), /network_error/);
+    const run = async (name, mode) => {
+      const { runV3 } = await import(moduleUrl + "?" + name);
+      return runV3({ mode, taskFile, apiKey: "test-key" });
+    };
+    await assert.rejects(run("first", "--generate"), /network_error/);
     const saved = readFileSync(taskFile, "utf8");
     assert.equal(saved.includes("test-key"), false);
-    await import(moduleUrl + "?retry");
+    await assert.rejects(run("lookup", "--resume"), /Missing .job receipt/);
+    assert.equal(requests.length, 2);
+    assert.deepEqual(await run("retry", "--generate"), [taskFile + ".image-1.png"]);
+    assert.deepEqual(await run("download", "--resume"), [taskFile + ".image-1.png"]);
     assert.equal(readFileSync(taskFile, "utf8"), saved);
     assert.equal(requests.length, 3);
     assert.deepEqual(requests[1], requests[2]);
@@ -224,10 +232,7 @@ test("copied V3 script restarts with the saved project and job keys after losing
   } finally {
     globalThis.fetch = originalFetch;
     console.log = originalLog;
-    process.argv = originalArgv;
-    if (originalKey === undefined) delete process.env.ALCHEMY_API_KEY;
-    else process.env.ALCHEMY_API_KEY = originalKey;
-    for (const file of [script, taskFile, taskFile + ".project", taskFile + ".job"]) {
+    for (const file of [script, taskFile, taskFile + ".project", taskFile + ".job", taskFile + ".image-1.png"]) {
       if (existsSync(file)) unlinkSync(file);
     }
     rmdirSync(directory);

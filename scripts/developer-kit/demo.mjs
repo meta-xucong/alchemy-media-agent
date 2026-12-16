@@ -17,7 +17,8 @@ export async function simulate(product, execute) {
   globalThis.fetch = async (uri, opts) => {
     const path = uri.pathname;
     assert.equal(opts.headers.Authorization, "Bearer mock-key");
-    assert.equal(opts.redirect, "error");
+    assert.equal(opts.redirect, path === url ? "manual" : "error");
+    if (path === url) assert.equal(uri.search, product === "v2" ? "?direct=true" : "");
     if (readsOnly) assert.equal(opts.method, "GET");
     const body = opts.body && JSON.parse(opts.body);
     if (path === "/api/access/capabilities") return reply({ user_id: 1, surfaces: [product] });

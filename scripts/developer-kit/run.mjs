@@ -219,7 +219,7 @@ async function execute(product, key, action, dir, input, query = "") {
   requireValue(receipt.submission === submission && validId(receipt.id), "Mismatched receipt.");
   console.log(product, "task", receipt.id);
   const paths = await poll(product, receipt.id, key, call);
-  return saveImages(BASE_URL, key, paths, join(dir, "image"), product);
+  return saveImages(BASE_URL, key, paths, join(dir, "image"), product, receipt.id);
 }
 
 async function main([product, action, dir, ...rest]) {

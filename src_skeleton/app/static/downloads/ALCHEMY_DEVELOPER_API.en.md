@@ -91,6 +91,21 @@ node run.mjs v2 --generate order-v2 --prompt "Create a coffee menu with drink ph
 
 Replace `CASE_ID` with a case from section 2 and provide an authorized `menu.png`. Omit `--case CASE_ID` to skip the template. The selected template controls layout and the image supplies content. Send `template_case_id` and the idempotency header to `POST /api/v2/creative/runs/async`. Save `run_id` and poll `GET /api/v2/creative/runs/{run_id}?view=compact`. No images are expected during `planning`. At `completed` read `generation_jobs[].outputs[].url`. Use `?view=full` for complete prompts and execution details.
 
+**Download V2 originals directly from the main site.** The kit handles this automatically. For a custom integration, use `GET /api/v2/outputs/{output_id}/download?direct=true` for both immediate and delayed downloads. Send the original account's bearer key only to the original HTTPS API origin. Never follow redirects, cache temporary signed links or send credentials to a media host.
+
+If you already have a `run_id`, save this read-only example as a separate `.mjs` file alongside the kit. Replace `RUN_ID` with the saved ID. It reads the first image into memory. To save all originals to disk, use `--resume` in section 5.
+
+```js
+import { readV2Task, downloadV2Original } from "./v2.mjs";
+const base = "https://alchemy.aiself.vip", key = process.env.ALCHEMY_API_KEY;
+const run = await readV2Task(base, key, "RUN_ID");
+if (run.status === "completed") {
+  const [output] = run.generation_jobs.flatMap(job => job.outputs || []);
+  const { data, ext } = await downloadV2Original(base, key, output.url, run.run_id);
+  console.log(output.output_id, ext, data.length);
+}
+```
+
 ### V3 · Project workflow
 
 ```text
@@ -125,6 +140,19 @@ node run.mjs lab --resume order-lab
 - Keep `image.json` and `receipt.json` for V1. Keep `v3.json`, `v3.json.project` and `v3.json.job` for V3. Read-only mode stops on missing receipts. Check the original record manually. Only with approval to continue billable work and intact original files may you use `--generate ORIGINAL_DIR` without new parameters to continue the original step. After upload interruption, inspect the ID from `upload.json` and its status. Never recreate a missing request automatically.
 - For the standalone V3 copy, save as `v3.mjs`. Running it alone stays offline. The paid command is `node v3.mjs --generate task.json`. Read only with `node v3.mjs --resume task.json`. The default file is `alchemy-v3-task.json` next to the script. Keep the original name and do not mix standalone files with kit task directories.
 
+
+### If a completed task fails to download
+
+If an older kit reports `fetch failed` on a later download, extract the updated kit and keep the original task folder and receipts. From the new kit folder, run `node run.mjs v2 --resume "../old-kit/order-v2"`, replacing the quoted path with the location of the original order. This uses GET only. It cannot generate or charge again. Do not use `--generate` with a new folder.
+
+Download errors have `error.diagnostic.stage` set to `download`. Identify the original task and image with `task_id` and `output_id`. When available, check `http_status`, `request_id`, `content_type`, received `bytes` and `retry_after_seconds`. Some fields may be absent if the connection failed.
+
+| Error | What to do |
+| --- | --- |
+| `invalid_download_url`, `download_redirect`, `v2_download_redirect` | Verify the API origin, product route and V2's `direct=true`. Keep redirects disabled. |
+| `network_error`, `timeout`, `body_interrupted` | Check connectivity, proxy timeouts and interrupted transfers. Retry only the original download. |
+| `empty_response`, `html_response`, `invalid_image` | Check for login pages, gateway errors, response type and file length. Never save an error page as an image. |
+| `file_conflict`, `file_write_failed` | Identical files are reused. Back up and move aside any conflicting file. Check available disk space and write permissions before resuming. |
 
 ## Show useful errors
 

@@ -70,6 +70,69 @@ test("V2 lost response, lookup and compact read use one POST with the saved body
     "GET /api/v2/creative/runs/r_a?view=compact"]);
 });
 
+const output = "/api/v2/outputs/out_a/download";
+const png = Buffer.from("89504e470d0a1a0a", "hex");
+const download = path => v2.downloadV2Original(base, key, path, "run_a");
+
+test("copied V2 download works with historical, full and compact URLs without following redirects", async () => {
+  const requests = [];
+  globalThis.fetch = (url, options) => {
+    requests.push([options.method, options.redirect, url.href]);
+    assert.equal(options.headers.Authorization, "Bearer " + key);
+    return new Response(png, { headers: { "Content-Type": "image/png" } });
+  };
+  for (const path of [output, base + output + "?direct=true", output + "?direct=false&direct=0#old"]) {
+    const { data, ext } = await download(path);
+    assert.deepEqual(data, png);
+    assert.equal(ext, "png");
+  }
+  assert.deepEqual(requests, Array(3).fill(["GET", "manual", base + output + "?direct=true"]));
+  for (const path of ["", null, "https://other.invalid" + output, "//bad.invalid" + output, "https://user@ui.test" + output,
+    "http://ui.test" + output, "https://[bad", "/v1/outputs/out_a/download", output + "/more"]) {
+    await assert.rejects(download(path), e => e.diagnostic?.code === "invalid_download_url");
+  }
+  assert.equal(requests.length, 3);
+});
+
+const errorHeaders = {"X-Request-ID":uuid, "Retry-After":"12"};
+for (const [code, reply, status] of [
+  ["download_redirect", () => new Response(null, { status:302, headers:{...errorHeaders, Location:"https://media.invalid/?s="+key} }), 302],
+  ["v2_download_redirect", () => Response.json({diagnostic:{code:"v2_download_redirect",message:key,hint:key}}, {status:502,headers:errorHeaders}), 502],
+  ["output_not_found", () => Response.json({detail:{error_code:"output_not_found", message:key}}, {status:404, headers:errorHeaders}),404],
+  ["http_error", () => Response.json({diagnostic:{code:key}}, {status:429, headers:errorHeaders}),429],
+  ["http_error", () => new Response(key, {status:403, headers:errorHeaders}),403],
+  ["html_response", () => new Response("<html>"+key, {status:502, headers:errorHeaders}),502],
+  ["timeout", () => { throw new DOMException(key, "TimeoutError"); }, null],
+  ["network_error", () => { throw Object.assign(new Error(key), { diagnostic:{ message:key } }); }, null],
+  ["body_interrupted", () => ({ status:200, headers:new Headers(errorHeaders), arrayBuffer: () => {throw new Error(key);} }),200],
+  ["body_interrupted", () => new Response(png, {headers:{...errorHeaders,"Content-Length":"12345"}}),200],
+  ["empty_response", () => new Response(null, {headers:errorHeaders}),200],
+  ["invalid_image", () => new Response(key, {headers:errorHeaders}),200],
+]) {
+  test("original download " + status + " " + code + " has safe diagnostics and no replay", async () => {
+    const attempts = [];
+    globalThis.fetch = (url, options) => { attempts.push(options.method); return reply(); };
+    await assert.rejects(download(output), error => {
+      const d = error.diagnostic;
+      assert.equal(d.stage, "download");
+      assert.equal(d.product, "v2");
+      assert.equal(d.code, code);
+      assert.equal(d.http_status, status);
+      assert.equal(d.task_id, "run_a");
+      assert.equal(d.output_id, "out_a");
+      if (status) {
+        assert.equal(d.request_id, uuid);
+        assert.equal(d.retry_after_seconds, 12);
+        assert(error.message.includes(uuid));
+      }
+      for (const item of [code,"run_a","out_a","--resume"]) assert(error.message.includes(item));
+      assert(!/alk_live_|media\.invalid/.test(error.message + JSON.stringify(d)));
+      return true;
+    });
+    assert.deepEqual(attempts, ["GET"]);
+  });
+}
+
 test("V1 and Lab use distinct durable keys and Lab recovery is read-only", async () => {
   const session = mixed.prepareV1Session("p1"), lab = mixed.prepareLabSession("idea", "style");
   const steps = [];
@@ -109,7 +172,7 @@ test("V3 copied example reopened after interruption follows saved operation only
       if (path.endsWith("/jobs/j1")) return json({ job_id: "j1", status: "generated" });
       if (path.endsWith("/jobs/j1/export")) return json({ manifest: { generated_assets: [{ download_url: "/api/v3/creative-agent/outputs/o1/download" }] } });
       if (path.endsWith("/outputs/o1/download")) {
-        assert.equal(options.redirect, "error");
+        assert.equal(options.redirect, "manual");
         assert.equal(options.headers.Authorization, "Bearer " + key);
         return new Response(Buffer.from("89504e470d0a1a0a", "hex"));
       }
@@ -119,7 +182,7 @@ test("V3 copied example reopened after interruption follows saved operation only
     assert.deepEqual(calls, []);
     const run = mode => runV3({ mode, taskFile: task, apiKey: key });
     await assert.rejects(run(), /explicitly/);
-    await assert.rejects(saveImages(base, key, ["https://other.invalid/v1/outputs/x/download"], task), /Unexpected/);
+    await assert.rejects(saveImages(base, key, ["https://other.invalid/v1/outputs/x/download"], task), /invalid_download_url/);
     assert.deepEqual(calls, []);
     await assert.rejects(run("--generate"), /network_error/);
     offline = false;

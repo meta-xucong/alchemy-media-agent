@@ -98,8 +98,10 @@ test("English API examples use the shared service URL and server environment wit
     assert.match(read("src_skeleton/app/static/" + name + ".js"), /AlchemyDeveloper\.apiGenerationExample\(location\.origin\)/);
   }
   const sample = sandbox.AlchemyDeveloper.apiGenerationExample("https://ui.test", "not-a-key");
-  assert.match(sample, /const API_KEY = process\.env\.ALCHEMY_API_KEY/);
+  assert.match(sample, /apiKey: process\.env\.ALCHEMY_API_KEY/);
   assert.match(sample, /const BASE_URL = "https:\/\/ui.test"/);
-  assert.match(sample, /will be charged/);
-  assert.doesNotMatch(sample, /not-a-key|\\u751f/u);
+  assert.match(sample, /Only --generate permits a billable submission/);
+  assert.match(sample, /Offline by default/);
+  assert.match(sample, /Download redirect blocked/);
+  assert.doesNotMatch(sample, /not-a-key|\\u751f|\p{Script=Han}/u);
 });

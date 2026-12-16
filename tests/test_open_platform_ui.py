@@ -178,6 +178,9 @@ def test_public_platform_sections_no_auth_or_generation(native, browser, width, 
         ]
         assert all("--generate" not in cmd for cmd in page.locator("[data-section=developer] pre").all_inner_texts())
         expect(page.locator("[data-section=developer]")).to_contain_text("--resume")
+        expect(page.locator("[data-section=developer]")).to_contain_text(
+            "V2 originals directly from the main site" if lang == "en" else "V2 原图由主站直接提供"
+        )
         guide = "ALCHEMY_DEVELOPER_API" + (".en" if lang == "en" else "") + ".md"
         for name in ("alchemy-developer-kit.zip", guide):
             link = page.locator(f'[data-section=developer] a[href*="{name}"]:visible')

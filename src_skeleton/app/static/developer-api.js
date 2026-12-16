@@ -33,13 +33,35 @@
     state: ["任务状态为 ","Task status "],
     keep: ["，请保留已有结果。",". Keep any existing results."],
     responseField: ["缺少或不匹配的响应字段 ","Missing or mismatched response field "],
+    output: ["原图 ","Output "],
+    resume: ["保留原回执，用 --resume 只查原任务并下载，勿重新生图。","Keep the receipt. Use --resume on the original task to download again. Do not regenerate."],
+    noImages: ["原任务没有可下载的图片，请核对交付状态。","No image is available. Check delivery on the original task."],
+    downloadUrl: ["原图地址缺失或不属于当前产品的主站下载路径，未发送密钥。","Unexpected download URL. Check the product and original API origin. No credentials sent."],
+    redirect: ["原图下载发生跳转，已阻止。请检查主站直出和网关配置。","Download redirect blocked. Check the original API origin and gateway settings."],
+    downloadTimeout: ["下载原图超时，请检查网络和代理超时设置。","Image download timed out. Check connectivity and proxy timeouts."],
+    downloadFailed: ["无法下载原图，请凭请求编号核对服务状态。","Could not download the original. Check the service using the request ID."],
+    badImage: ["响应不是可识别的 PNG、JPEG 或 WebP 原图，请检查网关和响应格式。","Expected a PNG, JPEG or WebP image. Check the gateway and response format."],
+    fileConflict: ["同名文件内容不同，已保留原文件。请先备份并移开冲突文件。","A different file already exists. Back it up and move it aside. The existing file was preserved."],
+    fileWrite: ["无法保存原图，请检查目录写入权限和可用空间。","Could not save the original. Check folder permissions and available disk space."],
   };
   function diagnosticText(en) {
     return Object.fromEntries(Object.entries(messages).map(([id, pair]) => [id, pair[en ? 1 : 0]]));
   }
   const clientText = diagnosticText(false);
-  function requestSource(en) {
-    return "const clientText = " + JSON.stringify(diagnosticText(en), null, 2) + ";\n\n" + alchemyJson.toString();
+  function requestSource(en, downloads = false) {
+    const helpers = [responseEvidence, alchemyJson];
+    if (downloads) helpers.push(downloadError, downloadEvidence, originalRequest, downloadOriginal);
+    return "const clientText = " + JSON.stringify(diagnosticText(en), null, 2) + ";\n\n" + helpers.join("\n\n");
+  }
+
+  function responseEvidence(response, evidence) {
+    evidence.http_status = response.status;
+    const type = response.headers.get("content-type")?.split(";")[0] || "";
+    if (/^[\w+.-]+\/[\w+.-]+$/.test(type)) evidence.content_type = type;
+    const requestId = response.headers.get("x-request-id");
+    if (requestId && /^[\da-f-]{16,64}$/i.test(requestId)) evidence.request_id = requestId;
+    const delay = response.headers.get("retry-after");
+    if (delay && /^\d{1,7}$/.test(delay)) evidence.retry_after_seconds = Number(delay);
   }
 
   async function alchemyJson(baseUrl, apiKey, path, options = {}, validate = () => "") {
@@ -75,13 +97,7 @@
     try {
       response = await fetch(url, { method, body: options.body, signal: timeout, redirect: "error",
         headers: { "Content-Type": "application/json", ...options.headers, Authorization: "Bearer " + apiKey } });
-      evidence.http_status = response.status;
-      const type = response.headers.get("content-type")?.split(";")[0] || "";
-      if (/^[\w+.-]+\/[\w+.-]+$/.test(type)) evidence.content_type = type;
-      const requestId = response.headers.get("x-request-id");
-      if (requestId && /^[\da-f-]{16,64}$/i.test(requestId)) evidence.request_id = requestId;
-      const delay = response.headers.get("retry-after");
-      if (delay && /^\d{1,7}$/.test(delay)) evidence.retry_after_seconds = Number(delay);
+      responseEvidence(response, evidence);
       text = await response.text();
       evidence.bytes = new TextEncoder().encode(text).length;
     } catch (e) {
@@ -125,31 +141,116 @@
     return value;
   }
 
-  // Included verbatim in the standalone script. Never forward a credential to a
-  // different host or follow a redirect returned by a storage gateway.
-  async function saveImages(base, key, paths, prefix, product = "v3") {
+  // The website and the ZIP use the same origin checks and diagnostics.
+  function downloadError(evidence, code, message, action = "retry_read") {
+    const d = { ...evidence, code, message, action, hint: clientText.resume };
+    const error = new Error([d.product, d.stage, d.http_status ? "HTTP " + d.http_status : clientText.noResponse,
+      code, message, d.content_type, d.bytes != null && d.bytes + " B",
+      d.task_id && clientText.task + d.task_id, d.output_id && clientText.output + d.output_id,
+      d.request_id && clientText.request + d.request_id, d.retry_after_seconds && d.retry_after_seconds + "s",
+      d.hint].filter(Boolean).join(" · "));
+    error.diagnostic = d;
+    return error;
+  }
+
+  function downloadEvidence(product, taskId) {
+    const evidence = { product, stage: "download", method: "GET", http_status: null };
+    if (typeof taskId === "string" && /^(?!alk_|awb_)[\w-]{1,160}$/.test(taskId)) evidence.task_id = taskId;
+    return evidence;
+  }
+
+  function originalRequest(base, path, product, taskId) {
     const root = { v1: "/v1", v2: "/api/v2", v3: "/api/v3/creative-agent", lab: "/api/lab" }[product];
-    if (!paths.length) throw new Error("No delivered images. Keep your task and check its status.");
-    const files = [];
-    for (const path of new Set(paths)) {
-      if (typeof path !== "string" || !path) throw new Error("Missing download URL");
-      const url = new URL(path, base);
-      if (url.origin !== base || url.protocol !== "https:" || url.username || url.password ||
-          !url.pathname.startsWith(root + "/outputs/") || !/^\/outputs\/[a-zA-Z0-9_-]+\/download$/.test(url.pathname.slice(root.length))) {
-        throw new Error("Unexpected download URL. No credentials sent.");
-      }
-      const response = await fetch(url, { method: "GET", redirect: "error", signal: AbortSignal.timeout(60000),
+    const evidence = downloadEvidence(product, taskId);
+    let url, origin;
+    try {
+      origin = new URL(base);
+      if (typeof path === "string" && path) url = new URL(path, origin);
+    } catch { /* Never log the URL parser's raw input. */ }
+    const match = url?.pathname.startsWith(root + "/outputs/") &&
+      /^\/outputs\/((?!alk_|awb_)[\w-]{1,160})\/download$/.exec(url.pathname.slice(root.length));
+    if (!match || url.origin !== origin.origin || url.protocol !== "https:" || url.username || url.password) {
+      throw downloadError(evidence, "invalid_download_url", clientText.downloadUrl, "check_resource");
+    }
+    evidence.output_id = match[1];
+    // After replication the same legacy path may redirect to a signed storage URL.
+    if (product === "v2") url.search = "?direct=true";
+    url.hash = "";
+    return { url, evidence };
+  }
+
+  async function downloadOriginal(key, { url, evidence }) {
+    if (typeof key !== "string" || !key || key.trim() !== key || /^Bearer\s/i.test(key)) {
+      throw downloadError(evidence, "invalid_authorization", clientText.auth, "check_access");
+    }
+    const timeout = AbortSignal.timeout(60000);
+    let response, data;
+    try {
+      // Node's manual mode exposes the status without following the redirect.
+      response = await fetch(url, { method: "GET", redirect: "manual", signal: timeout,
         headers: { Authorization: "Bearer " + key } });
-      if (!response.ok) throw new Error("Download HTTP " + response.status + ". Use --resume with your original task.");
-      const data = Buffer.from(await response.arrayBuffer());
-      const ext = data.subarray(0, 8).toString("hex") === "89504e470d0a1a0a" ? "png"
-        : data.subarray(0, 3).toString("hex") === "ffd8ff" ? "jpg"
-        : data.toString("ascii", 0, 4) === "RIFF" && data.toString("ascii", 8, 12) === "WEBP" ? "webp" : "";
-      if (!ext) throw new Error("Expected PNG/JPEG/WebP. Check the original download, do not regenerate.");
+    } catch (e) {
+      if (timeout.aborted || e?.name === "TimeoutError") throw downloadError(evidence, "timeout", clientText.downloadTimeout);
+      throw downloadError(evidence, "network_error", clientText.network);
+    }
+    responseEvidence(response, evidence);
+    if (response.status >= 300 && response.status < 400) {
+      await response.body?.cancel().catch(() => {});
+      throw downloadError(evidence, "download_redirect", clientText.redirect);
+    }
+    try {
+      data = Buffer.from(await response.arrayBuffer());
+    } catch (e) {
+      if (timeout.aborted || e?.name === "TimeoutError") throw downloadError(evidence, "timeout", clientText.downloadTimeout);
+      throw downloadError(evidence, "body_interrupted", clientText.interrupted);
+    }
+    evidence.bytes = data.length;
+    const length = response.headers.get("content-length");
+    if (response.status === 206 || (!response.headers.has("content-encoding") &&
+        length !== null && /^\d+$/.test(length) && Number(length) !== data.length)) {
+      throw downloadError(evidence, "body_interrupted", clientText.interrupted);
+    }
+    if (/^\s*</.test(data.toString("utf8", 0, 128))) {
+      throw downloadError(evidence, "html_response", clientText.html);
+    }
+    if (!response.ok) {
+      // Error bodies and Location may contain private data. Keep only a short code.
+      let value;
+      if (data.length <= 65536) {
+        try { value = JSON.parse(data.toString("utf8")); } catch { /* Non-JSON gateway error. */ }
+      }
+      const id = value?.diagnostic?.code || value?.detail?.error_code || value?.detail?.code;
+      const code = typeof id === "string" && /^(?!alk_|awb_)[a-z][a-z0-9_]{1,64}$/.test(id) ? id : "http_error";
+      const reason = code === "v2_download_redirect" ? clientText.redirect : ({
+        401: clientText.auth, 403: clientText.forbidden, 404: clientText.notFound, 429: clientText.limit,
+        504: clientText.downloadTimeout,
+      })[response.status];
+      const action = ({ 401: "check_access", 403: "check_access", 404: "check_resource" })[response.status];
+      throw downloadError(evidence, code, reason || clientText.downloadFailed, action);
+    }
+    if (!data.length) throw downloadError(evidence, "empty_response", clientText.empty);
+    const ext = data.subarray(0, 8).toString("hex") === "89504e470d0a1a0a" ? "png"
+      : data.subarray(0, 3).toString("hex") === "ffd8ff" ? "jpg"
+      : data.toString("ascii", 0, 4) === "RIFF" && data.toString("ascii", 8, 12) === "WEBP" ? "webp" : "";
+    if (!ext) throw downloadError(evidence, "invalid_image", clientText.badImage);
+    return { data, ext };
+  }
+
+  async function saveImages(base, key, paths, prefix, product = "v3", taskId) {
+    if (!paths.length) throw downloadError(downloadEvidence(product, taskId), "missing_image", clientText.noImages, "check_original");
+    const files = [];
+    const seen = new Set();
+    for (const path of paths) {
+      const request = originalRequest(base, path, product, taskId);
+      if (seen.has(request.url.href)) continue;
+      seen.add(request.url.href);
+      const { data, ext } = await downloadOriginal(key, request);
       const file = prefix + "-" + (files.length + 1) + "." + ext;
       try { await writeFile(file, data, { flag: "wx", mode: 0o600 }); }
       catch (e) {
-        if (e.code !== "EEXIST" || !(await readFile(file)).equals(data)) throw e;
+        const existing = e.code === "EEXIST" && await readFile(file).catch(() => null);
+        if (!existing) throw downloadError(request.evidence, "file_write_failed", clientText.fileWrite, "check_file");
+        if (!existing.equals(data)) throw downloadError(request.evidence, "file_conflict", clientText.fileConflict, "check_file");
       }
       files.push(file);
     }
@@ -168,7 +269,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 export const BASE_URL = ${JSON.stringify(origin)};
 // ${en ? "Set ALCHEMY_API_KEY in your server environment. Do not put it into the script." : "请先在服务端配置环境变量 ALCHEMY_API_KEY，勿将密钥写入脚本。"}
 const sample = "A clean studio product image of a red apple on a white ceramic plate";
-${requestSource(en)}
+${requestSource(en, true)}
 ${saveImages.toString()}
 export { alchemyJson, saveImages };
 
@@ -258,7 +359,7 @@ export async function runV3({ mode, taskFile, apiKey: API_KEY, prompt: PROMPT = 
     if (["generated", "selected", "completed"].includes(job.status)) {
       const result = await call(jobPath + "/export", { stage: "export", taskId: jobId },
         d => d.manifest?.generated_assets?.[0]?.download_url ? "" : "manifest.generated_assets[0].download_url");
-      return saveImages(BASE_URL, API_KEY, result.manifest.generated_assets.map(a => a.download_url), taskFile + ".image");
+      return saveImages(BASE_URL, API_KEY, result.manifest.generated_assets.map(a => a.download_url), taskFile + ".image", "v3", jobId);
     }
     await wait(5000);
   }
@@ -286,7 +387,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     if (!code) continue;
     const example = code.textContent;
     const render = () => {
-      code.textContent = example + "\n\n" + requestSource(document.documentElement?.lang === "en");
+      code.textContent = example + "\n\n" + requestSource(document.documentElement?.lang === "en", name === "v2-api-submit-example");
     };
     render();
     if (document.documentElement) {

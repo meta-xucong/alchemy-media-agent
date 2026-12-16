@@ -91,6 +91,21 @@ node run.mjs v2 --generate order-v2 --prompt "Create a coffee menu with drink ph
 
 用第 2 节选出的案例替换 `CASE_ID`，准备有使用权的 `menu.png`。不指定模板时去掉 `--case CASE_ID`。所选模板控制版式，参考图提供内容。向 `POST /api/v2/creative/runs/async` 发送 `template_case_id` 和幂等请求头。保存 `run_id`，用 `GET /api/v2/creative/runs/{run_id}?view=compact` 轮询。`planning` 阶段没有图片是正常的。`completed` 后取 `generation_jobs[].outputs[].url`。需要完整提示词和执行记录时改用 `?view=full`。
 
+**V2 原图由主站直出。** 资料包会自动下载。自行接入时，无论首次下载还是稍后下载，都使用 `GET /api/v2/outputs/{output_id}/download?direct=true`。只向原服务的 HTTPS 地址发送同一账户的 Bearer 密钥。不要跟随跳转、缓存临时签名链接或把密钥发给媒体域名。
+
+已有 `run_id` 时，可在资料包旁另建一个 `.mjs` 文件，只读下载第一张原图到内存。将 `RUN_ID` 换成已保存的编号。要将全部原图保存到磁盘，使用第 5 节的 `--resume` 命令。
+
+```js
+import { readV2Task, downloadV2Original } from "./v2.mjs";
+const base = "https://alchemy.aiself.vip", key = process.env.ALCHEMY_API_KEY;
+const run = await readV2Task(base, key, "RUN_ID");
+if (run.status === "completed") {
+  const [output] = run.generation_jobs.flatMap(job => job.outputs || []);
+  const { data, ext } = await downloadV2Original(base, key, output.url, run.run_id);
+  console.log(output.output_id, ext, data.length);
+}
+```
+
 ### V3 · 项目式生图
 
 ```text
@@ -125,6 +140,19 @@ node run.mjs lab --resume order-lab
 - V1 保留 `image.json` 和 `receipt.json`，V3 保留 `v3.json`、`v3.json.project` 和 `v3.json.job`。回执缺失时只读查询会停止。先人工核对原记录。确认允许继续付费并且原文件完整时，才可使用 `--generate 原目录`，不带新参数，继续原步骤。上传中断时先查 `upload.json` 的素材编号和状态。缺少原请求时请勿自动重建。
 - 若单独运行网页复制的 V3 脚本，保存为 `v3.mjs`。直接运行不联网。付费入口为 `node v3.mjs --generate task.json`，只读入口为 `node v3.mjs --resume task.json`。省略文件名时使用脚本旁的 `alchemy-v3-task.json`。保持原文件名，勿混用文件模式和资料包的目录模式。
 
+
+### 已完成的任务下载失败
+
+如果旧版隔一段时间后只显示 `fetch failed`，解压新版资料包，保留原任务目录及其中的回执。进入新版资料包目录，运行 `node run.mjs v2 --resume "../原目录/order-v2"`，把引号内的示例路径换成原任务目录的实际路径。这个操作只发 GET，不会再次生图或扣费。不要换目录用 `--generate` 重提。
+
+下载错误的 `error.diagnostic.stage` 为 `download`。用 `task_id` 和 `output_id` 定位原任务和图片。收到响应时，还可核对 `http_status`、`request_id`、`content_type`、已读取的 `bytes` 和 `retry_after_seconds`。未收到的数据可能为空。
+
+| 错误 | 如何处理 |
+| --- | --- |
+| `invalid_download_url`、`download_redirect`、`v2_download_redirect` | 检查主站地址、产品路径和 V2 的 `direct=true`。不要放开跳转限制。 |
+| `network_error`、`timeout`、`body_interrupted` | 检查网络、代理超时和传输是否中断。修复后只重试原任务的下载。 |
+| `empty_response`、`html_response`、`invalid_image` | 检查登录页、网关、响应类型和文件长度，勿将错误页保存成图片。 |
+| `file_conflict`、`file_write_failed` | 同名同内容文件可复用。内容不同时先备份并移开冲突文件，检查磁盘空间和写入权限后再恢复。 |
 
 ## 如何展示具体错误
 
