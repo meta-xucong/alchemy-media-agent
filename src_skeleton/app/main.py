@@ -10,6 +10,7 @@ import httpx
 import json
 import logging
 import mimetypes
+import re
 import os
 import sqlite3
 import sys
@@ -3141,6 +3142,10 @@ async def _proxy_v2_request(path: str, request: Request) -> Response:
             and "view" not in request.query_params
         ):
             query = (query + "&" if query else "") + "view=compact"
+        if (request.method == "POST" and getattr(request.state, "alchemy_v2_response_mode", None) == "compact"
+                and re.fullmatch(r"(?:creative/runs|outputs/[^/]+/revisions)(?:/async)?", path)):
+            # Presentation is independent of the submission's immutable body.
+            headers["x-alchemy-access-run-view"] = "compact"
         bridge_secret = str(os.getenv("ALCHEMY_ACCESS_BRIDGE_SECRET") or "")
         if not bridge_secret:
             raise HTTPException(status_code=503, detail={"code": "access_bridge_not_configured", "message": "V2 access bridge is not configured."})

@@ -183,7 +183,7 @@ def _find_submission(conn, task_id: str, owner: int | None, expected: Submission
 def lookup_submission(task_id: str, owner: int | None, expected: Submission | None = None) -> Receipt | None:
     if not settings.task_queue_db_path.is_file():
         return None
-    with _connect() as conn:
+    with _connect(read_only=True) as conn:
         return _find_submission(conn, task_id, owner, expected)
 
 
@@ -863,11 +863,16 @@ def resume_bridge_owned_task(*, task_id: str, run_id: str, job_id: str):
 
 
 def get_run_snapshot(run_id: str) -> CreativeRun | None:
-    initialize_task_queue()
-    with _connect() as conn:
+    # API startup and queue writes own migration. A reader must never take a
+    # writer lock, even when the only local data belongs to direct runs.
+    if not settings.task_queue_db_path.is_file():
+        return None
+    with _connect(read_only=True) as conn:
+        if not conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='v2_tasks'").fetchone():
+            return None
         row = conn.execute(
             """
-            SELECT status, queued_run_json, result_json, success_checkpoint_json, error_json, payload_json
+            SELECT status, updated_at, queued_run_json, result_json, success_checkpoint_json, error_json, payload_json
             FROM v2_tasks WHERE run_id = ? ORDER BY created_at DESC LIMIT 1
             """,
             (run_id,),
@@ -901,7 +906,7 @@ def get_run_snapshot(run_id: str) -> CreativeRun | None:
             **payload,
             "status": "failed",
             "next_actions": [error.get("message") or "Queued task failed."],
-            "updated_at": utc_now().isoformat(),
+            "updated_at": row["updated_at"],
         }
     try:
         # Recover the server-stamped account even for older receipts with no jobs.
@@ -941,9 +946,11 @@ def claimed_task(claim: QueuedTask) -> Iterator[None]:
         _CURRENT_CLAIM.reset(token)
 
 
-def _connect() -> sqlite3.Connection:
+def _connect(*, read_only: bool = False) -> sqlite3.Connection:
     timeout = max(0.1, min(30.0, float(settings.task_queue_busy_timeout_seconds)))
-    conn = sqlite3.connect(Path(settings.task_queue_db_path), timeout=timeout, isolation_level=None)
+    path = Path(settings.task_queue_db_path)
+    location = path.resolve().as_uri() + "?mode=ro" if read_only else path
+    conn = sqlite3.connect(location, uri=read_only, timeout=timeout, isolation_level=None)
     conn.row_factory = sqlite3.Row
     conn.execute(f"PRAGMA busy_timeout={int(timeout * 1000)}")
     return conn

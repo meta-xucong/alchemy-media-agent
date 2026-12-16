@@ -117,6 +117,8 @@ def test_real_key_resolution_and_gateway_only_default_v2_run_reads(native, monke
                 headers={**headers(credential), "Idempotency-Key": key})
             assert response.is_success
             assert calls[-1][2]["idempotency-key"] == key
+            expected = "compact" if credential == compact["secret"] and endpoint != "image/jobs" else None
+            assert calls[-1][2].get("x-alchemy-access-run-view") == expected
     for mode in ("full", "compact"):
         changed = native.client.put(mode_route(compact), headers=headers(write=True), json={"mode": mode})
         assert changed.is_success

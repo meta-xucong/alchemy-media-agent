@@ -706,6 +706,32 @@ def _submission(request, key, owner, kind, payload) -> Submission | None:
     return Submission.from_request(_submission_task_id(key, owner), owner, kind, payload)
 
 
+def _run_view(request: Request) -> str:
+    if not isinstance(request, Request):
+        return "full"
+    explicit = request.query_params.getlist("view") if request.scope.get("query_string") else []
+    if len(explicit) > 1 or (explicit and explicit[0] not in ("full", "compact")):
+        raise HTTPException(422, detail={"error_code": "ambiguous_run_view"})
+    if explicit:
+        return explicit[0]
+    # The gateway strips any caller-supplied access headers and sets this
+    # display preference. It never grants access or changes task identity.
+    return "compact" if request.headers.get("x-alchemy-access-run-view") == "compact" else "full"
+
+
+def _public_run(run, view: str):
+    if not isinstance(run, CreativeRun):
+        return run  # Admission without a snapshot has an identifier only.
+    # A stage's last progress update may predate the durable terminal state.
+    summary = run.progress_summary
+    status = "success" if run.status == "completed" else run.status
+    if summary and summary.get("status") != status and status in {"failed", "cancelled", "success", "blocked_by_policy"}:
+        run = run.model_copy(update={"progress_summary": {
+            **summary, "status": status, "updated_at": run.updated_at.isoformat(),
+        }})
+    return compact_run_view(run) if view == "compact" else run
+
+
 def _submission_result(receipt: Receipt, owner: int | None):
     # The receipt identifies the operation. Always obtain state from the owning
     # execution path, including later bridge finalization or settlement.
@@ -778,9 +804,10 @@ _SUBMISSION_RESPONSES = {409: {"description": "The same Idempotency-Key was used
 @app.post("/api/v2/creative/runs", status_code=202, responses=_SUBMISSION_RESPONSES)
 async def create_creative_run(body: CreateCreativeRunRequest, request: Request, authorization: str = Header(default=""),
                               idempotency_key: SubmissionHeader = None):
+    view = _run_view(request)
     run_request, submission, previous = await _creative_request(body, request, authorization, idempotency_key)
     if previous is not None:
-        return previous
+        return _public_run(previous, view)
 
     async def run_and_reconcile_bridge_wait(**kwargs):
         run = await creative_manager.run(run_request, **kwargs)
@@ -789,7 +816,7 @@ async def create_creative_run(body: CreateCreativeRunRequest, request: Request, 
                 _direct_recovery.watch("v2", job.job_id, _recover_direct_job)
         return await _resume_direct_bridge_run(run)
 
-    return await _run_direct(submission, run_and_reconcile_bridge_wait)
+    return _public_run(await _run_direct(submission, run_and_reconcile_bridge_wait), view)
 
 
 _DIRECT_BRIDGE_RESUME_BUDGET_SECONDS = 600.0
@@ -888,10 +915,11 @@ async def create_creative_run_async(
     authorization: str = Header(default=""),
     idempotency_key: SubmissionHeader = None,
 ):
+    view = _run_view(request)
     run_request, submission, previous = await _creative_request(body, request, authorization, idempotency_key)
     if previous is not None:
-        return previous
-    return await _enqueue_creative_run(run_request, kind="creative_run", submission=submission)
+        return _public_run(previous, view)
+    return _public_run(await _enqueue_creative_run(run_request, kind="creative_run", submission=submission), view)
 
 
 def _submission_task_id(key: str, owner: int | None) -> str:
@@ -1054,7 +1082,7 @@ def update_model_settings(body: V2RuntimeModelSettingsRequest, request: Request,
 
 
 @app.get("/api/v2/creative/runs/{run_id}")
-def get_creative_run(
+async def get_creative_run(
     run_id: str,
     request: Request,
     response: Response,
@@ -1066,11 +1094,11 @@ def get_creative_run(
     user_id = _require_veyra_user_if_enabled(request, authorization)
     if len(request.query_params.getlist("view")) > 1:
         raise HTTPException(status_code=422, detail={"error_code": "ambiguous_run_view"})
-    run = get_run_snapshot(run_id) or repository.get_creative_run(run_id)
+    run = await _run_sqlite_read_api_call(lambda: get_run_snapshot(run_id) or repository.get_creative_run(run_id))
     if not run or run.run_id != run_id or (settings.veyra_auth_enabled and not _run_owned_by(run, user_id)):
         raise HTTPException(status_code=404, detail={"error_code": "run_not_found", "message": "Creative run not found."})
     response.headers["Cache-Control"] = "private, no-store"
-    return compact_run_view(run) if view == "compact" else run
+    return _public_run(run, view)
 
 
 @app.post("/api/v2/prompt-cases/search", response_model=EvolinkCaseSearchResponse)
@@ -1622,13 +1650,15 @@ async def output_feedback(output_id: str, body: CreateFeedbackRequest, request: 
 @app.post("/api/v2/outputs/{output_id}/revisions", status_code=202, responses=_SUBMISSION_RESPONSES)
 async def output_revision(output_id: str, body: CreateRevisionRunRequest, request: Request,
                           authorization: str = Header(default=""), idempotency_key: SubmissionHeader = None):
-    return await _revision(output_id, body, request, authorization, idempotency_key, queued=False)
+    view = _run_view(request)
+    return _public_run(await _revision(output_id, body, request, authorization, idempotency_key, queued=False), view)
 
 
 @app.post("/api/v2/outputs/{output_id}/revisions/async", status_code=202, responses=_SUBMISSION_RESPONSES)
 async def output_revision_async(output_id: str, body: CreateRevisionRunRequest, request: Request,
                                 authorization: str = Header(default=""), idempotency_key: SubmissionHeader = None):
-    return await _revision(output_id, body, request, authorization, idempotency_key, queued=True)
+    view = _run_view(request)
+    return _public_run(await _revision(output_id, body, request, authorization, idempotency_key, queued=True), view)
 
 
 async def _revision(output_id, body, request, authorization, key, *, queued):
