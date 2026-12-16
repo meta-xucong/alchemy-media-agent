@@ -6109,6 +6109,8 @@ function mobileV3PlanningOperation(project = mobileV3State.currentProject) {
 
 function mobileV3PlanningFailureMessage(operation) {
   const code = String(operation?.failure_code || "").trim().toLowerCase();
+  const sourceMessage = globalThis.AlchemyReceipts?.sourcePlanningMessage?.(code);
+  if (sourceMessage) return sourceMessage;
   if (code === "remote_brain_unavailable" || code === "remote_provider_unavailable" || code === "remote_provider_error") {
     return "共享创意大脑暂时不可用，图像请求尚未发送。项目已保留，请稍后重试。";
   }
@@ -6227,7 +6229,7 @@ async function generateMobileV3Job() {
       if (!planningResult?.job) {
         if (planningResult?.operation?.state === "planning_failed") {
           globalThis.AlchemyReceipts?.observe?.("v3", projectId, planningResult.operation, operationId);
-          updateMobileV3Status("本次规划未完成。项目已保留，请确认需求和参考后再明确点击生成。");
+          updateMobileV3Status(mobileV3PlanningFailureMessage(planningResult.operation));
         }
         return;
       }
@@ -7450,7 +7452,8 @@ function renderMobileV3ProjectCurrentOperation(project = mobileV3State.currentPr
     node.innerHTML = `
       <div>
         <strong>本次规划未完成</strong>
-        <span>${mobileV3PlanningFailureMessage(planningOperation)}项目历史已保留，也不会自动重复提交。请检查需求和参考后再决定下一步。</span>
+        <span>${mobileV3PlanningFailureMessage(planningOperation)}</span>
+        <span>项目历史已保留，不会自动重新提交。</span>
       </div>
       <button class="button primary compact" type="button" data-mobile-v3-project-action="review_project_request">查看项目需求</button>
     `;
@@ -7464,6 +7467,7 @@ function renderMobileV3ProjectCurrentOperation(project = mobileV3State.currentPr
   const phase4NoJobNeedsInput = needsInput && !String(mobileV3State.currentJob?.job_id || "").trim();
   const continuationReferenceUnavailable = isEcommerce && operation?.state === "continuation_reference_unavailable";
   const sourceAnalysisUnavailable = isEcommerce && operation?.state === "source_analysis_unavailable";
+  const sourceFailureMessage = sourceAnalysisUnavailable && globalThis.AlchemyReceipts?.sourcePlanningMessage?.(operation.failure_code);
   const terminalJob = isEcommerce && mobileV3IsTerminalJob(mobileV3State.currentJob) && !mobileV3JobDeliveryWithheld(mobileV3State.currentJob);
   const failedNoDelivery = isEcommerce && (operation?.state === "failed_no_delivery" || terminalJob);
   if (
@@ -7553,7 +7557,7 @@ function renderMobileV3ProjectCurrentOperation(project = mobileV3State.currentPr
       : continuationReferenceUnavailable
         ? mobileV3EcommerceContinuationReferenceMessage()
         : sourceAnalysisUnavailable
-          ? "原图分析暂时不可用。本次没有发送生图请求；请稍后手动再次生成。"
+          ? sourceFailureMessage || "原图分析暂时不可用。本次没有发送生图请求；请稍后手动再次生成。"
         : "本次没有交付图片。项目原图和记录已保留，确认后可继续。",
   );
   const action = sourceAnalysisUnavailable
@@ -7566,7 +7570,7 @@ function renderMobileV3ProjectCurrentOperation(project = mobileV3State.currentPr
   node.innerHTML = `
     <div>
       <strong>${needsInput ? "商品原图需要重新确认" : sourceAnalysisUnavailable ? "原图分析暂时不可用" : continuationReferenceUnavailable ? "已选延续方向需要确认" : "这次暂时没有交付图片"}</strong>
-      <span>${needsInput ? "请先检查原始商品图，删除失效或重复的商品图，重新上传正确商品图后再生成。" : sourceAnalysisUnavailable ? "本次没有发送生图请求。请稍后回到编辑区，确认需求后手动再次生成。" : continuationReferenceUnavailable ? "请回到项目参考区重新选择可用成片。系统不会自动重新提交生成。" : "请先确认原始商品图和需求。继续只会打开编辑区，不会自动重新提交。"}</span>
+      <span>${needsInput ? "请先检查原始商品图，删除失效或重复的商品图，重新上传正确商品图后再生成。" : sourceAnalysisUnavailable ? sourceFailureMessage || "本次没有发送生图请求。请稍后回到编辑区，确认需求后手动再次生成。" : continuationReferenceUnavailable ? "请回到项目参考区重新选择可用成片。系统不会自动重新提交生成。" : "请先确认原始商品图和需求。继续只会打开编辑区，不会自动重新提交。"}</span>
     </div>
     <button class="button primary compact" type="button" data-mobile-v3-project-action="${action}">${needsInput ? "检查原图" : sourceAnalysisUnavailable ? "稍后重试" : continuationReferenceUnavailable ? "检查延续方向" : "继续"}</button>
   `;
@@ -16656,7 +16660,7 @@ function showOriginalTask(product, job) {
     return;
   }
   if (!job.job_id) {
-    updateMobileV3Status(job.state === "planning_failed" ? (en ? "Planning failed." : "原任务规划失败。") : active);
+    updateMobileV3Status(job.state === "planning_failed" ? mobileV3PlanningFailureMessage(job) : active);
     return;
   }
   mobileV3State.currentJob = job;

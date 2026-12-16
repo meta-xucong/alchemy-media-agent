@@ -5519,6 +5519,8 @@ function v3ProjectPlanningOperation(project = v3State.currentProject) {
 
 function v3PlanningFailureMessage(operation) {
   const code = String(operation?.failure_code || "").trim().toLowerCase();
+  const sourceMessage = globalThis.AlchemyReceipts?.sourcePlanningMessage?.(code);
+  if (sourceMessage) return sourceMessage;
   if (code === "remote_brain_unavailable" || code === "remote_provider_unavailable" || code === "remote_provider_error") {
     return "共享创意大脑暂时不可用，图像请求尚未发送。项目已保留，请稍后重试。";
   }
@@ -7619,8 +7621,8 @@ function renderV3ProjectNextActions() {
       <div class="v3-continuation-panel">
         <div class="v3-continuation-main">
           <span>本次规划未完成</span>
-          <strong>项目已保留，等待你确认需求</strong>
-          <p>${v3PlanningFailureMessage(planningOperation)}项目历史已保留，也不会自动重复提交。请检查需求和参考后再决定下一步。</p>
+          <strong>${v3PlanningFailureMessage(planningOperation)}</strong>
+          <p>项目历史已保留，不会自动重新提交。</p>
           <div class="v3-continuation-buttons">
             <button class="button primary compact" type="button" data-v3-project-action="review_project_request">查看项目需求</button>
           </div>
@@ -7792,8 +7794,10 @@ function renderV3ProjectNextActions() {
   let detail = "可以补充商品信息、上传参考图，或继续生成。";
 
   if (sourceAnalysisUnavailable) {
+    const sourceFailure = operation?.state === "source_analysis_unavailable" ? operation : jobOperation;
     title = "原图分析暂时不可用";
-    detail = "系统没有发送生图请求，也不会自动重复提交。请稍后回到编辑区，确认需求后手动再次生成。";
+    detail = globalThis.AlchemyReceipts?.sourcePlanningMessage?.(sourceFailure?.failure_code)
+      || "系统没有发送生图请求，也不会自动重复提交。请稍后回到编辑区，确认需求后手动再次生成。";
     actionRows.push(
       '<button class="button primary compact" type="button" data-v3-project-action="retry_source_analysis">稍后重试</button>',
       '<button class="button ghost compact" type="button" data-v3-project-action="return_to_project">返回项目</button>',
@@ -11282,7 +11286,7 @@ async function createV3Job() {
       if (!planningResult?.job) {
         if (planningResult?.operation?.state === "planning_failed") {
           globalThis.AlchemyReceipts?.observe?.("v3", projectId, planningResult.operation, operationId);
-          updateV3Notice("本次规划未完成。项目已保留，请确认需求和参考后再明确点击生成。", "warning");
+          updateV3Notice(v3PlanningFailureMessage(planningResult.operation), "warning");
         }
         return;
       }
@@ -21455,7 +21459,7 @@ function showOriginalTask(product, job) {
     return;
   }
   if (!job.job_id) {
-    updateV3Notice(job.state === "planning_failed" ? (en ? "Planning failed." : "原任务规划失败。") : active);
+    updateV3Notice(job.state === "planning_failed" ? v3PlanningFailureMessage(job) : active);
     return;
   }
   v3State.currentJob = job;

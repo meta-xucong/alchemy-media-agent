@@ -1225,6 +1225,10 @@ def test_doc280_new_ecommerce_generation_session_discards_late_prior_recovery_an
                 timeout=5000,
             )
             if old_output_expression:
+                # Active generation follows this job to terminal state. Exercise
+                # an explicit gallery refresh for the current session while the
+                # previous session's response is still in flight.
+                page.evaluate(f"() => ({old_output_expression})(v3State.ecommerceGenerationSession)")
                 page.wait_for_function("window.__doc280CurrentProjectOutputsRequests >= 1", timeout=5000)
 
             page.evaluate(

@@ -2161,14 +2161,21 @@ class V3ProductApiService:
                 canonical_product_asset_ids=list(project_ecommerce_canonical_product_asset_ids or []),
             )
             if decision.get("state") == "source_analysis_unavailable":
-                return self._doc270_ecommerce_source_analysis_unavailable_status(create_request)
-            if decision.get("state") != "activated_resolved":
+                return self._doc270_ecommerce_source_analysis_unavailable_status(
+                    create_request, failure_code=decision.get("failure_code")
+                )
+            if decision.get("state") == "observed":
+                # Keep the command identity for replay, without activating
+                # the legacy hard-view selector alongside the creative Brain.
+                create_request.metadata.pop("doc270_ecommerce_view_activation_enabled", None)
+                create_request.metadata["doc270_ecommerce_observations"] = decision["observations"]
+            elif decision.get("state") == "activated_resolved":
+                create_request.metadata.update({
+                    "doc270_ecommerce_view_activation_receipts": decision["receipts"],
+                    "doc270_ecommerce_view_activation_selection": decision["selection"],
+                })
+            else:
                 return self._doc270_ecommerce_needs_input_status(create_request)
-            create_request.metadata = {
-                **dict(create_request.metadata or {}),
-                "doc270_ecommerce_view_activation_receipts": decision["receipts"],
-                "doc270_ecommerce_view_activation_selection": decision["selection"],
-            }
         if project_visual_asset_binding_service is not None:
             self._bind_project_visual_asset_library_snapshot(
                 create_request,
@@ -2576,6 +2583,8 @@ class V3ProductApiService:
     @staticmethod
     def _doc270_ecommerce_source_analysis_unavailable_status(
         request: CreateCreativeJobRequest,
+        *,
+        failure_code: str | None = None,
     ) -> ProductJobStatus:
         """Return a retryable no-job E31 analysis outage projection.
 
@@ -2593,6 +2602,7 @@ class V3ProductApiService:
             metadata={
                 "current_operation": {
                     "state": "source_analysis_unavailable",
+                    **({"failure_code": failure_code} if failure_code else {}),
                     "terminal": True,
                     "pending": False,
                     "next_actions": [{"id": "retry_source_analysis"}],
@@ -2671,7 +2681,12 @@ class V3ProductApiService:
         if not isinstance(decision, dict):
             return {"state": "needs_input"}
         if decision.get("state") == "source_analysis_unavailable":
-            return {"state": "source_analysis_unavailable"}
+            return decision
+        if decision.get("state") == "observed":
+            observations = decision.get("observations")
+            if not isinstance(observations, dict) or list(observations) != canonical_product_asset_ids:
+                return {"state": "needs_input"}
+            return decision
         if decision.get("state") != "activated_resolved":
             return {"state": "needs_input"}
         receipts = decision.get("receipts")
@@ -13757,12 +13772,16 @@ class V3ProductApiService:
         """Keep E31 source bindings out of every public job projection."""
 
         metadata = dict(record.request.metadata or {})
-        if metadata.get("doc270_ecommerce_view_activation_enabled") is not True:
+        observations = metadata.get("doc270_ecommerce_observations")
+        if metadata.get("doc270_ecommerce_view_activation_enabled") is not True and not observations:
             return status
         receipts = metadata.get("doc270_ecommerce_view_activation_receipts")
         selection = metadata.get("doc270_ecommerce_view_activation_selection")
         state = "activated_resolved" if isinstance(receipts, list) and isinstance(selection, list) else "receipt_invalid"
+        if observations:
+            state = "observed"
         private_tokens = self._doc270_ecommerce_private_tokens(
+            list(observations or {}),
             receipts,
             selection,
             metadata.get("doc270_ecommerce_command_identity"),
@@ -13809,6 +13828,8 @@ class V3ProductApiService:
     @classmethod
     def _doc270_ecommerce_redact_value(cls, value: Any, private_tokens: set[str]) -> Any:
         hidden_keys = {
+            "doc270_ecommerce_observations",
+            "observed_subject", "observed_view", "observed_features",
             "doc270_ecommerce_command_identity",
             "doc270_ecommerce_command_facts",
             "doc270_ecommerce_view_activation_enabled",
@@ -18608,6 +18629,7 @@ class V3ProductApiService:
             "doc270_ecommerce_view_activation_enabled",
             "doc270_ecommerce_view_activation_receipts",
             "doc270_ecommerce_view_activation_selection",
+            "doc270_ecommerce_observations",
             "provider_image_options",
             "render_bridge_native_plan",
             "render_bridge_project_binding",
@@ -19788,6 +19810,9 @@ class V3ProductApiService:
         )
         if locked_identity_count:
             provider_reference_budget["max_identity_sources"] = locked_identity_count
+        observations = metadata.get("doc270_ecommerce_observations", {})
+        if observations and (not isinstance(observations, dict) or set(observations) != set(product_truth_pool_asset_ids)):
+            raise EcommerceProductInputNeedsAttention("ecommerce_source_observation_drift")
         context = self.ecommerce_planner.build_creative_context(
             user_input=request.user_input,
             product_profile=dict(request.product_profile),
@@ -19801,6 +19826,7 @@ class V3ProductApiService:
                     "asset_id": asset_id,
                     "reference_channel": "product_truth",
                     "source_type": "uploaded",
+                    **observations.get(asset_id, {}),
                 }
                 for asset_id in product_truth_pool_asset_ids
             ],
@@ -20770,7 +20796,8 @@ class V3ProductApiService:
         metadata = deliverable.get("metadata")
         if not isinstance(metadata, dict):
             raise ValueError("ecommerce_product_primary_presentation_invalid")
-        metadata["product_truth_selection_role"] = "product_primary_presentation"
+        if len(metadata.get("selected_product_truth_asset_ids") or []) == 1:
+            metadata["product_truth_selection_role"] = "product_primary_presentation"
         metadata["product_primary_presentation_contract"] = "doc267_v3_product_api_n1"
 
     @staticmethod

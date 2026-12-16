@@ -19,6 +19,7 @@ ECOMMERCE_PRODUCT_TRUTH_SELECTION_ROLES = frozenset(
         "walking_or_lookback_view",
         "back_or_structure_view",
         "product_detail_or_print_view",
+        "composite_product_view",
     }
 )
 ECOMMERCE_PRODUCT_TRUTH_DETAIL_ROLE = "product_detail_or_print_view"
@@ -123,6 +124,11 @@ def ecommerce_product_truth_context_digest(
                 "reference_channel": str(item.get("reference_channel") or "").strip(),
                 "source_type": str(item.get("source_type") or "").strip(),
                 "content_sha256": str(item.get("content_sha256") or "").strip(),
+                **{
+                    key: item[key]
+                    for key in ("observed_subject", "observed_view", "observed_features")
+                    if key in item
+                },
             }
         )
     payload = {
@@ -237,7 +243,9 @@ def ecommerce_product_truth_selection_contract_issues(
             issues.append("selection_unknown_asset")
         if len(selected_ids) > 2:
             issues.append("selection_invalid")
-        if len(selected_ids) == 2 and role != ECOMMERCE_PRODUCT_TRUTH_DETAIL_ROLE:
+        if role == "composite_product_view" and len(selected_ids) != 2:
+            issues.append("selection_invalid")
+        if len(selected_ids) == 2 and role not in {ECOMMERCE_PRODUCT_TRUTH_DETAIL_ROLE, "composite_product_view"}:
             issues.append("selection_invalid")
         if budget is not None and len(selected_ids) > budget:
             issues.append("selection_capacity_exceeded")

@@ -660,6 +660,8 @@ def test_doc270_public_source_library_catalog_renders_safe_availability_without_
                     """,
                     project,
                 )
+                # The desktop library lives in a collapsed details element.
+                page.locator("#v3ProjectReferencePanel > summary").click()
                 board = page.locator("#v3UsefulReferenceBoard")
                 groups = ".v3-project-reference-group"
             text = board.inner_text()

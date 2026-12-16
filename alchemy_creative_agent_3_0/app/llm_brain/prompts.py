@@ -197,7 +197,14 @@ For human entities, put explicit boolean face_visible in attributes when known. 
 Do not invent a professional deliverable map beyond template_capability_policy. Unknown needs stay unresolved instead of enabling every capability."""
 ECOMMERCE_CONTEXT_INSTRUCTIONS = """Treat ecommerce_creative_context only as factual evidence,
 user-approved literal copy, and platform constraints. Decide the complete
-product-specific output set yourself. Return exactly one natural-language
+product-specific output set yourself. Count specifies the number of results only.
+Resolve the intended view for each result from the complete user brief,
+explicit references and actual visual evidence. Distinguish spatial placement
+in a scene from the camera view of an object. Honor explicitly requested views
+and their order. Never infer a sequence of angles from the number of images.
+When variations are requested, preserve the required content and relationships
+in every variation. Do not invent an unseen product surface or product facts.
+Return exactly one natural-language
 intent per requested output; do not reuse a stock slot map or prescribe local
 camera, crop, coordinate, typography, safe-area, overlay, or post-processing
 operation. visual_task_profile.subject_entities is the sole semantic declaration
@@ -210,7 +217,14 @@ the ordinary, age-appropriate scene. When it contains no visible person, do
 not introduce a person as a target subject. Let the Remote Brain choose the
 specific safe actions while preserving product truth, bound identity, and
 prompt-owned scene intent."""
-PRODUCT_TRUTH_SELECTION_INSTRUCTIONS = """For Professional E-Commerce product-on-model
+PRODUCT_TRUTH_BINDING_INSTRUCTIONS = """Use the ordered product_truth_reference_pool
+for user references by number. Observed subjects, views and features describe
+the originals. Reuse them across results as the brief requires. When two
+distinct originals must appear together, use composite_product_view with both
+exact asset IDs on each applicable output, primary subject first. Preserve the
+assigned relationship in the shot direction. Respect the per-output reference
+budget. Never silently discard a required source or invent missing evidence."""
+PRODUCT_TRUTH_SELECTION_INSTRUCTIONS = """For Professional E-Commerce
 planning, evidence_dimensions_by_output is the frozen product-truth selection
 contract. Return exactly one entry per output. output_index must be a 1-based
 integer from 1 through requested_image_count, never 0. evidence_dimensions
@@ -218,26 +232,27 @@ must be exactly an empty list []; do not put objects, numbers,
 natural-language output roles, scene labels, camera labels, or product
 filenames there. product_truth_selection_role must be exactly one of:
 lifestyle_primary_product_view, playful_environment_interaction_view,
-walking_or_lookback_view, back_or_structure_view, product_detail_or_print_view.
+walking_or_lookback_view, back_or_structure_view, product_detail_or_print_view,
+composite_product_view.
 This role is the structured E-Commerce output purpose for choosing product truth
 references; do not put it into evidence_dimensions. The field
 selected_product_truth_asset_ids must be a list of one or two exact asset_id
 strings from the server-owned ecommerce_creative_context.product_truth_reference_pool;
 choose only from that typed pool and do not invent, normalize, or copy an ID from
 any other field. Do not choose identity asset IDs,
-filenames, paths, or natural-language aliases. Select one product truth for
+filenames, paths, or natural-language aliases.
+Select one product truth for
 ordinary lifestyle, walking/look-back, playful interaction, front, or back/structure
 outputs. If ecommerce_creative_context.provider_reference_budget is present,
 treat max_product_truth_source_refs_per_output as a hard renderer-admission
 budget. When that budget is 1, selected_product_truth_asset_ids must contain
 exactly one product_truth asset_id for every output, including detail or print
-outputs. Select a second product truth only when product_truth_selection_role is
-product_detail_or_print_view, the detail-oriented output needs both a
-whole-garment and close-detail truth source, and the declared budget is at
-least 2. If the selected identity and
+outputs. Do not use composite_product_view with a budget of 1.
+Within a budget of at least 2, a product_detail_or_print_view may
+combine a whole product and a detail. If the selected identity and
 product references cannot fit the renderer admission cap, the run must stop
 fail-closed rather than silently trimming or replacing product truth. Never
-select the full product truth pool for one output."""
+select sources merely because they are available.""" + "\n" + PRODUCT_TRUTH_BINDING_INSTRUCTIONS
 PROFESSIONAL_ECOMMERCE_POSE_CONTRACT_INSTRUCTIONS = """When
 ecommerce_creative_context.professional_ecommerce_pose_contract is present,
 it is a closed Professional E-Commerce deliverable acceptance contract. Return
@@ -430,11 +445,11 @@ def _image_set_evidence_dimensions_schema(
     if requires_product_truth_selection:
         role_contract = (
             "one of lifestyle_primary_product_view|playful_environment_interaction_view|"
-            "walking_or_lookback_view|back_or_structure_view|product_detail_or_print_view; "
+            "walking_or_lookback_view|back_or_structure_view|product_detail_or_print_view"
         )
         if product_truth_reference_budget == 1:
             role_contract += (
-                "current provider_reference_budget.max_product_truth_source_refs_per_output is 1, "
+                "; current provider_reference_budget.max_product_truth_source_refs_per_output is 1, "
                 "so even product_detail_or_print_view must select exactly one product_truth asset ID"
             )
             selection_contract = (
@@ -442,7 +457,8 @@ def _image_set_evidence_dimensions_schema(
             )
         else:
             role_contract += (
-                "only product_detail_or_print_view may select two product_truth asset IDs when "
+                "|composite_product_view; composite_product_view requires two distinct complementary originals; "
+                "product_detail_or_print_view may also select two product_truth asset IDs when "
                 "ecommerce_creative_context.provider_reference_budget.max_product_truth_source_refs_per_output >= 2"
             )
             selection_contract = (
@@ -979,6 +995,8 @@ def _compact_remote_creative_payload(
     if ecommerce_context:
         payload["ecommerce_creative_context"] = ecommerce_context
         payload["ecommerce_context_instructions"] = ECOMMERCE_CONTEXT_INSTRUCTIONS
+        if _requires_product_truth_selection(request):
+            payload["ecommerce_context_instructions"] += "\n" + PRODUCT_TRUTH_BINDING_INSTRUCTIONS
     if photography_context:
         payload["photography_creative_context"] = photography_context
         payload["photography_context_instructions"] = PHOTOGRAPHY_CONTEXT_INSTRUCTIONS

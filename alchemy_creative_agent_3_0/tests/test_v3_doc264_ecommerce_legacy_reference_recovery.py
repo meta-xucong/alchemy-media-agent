@@ -1108,6 +1108,7 @@ def test_doc264_desktop_and_mobile_render_locked_asset_display_name(
                     """,
                     project,
                 )
+                page.locator("#v3ProjectReferencePanel > summary").click()
                 primary = page.locator(
                     "#v3UsefulReferenceBoard .locked_person_identity .v3-locked-identity-tile strong"
                 ).inner_text()
@@ -1160,6 +1161,7 @@ def test_doc264_desktop_and_mobile_use_safe_primary_fallback_for_missing_display
                     """,
                     project,
                 )
+                page.locator("#v3ProjectReferencePanel > summary").click()
                 primary = page.locator(
                     "#v3UsefulReferenceBoard .locked_person_identity .v3-locked-identity-tile strong"
                 ).inner_text()

@@ -86,7 +86,9 @@ GATE_A_BASELINE = {
         "provider_prompt_finalize": (5359, 65281, 88469, "b6f511dfdca41066785c33d8fdc45b2bfd93eb7fc4af362d12189ce3804568d2"),
     },
     "professional_ecommerce": {
-        "plan": (21480, 21210, 47495, "96b5207be20f5091a4b5ee7d07766e66af7ea787eccfe1d027da2627b5adff80"),
+        # E37 extends the selection role description for two-source compositions.
+        # Keep Gate A byte measurements and the unchanged finalizer schema.
+        "plan": (21480, 21210, 47495, "deeec70be229caaea6bf022899fd858cfb7b641f74e6ead6200bb5975ec929f0"),
         "provider_prompt_finalize": (5359, 82486, 106797, "3e7bab9522cce1770656f1d0c8b6640f0a03e339bd829ff05e484214bcdfa20b"),
     },
 }
@@ -476,7 +478,9 @@ def test_doc290_bound_contracts_survive_both_stages(captured_entry):
             from pathlib import Path
 
             assert hashlib.sha256(Path(item["file_path"]).read_bytes()).hexdigest() == item["content_sha256"]
-        assert "product_truth_selection_role" in plan["return_schema"]["image_set_plan"]["evidence_dimensions_by_output"][0]
+        role = plan["return_schema"]["image_set_plan"]["evidence_dimensions_by_output"][0]["product_truth_selection_role"]
+        assert "composite_product_view" in role
+        assert "primary subject first" in plan["ecommerce_context_instructions"]
         assert "human_realism" in context["active_shared_capability_ids"]
     else:
         assert "ecommerce_creative_context" not in plan

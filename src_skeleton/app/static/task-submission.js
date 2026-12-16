@@ -525,7 +525,20 @@ globalThis.AlchemyReceipts = (() => {
       return run();
     });
   }
-  return { bind, pending, submit, followV2, postOriginal, original, checkOriginal, observe, renderOriginals };
+  // Both clients render the same safe copy on polling, reopen and receipt recovery.
+  function sourcePlanningMessage(code) {
+    switch (code) {
+      case "source_analysis_request_rejected": return "参考图分析服务拒绝了请求，请联系管理员检查模型和参数配置。尚未发送生图请求。";
+      case "source_analysis_unauthorized": return "参考图分析服务认证失败，请联系管理员检查访问权限。尚未发送生图请求。";
+      case "source_analysis_rate_limited": return "参考图分析服务当前限流，请稍后重试。尚未发送生图请求。";
+      case "source_analysis_timeout": return "参考图分析超时，请稍后重试。尚未发送生图请求。";
+      case "source_analysis_invalid_response": return "参考图分析服务返回了无法读取的结果，请稍后重试。尚未发送生图请求。";
+      case "source_analysis_unavailable": return "参考图分析服务暂时不可用，请稍后重试。尚未发送生图请求。";
+      case "source_input_required": return "当前参考图无法满足这次要求，请检查所选原图与需求是否一致。尚未发送生图请求。";
+      default: return "";
+    }
+  }
+  return { bind, pending, submit, followV2, postOriginal, original, checkOriginal, observe, renderOriginals, sourcePlanningMessage };
 })();
 
 // One user action owns one immutable request. Only recover a lost transport receipt.

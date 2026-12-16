@@ -74,8 +74,11 @@ commerce-specific deliverables.
 24. E36 Product-Truth Shared Validation Closure, once reviewer-approved. It
     closes the remaining validator, context-snapshot, type-safety and Provider
     admission split while preserving Doc263/Doc269 authority.
-25. This E-Commerce module family.
-26. Implementation notes and examples.
+25. [E37 Intent-driven references and planning failures](E37_INTENT_DRIVEN_REFERENCES.md)
+    supersedes count-based E31 activation for new commands. It extends E36
+    with a bounded composite selection while retaining historical receipts.
+26. This E-Commerce module family.
+27. Implementation notes and examples.
 
 If a commerce rule conflicts with a foundation safety rule, the foundation
 rule wins. If a platform rule conflicts with product truth, product truth wins.

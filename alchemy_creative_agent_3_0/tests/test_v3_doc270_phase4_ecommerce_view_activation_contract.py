@@ -734,7 +734,7 @@ def test_doc270_phase4_environment_policy_rejects_static_profiles_and_missing_dy
     }
 
 
-def test_doc270_phase4_bundled_policy_activates_only_supported_output_counts(monkeypatch) -> None:
+def test_doc270_bundled_policy_observes_independently_of_output_count(monkeypatch) -> None:
     from app.config import settings
 
     original = {
@@ -759,12 +759,9 @@ def test_doc270_phase4_bundled_policy_activates_only_supported_output_counts(mon
         for key, value in original.items():
             setattr(settings, key, value)
     assert isinstance(configured, ConfiguredEcommerceViewActivationIssuer)
-    assert [configured.supports_output_count(expected_output_count=count) for count in range(1, 5)] == [
-        True,
-        True,
-        True,
-        False,
-    ]
+    assert configured.requirements_by_output_count is None
+    assert all(configured.supports_output_count(expected_output_count=n) for n in (1, 2, 3, 4, 7))
+    assert not any(configured.supports_output_count(expected_output_count=n) for n in (False, 0, -1, 1.5))
 
 
 def test_doc270_phase4_analyzer_uses_chat_only_for_non_timeout_responses_rejection(monkeypatch) -> None:

@@ -47,6 +47,7 @@ from alchemy_creative_agent_3_0.app.product_api.route_handlers import (
     public_uploaded_asset_record,
 )
 from alchemy_creative_agent_3_0.app.product_api.service import PersistentProductJobStore, V3ProductApiService
+from alchemy_creative_agent_3_0.app.project_mode.source_evidence import SOURCE_ANALYSIS_FAILURES
 from alchemy_creative_agent_3_0.app.product_api.anchor_pack_host import ProductApiAnchorPackPreparationHost
 from alchemy_creative_agent_3_0.app.visual_assets import (
     CharacterCardRuntimeUnavailable,
@@ -1038,11 +1039,20 @@ _V3_JOB_BOUND_PLANNING_FAILURE_CODES = frozenset(
 
 
 def _v3_blocked_planning_failure_code(response: object, *, job_id: str) -> str:
-    """Keep a trusted Job-bound Brain failure visible without opening a fallback path."""
+    """Preserve trusted preflight and job-bound failures, never raw upstream text."""
 
-    if not str(job_id or "").strip() or not isinstance(response, dict):
+    if not isinstance(response, dict):
         return "planning_preflight_blocked"
     metadata = response.get("metadata")
+    if not str(job_id or "").strip():
+        operation = metadata.get("current_operation") if isinstance(metadata, dict) else None
+        if isinstance(operation, dict) and operation.get("terminal") is True and operation.get("pending") is False:
+            if operation.get("state") == "source_analysis_unavailable":
+                code = str(operation.get("failure_code") or "")
+                return code if code in SOURCE_ANALYSIS_FAILURES else "source_analysis_unavailable"
+            if operation.get("state") == "needs_input":
+                return "source_input_required"
+        return "planning_preflight_blocked"
     if not isinstance(metadata, dict):
         return "planning_job_blocked"
     lifecycle = metadata.get("generation_lifecycle_failure")

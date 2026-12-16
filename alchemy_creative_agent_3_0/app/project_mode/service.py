@@ -140,6 +140,8 @@ from .source_library import (
     resolve_doc270_shadow_reference_requirements,
 )
 from .source_evidence import (
+    SOURCE_ANALYSIS_FAILURES,
+    SourceAnalysisFailure,
     CallableGeneralSourceSelectionBrain,
     GeneralSourceSelectionBrain,
     OpenAICompatibleGeneralSourceSelectionBrain,
@@ -257,6 +259,7 @@ _ECOMMERCE_IGNORED_CLIENT_METADATA = frozenset(
         "doc270_ecommerce_view_activation_receipts",
         "doc270_ecommerce_command_identity",
         "doc270_ecommerce_command_facts",
+        "doc270_ecommerce_observations",
         "selected_product_asset_ids",
     }
 )
@@ -408,6 +411,7 @@ _DOC270_PHASE4_REQUIREMENT_KINDS = frozenset(
 _DOC277_PRIVATE_PLANNING_NAMESPACE = "doc277_project_planning_operations"
 _DOC277_CURRENT_OPERATION_KEY = "doc277_planning_current_operation"
 _DOC277_OPERATION_STATES = frozenset({"planning", "planning_failed"})
+_SOURCE_FAILURE_CODES = SOURCE_ANALYSIS_FAILURES | {"source_input_required"}
 _DOC277_PLANNING_DIAGNOSTICS_SCHEMA = "v3_project_planning_failure_diagnostics_v1"
 _DOC277_SAFE_PLANNING_OUTCOME_CLASSES = frozenset(
     {
@@ -2373,6 +2377,57 @@ class V3ProjectModeService:
                 return self.product_service.get_job(job_id)
         return None
 
+    def _observe_ecommerce_sources(
+        self,
+        project: ProjectRecord,
+        identity: dict[str, Any],
+        count: int,
+        admitted: list[str],
+    ) -> dict[str, Any]:
+        """Bind observations to current originals. Only the Brain selects views."""
+        pid = project.project_id
+        if not self._doc270_ecommerce_command_identity_valid(identity, project_id=pid):
+            return {"state": "needs_input"}
+        command = self._doc270_ecommerce_private_command(pid, identity)
+        facts = command["command_facts"] if command else {}
+        if not command or facts.get("requested_output_count") != count:
+            return {"state": "needs_input"}
+        policy, outcome = self._doc270_ecommerce_issue_policy_for_command(
+            project_id=pid, identity=identity, command=command
+        )
+        if outcome in {"source_analysis_unavailable", "source_analysis_incomplete"}:
+            return {"state": "source_analysis_unavailable"}
+        if not policy or outcome != "ready":
+            return {"state": "needs_input"}
+        # A slow observation can overlap a reference edit. Recheck membership,
+        # order, association and content after the last remote read.
+        snapshot = self._doc270_project_source_library(self._require_project(pid))
+        entries = [e for e in snapshot["entries"] if e.get("ecommerce_product_eligible") is True]
+        if (
+            snapshot.get("snapshot_digest") != facts.get("source_library_snapshot_digest")
+            or not admitted
+            or [e["asset_id"] for e in entries] != admitted
+            or len(set(admitted)) != len(admitted)
+        ):
+            return {"state": "needs_input"}
+        profiles = policy["evidence_profiles"]
+        if len(profiles) != len(entries):
+            return {"state": "source_analysis_unavailable"}
+        observations = {}
+        for entry, profile in zip(entries, profiles, strict=True):
+            if (
+                profile.get("project_id") != pid
+                or any(profile.get(k) != entry.get(k) for k in ("reference_id", "asset_id", "content_sha256"))
+                or not self._doc270_same_digest_record(profile, "profile_digest")
+            ):
+                return {"state": "needs_input"}
+            observations[entry["asset_id"]] = {
+                "observed_subject": profile["subject_kind"],
+                "observed_view": profile["view_kind"],
+                "observed_features": ", ".join(profile["affordances"]),
+            }
+        return {"state": "observed", "observations": observations}
+
     def _doc270_ecommerce_view_activation_decision(
         self,
         *,
@@ -2385,11 +2440,21 @@ class V3ProjectModeService:
 
         try:
             project = self._require_project(project_id)
+            if getattr(self.ecommerce_view_activation_issuer, "uses_brain_selection", False):
+                return self._observe_ecommerce_sources(
+                    project, identity, expected_output_count, canonical_product_asset_ids
+                )
             entry = self._doc270_ecommerce_phase2_receipt_registry_lookup(
                 project_id=project.project_id,
                 command_identity=dict(identity),
             )
             snapshot = self._doc270_project_source_library(project)
+        except SourceAnalysisFailure as exc:
+            code = str(exc)
+            return {
+                "state": "source_analysis_unavailable",
+                "failure_code": code if code in SOURCE_ANALYSIS_FAILURES else "source_analysis_unavailable",
+            }
         except Exception:
             return {"state": "needs_input"}
         if isinstance(entry, dict) and entry.get("state") == "source_analysis_unavailable":
@@ -2559,9 +2624,10 @@ class V3ProjectModeService:
         }
 
     @staticmethod
-    def _doc270_ecommerce_source_analysis_unavailable_operation() -> dict[str, Any]:
+    def _doc270_ecommerce_source_analysis_unavailable_operation(failure_code: str = "") -> dict[str, Any]:
         return {
             "state": "source_analysis_unavailable",
+            **({"failure_code": failure_code} if failure_code in SOURCE_ANALYSIS_FAILURES else {}),
             "terminal": True,
             "pending": False,
             "next_actions": [{"id": "retry_source_analysis"}],
@@ -2577,10 +2643,12 @@ class V3ProjectModeService:
         project.updated_at = _utc_now_iso()
         self.project_store.save_project(project)
 
-    def _set_doc270_ecommerce_source_analysis_unavailable_operation(self, project: ProjectRecord) -> None:
+    def _set_doc270_ecommerce_source_analysis_unavailable_operation(
+        self, project: ProjectRecord, *, failure_code: str = ""
+    ) -> None:
         metadata = dict(project.metadata or {})
         metadata[_DOC270_PHASE4_CURRENT_OPERATION_KEY] = {
-            "operation": self._doc270_ecommerce_source_analysis_unavailable_operation(),
+            "operation": self._doc270_ecommerce_source_analysis_unavailable_operation(failure_code),
             "project_job_count": len(project.job_ids),
         }
         project.metadata = metadata
@@ -4403,6 +4471,7 @@ class V3ProjectModeService:
                 "terminal": True,
                 "pending": False,
                 "next_actions": [{"id": "review_project_request"}],
+                **({"failure_code": clean_failure_code} if clean_failure_code in _SOURCE_FAILURE_CODES else {}),
                 **(
                     {
                         "job_id": clean_job_id,
@@ -5813,7 +5882,9 @@ class V3ProjectModeService:
             and isinstance(status.metadata.get("current_operation"), dict)
             and status.metadata["current_operation"].get("state") == "source_analysis_unavailable"
         ):
-            self._set_doc270_ecommerce_source_analysis_unavailable_operation(project)
+            self._set_doc270_ecommerce_source_analysis_unavailable_operation(
+                project, failure_code=str(status.metadata["current_operation"].get("failure_code") or "")
+            )
             return status
         if template_manifest.template_id == ECOMMERCE_TEMPLATE_ID:
             self._clear_doc270_ecommerce_needs_input_operation(project)
@@ -12847,7 +12918,9 @@ class V3ProjectModeService:
                 and expected_job_count == len(project.job_ids)
                 and json.dumps(operation, sort_keys=True) in {
                     json.dumps(self._doc270_ecommerce_needs_input_operation(), sort_keys=True),
-                    json.dumps(self._doc270_ecommerce_source_analysis_unavailable_operation(), sort_keys=True),
+                    json.dumps(self._doc270_ecommerce_source_analysis_unavailable_operation(
+                        str(operation.get("failure_code") or "")
+                    ), sort_keys=True),
                 }
             ):
                 return dict(operation)
@@ -15802,7 +15875,7 @@ class V3ProjectModeService:
         if not isinstance(failed_record, dict):
             return operation
         record_job_id = str(failed_record.get("job_id") or "").strip()
-        if not record_job_id or record_job_id not in project.job_ids:
+        if record_job_id and record_job_id not in project.job_ids:
             return operation
         record_failure_code = str(failed_record.get("failure_code") or "").strip()
         expected_identity = {
@@ -15810,12 +15883,13 @@ class V3ProjectModeService:
             "operation_id": operation_id,
             "record_kind": "failed",
             "failure_code": record_failure_code or "planning_unavailable",
-            "job_id": record_job_id,
+            **({"job_id": record_job_id} if record_job_id else {}),
         }
         if failed_record.get("identity_digest") != self._doc277_digest(expected_identity):
             return operation
-        operation["job_id"] = record_job_id
-        if record_failure_code:
+        if record_job_id:
+            operation["job_id"] = record_job_id
+        if record_failure_code and (record_job_id or record_failure_code in _SOURCE_FAILURE_CODES):
             operation["failure_code"] = record_failure_code
         return operation
 

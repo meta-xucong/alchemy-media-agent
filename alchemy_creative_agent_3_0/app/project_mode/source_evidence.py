@@ -152,7 +152,6 @@ class OpenAICompatibleGeneralSourceSelectionBrain:
                     ),
                 }],
                 response_format={"type": "json_object"},
-                temperature=0,
                 timeout=self.timeout_seconds,
                 max_tokens=GENERAL_SOURCE_SELECTION_OUTPUT_TOKEN_BUDGET,
             )
@@ -271,6 +270,32 @@ def general_source_selection_response_from_text(
     return {"state": "selected", "output_selections": sorted(normalized, key=lambda item: item["output_index"])}
 
 
+SOURCE_ANALYSIS_FAILURES = frozenset({
+    "source_analysis_unavailable", "source_analysis_request_rejected",
+    "source_analysis_unauthorized", "source_analysis_rate_limited",
+    "source_analysis_timeout", "source_analysis_invalid_response",
+})
+
+
+class SourceAnalysisFailure(Exception):
+    """Only a stable classification crosses the adapter boundary."""
+
+    @classmethod
+    def from_exception(cls, exc: Exception) -> SourceAnalysisFailure:
+        status = getattr(exc, "status_code", None)
+        if isinstance(exc, TimeoutError) or "timeout" in type(exc).__name__.lower() or status in (408, 504):
+            return cls("source_analysis_timeout")
+        if status in (400, 422):
+            return cls("source_analysis_request_rejected")
+        if status in (401, 403):
+            return cls("source_analysis_unauthorized")
+        if status == 429:
+            return cls("source_analysis_rate_limited")
+        if isinstance(exc, (ValueError, IndexError, AttributeError, TypeError)):
+            return cls("source_analysis_invalid_response")
+        return cls("source_analysis_unavailable")
+
+
 class OpenAICompatibleSourceEvidenceAnalyzer:
     """Private OpenAI-compatible transport for one temporary verified image."""
 
@@ -299,8 +324,8 @@ class OpenAICompatibleSourceEvidenceAnalyzer:
             client = OpenAI(api_key=self.api_key, base_url=self.base_url, max_retries=0)
             data_url = f"data:{mime};base64,{base64.b64encode(content).decode('ascii')}"
             result = self._call(client, data_url)
-        except Exception:
-            return None
+        except Exception as exc:
+            raise SourceAnalysisFailure.from_exception(exc) from None
         return [result] if isinstance(result, dict) else None
 
     def _call(self, client: Any, data_url: str) -> dict[str, Any]:
@@ -317,7 +342,8 @@ class OpenAICompatibleSourceEvidenceAnalyzer:
         response = client.chat.completions.create(
             model=self.model,
             messages=[{"role": "user", "content": [{"type": "text", "text": instruction}, {"type": "image_url", "image_url": {"url": data_url}}]}],
-            response_format={"type": "json_object"}, temperature=0, timeout=self.timeout_seconds,
+            # Sampling defaults belong to the configured model and reasoning mode.
+            response_format={"type": "json_object"}, timeout=self.timeout_seconds,
             max_tokens=SOURCE_EVIDENCE_OUTPUT_TOKEN_BUDGET,
         )
         return semantic_response_from_text(str(response.choices[0].message.content or ""))

@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from .source_library import canonical_digest
-from .source_evidence import OpenAICompatibleSourceEvidenceAnalyzer
+from .source_evidence import OpenAICompatibleSourceEvidenceAnalyzer, SourceAnalysisFailure
 
 
 PHASE4_CAPABILITY = {
@@ -116,7 +116,9 @@ class DisabledEcommerceViewActivationIssuer:
 class ConfiguredEcommerceViewActivationIssuer:
     """A server-owned policy resolver paired with a typed evidence adapter."""
 
-    requirements_by_output_count: dict[int, tuple[dict[str, Any], ...]]
+    # Only explicitly injected historical contracts can resolve a fixed set.
+    # New commands supply observations to the existing creative planner.
+    requirements_by_output_count: dict[int, tuple[dict[str, Any], ...]] | None
     analyzer: EcommerceSourceEvidenceAnalyzer
     policy_authority: str = "v3_ecommerce_deliverable_policy"
     policy_version: str = "doc270_ecommerce_view_policy_v1"
@@ -125,7 +127,15 @@ class ConfiguredEcommerceViewActivationIssuer:
     def capability(self, *, project_id: str) -> dict[str, Any] | None:
         return dict(PHASE4_CAPABILITY) if self.enabled else None
 
+    @property
+    def uses_brain_selection(self) -> bool:
+        return self.requirements_by_output_count is None
+
     def supports_output_count(self, *, expected_output_count: int) -> bool:
+        if type(expected_output_count) is not int or expected_output_count < 1:
+            return False
+        if self.requirements_by_output_count is None:
+            return True
         requirements = self.requirements_by_output_count.get(expected_output_count)
         if not requirements or len(requirements) != expected_output_count:
             return False
@@ -149,9 +159,7 @@ class ConfiguredEcommerceViewActivationIssuer:
             or not self.supports_output_count(expected_output_count=expected_output_count)
         ):
             return None
-        requirements = self.requirements_by_output_count.get(expected_output_count)
-        if not requirements:
-            return None
+        requirements = (self.requirements_by_output_count or {}).get(expected_output_count, ())
         normalized_requirements = [dict(item) for item in requirements]
         evidence_profiles: list[dict[str, Any]] = []
         unavailable_entries = 0
@@ -162,6 +170,10 @@ class ConfiguredEcommerceViewActivationIssuer:
         for entry in entries:
             try:
                 analyzed = self.analyzer.analyze(project_id=project_id, entries=[dict(entry)])
+            except SourceAnalysisFailure:
+                # A failed observation cannot be repaired by substituting a
+                # different original. Do not spend another analysis call.
+                raise
             except Exception:
                 unavailable_entries += 1
                 continue
@@ -377,24 +389,14 @@ def issuer_from_environment() -> EcommerceViewActivationIssuer:
         or payload.get("enabled") is not True
     ):
         return DisabledEcommerceViewActivationIssuer()
-    raw_requirements = payload.get("requirements_by_output_count")
-    if not isinstance(raw_requirements, dict):
-        return DisabledEcommerceViewActivationIssuer()
-    try:
-        requirements = {
-            int(count): tuple(dict(item) for item in values)
-            for count, values in raw_requirements.items()
-            if isinstance(values, list) and int(count) > 0
-        }
-    except (TypeError, ValueError):
-        return DisabledEcommerceViewActivationIssuer()
-    if not requirements:
+    # Read old deployment files without ever deriving a view from a count.
+    if "requirements_by_output_count" in payload and not isinstance(payload["requirements_by_output_count"], dict):
         return DisabledEcommerceViewActivationIssuer()
     analyzer = _configured_production_analyzer()
     if analyzer is None:
         return DisabledEcommerceViewActivationIssuer()
     return ConfiguredEcommerceViewActivationIssuer(
-        requirements_by_output_count=requirements,
+        requirements_by_output_count=None,
         analyzer=analyzer,
         policy_authority=str(payload.get("policy_authority") or "v3_ecommerce_deliverable_policy"),
         policy_version=str(payload.get("policy_version") or "doc270_ecommerce_view_policy_v1"),
@@ -417,7 +419,7 @@ def ecommerce_view_activation_health() -> dict[str, str | bool]:
 def _configured_production_analyzer() -> EcommerceSourceEvidenceAnalyzer | None:
     """Build the repository-owned dynamic analyzer from deployment settings.
 
-    The policy file supplies only versioned deliverable requirements. It never
+    The policy file enables observation independently of output count. It never
     contains per-project references, assets, SHA values, or semantic profiles.
     Missing credentials/model/endpoint makes the E31 capability unavailable.
     """
@@ -432,10 +434,8 @@ def _configured_production_analyzer() -> EcommerceSourceEvidenceAnalyzer | None:
     preferred_protocol = "responses"
     if not all(isinstance(value, str) and value.strip() for value in (api_key, base_url, model)):
         api_key, base_url, model = _existing_v3_lab_vision_route()
-        # The existing LAB route is a V3-controlled Doubao/BytePlus visual
-        # route. Its Chat image JSON contract is certified independently;
-        # call it directly so a Responses attempt cannot consume the same
-        # source-analysis operation before the known-compatible protocol.
+        # This configured vision endpoint speaks Chat. It is independent
+        # of the creative planner's primary/backup chain.
         preferred_protocol = "chat"
     # E31 owns product deliverable policy, but its image observation transport
     # is the shared scenario-neutral source-evidence foundation.
