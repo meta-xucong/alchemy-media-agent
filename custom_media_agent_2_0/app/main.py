@@ -18,6 +18,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 
 from app.agents import AGENTS_SDK_AVAILABLE, CreativeManagerRuntime
+from app.agents.runtime import resolve_generation_result
 from app.config import ensure_runtime_dirs, settings
 from app.providers.evolinkai import EVOLINKAI_PROVIDER_ID
 from app.repositories import repository
@@ -725,10 +726,18 @@ def _run_view(request: Request) -> str:
 def _public_run(run, view: str):
     if not isinstance(run, CreativeRun):
         return run  # Admission without a snapshot has an identifier only.
+    # Older direct runs could claim success while their image was still queued.
+    # Correct the response only. A read must never save or resubmit a job.
+    if run.status == "completed":
+        projected = resolve_generation_result(run, run.generation_jobs)
+        if projected.status != run.status:
+            run = projected.model_copy(update={"updated_at": run.updated_at})
     # A stage's last progress update may predate the durable terminal state.
     summary = run.progress_summary
     status = "success" if run.status == "completed" else run.status
-    if summary and summary.get("status") != status and status in {"failed", "cancelled", "success", "blocked_by_policy"}:
+    if summary and summary.get("status") != status and (
+        status in {"failed", "cancelled", "success", "blocked_by_policy"} or summary.get("status") == "success"
+    ):
         run = run.model_copy(update={"progress_summary": {
             **summary, "status": status, "updated_at": run.updated_at.isoformat(),
         }})
@@ -756,13 +765,42 @@ def _submission_result(receipt: Receipt, owner: int | None):
         {**receipt.identifiers(), "status": "queued"}, status_code=202, headers={"Cache-Control": "no-store"})
 
 
+def _committed_direct_result(run: CreativeRun, owner: int | None) -> CreativeRun | None:
+    """The native job write can survive a crash immediately before the parent write."""
+    if not run.generation_jobs:
+        return None
+    jobs = []
+    for expected in run.generation_jobs:
+        job = repository.get_image_job(expected.job_id)
+        if (not job or job.job_id != expected.job_id or job.run_id != run.run_id
+                or job.veyra_user_id != owner or job.status not in {"completed", "failed", "cancelled"}
+                or (job.status == "completed" and not job.outputs)
+                or any(output.job_id != job.job_id for output in job.outputs)):
+            return None
+        jobs.append(job)
+    resolved = resolve_generation_result(run, jobs)
+    if owner is not None and not _run_owned_by(resolved, owner):
+        return None
+    return resolved.model_copy(update={"updated_at": max(job.updated_at for job in jobs)})
+
+
+def _needs_direct_check(run: CreativeRun) -> bool:
+    # Include old "completed" parents that still held an in-flight child when
+    # the owner exited. An already consistent result needs no further reads.
+    return run.status in {"generating", "reviewing", "safety_checking"} or (
+        run.status == "completed" and any(job.status in {"running", "queued"} for job in run.generation_jobs)
+    )
+
+
 def _direct_projection(snapshot, owner, image):
-    if snapshot.status not in ({"running"} if image else {"generating", "safety_checking"}):
+    if not (snapshot.status == "running" if image else _needs_direct_check(snapshot)):
         return snapshot
     identifier = snapshot.job_id if image else snapshot.run_id
     pending = _pending_direct(identifier, owner, image, running=True)
     if pending:
         from app.services import render_bridge_primary
+        if not image and (result := _committed_direct_result(snapshot, owner)) is not None:
+            return result
         # A frozen request belongs to the existing bridge reconciliation path.
         jobs = [snapshot] if image else snapshot.generation_jobs
         if not any(render_bridge_primary.load_frozen(job.job_id) for job in jobs):
@@ -901,22 +939,7 @@ async def _save_direct_bridge_run_projection(run: CreativeRun, job):
         return run
     jobs = list(run.generation_jobs)
     jobs[matches[0]] = job
-    if job.status == "completed" and all(item.status == "completed" for item in jobs):
-        status = "completed"
-        next_actions = ["Review generated outputs."]
-    elif job.status in {"failed", "cancelled"}:
-        status = "failed"
-        next_actions = [str((job.error or {}).get("message") or "Render Bridge image generation failed.")]
-    else:
-        status = "generating"
-        next_actions = ["Waiting for the existing Render Bridge task to finish."]
-    updated = run.model_copy(update={
-        "status": status,
-        "generation_jobs": jobs,
-        "prompt_plan": job.prompt_plan,
-        "next_actions": next_actions,
-        "updated_at": job.updated_at,
-    })
+    updated = resolve_generation_result(run, jobs)
     return await _run_sqlite_api_call(repository.save_creative_run, updated)
 
 
@@ -1172,7 +1195,7 @@ async def get_creative_run(
     if not run or run.run_id != run_id or (settings.veyra_auth_enabled and not _run_owned_by(run, user_id)):
         raise HTTPException(status_code=404, detail={"error_code": "run_not_found", "message": "Creative run not found."})
     response.headers["Cache-Control"] = "private, no-store"
-    if run.status in {"generating", "safety_checking"}:
+    if _needs_direct_check(run):
         run = await _run_sqlite_read_api_call(_direct_projection, run, user_id, False)
     return _public_run(run, view)
 

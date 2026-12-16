@@ -924,10 +924,11 @@ def test_success_checkpoint_restores_all_completed_jobs_without_generation_or_re
     assert row["result_json"]
 
 
-def test_image_generation_persists_checkpoint_with_completed_job(tmp_path: Path, monkeypatch) -> None:
+@pytest.mark.parametrize("empty", [False, True])
+def test_image_generation_persists_checkpoint_with_completed_job(tmp_path: Path, monkeypatch, empty) -> None:
     import asyncio
 
-    from app.providers.images.base import V2ImageProviderResult
+    from app.providers.images.base import V2ImageProviderOutput, V2ImageProviderResult
     from app.repositories import repository
     from app.schemas import CreateImageJobRequest, ImageJob, ImagePromptPlan
     from app.services import generation
@@ -957,9 +958,14 @@ def test_image_generation_persists_checkpoint_with_completed_job(tmp_path: Path,
         name = "fake_image"
 
         async def generate(self, _request):
-            return V2ImageProviderResult(provider=self.name, model="fake-v1", outputs=[])
+            outputs = [] if empty else [V2ImageProviderOutput(b64_json="fixture")]
+            return V2ImageProviderResult(provider=self.name, model="fake-v1", outputs=outputs)
 
     monkeypatch.setattr(generation, "get_v2_image_provider", lambda _hint: asyncio.sleep(0, result=FakeProvider()))
+    monkeypatch.setattr(generation, "save_provider_output",
+                        lambda **kw: kw["output"].model_copy(update={"url": "/offline.png"}))
+    monkeypatch.setattr(generation, "review_image_job", lambda job: job)
+    monkeypatch.setattr(generation, "persist_image_job_history", lambda job: None)
     monkeypatch.setattr(generation, "_should_bill_veyra", lambda *_args, **_kwargs: False)
     request = CreateImageJobRequest(run_id=run_id, prompt_plan=plan, provider_hint="fake_image")
     generating_run = _run(run_id).model_copy(update={"generation_jobs": [running_job]})
@@ -969,7 +975,11 @@ def test_image_generation_persists_checkpoint_with_completed_job(tmp_path: Path,
         job = asyncio.run(generation.create_image_job(request, job_id=running_job.job_id, created_at=now))
         checkpoint = task_queue.get_success_checkpoint(claim)
 
-    assert job.status == "completed"
+    if empty:
+        assert checkpoint is None
+        assert job.status == "failed" and job.error["retryable"] is False
+        return
+    assert job.status == "completed" and len(job.outputs) == 1
     assert checkpoint is not None and checkpoint.status == "completed"
     assert len(checkpoint.generation_jobs) == 1
     assert checkpoint.generation_jobs[0].job_id == running_job.job_id
@@ -1038,6 +1048,8 @@ def test_multijob_checkpoint_waits_until_every_generation_job_is_complete(tmp_pa
     truncated_run = _run(run_id).model_copy(
         update={"status": "completed", "generation_jobs": [first, completed_current]}
     )
+    with pytest.raises(ValueError, match="without outputs"):
+        task_queue._decode_success_checkpoint(task_queue._encode_success_checkpoint(truncated_run))
     envelope = json.loads(task_queue._encode_success_checkpoint(truncated_run))
     envelope["run"]["generation_jobs"] = envelope["run"]["generation_jobs"][:1]
     with pytest.raises(ValueError, match="manifest does not match"):

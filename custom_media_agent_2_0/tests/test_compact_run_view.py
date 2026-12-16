@@ -76,6 +76,20 @@ def test_compact_projection_does_not_change_original(client, monkeypatch, histor
         assert client.get(path).json() == original
 
 
+@pytest.mark.parametrize("view", ["full", "compact"])
+@pytest.mark.parametrize("condition,expected", [("missing", "failed"), ("review", "reviewing")])
+def test_completed_snapshot_requires_delivered_children(client, monkeypatch, view, condition, expected):
+    run = saved_run()
+    if condition == "missing":
+        run.generation_jobs = []
+    else:
+        run.generation_jobs[0].outputs[0].review.analysis_mode = "vision_pending"
+    monkeypatch.setattr(main, "get_run_snapshot", lambda rid: run)
+    data = client.get(URL + "?view=" + view).json()
+    assert data["status"] == data["progress_summary"]["status"] == expected
+    assert run.status == "completed"
+
+
 @pytest.mark.parametrize("status", ["created", "planning", "reviewing", "generating", "waiting_for_user",
                                     "failed", "cancelled", "blocked_by_policy"])
 def test_status_and_errors_are_not_reinterpreted(client, monkeypatch, status):

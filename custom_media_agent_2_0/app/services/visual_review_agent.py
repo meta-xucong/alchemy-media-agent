@@ -324,7 +324,7 @@ async def review_generated_job(job: ImageJob) -> ImageJob:
         try:
             if not settings.output_review_agent_enabled:
                 raise ValueError("review_disabled")
-            content = _review_content(output, job)
+            content = await asyncio.to_thread(_review_content, output, job)
             delivery = job.prompt_plan.user_variables.get("reference_delivery") or {}
             field_count = len(delivery.get("source_evidence") or [])
             if not models:

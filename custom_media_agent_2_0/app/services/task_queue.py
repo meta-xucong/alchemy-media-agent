@@ -1194,6 +1194,8 @@ def _validate_success_checkpoint_run(
         raise ValueError("The V2 task success checkpoint contains duplicate generation jobs.")
     if any(job.status != "completed" for job in run.generation_jobs):
         raise ValueError("The V2 task success checkpoint contains an unfinished generation job.")
+    if any(not job.outputs for job in run.generation_jobs):
+        raise ValueError("The V2 task success checkpoint contains a job without outputs.")
     if any(job.run_id != run.run_id for job in run.generation_jobs):
         raise ValueError("The V2 task success checkpoint contains a job from another run.")
     output_ids: list[str] = []

@@ -12,7 +12,7 @@ from fastapi.testclient import TestClient
 
 from app import main
 from app.repositories.memory import InMemoryV2Repository, utc_now
-from app.schemas import CreateCreativeRunRequest, ImageJob
+from app.schemas import CreateCreativeRunRequest, ImageJob, ImageOutput, ImagePromptPlan
 from app.services import generation, queue_worker, task_queue as queue
 
 ROOT = "/api/v2"
@@ -36,15 +36,23 @@ def isolated(tmp_path, monkeypatch):
         calls.append(identifier)
         debits.append(generation._billing_idempotency_key(SimpleNamespace(key="fixture"), identifier))
 
+    def delivered(run):
+        bill(run.run_id)
+        now = utc_now()
+        job_id = "job_" + run.run_id
+        output = ImageOutput(output_id="out_" + job_id, job_id=job_id, url="/fixture.png", created_at=now)
+        job = ImageJob(job_id=job_id, run_id=run.run_id, status="completed", veyra_user_id=25,
+                       prompt_plan=ImagePromptPlan(**PLAN["prompt_plan"]), provider_id="offline",
+                       model="fixture", outputs=[output], created_at=now, updated_at=now)
+        return run.model_copy(update={"generation_jobs": [job], "status": "completed"})
+
     async def direct(body, *, run_id=None):
         run = main.creative_manager.build_queued_run(body)
         run.run_id = run_id or run.run_id
-        bill(run.run_id)
-        return repo.save_creative_run(run.model_copy(update={"status": "completed"}))
+        return repo.save_creative_run(delivered(run))
 
     async def queued(body, run_id):
-        bill(run_id)
-        return queue.get_run_snapshot(run_id).model_copy(update={"status": "completed"})
+        return delivered(queue.get_run_snapshot(run_id))
 
     async def image(body, *, job_id=None):
         identifier = job_id or str(uuid4())
@@ -271,6 +279,48 @@ def test_interruption_after_handoff_and_old_receipts_never_redispatch(isolated, 
     assert f.client.get(IMAGE + "/job_legacy").json()["status"] == "pending_confirmation"
     assert not asyncio.run(main._recover_direct_submission("legacy"))
     assert len(f.calls) == len(f.debits) == 1
+
+
+@pytest.mark.parametrize("binding", ["original", "legacy", "other_user", "other_run", "other_output"])
+def test_direct_interruption_after_child_commit_only_exposes_bound_delivery(isolated, monkeypatch, binding):
+    from app.services import render_bridge_primary
+
+    f = isolated
+    monkeypatch.setattr(render_bridge_primary, "load_frozen", lambda *a: None)
+
+    async def interrupted(body, *, run_id):
+        job = ImageJob(job_id="original", run_id=run_id, status="running", veyra_user_id=25,
+                       prompt_plan=ImagePromptPlan(**PLAN["prompt_plan"]), model="fixture", provider_id="api",
+                       created_at=utc_now(), updated_at=utc_now())
+        queue.persist_claimed_operation(lambda: main.repository.save_image_job(job))
+        run = main.creative_manager.build_queued_run(body).model_copy(update={
+            "run_id": run_id, "status": "completed" if binding == "legacy" else "generating",
+            "generation_jobs": [job]})
+        main.repository.save_creative_run(run)
+        f.calls.append(job.job_id)
+        f.debits.append(job.job_id)
+        output = ImageOutput(output_id="paid", job_id="other" if binding == "other_output" else job.job_id,
+                             url="/paid.png", created_at=utc_now())
+        main.repository.save_image_job(job.model_copy(update={
+            "status": "completed", "outputs": [output], "veyra_user_id": 26 if binding == "other_user" else 25,
+            "run_id": "other" if binding == "other_run" else run_id}))
+        raise RuntimeError("lost parent write")
+
+    monkeypatch.setattr(main.creative_manager, "run", interrupted)
+    with pytest.raises(RuntimeError, match="lost parent write"):
+        f.client.post(RUN, headers=f.headers, json=REQUEST)
+    rid = f.client.get(f.lookup).json()["run_id"]
+    for response in (f.client.get(RUN + "/" + rid), f.client.get(RUN + "/" + rid + "?view=compact"),
+                     f.client.post(RUN + "/async", headers=f.headers, json=REQUEST)):
+        data = response.json()
+        assert data["run_id"] == rid
+        if binding in {"original", "legacy"}:
+            assert data["status"] == "completed"
+            assert data["generation_jobs"][0]["outputs"][0]["output_id"] == "paid"
+        else:
+            assert data["status"] == "pending_confirmation" and "paid.png" not in response.text
+    assert main.repository.get_creative_run(rid).generation_jobs[0].status == "running"
+    assert f.calls == f.debits == ["original"] and not queue.pending_direct_ids()
 
 
 def test_orphaned_running_api_is_not_a_receipt_for_resubmission(isolated, monkeypatch):

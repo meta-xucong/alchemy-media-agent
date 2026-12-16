@@ -791,6 +791,169 @@ def test_expired_bridge_task_is_terminal_but_same_queue_task_can_resume(isolated
         assert conn.execute("SELECT status FROM v2_tasks WHERE task_id=?", (task_id,)).fetchone()[0] == "completed"
 
 
+@pytest.mark.parametrize("boundary", ["planning", "bridge_wait", "publishing", "disconnect"])
+def test_direct_run_keeps_other_routes_live_and_waits_for_pixels(isolated, monkeypatch, boundary):
+    """One ASGI loop, one direct admission, an unrelated V1 billing read and a reconnect."""
+    from dataclasses import replace
+    from threading import Event
+    from uuid import uuid4
+
+    import httpx
+    from app import main
+    from app.agents import runtime
+    from app.schemas import CreativeOrchestratorDecision
+
+    key = str(uuid4())
+    endpoint = "/api/v2/creative/runs"
+    body = {"user_prompt": "A blue vase", "output": {"count": 1}}
+    started, release = Event(), Event()
+    released, debits = [], []
+    waiting, deliver = asyncio.Event(), asyncio.Event()
+    resume = main._resume_direct_bridge_run
+    save_output = generation.save_provider_output
+
+    def save(*args, **kwargs):
+        if boundary == "publishing":
+            started.set()
+            released.append(release.wait(timeout=3))
+        return save_output(*args, **kwargs)
+
+    def plan(**kwargs):
+        assert task_queue.current_lease_token.get() == task_queue._DIRECT_START.get().token
+        if boundary != "publishing":
+            started.set()
+        if boundary in {"planning", "disconnect"}:
+            released.append(release.wait(timeout=3))
+        kwargs["progress_callback"]({"stage": "compose", "status": "success"})
+        return CreativeOrchestratorDecision(
+            decision_id="fixture", provider="claude-code", mode=kwargs["fallback_mode"], created_at=generation.utc_now(),
+            case_retrieval_plan=kwargs["fallback_retrieval_plan"], final_prompt=body["user_prompt"])
+
+    async def wait_for_delivery(run):
+        if boundary == "publishing":
+            return run
+        assert run.generation_jobs[0].status == "queued"
+        waiting.set()
+        await deliver.wait()
+        isolated.pending = False
+        return await resume(run)
+
+    async def balance(**kwargs):
+        pass
+
+    class Wallet:
+        async def debit(self, **kwargs):
+            debits.append(kwargs["idempotency_key"])
+            return SimpleNamespace(**kwargs, balance_after=10, replayed=False)
+
+    isolated.pending = boundary != "publishing"
+    rule = SimpleNamespace(key="alchemy:v2", source="v2", charge_amount=1)
+    monkeypatch.setattr(main, "settings", replace(main.settings, veyra_auth_enabled=True))
+    monkeypatch.setattr(main, "verify_session_token", lambda _: 17)
+    monkeypatch.setattr(main, "get_billing_settings", lambda k: {"enabled": True, "charge_amount": 1})
+    monkeypatch.setattr(main, "_DIRECT_BRIDGE_RESUME_POLL_SECONDS", 0)
+    monkeypatch.setattr(main, "_resume_direct_bridge_run", wait_for_delivery)
+    monkeypatch.setattr(main.creative_manager, "_search_cases", lambda *a, **kw: SimpleNamespace(cases=[]))
+    monkeypatch.setattr(runtime, "orchestrate_creative_request", plan)
+    monkeypatch.setattr(generation, "save_provider_output", save)
+    monkeypatch.setattr(generation, "get_billing_rule", lambda _: rule)
+    monkeypatch.setattr(generation, "_should_bill_veyra", lambda *a, **k: True)
+    monkeypatch.setattr(generation, "_ensure_veyra_balance", balance)
+    monkeypatch.setattr(generation, "VeyraSub2APIClient", Wallet)
+    monkeypatch.setattr(generation, "record_veyra_usage", lambda *_: None)
+
+    async def simulate():
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=main.app), base_url="http://test",
+                                     headers={"Authorization": "Bearer fixture"}) as client:
+            async def post():
+                return await client.post(endpoint, json=body, headers={"Idempotency-Key": key})
+
+            first = asyncio.create_task(post())
+            try:
+                assert await asyncio.to_thread(started.wait, 5)
+                if boundary == "disconnect":
+                    first.cancel()
+                billing = await client.get("/api/v2/veyra/billing/settings/public?rule_key=alchemy:v1")
+                receipt = await client.get("/api/v2/creative/submissions/" + key)
+                assert billing.status_code == receipt.status_code == 200
+                rid = receipt.json()["run_id"]
+                if boundary == "disconnect":
+                    replay = (await post()).json()
+                    assert replay["run_id"] == rid and replay["status"] == "composing_prompt"
+                    assert not isolated.calls and not debits
+                release.set()
+                if boundary != "publishing":
+                    await asyncio.wait_for(waiting.wait(), timeout=5)
+                if boundary == "bridge_wait":
+                    saved = repository.get_creative_run(rid)
+                    assert saved.status == "generating"
+                    for response in (await client.get(endpoint + "/" + rid),
+                                     await client.get(endpoint + "/" + rid + "?view=compact"), await post()):
+                        data = response.json()
+                        assert data["status"] == "generating" and data["run_id"] == rid
+                        assert data["generation_jobs"][0]["status"] == "queued"
+                        assert data.get("progress_summary", {}).get("status") != "success"
+                    assert not debits
+            finally:
+                release.set()
+                deliver.set()
+                if boundary == "disconnect":
+                    with pytest.raises(asyncio.CancelledError):
+                        await asyncio.wait_for(first, timeout=5)
+                else:
+                    done = (await asyncio.wait_for(first, timeout=5)).json()
+            if boundary == "disconnect":
+                done = (await client.get(endpoint + "/" + rid)).json()
+            assert done["status"] == "completed" and done["run_id"] == rid
+            if boundary != "bridge_wait":
+                assert released == [True], f"billing and receipt reads stalled behind {boundary}"
+            child = done["generation_jobs"][0]
+            assert child["status"] == "completed" and len(child["outputs"]) == 1
+            assert (await post()).json()["generation_jobs"][0]["job_id"] == child["job_id"]
+            assert len(isolated.created_units) == len(debits) == len(isolated.acks) == 1
+
+    asyncio.run(simulate())
+
+
+def _delivered_job(job):
+    from app.schemas import ImageOutput
+
+    now = generation.utc_now()
+    output = ImageOutput(job_id=job.job_id, output_id="out_" + job.job_id, url="/output.png", created_at=now)
+    return job.model_copy(update={"status": "completed", "outputs": [output], "error": None, "updated_at": now})
+
+
+@pytest.mark.parametrize("child,expected", [
+    ("queued", "generating"), ("running", "generating"), ("cancelled", "cancelled"),
+    ("failed", "failed"), ("empty", "failed"), ("completed", "completed"),
+])
+def test_parent_requires_every_child_to_deliver_on_read_and_resume(isolated, child, expected):
+    from app import main
+    from app.schemas import CreativeRun, ImageJob
+
+    now = generation.utc_now()
+    job = ImageJob(job_id="a", run_id="root", status="queued", provider_id="render_bridge",
+                   model="offline", prompt_plan=request().prompt_plan, created_at=now, updated_at=now)
+    other = job.model_copy(update={"job_id": "b", "status": "completed" if child == "empty" else child})
+    if child == "completed":
+        other = _delivered_job(other)
+    if child == "queued":
+        other.error = {"error_code": "bridge_finalization_wait", "retryable": True}
+    # Simulate the contradictory snapshot persisted by the previous release.
+    legacy = CreativeRun(run_id="root", status="completed", mode="smart_enhance", intent_summary="fixture",
+                         trace_id="trace", generation_jobs=[_delivered_job(job), other],
+                         progress_summary={"status": "success"}, created_at=now, updated_at=now)
+    for view in ("compact", "full"):
+        public = main._public_run(legacy, view)
+        data = public if isinstance(public, dict) else public.model_dump()
+        assert data["status"] == expected
+        assert (data["progress_summary"]["status"] == "success") == (expected == "completed")
+    assert legacy.status == "completed"  # read-only
+    saved = asyncio.run(main._save_direct_bridge_run_projection(legacy, _delivered_job(job)))
+    assert saved.status == expected
+    assert not isolated.calls
+
+
 def test_sync_creative_run_resumes_same_direct_bridge_job_and_updates_projection(isolated, monkeypatch):
     from app import main
     from app.schemas import CreateCreativeRunRequest, CreativeRun, ImageJob
@@ -808,7 +971,7 @@ def test_sync_creative_run_resumes_same_direct_bridge_job_and_updates_projection
         "qr": False, "queue_task_id": None}
     monkeypatch.setattr(bridge, "load_frozen", lambda job_id=None: frozen)
     monkeypatch.setattr(main, "_DIRECT_BRIDGE_RESUME_POLL_SECONDS", 0)
-    completed = job.model_copy(update={"status": "completed", "error": None, "updated_at": generation.utc_now()})
+    completed = _delivered_job(job)
 
     async def create_image_job(frozen_request, *, job_id, created_at, _qr_preservation_enabled):
         assert frozen_request.run_id == req.run_id
@@ -883,7 +1046,7 @@ def test_direct_bridge_resume_updates_repository_run_projection(isolated, monkey
     repository.save_creative_run(run)
     frozen = {"job_id": job.job_id, "request": req.model_dump(mode="json"), "created_at": now.isoformat(),
         "qr": False, "queue_task_id": None}
-    completed = job.model_copy(update={"status": "completed", "error": None, "updated_at": generation.utc_now()})
+    completed = _delivered_job(job)
 
     async def create_image_job(frozen_request, *, job_id, _resume_only):
         assert _resume_only is True

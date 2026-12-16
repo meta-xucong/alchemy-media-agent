@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from datetime import datetime, timezone
 
 from app.config import settings
@@ -286,12 +287,19 @@ async def create_image_job(
         current = repository.get_image_job(job_id)
         if current is not None and current.status == "cancelled":
             return current
+    if not result.outputs:
+        # An empty provider response proves neither delivery nor safe replay.
+        error = V2ImageProviderError("Image provider returned no outputs. Check the original task.",
+                                     provider=result.provider)
+        error.code = "provider_empty_output"
+        return _save_job(_failed_job(request, provider_id=result.provider, error=error,
+                                     job_id=job_id, created_at=created_at))
     debit_arguments = {
         "user_id": int(request.veyra_user_id or 0),
         "amount": image_charge_total(billing_rule.charge_amount, len(result.outputs)),
         "idempotency_key": _billing_idempotency_key(billing_rule, job_id),
         "source": billing_rule.source, "reference_id": _billing_reference_id(job_id),
-    } if billing_required and result.outputs else None
+    } if billing_required else None
     if frozen:
         finalization = task_queue.begin_bridge_finalization(job_id, debit_arguments)
         if finalization is None:
@@ -348,8 +356,10 @@ async def create_image_job(
         return saved
 
     try:
-        saved = task_queue.persist_claimed_operation(
-            persist_result,
+        # Decoding, thumbnails and history are synchronous. Keep the claim,
+        # native save and success checkpoint together in the same thread.
+        saved = await asyncio.to_thread(
+            task_queue.persist_claimed_operation, persist_result,
             on_persisted=task_queue.checkpoint_completed_generation,
         )
         if frozen and saved.status == "completed":
@@ -377,7 +387,8 @@ async def finish_image_review(job: ImageJob) -> ImageJob:
             raise task_queue.StaleTaskClaim("The reviewed output identities changed.")
         return _save_job_unfenced(reviewed)
 
-    return task_queue.persist_claimed_operation(persist_review, on_persisted=task_queue.checkpoint_completed_generation)
+    return await asyncio.to_thread(task_queue.persist_claimed_operation, persist_review,
+                                   on_persisted=task_queue.checkpoint_completed_generation)
 
 
 async def finish_run_reviews(run):

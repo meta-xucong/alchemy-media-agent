@@ -1,8 +1,12 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import re
+from concurrent.futures import ThreadPoolExecutor
+from contextvars import copy_context
 from datetime import datetime
+from functools import partial
 from typing import Any
 
 from app.config import settings
@@ -13,6 +17,7 @@ from app.schemas import (
     CreateCreativeRunRequest,
     CreateImageJobRequest,
     CreativeRun,
+    ImageJob,
     ImagePromptPlan,
     SearchPromptCasesRequest,
 )
@@ -28,6 +33,11 @@ from app.services.safety import run_safety_check
 from app.services.structured_templates import CASE_PREFIX as STRUCTURED_CASE_PREFIX
 from app.services import task_queue
 from app.services.task_queue import update_task_snapshot
+
+# Isolate blocking OCR and planning from both the event loop and the SQLite
+# executor. The cross-process capacity lease is still the admission authority.
+_PLANNERS = ThreadPoolExecutor(max_workers=settings.max_concurrent_image_generations,
+                              thread_name_prefix="v2-planner")
 
 EDIT_SOURCE_REQUIRED = "请上传并选定要修改的原图，或选用一张历史图片。若要生成新图，请写明新图需求。"
 
@@ -95,10 +105,7 @@ class CreativeManagerRuntime:
                 job = await create_image_job(bridge_primary.frozen_request(frozen),
                     job_id=frozen["job_id"], created_at=datetime.fromisoformat(frozen["created_at"]),
                     _qr_preservation_enabled=frozen["qr"])
-                resumed = existing.model_copy(update={
-                    "status": "completed" if job.status == "completed" else "failed",
-                    "generation_jobs": [job], "prompt_plan": job.prompt_plan, "updated_at": utc_now(),
-                    "next_actions": ["Review generated outputs." if job.status == "completed" else _image_job_failure_action(job)]})
+                resumed = resolve_generation_result(existing, [job])
                 return task_queue.persist_claimed_operation(lambda: repository.save_creative_run(resumed))
             return await self._run_deterministic_manager(
                 request,
@@ -204,6 +211,46 @@ class CreativeManagerRuntime:
         trace_id: str | None = None,
         created_at=None,
     ) -> CreativeRun:
+        prepare = partial(self._prepare_run, request, run_id=run_id, trace_id=trace_id, created_at=created_at)
+        # Queue workers already run on their own thread. Direct requests must
+        # retain the original lease and admission for every planner callback.
+        if task_queue.current_claim() is not None:
+            prepared = prepare()
+        else:
+            prepared = await asyncio.get_running_loop().run_in_executor(_PLANNERS, copy_context().run, prepare)
+        if isinstance(prepared, CreativeRun):
+            return prepared
+
+        plan, image_request = prepared
+        running = await create_running_image_job(image_request)
+        self._persist_stage(plan.model_copy(update={
+            "status": "generating", "generation_jobs": [running], "updated_at": utc_now(),
+            "next_actions": ["Submitting the final prompt and required reference images to the selected image provider."],
+        }))
+        job = running
+        if running.status == "running":
+            job = await create_image_job(
+                image_request,
+                _qr_preservation_enabled=image_request.prompt_plan.user_variables.get("qr_preservation_enabled") is True,
+                job_id=running.job_id,
+                created_at=running.created_at,
+            )
+        result = resolve_generation_result(plan, [job])
+        if result.status == "completed":
+            self._persist_stage(result.model_copy(update={
+                "status": "reviewing",
+                "next_actions": ["Reviewing outputs and saving them into the independent V2 history."],
+            }))
+        return task_queue.persist_claimed_operation(lambda: repository.save_creative_run(result))
+
+    def _prepare_run(
+        self,
+        request: CreateCreativeRunRequest,
+        *,
+        run_id: str | None,
+        trace_id: str | None,
+        created_at,
+    ) -> CreativeRun | tuple[CreativeRun, CreateImageJobRequest]:
         created = created_at or utc_now()
         run_id = run_id or new_id("run")
         trace_id = trace_id or new_id("trace")
@@ -391,7 +438,7 @@ class CreativeManagerRuntime:
             orchestrator_decision=orchestrator_decision,
             asset_context=asset_context,
         )
-        self._save_run_stage(
+        plan = self._save_run_stage(
             request,
             run_id=run_id,
             trace_id=trace_id,
@@ -413,10 +460,8 @@ class CreativeManagerRuntime:
             selected_cases=selected_cases,
         )
 
-        generation_jobs = []
+        plan = plan.model_copy(update={"safety_decision": safety_decision})
         input_images = provider_input_images_from_context(asset_context)
-        status = "completed"
-        next_actions = ["Review generated outputs and select a favorite or request revisions."]
         if safety_decision.decision == "blocked":
             status = "blocked_by_policy"
             next_actions = ["Revise the request to remove blocked content."]
@@ -437,76 +482,9 @@ class CreativeManagerRuntime:
                 input_images=input_images,
                 veyra_user_id=request.veyra_user_id,
             )
-            running_job = await create_running_image_job(image_request)
-            generation_jobs.append(running_job)
-            self._save_run_stage(
-                request,
-                run_id=run_id,
-                trace_id=trace_id,
-                created_at=created,
-                status="generating",
-                mode=mode,
-                case_retrieval_plan=retrieval_plan,
-                selected_cases=selected_cases,
-                prompt_plan=prompt_plan,
-                safety_decision=safety_decision,
-                orchestrator_decision=orchestrator_decision,
-                generation_jobs=generation_jobs,
-                next_actions=["Submitting the final prompt and required reference images to the selected image provider."],
-                progress_events=progress_events,
-                progress_summary=progress_summary,
-            )
-            job = running_job
-            if running_job.status != "failed":
-                job = await create_image_job(
-                    image_request,
-                    _qr_preservation_enabled=prompt_plan.user_variables.get("qr_preservation_enabled") is True,
-                    job_id=running_job.job_id,
-                    created_at=running_job.created_at,
-                )
-            generation_jobs = [job]
-            if job.status == "failed":
-                status = "failed"
-                next_actions = [_image_job_failure_action(job)]
-            else:
-                self._save_run_stage(
-                    request,
-                    run_id=run_id,
-                    trace_id=trace_id,
-                    created_at=created,
-                    status="reviewing",
-                    mode=mode,
-                    case_retrieval_plan=retrieval_plan,
-                    selected_cases=selected_cases,
-                    prompt_plan=prompt_plan,
-                    safety_decision=safety_decision,
-                    orchestrator_decision=orchestrator_decision,
-                    generation_jobs=generation_jobs,
-                    next_actions=["Reviewing outputs and saving them into the independent V2 history."],
-                    progress_events=progress_events,
-                    progress_summary=progress_summary,
-                )
+            return plan, image_request
 
-        final_prompt_plan = generation_jobs[0].prompt_plan if generation_jobs else prompt_plan
-        run = CreativeRun(
-            veyra_user_id=request.veyra_user_id,
-            run_id=run_id,
-            status=status,  # type: ignore[arg-type]
-            mode=mode,  # type: ignore[arg-type]
-            intent_summary=summarize_intent(request.user_prompt),
-            case_retrieval_plan=retrieval_plan,
-            selected_cases=selected_cases,
-            prompt_plan=final_prompt_plan,
-            safety_decision=safety_decision,
-            orchestrator_decision=orchestrator_decision,
-            generation_jobs=generation_jobs,
-            trace_id=trace_id,
-            next_actions=next_actions,
-            progress_events=progress_events,
-            progress_summary=progress_summary,
-            created_at=created,
-            updated_at=utc_now(),
-        )
+        run = plan.model_copy(update={"status": status, "next_actions": next_actions, "updated_at": utc_now()})
         return task_queue.persist_claimed_operation(lambda: repository.save_creative_run(run))
 
     def _save_run_stage(
@@ -547,6 +525,10 @@ class CreativeManagerRuntime:
             created_at=created_at,
             updated_at=utc_now(),
         )
+        return self._persist_stage(run)
+
+    @staticmethod
+    def _persist_stage(run: CreativeRun) -> CreativeRun:
         claim = task_queue.current_claim()
         if claim is not None and not update_task_snapshot(run, claim=claim):
             raise task_queue.StaleTaskClaim("The V2 task claim was superseded before run progress was saved.")
@@ -881,6 +863,32 @@ def _claude_required_failure_message(orchestrator_decision) -> str | None:
             "image generation was stopped instead of using a deterministic creative fallback."
         )
     return None
+
+
+def resolve_generation_result(run: CreativeRun, jobs: list[ImageJob]) -> CreativeRun:
+    """Derive the parent outcome from its children without advancing any of them."""
+    failed = next((job for job in jobs if job.status == "failed"), None)
+    if failed is not None:
+        # Retryable queue failures must still reach the queue worker's retry policy.
+        status, action = "failed", _image_job_failure_action(failed)
+    elif any(job.status == "cancelled" for job in jobs):
+        status, action = "cancelled", "Image generation was cancelled."
+    elif any(job.status in {"queued", "running"} for job in jobs):
+        status, action = "generating", "Waiting for the existing image task to finish."
+    elif not jobs or any(
+        job.status != "completed" or not job.outputs or job.run_id not in {None, run.run_id}
+        or any(output.job_id != job.job_id for output in job.outputs) for job in jobs
+    ):
+        status, action = "failed", "No matching image delivery. Check the original task before starting another."
+    elif any(output.review and output.review.analysis_mode == "vision_pending"
+             for job in jobs for output in job.outputs):
+        status, action = "reviewing", "Waiting for the review of the existing outputs."
+    else:
+        status, action = "completed", "Review generated outputs and select a favorite or request revisions."
+    return run.model_copy(update={
+        "status": status, "generation_jobs": jobs, "next_actions": [action],
+        "prompt_plan": jobs[0].prompt_plan if jobs else run.prompt_plan, "updated_at": utc_now(),
+    })
 
 
 def _image_job_failure_action(job) -> str:
