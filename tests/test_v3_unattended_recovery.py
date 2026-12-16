@@ -27,7 +27,7 @@ class WorkerStopped(BaseException):
 
 
 @pytest.fixture
-def offline_worker(tmp_path, monkeypatch):
+def offline_worker(tmp_path, monkeypatch, request):
     config = tmp_path / "primary.json"
     config.write_text(json.dumps(dict(schema_version="1", mode="enabled", profiles=["codex-image"],
                                       base_url="https://offline.invalid", workspace="offline")), encoding="utf-8")
@@ -81,12 +81,15 @@ def offline_worker(tmp_path, monkeypatch):
     monkeypatch.setattr(main, "_v3_generation_executor",
                         SimpleNamespace(submit=lambda f, *args: queue.append((f, args))))
     handlers = boot()
-    project = dict(user_goal="Two lake illustrations", primary_template_id="general_template")
+    count = getattr(request, "param", 2)
+    project = dict(user_goal="One lake illustration" if count == 1 else "Two lake illustrations",
+                   primary_template_id="general_template")
     pid = handlers.post_projects(main._v3_payload_with_veyra_owner(project, 41))["project"]["project_id"]
-    meta = dict(veyra_user_id=41, require_real_images=True, requested_image_count=2, requested_image_size="1:1",
+    meta = dict(veyra_user_id=41, require_real_images=True, requested_image_count=count, requested_image_size="1:1",
                 v3_user_initiated_generation=True, disable_visual_auto_retry=True)
     auto = dict(quality_mode="standard", metadata=meta)
-    body = dict(user_input="Two separate square prints of a boat, first sunrise, then sunset.",
+    body = dict(user_input="Single square print of a boat." if count == 1 else
+                "Two separate square prints of a boat, first sunrise, then sunset.",
                 template_id="general_template", use_project_context=True, uploaded_asset_ids=[], metadata=meta)
     status = handlers.post_project_job(pid, main._v3_project_job_payload_with_auto_generate_intent(body, auto))
     job = status["job_id"]
@@ -159,11 +162,16 @@ def test_only_accepted_executor_work_survives_queued_restart(offline_worker):
     assert len(w.calls) == len(set(w.calls)) == 2
 
 
-@pytest.mark.parametrize("boundary", ["review", "vision_unavailable", "debit", "charged", "lost_file"])
+@pytest.mark.parametrize("offline_worker,boundary", [
+    (2, "review"), (2, "vision_unavailable"), (2, "debit"), (2, "charged"), (2, "lost_file"),
+    (1, "charged"), (1, "lost_file"), (1, "no_timeout"), (1, "wrong_owner"), (1, "wrong_attempt"),
+    (1, "cancelled"), (1, "unpaid"), (1, "same_runtime"),
+], indirect=["offline_worker"])
 def test_restart_finalizing_never_reenters_generation(offline_worker, monkeypatch, boundary):
     from app.services.image_recovery import tasks
 
     w = offline_worker
+    count = w.auto["metadata"]["requested_image_count"]
     assert main._start_v3_project_generation_background(w.project, w.job, w.auto)
 
     def approve_offline(service):
@@ -183,7 +191,7 @@ def test_restart_finalizing_never_reenters_generation(offline_worker, monkeypatc
             w.debits.append(args)
         raise WorkerStopped
 
-    if boundary in {"charged", "lost_file"}:
+    if count == 1 or boundary in {"charged", "lost_file"}:
         approve_offline(w.service)
         monkeypatch.setattr(w.service, "_persist_output_store_job_closure", stop)
     elif boundary == "debit":
@@ -198,18 +206,44 @@ def test_restart_finalizing_never_reenters_generation(offline_worker, monkeypatc
         approve_offline(service)
     record = service.job_store.get(w.job)
     assert record.status.value == "finalizing"
-    if boundary in {"charged", "lost_file"}:
+    if count == 1 or boundary in {"charged", "lost_file"}:
         assert record.account_image_billing.charged
+        original_ids = record.account_image_billing.output_ids
+        assert len(original_ids) == count
         if boundary == "lost_file":
             Path(service.output_store.list_by_job(w.job)[0].file_path).unlink()
-    assert len(w.calls) == 2
+    if count == 1:
+        assert record.background_generation_request is None
+        md = record.request.metadata
+        if boundary == "wrong_owner":
+            md["veyra_user_id"] = 42
+        elif boundary == "wrong_attempt":
+            md["background_generation_attempt_id"] = "different-attempt"
+        elif boundary == "cancelled":
+            md["render_bridge_primary_cancel_requested"] = True
+        elif boundary == "unpaid":
+            record.account_image_billing.charged = False
+        elif boundary == "same_runtime":
+            md["background_generation_watchdog"]["runtime_id"] = main._v3_background_generation_runtime_id
+        elif boundary == "no_timeout":
+            md["background_generation_watchdog"]["enabled"] = False
+        service.job_store.save(record)
+        monkeypatch.setattr(service.account_image_billing, "debit", lambda *a: pytest.fail("duplicate debit"))
+    assert len(w.calls) == count
     monkeypatch.setattr(service.scenario_runtime, "generate_job", lambda *a, **k: pytest.fail("replayed generation"))
+
+    must_stay_held = boundary in {"wrong_owner", "wrong_attempt", "cancelled", "unpaid", "same_runtime"}
 
     async def restart():
         tasks.start(1)
         try:
             main._recover_v3_interrupted_background_generations()
-            if boundary in {"debit", "charged", "lost_file"}:
+            if must_stay_held:
+                if tasks.tasks:
+                    await asyncio.wait_for(asyncio.gather(*list(tasks.tasks.values())), timeout=2)
+                assert not w.queue
+                return
+            if boundary in {"debit", "charged", "lost_file", "no_timeout"}:
                 assert ("v3", w.job) in tasks.tasks
                 assert not w.queue
                 # Advance past the stored wallet cooldown without a browser poll.
@@ -224,9 +258,17 @@ def test_restart_finalizing_never_reenters_generation(offline_worker, monkeypatc
             await tasks.close()
 
     asyncio.run(restart())
+    if must_stay_held:
+        assert len(w.calls) == len(w.debits) == 1
+        assert service.job_store.get(w.job).status.value == "finalizing"
+        return
     w.execute()
-    assert len(w.calls) == 2
+    assert len(w.calls) == count
     saved = service.job_store.get(w.job)
+    if count == 1:
+        assert saved.account_image_billing.output_ids == original_ids
+        assert [o.output_id for o in service.output_store.list_by_job(w.job)] == list(original_ids)
+        assert w.debits == [(41, Decimal("1.00"), w.job)]
     if boundary == "lost_file":
         assert saved.status.value == "finalizing" and saved.account_image_billing.charged
         assert saved.account_image_billing.code == "delivery_unavailable"
@@ -238,7 +280,12 @@ def test_restart_finalizing_never_reenters_generation(offline_worker, monkeypatc
         return
     assert saved.status.value == "generated"
     assert saved.account_image_billing.charged
-    if boundary == "debit":
+    if count == 1:
+        assert service.output_store.file_for_variant(original_ids[0], "download")
+        w.boot()
+        main._recover_v3_interrupted_background_generations()
+        assert not w.queue and len(w.debits) == len(w.calls) == 1
+    elif boundary == "debit":
         assert w.debits == [(41, Decimal("2.00"), w.job)] * 2
     else:
         assert w.debits == [(41, Decimal("2.00"), w.job)]

@@ -1721,11 +1721,32 @@ def _start_v3_project_generation_background(
     return True
 
 
+def _v3_interrupted_paid_single(record) -> bool:
+    """A paid result can finish delivery without permission to generate a batch."""
+    if not V3ProductApiService._billing_owns_finalization(record):
+        return False
+    md = record.request.metadata
+    watchdog = md.get("background_generation_watchdog")
+    bill = record.account_image_billing
+    return bool(
+        record.background_generation_request is None and record.generation_result is not None
+        and bill.charged and bill.code is None and not bill.auto_retry_exhausted
+        and bill.unit_price is not None and len(bill.output_ids) == 1
+        and record.planning_result and len(record.planning_result.generation_plans) == 1
+        and md.get("project_mode") and md.get("project_id") and md.get("veyra_user_id") == bill.user_id
+        and not md.get("render_bridge_primary_cancel_requested")
+        and isinstance(watchdog, dict) and watchdog.get("runtime_id")
+        and watchdog["runtime_id"] != _v3_background_generation_runtime_id
+        and watchdog.get("background_attempt_id")
+        and watchdog["background_attempt_id"] == md.get("background_generation_attempt_id")
+    )
+
+
 async def _recover_v3_pending_settlement(job_id: str, *, from_attempt: str | None = None) -> bool:
     """Use the wallet's existing cooldown and job key, without a browser GET."""
     service = v3_route_handlers.service
     record = await asyncio.to_thread(service.job_store.get, job_id)
-    if (not record or not record.background_generation_request or not service._billing_owns_finalization(record)
+    if (not record or not service._billing_owns_finalization(record)
             or record.account_image_billing.auto_retry_exhausted
             or record.generation_result is None or record.account_image_billing.code not in {None, "wallet_unavailable"}):
         return False
@@ -1737,8 +1758,12 @@ async def _recover_v3_pending_settlement(job_id: str, *, from_attempt: str | Non
         return False
     owner = record.account_image_billing.user_id
     if (not md.get("project_id") or md.get("veyra_user_id") != owner
-            or md.get("render_bridge_primary_cancel_requested")
-            or record.background_generation_request["metadata"].get("veyra_user_id") != owner):
+            or md.get("render_bridge_primary_cancel_requested")):
+        return False
+    if record.background_generation_request:
+        if record.background_generation_request["metadata"].get("veyra_user_id") != owner:
+            return False
+    elif not _v3_interrupted_paid_single(record):
         return False
     if await asyncio.to_thread(service.account_image_billing_retry_owner, job_id) != owner:
         return True
@@ -1747,7 +1772,7 @@ async def _recover_v3_pending_settlement(job_id: str, *, from_attempt: str | Non
 
 
 def _recover_v3_interrupted_background_generations() -> int:
-    """Resume verified local batches. Close unproven attempts without provider replay."""
+    """Restore paid delivery or verified local batches, never replay unproven attempts."""
 
     job_store = v3_route_handlers.service.job_store
     iter_all_records = getattr(job_store, "iter_all_records", None)
@@ -1774,14 +1799,17 @@ def _recover_v3_interrupted_background_generations() -> int:
             metadata = dict(record.request.metadata)
             watchdog = metadata.get("background_generation_watchdog")
             admitted = getattr(record, "background_generation_request", None)
-            if not isinstance(watchdog, dict) or not (watchdog.get("enabled") or admitted):
+            # The provider timeout may have been disabled. A committed charge
+            # still needs its original output sealed after a process restart.
+            paid_single = not admitted and _v3_interrupted_paid_single(record)
+            if not isinstance(watchdog, dict) or not (watchdog.get("enabled") or admitted or paid_single):
                 continue
             attempt_id = str(watchdog.get("background_attempt_id") or "")
             project_id = str(metadata.get("project_id") or "")
             prior_runtime_id = str(watchdog.get("runtime_id") or "")
             if not attempt_id or not project_id or prior_runtime_id == _v3_background_generation_runtime_id:
                 continue
-            if admitted and prior_runtime_id:
+            if (admitted or paid_single) and prior_runtime_id:
                 try:
                     if v3_route_handlers.service._billing_owns_finalization(record):
                         from app.services.image_recovery import tasks
