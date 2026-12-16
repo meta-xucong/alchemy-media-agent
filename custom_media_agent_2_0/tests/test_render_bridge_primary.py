@@ -761,6 +761,9 @@ def test_expired_bridge_task_is_terminal_but_same_queue_task_can_resume(isolated
         asyncio.run(main.resume_bridge_image_job(job.job_id, object(), ""))
     assert forbidden.value.status_code == 404
     monkeypatch.setattr(main, "_require_veyra_user_if_enabled", lambda *args: 17)
+    with pytest.raises(HTTPException) as wrong_action:
+        asyncio.run(main.resume_bridge_image_job(job.job_id, object(), "", settlement_only=True))
+    assert wrong_action.value.status_code == 409
     resumed = asyncio.run(main.resume_bridge_image_job(job.job_id, object(), ""))
     assert resumed.status == "queued"
     with task_queue._connect() as conn:
@@ -1744,7 +1747,7 @@ def test_wallet_hold_is_bounded_across_restart(isolated, monkeypatch, declined, 
         assert task_queue.get_run_snapshot(req.run_id).generation_jobs[0].error["detail"]["state"] == "billing_finalization_paused"
         assert len(calls) == (1 if declined else 2)
         funded = True
-        task_queue.resume_bridge_owned_task(task_id=claim.task_id, run_id=req.run_id, job_id=job.job_id)
+        task_queue.resume_bridge_owned_task(task_id=claim.task_id, run_id=req.run_id, job_id=job.job_id, settlement_only=True)
         assert queue_worker.process_next_task_once(CreativeManagerRuntime(), "resume")
         assert not queue_worker.process_next_task_once(CreativeManagerRuntime(), "idle")
         assert task_queue.get_run_snapshot(req.run_id).status == "completed"
@@ -1773,7 +1776,10 @@ def test_wallet_hold_is_bounded_across_restart(isolated, monkeypatch, declined, 
             assert len(calls) == (1 if declined else 2)
             assert len(isolated.calls) == 2
             return
-        job = asyncio.run(main._continue_direct_job(first.job_id, req))
+        job = asyncio.run(main._continue_direct_job(first.job_id, req, settlement_only=True))
+        with pytest.raises(main.HTTPException) as stale:
+            asyncio.run(main._continue_direct_job(first.job_id, req, settlement_only=True))
+        assert stale.value.status_code == 409
     assert job.status == "completed" and len(job.outputs) == 2
     assert len(calls) == (2 if declined else 3) and all(p == calls[0] for p in calls)
     assert len(isolated.created_units) == 2

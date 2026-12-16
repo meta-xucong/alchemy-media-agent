@@ -2974,8 +2974,9 @@ async def get_rare_style_explorer_session(session_id: str, request: Request, aut
 
 
 @app.post("/api/lab/rare-style-explorer/sessions/{session_id}/resume")
-async def resume_lab_settlement(session_id: str, request: Request, authorization: str = Header(default="")):
-    from app.services.alchemy_lab import run_exploration_session
+async def resume_lab_settlement(session_id: str, request: Request, authorization: str = Header(default=""),
+                                job_id: str | None = None):
+    from app.services.alchemy_lab import publish_lab_settlement
     from app.services.image_recovery import settlement_paused
 
     context = await _veyra_history_context(request, authorization)
@@ -2987,13 +2988,14 @@ async def resume_lab_settlement(session_id: str, request: Request, authorization
     child_id = (current.provider_metadata or {}).get("job_id") if current else None
     job = await _run_sqlite_api_call(repository.get_job, child_id) if child_id else None
     if (not session.primary_transport or session.status != "running" or not settlement_paused(job)
+            or (job_id is not None and job_id != child_id)
             or job.session_id != f"ses_{session_id}"
             or not str(job.idempotency_key).startswith(f"lab:{session_id}:{current.id}:attempt:")
             or job.raw_response_summary["primary_image_transport"]["debit"]["user_id"] != owner):
         raise HTTPException(409, detail={"code": "settlement_not_paused"})
     from app.services.primary_image_transport import resume_primary_job
-    await resume_primary_job(job.id, settlement_owner=owner)
-    session = await run_exploration_session(session_id, veyra_user_id=owner)
+    settled = await resume_primary_job(job.id, settlement_owner=owner)
+    session = await publish_lab_settlement(session_id, current.id, settled, owner)
     return {"session": await public_exploration_session_with_bridge_status(session), "board": comparison_board(session)}
 
 

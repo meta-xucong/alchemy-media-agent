@@ -1506,9 +1506,17 @@ def _bridge_job_request(job_id: str, request: Request, authorization: str, *, al
     return record
 
 
-async def _continue_direct_job(job_id, request, *, unattended=False):
+async def _continue_direct_job(job_id, request, *, unattended=False, settlement_only=False):
     # The direct resume endpoint and the lifespan worker share one executor.
     async with _direct_resume_locks.setdefault(job_id, asyncio.Lock()):
+        if settlement_only:
+            from app.services import task_queue
+            current = repository.get_image_job(job_id)
+            if (not current or current.status != "failed" or current.outputs
+                    or current.veyra_user_id != request.veyra_user_id or current.run_id != request.run_id
+                    or ((current.error or {}).get("detail") or {}).get("state") != "billing_finalization_paused"
+                    or not task_queue.bridge_finalization_started(job_id)):
+                raise HTTPException(409, detail={"error_code": "settlement_not_paused"})
         if unattended:
             current = repository.get_image_job(job_id)
             if not current or current.status not in {"queued", "running"}:
@@ -1543,13 +1551,15 @@ async def _recover_direct_job(job_id: str) -> bool:
 
 
 @app.post("/api/v2/image/jobs/{job_id}/resume")
-async def resume_bridge_image_job(job_id: str, request: Request, authorization: str = Header(default="")):
+async def resume_bridge_image_job(job_id: str, request: Request, authorization: str = Header(default=""),
+                                  settlement_only: bool = False):
     from app.services import render_bridge_primary, task_queue
     record = _bridge_job_request(job_id, request, authorization, allow_completed=True, allow_queue_resume=True)
     if record.get("queue_task_id"):
         try:
             return await _run_sqlite_api_call(task_queue.resume_bridge_owned_task,
-                task_id=record["queue_task_id"], run_id=record["request"]["run_id"], job_id=job_id)
+                task_id=record["queue_task_id"], run_id=record["request"]["run_id"], job_id=job_id,
+                settlement_only=settlement_only)
         except QueueCapacityExceeded as exc:
             raise _task_queue_capacity_http_error() from exc
         except QueueStorageBusy as exc:
@@ -1558,7 +1568,7 @@ async def resume_bridge_image_job(job_id: str, request: Request, authorization: 
             raise HTTPException(status_code=409, detail={"error_code": str(exc)}) from None
     try:
         return await run_with_generation_capacity(
-            lambda: _continue_direct_job(job_id, render_bridge_primary.frozen_request(record))
+            lambda: _continue_direct_job(job_id, render_bridge_primary.frozen_request(record), settlement_only=settlement_only)
         )
     except GenerationCapacityExceeded as exc:
         raise _generation_capacity_http_error() from exc

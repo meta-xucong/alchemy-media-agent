@@ -791,7 +791,7 @@ def retry_task(
     return cursor.rowcount == 1
 
 
-def resume_bridge_owned_task(*, task_id: str, run_id: str, job_id: str):
+def resume_bridge_owned_task(*, task_id: str, run_id: str, job_id: str, settlement_only: bool = False):
     """Requeue one expired Bridge reconciliation without changing task identity."""
     from app.repositories import repository
 
@@ -816,6 +816,8 @@ def resume_bridge_owned_task(*, task_id: str, run_id: str, job_id: str):
             raise ValueError("bridge_queue_job_mismatch")
         frozen_job = matching[0]
         if row["status"] in {"queued", "running"}:
+            if settlement_only:
+                raise ValueError("settlement_not_paused")
             conn.commit()
             return job
         error = dict(frozen_job.error or {})
@@ -823,6 +825,8 @@ def resume_bridge_owned_task(*, task_id: str, run_id: str, job_id: str):
         finalization = None
         if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='v2_bridge_finalizations'").fetchone():
             finalization = conn.execute("SELECT * FROM v2_bridge_finalizations WHERE job_id=?", (job_id,)).fetchone()
+        if settlement_only and not finalization:
+            raise ValueError("settlement_not_paused")
         if finalization:
             # This path is entered only by the owner-authorized POST. No new task or price.
             billing = _json_loads(finalization["billing_json"]).get("billing") or {}

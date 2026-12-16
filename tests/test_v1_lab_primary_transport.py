@@ -764,9 +764,12 @@ def test_batch_keeps_first_completed_unit_while_second_is_pending(runtime):
     assert done.outputs[0].id == first_id and bridge.creates == 2 and not api.calls
 
 
-@pytest.mark.parametrize("product", ["v1", "lab"])
+@pytest.mark.parametrize("product", ["v1", "lab", "lab_multi"])
 @pytest.mark.parametrize("declined", [True, False])
 def test_wallet_hold_survives_ticks_and_owner_can_resume(runtime, monkeypatch, product, declined):
+    multi = product == "lab_multi"
+    if multi:
+        product = "lab"
     from app import main
     from app.services import image_recovery as recovery
 
@@ -806,6 +809,9 @@ def test_wallet_hold_survives_ticks_and_owner_can_resume(runtime, monkeypatch, p
         nonlocal funded
         if product == "lab":
             session = make_lab_session(veyra_user_id=41)
+            if multi:
+                session.variants.append(session.variants[0].model_copy(update={"id": "next", "index_within_style": 2}))
+                lab.lab_store.save(session)
             target = await lab.run_exploration_session(session.id)
             tick = recovery._resume_lab
         else:
@@ -828,8 +834,30 @@ def test_wallet_hold_survives_ticks_and_owner_can_resume(runtime, monkeypatch, p
             assert held.error.detail["state"] == "billing_finalization_paused"
         assert len(calls) == (1 if declined else 2)
         if product == "lab":
-            await main.resume_lab_settlement(target.id, None, "")
-            assert lab.lab_store.get(target.id).status == "completed"
+            with monkeypatch.context() as guard:
+                async def refuse(*args, **kwargs):
+                    pytest.fail("Confirming payment must not dispatch the session generator")
+                guard.setattr(lab, "run_exploration_session", refuse)
+                with pytest.raises(main.HTTPException) as wrong:
+                    await main.resume_lab_settlement(target.id, None, "", job_id="wrong_job")
+                assert wrong.value.status_code == 409
+                bound = payload["session"]["variants"][0]["provider_metadata"]["job_id"]
+                await main.resume_lab_settlement(target.id, None, "", job_id=bound if multi else None)
+            saved = lab.lab_store.get(target.id)
+            assert not saved.errors
+            if multi:
+                assert saved.status == "running" and saved.progress["pending"] == 1
+                assert [v.status for v in saved.variants] == ["succeeded", "queued"]
+                assert runtime[0].creates == 1 and all(p == calls[0] for p in calls)
+                with pytest.raises(main.HTTPException) as stale:
+                    await main.resume_lab_settlement(target.id, None, "", job_id=bound)
+                assert stale.value.status_code == 409
+                assert not await tick(target.id)
+                assert lab.lab_store.get(target.id).status == "completed"
+                assert runtime[0].creates == 2 and len(calls) == (3 if declined else 4)
+                assert calls[-1] != calls[0]
+                return
+            assert saved.status == "completed"
         else:
             await main.resume_image_settlement(target.id, None, "")
             assert repository.get_job(target.id).status == JobStatus.ready

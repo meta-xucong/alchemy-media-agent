@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import asyncio
-from contextlib import closing
+from contextlib import asynccontextmanager, closing
 from hashlib import sha256
 import json
 import logging
@@ -886,18 +886,55 @@ _primary_lab_locks = WeakValueDictionary()
 _primary_lab_locks_guard = threading.Lock()
 
 
-async def run_exploration_session(session_id: str, *, veyra_user_id: int | None = None) -> ExplorationSession:
+@asynccontextmanager
+async def _session_execution_lock(session_id: str):
     with _primary_lab_locks_guard:
         lock = _primary_lab_locks.setdefault(session_id, threading.Lock())
     while not lock.acquire(blocking=False):
         await asyncio.sleep(0.05)
     try:
+        yield
+    finally:
+        lock.release()
+
+
+async def run_exploration_session(session_id: str, *, veyra_user_id: int | None = None) -> ExplorationSession:
+    async with _session_execution_lock(session_id):
         result = await _run_exploration_session_owned(session_id, veyra_user_id=veyra_user_id)
         from app.services.image_recovery import watch_lab
         watch_lab(result)
         return result
-    finally:
-        lock.release()
+
+
+async def publish_lab_settlement(session_id: str, variant_id: str, job: GenerationJob, owner: int) -> ExplorationSession:
+    """Publish just the confirmed child. Pending siblings belong to the normal recovery worker."""
+    from app.services.image_recovery import watch_lab
+
+    async with _session_execution_lock(session_id):
+        session = await _run_lab_sqlite_call(lab_store.get, session_id)
+        if not session or session.veyra_user_id != owner or not session.primary_transport:
+            raise ValueError("Exploration session not found.")
+        current = next((v for v in session.variants if v.status not in {"succeeded", "failed"}), None)
+        if (session.status != "running" or not current or current.id != variant_id or not job
+                or (current.provider_metadata or {}).get("job_id") != job.id):
+            return session
+        result = _variant_from_job(current, job, attempt=current.provider_metadata.get("attempt", 0))
+        _replace_variant(session, result)
+        if all(v.status in {"succeeded", "failed"} for v in session.variants):
+            return await _finish_exploration_session(session)
+        session.errors = [v.error for v in session.variants if v.error]
+        index = session.variants.index(result)
+        session.progress = _progress_payload(
+            total=len(session.variants), completed=_completed_variant_count(session), failed=_failed_variant_count(session),
+            status="running", current=index + 1, current_variant_id=result.id,
+            message=result.error.message if result.error else _variant_progress_message(
+                index=index, total=len(session.variants), result=result),
+        )
+        session.updated_at = now_iso()
+        saved = await _save_runner_state(session)
+        if result.status != "running":
+            watch_lab(saved)
+        return saved
 
 
 def _primary_session_canceled(session: ExplorationSession | None) -> bool:
@@ -1075,6 +1112,11 @@ async def _run_exploration_session_owned(session_id: str, *, veyra_user_id: int 
         if wait_seconds > 0:
             await _sleep_for_generation_interval(wait_seconds)
 
+    return await _finish_exploration_session(session)
+
+
+async def _finish_exploration_session(session: ExplorationSession) -> ExplorationSession:
+    total = len(session.variants)
     session.errors = [variant.error for variant in session.variants if variant.error]
     succeeded = [variant for variant in session.variants if variant.status == "succeeded"]
     failed = [variant for variant in session.variants if variant.status == "failed"]
@@ -2043,9 +2085,10 @@ def _variant_from_job(variant: GenerationVariant, job: GenerationJob, *, attempt
         output = job.outputs[0]
         return variant.model_copy(
             update={
-                "status": "succeeded",
-                "completed_at": now_iso(),
-                "asset": {
+                    "status": "succeeded",
+                    "error": None,
+                    "completed_at": now_iso(),
+                    "asset": {
                     "output_id": output.id,
                     "job_id": job.id,
                     "review": _review_summary(output),
