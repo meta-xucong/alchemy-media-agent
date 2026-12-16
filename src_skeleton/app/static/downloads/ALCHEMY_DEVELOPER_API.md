@@ -136,6 +136,7 @@ node run.mjs lab --resume order-lab
 ```
 
 - 接入应用时，每个新操作先持久化业务编号、服务地址、产品、账户、`randomUUID()` 生成的 UUID v4 和原始 JSON 字符串。除 V1 生图外，上述提交用 `Idempotency-Key` 请求头。一经接受马上保存回执。重复点击、重启或断线继续使用原键和完全相同的请求体。更换内容或目录可能产生新费用。
+- V2 的 `POST /api/v2/creative/runs`、`/api/v2/image/jobs`、`/api/v2/outputs/{output_id}/revisions` 以及创意和改图的 `/async` 入口均支持可选的 UUID v4。直连与队列共用同一账号下的键。换操作、原图或请求体继续用旧键会返回 409。创意和改图回执返回 `run_id`，图片任务返回 `job_id`，用对应编号查进度。旧版可以不传键，但每次提交都可能新建付费任务。
 - `request.json` 保存原请求信息。V2 和 Lab 若缺 `receipt.json`，按原键请求 `GET /api/v2/creative/submissions/{uuid}` 或 `GET /api/lab/rare-style-explorer/submissions/{uuid}`。一次 404 无法判断是否入队，核对账户和编号，等待后重查。不要换键重发。
 - V1 保留 `image.json` 和 `receipt.json`，V3 保留 `v3.json`、`v3.json.project` 和 `v3.json.job`。回执缺失时只读查询会停止。先人工核对原记录。确认允许继续付费并且原文件完整时，才可使用 `--generate 原目录`，不带新参数，继续原步骤。上传中断时先查 `upload.json` 的素材编号和状态。缺少原请求时请勿自动重建。
 - 若单独运行网页复制的 V3 脚本，保存为 `v3.mjs`。直接运行不联网。付费入口为 `node v3.mjs --generate task.json`，只读入口为 `node v3.mjs --resume task.json`。省略文件名时使用脚本旁的 `alchemy-v3-task.json`。保持原文件名，勿混用文件模式和资料包的目录模式。

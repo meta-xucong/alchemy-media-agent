@@ -100,6 +100,9 @@ paths:
       tags: [creative]
       summary: Create a v2 creative run
       operationId: createCreativeRun
+      security: [{ApiKey: []}]
+      parameters:
+        - $ref: "#/components/parameters/SubmissionKey"
       requestBody:
         required: true
         content:
@@ -107,12 +110,23 @@ paths:
             schema:
               $ref: "#/components/schemas/CreateCreativeRunRequest"
       responses:
+        "409":
+          description: The same Idempotency-Key was used with a different request.
+        "422":
+          description: Invalid UUID v4 or invalid request body.
         "202":
           description: Creative run accepted
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/CreativeRun"
+                anyOf:
+                  - $ref: "#/components/schemas/CreativeRun"
+                  - type: object
+                    description: Accepted before the first snapshot. Poll this identifier for the full state.
+                    required: [run_id, status]
+                    properties:
+                      run_id: {type: string}
+                      status: {type: string, enum: [queued]}
   /creative/runs/async:
     post:
       tags: [creative]
@@ -120,19 +134,7 @@ paths:
       operationId: queueCreativeRun
       security: [{ApiKey: []}]
       parameters:
-        - name: Idempotency-Key
-          in: header
-          required: false
-          description: >-
-            Optional UUID v4 in hyphenated form. Generate the actual value with browser
-            crypto.randomUUID() or Node.js randomUUID() and save it with the request body
-            before the first submission. Reuse both values on retries to receive the
-            original run_id. Use your own generated value in place of the example.
-          schema:
-            type: string
-            format: uuid
-            pattern: '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89aAbB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$'
-          example: "12345678-1234-4123-a123-1234567890ab"
+        - $ref: "#/components/parameters/SubmissionKey"
       requestBody:
         required: true
         content:
@@ -145,7 +147,14 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/CreativeRun"
+                anyOf:
+                  - $ref: "#/components/schemas/CreativeRun"
+                  - type: object
+                    description: Accepted before the first snapshot. Poll this identifier for the full state.
+                    required: [run_id, status]
+                    properties:
+                      run_id: {type: string}
+                      status: {type: string, enum: [queued]}
         "409":
           description: The same Idempotency-Key was used with a different request.
         "422":
@@ -153,14 +162,14 @@ paths:
   /creative/submissions/{submission_id}:
     get:
       tags: [creative]
-      summary: Recover the original account's async run ID without enqueuing work
+      summary: Recover the original run or job ID for this account without submitting work
       operationId: getCreativeSubmission
       security: [{ApiKey: []}]
       parameters:
         - in: path
           name: submission_id
           required: true
-          description: Original UUID v4 Idempotency-Key used on POST /creative/runs/async.
+          description: Original UUID v4 used for a creative run, revision, or image job.
           schema: {type: string, format: uuid}
       responses:
         "200":
@@ -169,9 +178,12 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [run_id]
+                oneOf:
+                  - required: [run_id]
+                  - required: [job_id]
                 properties:
                   run_id: {type: string}
+                  job_id: {type: string}
         "401":
           description: Account credentials are required.
         "404":
@@ -376,6 +388,9 @@ paths:
       tags: [image]
       summary: Create an image generation job
       operationId: createImageJob
+      security: [{ApiKey: []}]
+      parameters:
+        - $ref: "#/components/parameters/SubmissionKey"
       requestBody:
         required: true
         content:
@@ -383,12 +398,23 @@ paths:
             schema:
               $ref: "#/components/schemas/CreateImageJobRequest"
       responses:
+        "409":
+          description: The same Idempotency-Key was used with a different request.
+        "422":
+          description: Invalid UUID v4 or invalid request body.
         "202":
           description: Image job accepted
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/ImageJob"
+                anyOf:
+                  - $ref: "#/components/schemas/ImageJob"
+                  - type: object
+                    description: Accepted before the first snapshot. Poll this identifier for the full state.
+                    required: [job_id, status]
+                    properties:
+                      job_id: {type: string}
+                      status: {type: string, enum: [queued]}
   /image/jobs/{job_id}:
     get:
       tags: [image]
@@ -464,7 +490,9 @@ paths:
       tags: [creative]
       summary: Create a revision run from an output
       operationId: createOutputRevision
+      security: [{ApiKey: []}]
       parameters:
+        - $ref: "#/components/parameters/SubmissionKey"
         - name: output_id
           in: path
           required: true
@@ -477,18 +505,31 @@ paths:
             schema:
               $ref: "#/components/schemas/CreateRevisionRunRequest"
       responses:
+        "409":
+          description: The same Idempotency-Key was used with a different request.
+        "422":
+          description: Invalid UUID v4 or invalid request body.
         "202":
           description: Revision run accepted
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/CreativeRun"
+                anyOf:
+                  - $ref: "#/components/schemas/CreativeRun"
+                  - type: object
+                    description: Accepted before the first snapshot. Poll this identifier for the full state.
+                    required: [run_id, status]
+                    properties:
+                      run_id: {type: string}
+                      status: {type: string, enum: [queued]}
   /outputs/{output_id}/revisions/async:
     post:
       tags: [creative]
       summary: Queue a revision run from an output
       operationId: queueOutputRevision
+      security: [{ApiKey: []}]
       parameters:
+        - $ref: "#/components/parameters/SubmissionKey"
         - name: output_id
           in: path
           required: true
@@ -501,12 +542,23 @@ paths:
             schema:
               $ref: "#/components/schemas/CreateRevisionRunRequest"
       responses:
+        "409":
+          description: The same Idempotency-Key was used with a different request.
+        "422":
+          description: Invalid UUID v4 or invalid request body.
         "202":
           description: Revision run queued
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/CreativeRun"
+                anyOf:
+                  - $ref: "#/components/schemas/CreativeRun"
+                  - type: object
+                    description: Accepted before the first snapshot. Poll this identifier for the full state.
+                    required: [run_id, status]
+                    properties:
+                      run_id: {type: string}
+                      status: {type: string, enum: [queued]}
 components:
   securitySchemes:
     ApiKey: {type: http, scheme: bearer, description: Alchemy API key for this account and product}
@@ -523,6 +575,20 @@ components:
               status: {type: string, enum: [upload_requested, stored, ready, rejected, failed]}
               error: {type: [object, "null"]}
   parameters:
+    SubmissionKey:
+      name: Idempotency-Key
+      in: header
+      required: false
+      description: >-
+        Optional UUID v4 in hyphenated form. Generate the actual value with browser
+        crypto.randomUUID() or Node.js randomUUID() and save it with the request body
+        before the first submission. Reuse both values on retries to receive the
+        original run_id or job_id. A missing key creates an independent request.
+      schema:
+        type: string
+        format: uuid
+        pattern: '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89aAbB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$'
+      example: "12345678-1234-4123-a123-1234567890ab"
     AssetId: {name: asset_id, in: path, required: true, schema: {type: string}}
     RunId:
       name: run_id

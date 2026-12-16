@@ -109,6 +109,14 @@ def test_real_key_resolution_and_gateway_only_default_v2_run_reads(native, monke
     assert not get(download, "session-a")
     assert native.client.post("/api/v2/creative/runs/async", json={}, headers=headers(compact["secret"])).is_success
     assert calls[-1][1].query == ""
+    for endpoint in ("creative/runs", "creative/runs/async", "image/jobs",
+                     "outputs/out_a/revisions", "outputs/out_a/revisions/async"):
+        for credential in (full["secret"], compact["secret"], "session-a"):
+            key = "12345678-1234-4123-a123-1234567890ab"
+            response = native.client.post("/api/v2/" + endpoint, json={},
+                headers={**headers(credential), "Idempotency-Key": key})
+            assert response.is_success
+            assert calls[-1][2]["idempotency-key"] == key
     for mode in ("full", "compact"):
         changed = native.client.put(mode_route(compact), headers=headers(write=True), json={"mode": mode})
         assert changed.is_success

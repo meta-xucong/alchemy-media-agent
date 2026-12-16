@@ -118,10 +118,10 @@ _SURFACES = {
               asset_ids=_IDS, assets=_V2_ASSETS, selection_id=_SUBMISSION_ID, aspect_ratio=_RATIO),
         _tool("alchemy_v2_get_creative_run", "Read exactly one V2 creative run.", ["run_id"], run_id=_ID_SCHEMA),
         _tool("alchemy_v2_upload_asset", "Upload one explicitly selected local image to V2.", ["file_path"], file_path=_TEXT, role=_V2_ROLE, intended_use=_TEXT, constraint_strength=_STRENGTH),
-        _tool("alchemy_v2_create_image_job", "Low-level V2 job for an already composed prompt. For document copy, "
-              "template planning or recoverable submission use alchemy_v2_create_creative_run instead. Never retry an unknown write.",
+        _tool("alchemy_v2_create_image_job", "Low-level V2 job for an already composed prompt. For document copy "
+              "or template planning use alchemy_v2_create_creative_run. Save selection_id and reuse only with identical inputs.",
               ["prompt"], prompt=_TEXT, run_id=_ID_SCHEMA, count={"type": "integer", "minimum": 1, "maximum": 10},
-              size=_TEXT, aspect_ratio=_RATIO, provider_hint=_TEXT, asset_ids=_IDS, assets=_V2_ASSETS),
+              size=_TEXT, aspect_ratio=_RATIO, provider_hint=_TEXT, asset_ids=_IDS, assets=_V2_ASSETS, selection_id=_SUBMISSION_ID),
         _tool("alchemy_v2_get_image_job", "Read exactly one V2 image job.", ["job_id"], job_id=_ID_SCHEMA),
         _tool("alchemy_v2_list_history", "List account-scoped V2 image history.", [], limit={"type": "integer", "minimum": 1, "maximum": 200}, offset={"type": "integer", "minimum": 0}),
         _tool("alchemy_v2_search_cases", "Search EvolinkAI cases. Reuse the query and pass next_cursor to get the next page.", [],
@@ -461,7 +461,10 @@ class VersionedTools:
         key = (key or str(uuid4())).lower()
         try:
             result = self._request("POST", path, payload, submission_id=key)
-            self._receipt_id((result.get("session") or {}).get("id") if product == "lab" else result.get("run_id"))
+            if product == "lab":
+                self._receipt_id((result.get("session") or {}).get("id"))
+            else:
+                self._receipt_id(result.get("job_id" if path == "/api/v2/image/jobs" else "run_id"))
         except VersionedToolError as exc:
             exc.context.update(product=product, selection_id=key)
             raise
@@ -771,7 +774,7 @@ class VersionedTools:
                 if refs or args.get("selection_id"):
                     result = self._submit_with_receipt("v2", "/api/v2/creative/runs/async", body, args.get("selection_id"))
                 else:
-                    result = self._request("POST", "/api/v2/creative/runs", body)
+                    result = self._submit_with_receipt("v2", "/api/v2/creative/runs", body, None)
             elif name == "alchemy_v2_get_creative_run":
                 result = self._read_v2_run(args["run_id"])
             elif name == "alchemy_v2_upload_asset":
@@ -786,7 +789,7 @@ class VersionedTools:
                 body = {"run_id": args.get("run_id"), "prompt_plan": plan, "provider_hint": args.get("provider_hint")}
                 if inputs := self._v2_job_inputs(args):
                     body["input_images"] = inputs
-                result = self._request("POST", "/api/v2/image/jobs", body)
+                result = self._submit_with_receipt("v2", "/api/v2/image/jobs", body, args.get("selection_id"))
             elif name == "alchemy_v2_get_image_job":
                 result = self._request("GET", f"/api/v2/image/jobs/{args['job_id']}")
             elif name == "alchemy_v2_list_history":

@@ -60,8 +60,8 @@ class CreativeManagerRuntime:
         self._sdk_tools = self._build_sdk_tools_if_available()
         self._sdk_agent = self._build_sdk_agent_if_available()
 
-    async def run(self, request: CreateCreativeRunRequest) -> CreativeRun:
-        return await self._run_deterministic_manager(request)
+    async def run(self, request: CreateCreativeRunRequest, *, run_id: str | None = None) -> CreativeRun:
+        return await self._run_deterministic_manager(request, run_id=run_id)
 
     def queue_run(self, request: CreateCreativeRunRequest) -> CreativeRun:
         return repository.save_creative_run(self.build_queued_run(request))

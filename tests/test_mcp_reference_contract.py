@@ -118,6 +118,29 @@ def test_uncertain_workbench_creation_does_not_resend(product):
     assert (request.get_header("Idempotency-key") or json.loads(request.data)["idempotency_key"]) == KEY
 
 
+@pytest.mark.parametrize("tool,arguments,receipt,resource", [
+    ("alchemy_v2_create_creative_run", {"user_prompt": PROMPT}, RUN, "creative/runs"),
+    ("alchemy_v2_create_image_job", {"prompt": PROMPT}, {"job_id": "job_original"}, "image/jobs"),
+])
+def test_direct_v2_transport_loss_keeps_one_key_and_exact_request(tool, arguments, receipt, resource):
+    opener = Mock()
+    opener.open.side_effect = [TimeoutError(), BytesIO(json.dumps(receipt).encode())]
+    client = VersionedTools("https://offline.invalid", "fixture", opener=opener)
+    with pytest.raises(VersionedToolError) as exc:
+        client.call(tool, arguments)
+    assert opener.open.call_count == 1
+    error = exc.value.as_dict()
+    assert error["outcome_unknown"] and not error["automatic_retry"]
+    key = error["selection_id"]
+    assert UUID(key).version == 4
+    result = client.call(tool, {**arguments, "selection_id": key})
+    assert result == {**receipt, "selection_id": key}
+    first, replay = [entry.args[0] for entry in opener.open.call_args_list]
+    assert first.full_url == "https://offline.invalid/api/v2/" + resource
+    assert first.data == replay.data
+    assert first.get_header("Idempotency-key") == replay.get_header("Idempotency-key") == key
+
+
 def test_v2_asset_submission_uses_single_durable_key_and_no_job_write():
     opener = Mock()
     opener.open.side_effect = [TimeoutError(), BytesIO(json.dumps(RUN).encode())]

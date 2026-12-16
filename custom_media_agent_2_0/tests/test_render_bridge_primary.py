@@ -822,7 +822,9 @@ def test_sync_creative_run_resumes_same_direct_bridge_job_and_updates_projection
 
     monkeypatch.setattr(main, "create_image_job", create_image_job)
     monkeypatch.setattr(main.creative_manager, "run", manager_run)
-    monkeypatch.setattr(main, "_with_veyra_user", lambda body, request, authorization: req)
+    # The creative entry accepts a creative request. The frozen provider job
+    # below is a separate, lower-level object used only for reconciliation.
+    monkeypatch.setattr(main, "_with_veyra_user", lambda body, *_: body.model_copy(update={"veyra_user_id": 17}))
     monkeypatch.setattr(main, "_require_creative_asset_count", lambda _assets: None)
     monkeypatch.setattr(main, "run_with_generation_capacity", run_capacity)
     request_context = main.Request({"type": "http", "method": "POST", "path": "/api/v2/creative/runs", "headers": []})

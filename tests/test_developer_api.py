@@ -258,7 +258,18 @@ def test_public_guide_and_recovery_spec_are_reachable(native):
     assert item["required"] == ["asset_id"]
     assert "extract_content" in item["properties"]["reference_mode"]["enum"]
     assert "notes" in item["properties"]
+    parameter = spec["components"]["parameters"]["SubmissionKey"]
+    assert parameter["name"] == "Idempotency-Key" and parameter["required"] is False
+    for endpoint in ("/creative/runs", "/creative/runs/async", "/image/jobs",
+                     "/outputs/{output_id}/revisions", "/outputs/{output_id}/revisions/async"):
+        operation = spec["paths"][endpoint]["post"]
+        assert operation["security"] == [{"ApiKey": []}]
+        assert {"$ref": "#/components/parameters/SubmissionKey"} in operation["parameters"]
+        assert "409" in operation["responses"] and "422" in operation["responses"]
+        assert key_allows("POST", "/api/v2" + endpoint.format(output_id="out1"), ["v2"])
     recovery = spec["paths"]["/creative/submissions/{submission_id}"]
+    receipt = recovery["get"]["responses"]["200"]["content"]["application/json"]["schema"]
+    assert receipt["oneOf"] == [{"required": ["run_id"]}, {"required": ["job_id"]}]
     assert list(recovery) == ["get"]
     assert set(recovery["get"]["responses"]) == {"200", "401", "404", "422"}
     download = spec["paths"]["/outputs/{output_id}/download"]["get"]

@@ -85,8 +85,10 @@ from app.services.task_queue import (
     QueueCapacityExceeded,
     QueueStorageBusy,
     enqueue_creative_task,
-    get_creative_submission,
-    lookup_submission_run,
+    Receipt,
+    Submission,
+    admit_direct,
+    lookup_submission,
     run_with_generation_capacity,
     get_run_snapshot,
     initialize_task_queue_async,
@@ -128,6 +130,8 @@ _template_response_cache: OrderedDict[str, tuple[bytes, str]] = OrderedDict()
 async def _run_sqlite_api_call(function, *args, **kwargs):
     try:
         return await sqlite_calls.run(function, *args, **kwargs)
+    except CreativeSubmissionConflict:
+        raise HTTPException(status_code=409, detail="This Idempotency-Key already belongs to a different request.") from None
     except SQLiteStorageBusy as exc:
         raise HTTPException(
             status_code=503,
@@ -680,25 +684,112 @@ async def _require_output_visible(request: Request, output_id: str, authorizatio
     raise HTTPException(status_code=403, detail={"error_code": "veyra_output_forbidden", "message": "Output is not visible to this account."})
 
 
-@app.post("/api/v2/creative/runs", status_code=202)
-async def create_creative_run(body: CreateCreativeRunRequest, request: Request, authorization: str = Header(default="")):
-    _require_creative_asset_count(body.assets)
-    run_request = _with_veyra_user(body, request, authorization)
-    await _validate_new_creative_request(request, run_request)
+SubmissionHeader = Annotated[str | None, Header(
+    alias="Idempotency-Key",
+    description=(
+        "Optional hyphenated UUID v4. Generate once per task with crypto.randomUUID() or Node.js randomUUID(). "
+        "Save and reuse the same key and body to recover the original run_id or job_id."
+    ),
+    examples=["12345678-1234-4123-a123-1234567890ab"],
+    json_schema_extra={
+        "format": "uuid",
+        "pattern": r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89aAbB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$",
+    },
+)]
 
-    async def run_and_reconcile_bridge_wait():
-        run = await creative_manager.run(run_request)
+
+def _submission(request, key, owner, kind, payload) -> Submission | None:
+    if key is None:
+        return None
+    if isinstance(request, Request) and len(request.headers.getlist("idempotency-key")) > 1:
+        raise HTTPException(422, detail={"code": "invalid_submission_id"})
+    return Submission.from_request(_submission_task_id(key, owner), owner, kind, payload)
+
+
+def _submission_result(receipt: Receipt, owner: int | None):
+    # The receipt identifies the operation. Always obtain state from the owning
+    # execution path, including later bridge finalization or settlement.
+    identifier = receipt.resource_id
+    if receipt.kind == "image_job":
+        job = repository.get_image_job(identifier)
+        if job is not None:
+            _require_image_job_owner(job, owner)
+            return job
+    else:
+        run = get_run_snapshot(identifier) if receipt.queued else repository.get_creative_run(identifier)
+        if run is not None:
+            if owner is not None and not _run_owned_by(run, owner):
+                raise HTTPException(404, detail={"error_code": "run_not_found"})
+            return run
+    # The admission may have committed immediately before the first snapshot.
+    # An absent projection never grants permission to start another operation.
+    return JSONResponse({**receipt.identifiers(), "status": "queued"}, status_code=202,
+                        headers={"Cache-Control": "no-store"})
+
+
+async def _replay(submission: Submission | None):
+    if submission is None:
+        return None
+    receipt = await _run_sqlite_api_call(lookup_submission, submission.task_id, submission.owner, submission)
+    if receipt is not None:
+        return await _run_sqlite_api_call(_submission_result, receipt, submission.owner)
+    return None
+
+
+async def _run_direct(submission, operation):
+    async def start_once():
+        if submission is None:
+            return await operation()
+        image = submission.kind == "image_job"
+        identifier = new_id("job" if image else "run")
+        previous = await _run_sqlite_api_call(admit_direct, submission, identifier)
+        if previous is not None:
+            return await _run_sqlite_api_call(_submission_result, previous, submission.owner)
+        return await operation(**{"job_id" if image else "run_id": identifier})
+
+    try:
+        # Reserve only inside the shielded capacity lease. A rejected request
+        # has not been admitted, and caller cancellation cannot release the key.
+        return await run_with_generation_capacity(start_once)
+    except GenerationCapacityExceeded as exc:
+        if (previous := await _replay(submission)) is not None:
+            return previous
+        raise _generation_capacity_http_error() from exc
+    except GenerationCapacityStorageBusy as exc:
+        raise _local_database_busy_http_error() from exc
+
+
+async def _creative_request(body, request, authorization, key):
+    run_request = _with_veyra_user(body, request, authorization)
+    submission = None
+    if key is not None:
+        submission = _submission(request, key, run_request.veyra_user_id, "creative_run",
+                                 _creative_run_payload(run_request))
+    previous = await _replay(submission)
+    if previous is None:
+        _require_creative_asset_count(body.assets)
+        await _validate_new_creative_request(request, run_request)
+    return run_request, submission, previous
+
+
+_SUBMISSION_RESPONSES = {409: {"description": "The same Idempotency-Key was used with a different request."}}
+
+
+@app.post("/api/v2/creative/runs", status_code=202, responses=_SUBMISSION_RESPONSES)
+async def create_creative_run(body: CreateCreativeRunRequest, request: Request, authorization: str = Header(default=""),
+                              idempotency_key: SubmissionHeader = None):
+    run_request, submission, previous = await _creative_request(body, request, authorization, idempotency_key)
+    if previous is not None:
+        return previous
+
+    async def run_and_reconcile_bridge_wait(**kwargs):
+        run = await creative_manager.run(run_request, **kwargs)
         for job in run.generation_jobs:
             if (job.error or {}).get("error_code") == "bridge_finalization_wait":
                 _direct_recovery.watch("v2", job.job_id, _recover_direct_job)
         return await _resume_direct_bridge_run(run)
 
-    try:
-        return await run_with_generation_capacity(run_and_reconcile_bridge_wait)
-    except GenerationCapacityExceeded as exc:
-        raise _generation_capacity_http_error() from exc
-    except GenerationCapacityStorageBusy as exc:
-        raise _local_database_busy_http_error() from exc
+    return await _run_direct(submission, run_and_reconcile_bridge_wait)
 
 
 _DIRECT_BRIDGE_RESUME_BUDGET_SECONDS = 600.0
@@ -789,40 +880,18 @@ async def _resume_direct_bridge_run(run: CreativeRun) -> CreativeRun:
 @app.post(
     "/api/v2/creative/runs/async",
     status_code=202,
-    responses={409: {"description": "The same Idempotency-Key was used with a different request."}},
+    responses=_SUBMISSION_RESPONSES,
 )
 async def create_creative_run_async(
     body: CreateCreativeRunRequest,
     request: Request,
     authorization: str = Header(default=""),
-    idempotency_key: Annotated[str | None, Header(
-        alias="Idempotency-Key",
-        description=(
-            "Optional hyphenated UUID v4. Generate it once per task with crypto.randomUUID() "
-            "or randomUUID() from node:crypto. Save and reuse the same key and request body to receive the original run_id."
-        ),
-        examples=["12345678-1234-4123-a123-1234567890ab"],
-        json_schema_extra={
-            "format": "uuid",
-            "pattern": r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89aAbB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$",
-        },
-    )] = None,
+    idempotency_key: SubmissionHeader = None,
 ):
-    _require_creative_asset_count(body.assets)
-    run_request = _with_veyra_user(body, request, authorization)
-    if idempotency_key is None:
-        await _validate_new_creative_request(request, run_request)
-        return await _enqueue_creative_run(run_request, kind="creative_run")
-    task_id = _submission_task_id(idempotency_key, run_request.veyra_user_id)
-    payload = _creative_run_payload(run_request)
-    try:
-        receipt = await _run_sqlite_api_call(get_creative_submission, task_id, payload)
-        if receipt is not None:
-            return receipt
-        await _validate_new_creative_request(request, run_request)
-        return await _enqueue_creative_run(run_request, kind="creative_run", submission_task_id=task_id)
-    except CreativeSubmissionConflict:
-        raise HTTPException(status_code=409, detail="This Idempotency-Key already belongs to a different request.") from None
+    run_request, submission, previous = await _creative_request(body, request, authorization, idempotency_key)
+    if previous is not None:
+        return previous
+    return await _enqueue_creative_run(run_request, kind="creative_run", submission=submission)
 
 
 def _submission_task_id(key: str, owner: int | None) -> str:
@@ -845,10 +914,10 @@ async def read_submission(submission_id: str, request: Request, authorization: s
     if not owner:
         raise HTTPException(401, detail={"error_code": "veyra_session_required"})
     task_id = _submission_task_id(submission_id, owner)
-    run_id = await _run_sqlite_read_api_call(lookup_submission_run, task_id, owner)
-    if not run_id:
-        raise HTTPException(404, detail={"error_code": "submission_not_found"})
-    return JSONResponse({"run_id": run_id}, headers={"Cache-Control": "private, no-store"})
+    receipt = await _run_sqlite_read_api_call(lookup_submission, task_id, owner)
+    if not receipt:
+        raise HTTPException(status_code=404, detail={"error_code": "submission_not_found"})
+    return JSONResponse(receipt.identifiers(), headers={"Cache-Control": "private, no-store"})
 
 
 def _creative_run_payload(request: CreateCreativeRunRequest) -> dict:
@@ -860,29 +929,27 @@ def _creative_run_payload(request: CreateCreativeRunRequest) -> dict:
 
 
 def _persist_queued_run(
-    request: CreateCreativeRunRequest, *, kind: str, submission_task_id: str | None = None
-) -> CreativeRun:
-    # queued_run_json is the sole admission record. Do not publish a repository
-    # row before admission: rejection or cancellation must not leave an orphan.
+    request: CreateCreativeRunRequest, *, kind: str, submission: Submission | None = None
+):
     queued = creative_manager.build_queued_run(request)
     payload = _creative_run_payload(request)
-    if submission_task_id:
-        enqueue_creative_task(kind=kind, request_payload=payload, queued_run=queued, submission_task_id=submission_task_id)
-        receipt = get_creative_submission(submission_task_id, payload)
+    if submission:
+        enqueue_creative_task(kind=kind, request_payload=payload, queued_run=queued, submission=submission)
+        receipt = lookup_submission(submission.task_id, submission.owner, submission)
         if receipt is None:
             raise QueueStorageBusy("Committed V2 submission receipt is unavailable.")
-        return receipt
-    enqueue_creative_task(kind=kind, request_payload=payload, queued_run=queued)
+        if receipt.resource_id != queued.run_id:
+            return _submission_result(receipt, submission.owner)
+    else:
+        enqueue_creative_task(kind=kind, request_payload=payload, queued_run=queued)
     return queued
 
 
 async def _enqueue_creative_run(
-    request: CreateCreativeRunRequest, *, kind: str, submission_task_id: str | None = None
-) -> CreativeRun:
+    request: CreateCreativeRunRequest, *, kind: str, submission: Submission | None = None
+):
     try:
-        if submission_task_id:
-            return await _run_sqlite_api_call(_persist_queued_run, request, kind=kind, submission_task_id=submission_task_id)
-        return await _run_sqlite_api_call(_persist_queued_run, request, kind=kind)
+        return await _run_sqlite_api_call(_persist_queued_run, request, kind=kind, submission=submission)
     except QueueCapacityExceeded as exc:
         raise _task_queue_capacity_http_error() from exc
     except QueueStorageBusy as exc:
@@ -1227,26 +1294,32 @@ def provider_sync_run(provider_id: str, sync_run_id: str, request: Request, auth
     return run
 
 
-@app.post("/api/v2/image/jobs", status_code=202)
-async def image_job(body: CreateImageJobRequest, request: Request, authorization: str = Header(default="")):
-    try:
-        job_body = _image_job_with_veyra_user(body, request, authorization)
-        if job_body.input_images and getattr(request.state, "delegated_access", False):
-            _require_creative_asset_count(job_body.input_images)
-            await _run_sqlite_read_api_call(
-                _check_delegated_uploads, job_body.input_images, "input_images", job_body.veyra_user_id
-            )
-            job_body = job_body.model_copy(update={"input_images": [
-                item.model_copy(update={"source_url": None}) for item in job_body.input_images
-            ]})
-        job = await run_with_generation_capacity(lambda: create_image_job(job_body))
+@app.post("/api/v2/image/jobs", status_code=202, responses=_SUBMISSION_RESPONSES)
+async def image_job(body: CreateImageJobRequest, request: Request, authorization: str = Header(default=""),
+                    idempotency_key: SubmissionHeader = None):
+    job_body = _image_job_with_veyra_user(body, request, authorization)
+    submission = None
+    if idempotency_key is not None:
+        submission = _submission(request, idempotency_key, job_body.veyra_user_id, "image_job",
+                                 job_body.model_dump(mode="json"))
+    if (previous := await _replay(submission)) is not None:
+        return previous
+    if job_body.input_images and getattr(request.state, "delegated_access", False):
+        _require_creative_asset_count(job_body.input_images)
+        await _run_sqlite_read_api_call(
+            _check_delegated_uploads, job_body.input_images, "input_images", job_body.veyra_user_id
+        )
+        job_body = job_body.model_copy(update={"input_images": [
+            item.model_copy(update={"source_url": None}) for item in job_body.input_images
+        ]})
+
+    async def generate(**kwargs):
+        job = await create_image_job(job_body, **kwargs)
         if job.status == "queued":
             _direct_recovery.watch("v2", job.job_id, _recover_direct_job)
         return job
-    except GenerationCapacityExceeded as exc:
-        raise _generation_capacity_http_error() from exc
-    except GenerationCapacityStorageBusy as exc:
-        raise _local_database_busy_http_error() from exc
+
+    return await _run_direct(submission, generate)
 
 
 @app.get("/api/v2/image/history", response_model=ImageHistoryResponse)
@@ -1546,34 +1619,35 @@ async def output_feedback(output_id: str, body: CreateFeedbackRequest, request: 
     return await _run_sqlite_api_call(repository.save_feedback, event)
 
 
-@app.post("/api/v2/outputs/{output_id}/revisions", status_code=202)
-async def output_revision(output_id: str, body: CreateRevisionRunRequest, request: Request, authorization: str = Header(default="")):
-    context = await _require_output_visible(request, output_id, authorization)
-    try:
-        request = await _run_sqlite_api_call(build_revision_request, output_id, body, source_owner_id=context.get("user_id"))
-    except RevisionSourceError as exc:
-        code = exc.args[0]
-        raise HTTPException(
-            status_code=404,
-            detail={"error_code": code, "message": "Revision source image or record not found."},
-        ) from exc
-    try:
-        return await run_with_generation_capacity(lambda: creative_manager.run(request))
-    except GenerationCapacityExceeded as exc:
-        raise _generation_capacity_http_error() from exc
-    except GenerationCapacityStorageBusy as exc:
-        raise _local_database_busy_http_error() from exc
+@app.post("/api/v2/outputs/{output_id}/revisions", status_code=202, responses=_SUBMISSION_RESPONSES)
+async def output_revision(output_id: str, body: CreateRevisionRunRequest, request: Request,
+                          authorization: str = Header(default=""), idempotency_key: SubmissionHeader = None):
+    return await _revision(output_id, body, request, authorization, idempotency_key, queued=False)
 
 
-@app.post("/api/v2/outputs/{output_id}/revisions/async", status_code=202)
-async def output_revision_async(output_id: str, body: CreateRevisionRunRequest, request: Request, authorization: str = Header(default="")):
+@app.post("/api/v2/outputs/{output_id}/revisions/async", status_code=202, responses=_SUBMISSION_RESPONSES)
+async def output_revision_async(output_id: str, body: CreateRevisionRunRequest, request: Request,
+                                authorization: str = Header(default=""), idempotency_key: SubmissionHeader = None):
+    return await _revision(output_id, body, request, authorization, idempotency_key, queued=True)
+
+
+async def _revision(output_id, body, request, authorization, key, *, queued):
+    owner = _require_veyra_user_if_enabled(request, authorization)
+    # The generated source asset ID is different on every materialization.
+    # Bind the original user operation, before reading or copying the source.
+    submission = _submission(request, key, owner, "revision_run", {
+        "output_id": output_id, "body": body.model_dump(mode="json"),
+    })
+    if (previous := await _replay(submission)) is not None:
+        return previous
     context = await _require_output_visible(request, output_id, authorization)
     try:
-        request = await _run_sqlite_api_call(build_revision_request, output_id, body, source_owner_id=context.get("user_id"))
+        plan = await _run_sqlite_api_call(build_revision_request, output_id, body, source_owner_id=context.get("user_id"))
     except RevisionSourceError as exc:
-        code = exc.args[0]
-        raise HTTPException(
-            status_code=404,
-            detail={"error_code": code, "message": "Revision source image or record not found."},
-        ) from exc
-    return await _enqueue_creative_run(request, kind="revision_run")
+        raise HTTPException(status_code=404, detail={
+            "error_code": exc.args[0], "message": "Revision source image or record not found.",
+        }) from exc
+    plan = plan.model_copy(update={"veyra_user_id": owner})
+    if queued:
+        return await _enqueue_creative_run(plan, kind="revision_run", submission=submission)
+    return await _run_direct(submission, lambda **kwargs: creative_manager.run(plan, **kwargs))

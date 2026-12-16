@@ -80,7 +80,8 @@ All four workbench products support 1:1, 2:3, 3:2, 3:4, 4:3, 4:5, 5:4, 9:16, and
 
 ## Receipts, polling, and reviews
 
-- Submit each new task once. Save its selection, references, complete request, and receipt. For standalone Lab sessions and V2 creative runs you can generate and save a UUID v4 as `selection_id` before submitting. Each ID belongs to one unchanged request.
+- Submit each new task once. Save its selection, references, complete request, and receipt. For standalone Lab sessions, V2 creative runs and V2 image jobs you can generate and save a UUID v4 as `selection_id` before submitting. Each ID belongs to one unchanged request.
+- For V2 calls, keep the `selection_id` returned on success or timeout. Check the original `run_id` or `job_id` first. With an old client that sent no key, check history manually before another paid submission.
 - Lab saves the task before preparing references. A `queued` receipt can have empty styles and outputs. If the receipt is lost, use `alchemy_lab_get_session` with only `selection_id` to look it up without submitting. If you already have a `session_id`, pass only that ID. Even if the receipt has not appeared yet, keep the key and avoid resubmitting.
 - Poll only the returned `run_id`. V2 workbench polling uses a compact view. Use `alchemy_v2_get_creative_run` for full review details and intermediate results. Never start another image job to fetch results. Check history after an uncertain direct submission.
 - Completion and review are separate. A missing `review` or a `skipped` status means the verdict is unknown. V1 and Lab report recognizable source fields and values under `checks.source_copy` when available. Images flagged for review remain downloadable.

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import logging
 import sqlite3
@@ -103,6 +104,12 @@ def initialize_task_queue() -> int:
             )
             """
         )
+        conn.execute(
+            """CREATE TABLE IF NOT EXISTS v2_submissions (
+                task_id TEXT PRIMARY KEY, owner INTEGER, kind TEXT NOT NULL,
+                digest TEXT NOT NULL, resource_id TEXT NOT NULL, queued INTEGER NOT NULL
+            )"""
+        )
         _ensure_column(conn, "v2_tasks", "not_before", "TEXT")
         _ensure_column(conn, "v2_tasks", "claim_token", "TEXT")
         _ensure_column(conn, "v2_tasks", "claim_generation", "INTEGER NOT NULL DEFAULT 0")
@@ -123,48 +130,91 @@ async def initialize_task_queue_async() -> None:
         raise QueueStorageBusy(str(exc)) from exc
 
 
-def _creative_submission(conn, task_id: str, payload: dict[str, Any]) -> CreativeRun | None:
-    row = conn.execute(
-        "SELECT payload_json, queued_run_json FROM v2_tasks WHERE task_id = ?", (task_id,)
-    ).fetchone()
-    if row is None:
-        return None
-    if json.loads(row["payload_json"]) != payload:
-        raise CreativeSubmissionConflict
-    return CreativeRun.model_validate_json(row["queued_run_json"])
+@dataclass(frozen=True)
+class Submission:
+    task_id: str
+    owner: int | None
+    kind: str
+    digest: str
+
+    @classmethod
+    def from_request(cls, task_id, owner, kind, payload):
+        canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+        return cls(task_id, owner, kind, hashlib.sha256(canonical.encode()).hexdigest())
 
 
-def get_creative_submission(task_id: str, payload: dict[str, Any]) -> CreativeRun | None:
-    if not settings.task_queue_db_path.is_file():
-        return None
-    with _connect() as conn:
-        return _creative_submission(conn, task_id, payload)
+@dataclass(frozen=True)
+class Receipt:
+    kind: str
+    resource_id: str
+    queued: bool
+
+    def identifiers(self):
+        return {"job_id" if self.kind == "image_job" else "run_id": self.resource_id}
 
 
-def lookup_submission_run(task_id: str, owner: int) -> str | None:
-    """Return only an existing admission ID. No queue creation, claim or retry."""
-    if not settings.task_queue_db_path.is_file():
-        return None
-    with _connect() as conn:
-        row = conn.execute(
-            "SELECT run_id, payload_json FROM v2_tasks WHERE task_id=? AND kind='creative_run'", (task_id,)
-        ).fetchone()
-    if row is not None:
-        stored = _json_loads(row["payload_json"]).get("veyra_user_id")
-        if type(stored) is int and stored == owner:
-            return row["run_id"]
+def _find_submission(conn, task_id: str, owner: int | None, expected: Submission | None) -> Receipt | None:
+    # A legacy queue (or capacity-only database) may not have the index yet.
+    tables = {r[0] for r in conn.execute(
+        "SELECT name FROM sqlite_master WHERE type='table' AND name IN ('v2_submissions','v2_tasks')"
+    )}
+    if "v2_submissions" in tables:
+        row = conn.execute("SELECT * FROM v2_submissions WHERE task_id=?", (task_id,)).fetchone()
+        if row is not None:
+            stored = Submission(task_id, row["owner"], row["kind"], row["digest"])
+            if expected is not None and stored != expected:
+                raise CreativeSubmissionConflict
+            if stored.owner != owner:
+                return None
+            return Receipt(stored.kind, row["resource_id"], bool(row["queued"]))
+    if "v2_tasks" in tables:
+        # Pre-upgrade keyed creative submissions used the same account/UUID task_id.
+        row = conn.execute("SELECT kind,run_id,payload_json FROM v2_tasks WHERE task_id=?", (task_id,)).fetchone()
+        if row is not None:
+            payload = _json_loads(row["payload_json"])
+            original = payload.get("veyra_user_id")
+            if expected is not None and expected != Submission.from_request(task_id, original, row["kind"], payload):
+                raise CreativeSubmissionConflict
+            if original == owner and type(original) is type(owner):
+                return Receipt(row["kind"], row["run_id"], True)
     return None
 
 
+def lookup_submission(task_id: str, owner: int | None, expected: Submission | None = None) -> Receipt | None:
+    if not settings.task_queue_db_path.is_file():
+        return None
+    with _connect() as conn:
+        return _find_submission(conn, task_id, owner, expected)
+
+
+def _admit(conn, submission: Submission, resource_id: str, *, queued: bool) -> Receipt | None:
+    # Caller holds BEGIN IMMEDIATE. The index never owns progress, outputs or billing.
+    previous = _find_submission(conn, submission.task_id, submission.owner, submission)
+    if previous is None:
+        conn.execute(
+            "INSERT INTO v2_submissions(task_id,owner,kind,digest,resource_id,queued) VALUES(?,?,?,?,?,?)",
+            (submission.task_id, submission.owner, submission.kind, submission.digest, resource_id, int(queued)),
+        )
+    return previous
+
+
+def admit_direct(submission: Submission, resource_id: str) -> Receipt | None:
+    """Only the caller that inserted the receipt may start a direct operation."""
+    initialize_task_queue()
+    with _connect() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        return _admit(conn, submission, resource_id, queued=False)
+
+
 def enqueue_creative_task(
-    *, kind: str, request_payload: dict[str, Any], queued_run: CreativeRun, submission_task_id: str | None = None
+    *, kind: str, request_payload: dict[str, Any], queued_run: CreativeRun, submission: Submission | None = None
 ) -> str:
     initialize_task_queue()
     now = utc_now().isoformat()
-    task_id = submission_task_id or new_id("task")
+    task_id = submission.task_id if submission else new_id("task")
     with _connect() as conn:
         conn.execute("BEGIN IMMEDIATE")
-        if submission_task_id and _creative_submission(conn, task_id, request_payload):
+        if submission and _admit(conn, submission, queued_run.run_id, queued=True):
             return task_id
         pending = conn.execute("SELECT COUNT(*) FROM v2_tasks WHERE status = 'queued'").fetchone()[0]
         if int(pending) >= settings.task_queue_max_pending:
