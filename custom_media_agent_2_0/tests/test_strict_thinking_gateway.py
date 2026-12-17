@@ -36,7 +36,8 @@ def workspace(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize("statuses", [[200], [503, 200], [429, 502, 200], [503, 503, 503], [503, 401], [400],
-                                      [403], ["timeout", "invalid", 200], ["refusal"], [503, "refusal"]])
+                                      [403], ["timeout", "invalid", 200], ["refusal"], [503, "refusal"],
+                                      ["upstream", 200], ["upstream", 503, 200]])
 def test_image_stage_preserves_both_references_and_order(monkeypatch, workspace, statuses):
     calls = []
 
@@ -47,6 +48,9 @@ def test_image_stage_preserves_both_references_and_order(monkeypatch, workspace,
             raise httpx.ReadTimeout("test")
         content = "broken" if status == "invalid" else '{"ok":true}'
         assert url.endswith(("/v1/responses", "/v1/messages", "/v1/chat/completions")[len(calls)-1])
+        if status == "upstream":
+            return httpx.Response(400, request=httpx.Request("POST", url), json={"error": {
+                "type": "upstream_error", "message": "The request could not be processed. Please check the request parameters."}})
         if len(calls) == 1:
             assert not json["store"] and json["input"][0]["content"][1]["type"] == "input_image"
             reply = {"status": "completed", "output": [{"type": "message", "content": [

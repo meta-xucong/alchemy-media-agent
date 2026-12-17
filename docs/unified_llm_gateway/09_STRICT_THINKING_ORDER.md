@@ -25,6 +25,12 @@ Each product keeps its protocol, bounded time budget, validation and
 continuation semantics. Transport failures, temporary unavailability,
 model-scoped denials and unusable model output may advance. Explicit refusals,
 shared authentication failures, invalid local inputs and cancellation stop.
+An HTTP 400 normally stops the operation. The gateway also uses 400 for a
+generic provider failure. Only its known opaque `upstream_error` envelope
+with no error code, field, or additional details can advance to the next
+model. Neither the status nor the message alone permits another attempt.
+Keep this classification inside planning and review. It never authorizes
+another render, a new job or a payment retry.
 Keep the same references, order and authority for each eligible attempt.
 Never fall through to text-only when pixels are required.
 

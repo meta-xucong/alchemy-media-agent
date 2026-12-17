@@ -39,6 +39,23 @@ def model_denied(body: object) -> bool:
     return code in {"model_not_found", "model_not_available", "model_access_denied", "model_permission"} and scope in {"model", "candidate"}
 
 
+def _generic_upstream_rejection(body: object) -> bool:
+    """Recognize the gateway's opaque upstream 400, never a field or policy error."""
+    if not isinstance(body, dict) or set(body) != {"error"}:
+        return False
+    error = body["error"]
+    if not isinstance(error, dict) or error.keys() - {"type", "message", "code", "param"}:
+        return False
+    # Some gateways omit null code/param. Unknown messages must stay terminal:
+    # even an upstream_error can contain a more specific rejection.
+    return (
+        error.get("type") == "upstream_error"
+        and error.get("code") in (None, "")
+        and error.get("param") in (None, "")
+        and error.get("message") == "The request could not be processed. Please check the request parameters."
+    )
+
+
 def retryable(exc: BaseException, *, invalid_output: tuple[type[Exception], ...] = ()) -> bool:
     """Advance only on a classified candidate failure, never on local errors."""
     current = exc
@@ -48,11 +65,12 @@ def retryable(exc: BaseException, *, invalid_output: tuple[type[Exception], ...]
         response = getattr(current, "response", None)
         status = getattr(response, "status_code", None) or getattr(current, "status_code", None)
         if isinstance(status, int):
-            if status == 403:
+            if status in (400, 403):
                 try:
-                    return model_denied(response.json() if response is not None else getattr(current, "body", None))
+                    body = response.json() if response is not None else getattr(current, "body", None)
                 except (ValueError, AttributeError, RuntimeError):
                     return False
+                return _generic_upstream_rejection(body) if status == 400 else model_denied(body)
             return status in (408, 425, 429) or 500 <= status < 600
         if isinstance(current, (TimeoutError, httpx.TransportError, *invalid_output)):
             return True

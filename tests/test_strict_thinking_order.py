@@ -13,6 +13,34 @@ from alchemy_creative_agent_3_0.app.model_routing import build_v3_model_candidat
 from custom_media_agent_2_0.app.services.model_routing import configured_fallback_models, visual_review_models
 
 ORDER = ["gpt-6.3-astra", "claude-sonnet-5-5", "kimi-k3"]
+PROVIDER_400 = {"type": "upstream_error", "message": "The request could not be processed. Please check the request parameters."}
+
+
+@pytest.mark.parametrize("error,advance", [
+    (PROVIDER_400, True),
+    ({**PROVIDER_400, "code": None, "param": ""}, True),
+    ({**PROVIDER_400, "type": "invalid_request_error"}, False),
+    ({**PROVIDER_400, "param": "input[0].content"}, False),
+    ({**PROVIDER_400, "code": "context_length_exceeded"}, False),
+    ({**PROVIDER_400, "message": "Invalid image format"}, False),
+    ({**PROVIDER_400, "message": "Request refused by content policy"}, False),
+    ({**PROVIDER_400, "refusal": "blocked"}, False),
+    ({"message": PROVIDER_400["message"]}, False),
+])
+def test_provider_400_is_classified_before_switching_models(error, advance):
+    from openai import BadRequestError
+    from alchemy_creative_agent_3_0.app.llm_brain.providers import BrainProviderError, _is_model_failover_eligible
+    from render_bridge_primary.thinking_models import retryable
+
+    request = httpx.Request("POST", "https://gateway.invalid/v1/responses")
+    response = httpx.Response(400, request=request, json={"error": error})
+    sdk = BadRequestError("Bad Request", response=response, body=error)
+    wrapped = BrainProviderError("remote brain provider failed")
+    wrapped.__cause__ = sdk
+    assert work_intensity._is_failover_eligible(sdk) is advance
+    assert alchemy_lab_llm._is_failover_eligible(sdk) is advance
+    assert _is_model_failover_eligible(wrapped) is advance
+    assert retryable(httpx.HTTPStatusError("Bad Request", request=request, response=response)) is advance
 
 
 @pytest.mark.parametrize("reader,invalid", [
@@ -47,7 +75,7 @@ def test_legacy_models_cannot_replace_or_reorder_thinking_slots(monkeypatch):
     assert configured_fallback_models(legacy) == ORDER[1:]
 
 @pytest.mark.parametrize("image", [True, False])
-@pytest.mark.parametrize("outcome", ["ok", "timeout", "bad-json", "denied", "refusal", "auth", "all-down"])
+@pytest.mark.parametrize("outcome", ["ok", "timeout", "bad-json", "denied", "refusal", "auth", "all-down", "provider-400"])
 def test_lab_gateway_transports(monkeypatch, tmp_path, outcome, image):
     for key, value in dict(llm_gateway_base_url="https://gateway.invalid/v1", llm_gateway_api_key="offline",
                            lab_vision_provider="kimi", lab_vision_enabled=True, lab_llm_enabled=True,
@@ -89,6 +117,9 @@ def test_lab_gateway_transports(monkeypatch, tmp_path, outcome, image):
     async def responses(**kwargs):
         record(kwargs)
         assert kwargs["model"] == ORDER[0] and "temperature" not in kwargs and not kwargs["store"]
+        if outcome == "provider-400":
+            request = httpx.Request("POST", "https://gateway.invalid/v1/responses")
+            httpx.Response(400, request=request, json={"error": PROVIDER_400}).raise_for_status()
         if outcome in {"auth", "denied"}:
             request = httpx.Request("POST", "https://gateway.invalid/v1/responses")
             response = httpx.Response(403, json={"error": {"code": "model_access_denied",
@@ -119,4 +150,4 @@ def test_lab_gateway_transports(monkeypatch, tmp_path, outcome, image):
         assert result == {"ok": True}
         assert receipt["selected_model"] == seen[-1]
         assert [row["model"] for row in receipt["model_attempts"]] == seen
-    assert seen == ORDER[:{"ok": 1, "timeout": 2, "auth": 1, "refusal": 1}.get(outcome, 3)]
+    assert seen == ORDER[:{"ok": 1, "timeout": 2, "provider-400": 2, "auth": 1, "refusal": 1}.get(outcome, 3)]
