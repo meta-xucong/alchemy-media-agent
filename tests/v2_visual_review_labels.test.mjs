@@ -32,6 +32,18 @@ for (const path of ['../src_skeleton/app/static/app.js', '../src_skeleton/app/mo
     assert.ok(source.includes('appendV2ReviewDetails(meta, review);'));
     assert.ok(!source.includes('Math.round((review.score || 0) * 100)'));
   });
+  test(`${path}: V2 shows the edit correction verbatim so it can be translated`, () => {
+    const catalog = readFileSync(new URL('../src_skeleton/app/static/alchemy-locale-en.js', import.meta.url), 'utf8');
+    const runtime = readFileSync(new URL('../custom_media_agent_2_0/app/agents/runtime.py', import.meta.url), 'utf8');
+    const messages = JSON.parse('{' + runtime.split('_BINDING_MESSAGES = {')[1].split('}')[0].trim().replace(/,$/, '') + '}');
+    vm.runInContext(functionSource('v2RunNotice'), context);
+    for (const [failure_code, message] of Object.entries(messages)) {
+      const notice = context.v2RunNotice({status:'failed', failure_code, generation_jobs:[], next_actions:[message]});
+      assert.equal(notice.type, 'error');
+      assert.match(notice.message, /未提交生图/);
+      assert.ok(catalog.includes(JSON.stringify(notice.message)));
+    }
+  });
   test(`${path}: API-unknown failure notice is visible and terminal`, () => {
     const first = source.indexOf('function v2RunNotice(');
     const end = source.indexOf('\nfunction ', first + 10);

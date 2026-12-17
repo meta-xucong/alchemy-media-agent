@@ -1,4 +1,6 @@
 """Public developer boundary tests with only synthetic accounts and local stubs."""
+import json
+
 import httpx
 import pytest
 
@@ -180,6 +182,48 @@ def test_failed_job_with_success_http_and_review_only(proxy):
     assert d["code"] == "provider_timeout" and d["task_id"] == "run_a"
     assert d["request_id"] != ok.headers["x-request-id"]
     assert r.json()["generation_jobs"][0]["outputs"] == [output]
+
+
+@pytest.mark.parametrize("code", ["v2_edit_source_required", "v2_edit_source_unavailable",
+                                  "v2_reference_unavailable", "v2_reference_not_bound"])
+@pytest.mark.parametrize("method,status", [("POST", 202), ("GET", 200)])
+def test_v2_binding_failure_keeps_safe_targeted_advice(proxy, code, method, status):
+    body = {"run_id": "run_a", "status": "failed", "failure_code": code,
+            "generation_jobs": [], "next_actions": [PRIVATE]}
+    response = proxy(httpx.Response(status, json=body), method=method,
+                     path=RUN if method == "POST" else RUN + "/run_a?view=compact")
+    task = response.json()
+    diag = task["diagnostic"]
+    assert response.status_code == status and diag["code"] == code
+    assert diag["task_id"] == "run_a" and task["next_actions"] == [diag["message"]]
+    if code == "v2_reference_not_bound":
+        assert diag["stage"] == "planning" and diag["action"] == "check_original"
+    else:
+        assert diag["stage"] == "validation" and diag["action"] == "fix_request"
+        field = "edit_source_asset_id" if "edit_source" in code else "assets"
+        assert diag["fields"][0]["path"] == "body." + field
+        assert field in diag["hint"]
+
+
+def test_v2_legacy_edit_failure_english_and_untrusted_text():
+    from app.developer_api import _project
+    legacy = "请上传并选定要修改的原图，或选用一张历史图片。若要生成新图，请写明新图需求。"
+    scope = {"method": "GET", "path": RUN + "/run_a", "headers": [(b"accept-language", b"en-US")]}
+    body = {"run_id": "run_a", "status": "failed", "generation_jobs": [], "next_actions": [legacy]}
+    def project(data):
+        result = _project(json.dumps(data).encode(), 200, {}, scope, "v2", "req1")
+        return json.loads(result.body)
+    result = project(body)
+    d = result["diagnostic"]
+    assert d["code"] == "v2_edit_source_required" and "edit_source_asset_id" in d["hint"]
+    assert d["message"].isascii() and d["fields"][0]["reason"].isascii()
+    assert result["next_actions"] == [d["message"]]
+    forged = project({**body, "next_actions": [legacy + PRIVATE], "failure_code": PRIVATE})
+    assert forged["diagnostic"]["code"] == "task_failed" and PRIVATE not in json.dumps(forged)
+    child = project({**body, "failure_code": "v2_edit_source_required", "generation_jobs": [
+        {"status": "failed", "error": {"error_code": "provider_timeout"}}]})
+    assert child["diagnostic"]["code"] == "provider_timeout"
+    assert child["diagnostic"]["action"] == "check_original"
 
 
 def test_original_is_not_reencoded_or_wrapped(proxy):

@@ -12112,6 +12112,12 @@ function updateV2PromptTransformHint() {
 function v2RunNotice(run) {
   const decision = run?.orchestrator_decision;
   if (run?.status === "failed") {
+    if (run.failure_code === "v2_reference_unavailable") {
+      return { message: "有参考图不可用，请检查素材是否已上传完成。本次未提交生图。", type: "error" };
+    }
+    if (run.failure_code && run.next_actions?.[0]) {
+      return { message: run.next_actions[0], type: "error" };
+    }
     return { message: `V2.0 Agent 失败：${run.next_actions?.[0] || "任务未完成"}。`, type: "error" };
   }
   if (run?.status === "blocked_by_policy") {

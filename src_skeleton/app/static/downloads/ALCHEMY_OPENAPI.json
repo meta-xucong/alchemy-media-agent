@@ -105,6 +105,7 @@
                 "type": "null"
               }
             ],
+            "description": "For edits, the ready original in assets. Omit for reference-based generation or template fills.",
             "title": "Edit Source Asset Id"
           },
           "mode_hint": {
@@ -3489,6 +3490,13 @@
               "application/json": {
                 "schema": {
                   "properties": {
+                    "failure_code": {
+                      "description": "Pre-dispatch failure, when available. See x-alchemy-errors.",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
                     "generation_jobs": {
                       "items": {
                         "properties": {
@@ -3500,6 +3508,12 @@
                           }
                         },
                         "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "next_actions": {
+                      "items": {
+                        "type": "string"
                       },
                       "type": "array"
                     },
@@ -3535,6 +3549,13 @@
               "application/json": {
                 "schema": {
                   "properties": {
+                    "failure_code": {
+                      "description": "Pre-dispatch failure, when available. See x-alchemy-errors.",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
                     "generation_jobs": {
                       "items": {
                         "properties": {
@@ -3546,6 +3567,12 @@
                           }
                         },
                         "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "next_actions": {
+                      "items": {
+                        "type": "string"
                       },
                       "type": "array"
                     },
@@ -3623,6 +3650,13 @@
               "application/json": {
                 "schema": {
                   "properties": {
+                    "failure_code": {
+                      "description": "Pre-dispatch failure, when available. See x-alchemy-errors.",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
                     "generation_jobs": {
                       "items": {
                         "properties": {
@@ -3634,6 +3668,12 @@
                           }
                         },
                         "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "next_actions": {
+                      "items": {
+                        "type": "string"
                       },
                       "type": "array"
                     },
@@ -3700,6 +3740,13 @@
               "application/json": {
                 "schema": {
                   "properties": {
+                    "failure_code": {
+                      "description": "Pre-dispatch failure, when available. See x-alchemy-errors.",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
                     "generation_jobs": {
                       "items": {
                         "properties": {
@@ -3711,6 +3758,12 @@
                           }
                         },
                         "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "next_actions": {
+                      "items": {
+                        "type": "string"
                       },
                       "type": "array"
                     },
@@ -4536,6 +4589,13 @@
               "application/json": {
                 "schema": {
                   "properties": {
+                    "failure_code": {
+                      "description": "Pre-dispatch failure, when available. See x-alchemy-errors.",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
                     "generation_jobs": {
                       "items": {
                         "properties": {
@@ -4547,6 +4607,12 @@
                           }
                         },
                         "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "next_actions": {
+                      "items": {
+                        "type": "string"
                       },
                       "type": "array"
                     },
@@ -4582,6 +4648,13 @@
               "application/json": {
                 "schema": {
                   "properties": {
+                    "failure_code": {
+                      "description": "Pre-dispatch failure, when available. See x-alchemy-errors.",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
                     "generation_jobs": {
                       "items": {
                         "properties": {
@@ -4593,6 +4666,12 @@
                           }
                         },
                         "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "next_actions": {
+                      "items": {
+                        "type": "string"
                       },
                       "type": "array"
                     },
@@ -4679,6 +4758,13 @@
               "application/json": {
                 "schema": {
                   "properties": {
+                    "failure_code": {
+                      "description": "Pre-dispatch failure, when available. See x-alchemy-errors.",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
                     "generation_jobs": {
                       "items": {
                         "properties": {
@@ -4690,6 +4776,12 @@
                           }
                         },
                         "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "next_actions": {
+                      "items": {
+                        "type": "string"
                       },
                       "type": "array"
                     },
@@ -8593,6 +8685,14 @@
       "en": "The gateway blocked a redirect. Retry only the original V2 download.",
       "zh-CN": "V2 原图直出异常，网关已阻止跳转。请保留原任务，稍后只重试下载。"
     },
+    "v2_edit_source_required": {
+      "en": "This request was interpreted as an edit. Select the original with edit_source_asset_id. No image request was sent.",
+      "zh-CN": "系统将本次请求识别为原图编辑。请用 edit_source_asset_id 指定要修改的原图。尚未发起生图。"
+    },
+    "v2_edit_source_unavailable": {
+      "en": "The original selected by edit_source_asset_id is unavailable in this request or is still uploading. No image request was sent.",
+      "zh-CN": "edit_source_asset_id 指定的原图不在本次可用素材中，或上传尚未完成。尚未发起生图。"
+    },
     "v2_invalid_response": {
       "en": "The gateway did not receive a complete V2 JSON object.",
       "zh-CN": "网关没有收到完整的 V2 JSON 对象。"
@@ -8604,6 +8704,14 @@
     "v2_proxy_unavailable": {
       "en": "The gateway could not reach V2.",
       "zh-CN": "网关未能连接 V2 服务。"
+    },
+    "v2_reference_not_bound": {
+      "en": "Planning could not retain a required reference. No image request was sent. Contact support with the original task ID.",
+      "zh-CN": "规划时未能保留必需的参考图。尚未发起生图，请保留原任务编号并联系支持。"
+    },
+    "v2_reference_unavailable": {
+      "en": "A reference is unavailable. Check ownership and upload status. No image request was sent.",
+      "zh-CN": "有参考图不可用。请检查素材是否属于当前账户且已上传完成。尚未发起生图。"
     },
     "v3_resource_not_found": {
       "en": "The V3 resource is unavailable. Check the original project, operation and job IDs.",

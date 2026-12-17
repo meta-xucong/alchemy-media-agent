@@ -71,6 +71,14 @@ V2 `assets` supports string IDs or objects as shown in the [public schema](ALCHE
 {"assets":[{"asset_id":"READY_ASSET_ID","role":"subject_reference","reference_mode":"extract_content","notes":"Keep each item and its price"}]}
 ```
 
+### V2 references and edits
+
+For a new composition or a template fill, list the references in `assets` and describe their roles. Omit `edit_source_asset_id` even if you want to preserve details from the originals. A selected template still controls the layout.
+
+To edit one existing image, include the ready upload in `assets` and set the top-level `edit_source_asset_id` to its ID. For example, use `{"assets":["BASE_ID","REFERENCE_ID"],"edit_source_asset_id":"BASE_ID"}`. Order never selects a base. The `revision` mode hint also requires an explicit original.
+
+Check the task status even on HTTP 200 or 202. For a failed run, read `diagnostic.code` or `failure_code`. The codes `v2_edit_source_required`, `v2_edit_source_unavailable` and `v2_reference_unavailable` indicate a missing selection, an unavailable original or an unavailable reference, respectively. For `v2_reference_not_bound`, retain the run ID and contact support. These failures stop before image dispatch. Never resubmit automatically. A changed body requires a newly confirmed task with a fresh key.
+
 ## 4. Four integration examples, only after confirming charges
 
 **Each line below is a separate paid example. Do not run them as a batch.** Use a new folder name under a writable parent. Pick one product and replace paths and IDs first. Keep one folder per order. If it exists, stop and check the original task in section 5. Each example requests one image. Account billing rules apply.

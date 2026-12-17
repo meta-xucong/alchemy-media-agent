@@ -560,7 +560,10 @@ class CreateCreativeRunRequest(BaseModel):
     mode_hint: Literal["template_customize", "smart_enhance", "revision", "batch"] | None = None
     template_case_id: str | None = None
     assets: list[str | CreativeRunAssetInput] = Field(default_factory=list)
-    edit_source_asset_id: str | None = None
+    edit_source_asset_id: str | None = Field(
+        default=None,
+        description="For edits, the ready original in assets. Omit for reference-based generation or template fills.",
+    )
     output: dict[str, Any] = Field(default_factory=dict)
     veyra_user_id: int | None = None
 
@@ -677,6 +680,7 @@ class CreativeRun(BaseModel):
     orchestrator_decision: CreativeOrchestratorDecision | None = None
     generation_jobs: list[ImageJob] = Field(default_factory=list)
     trace_id: str
+    failure_code: str | None = None
     next_actions: list[str] = Field(default_factory=list)
     progress_events: list[dict[str, Any]] = Field(default_factory=list)
     progress_summary: dict[str, Any] = Field(default_factory=dict)

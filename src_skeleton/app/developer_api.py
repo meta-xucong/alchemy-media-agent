@@ -107,6 +107,10 @@ _CODES = {
     "veyra_insufficient_balance": "账户余额不足。请核对余额和原任务结算情况。",
     "insufficient_balance": "账户余额不足。请核对余额和原任务结算情况。",
     "task_failed": "任务未完成，请凭原任务编号核对失败阶段和已有交付。",
+    "v2_edit_source_required": "系统将本次请求识别为原图编辑。请用 edit_source_asset_id 指定要修改的原图。尚未发起生图。",
+    "v2_edit_source_unavailable": "edit_source_asset_id 指定的原图不在本次可用素材中，或上传尚未完成。尚未发起生图。",
+    "v2_reference_unavailable": "有参考图不可用。请检查素材是否属于当前账户且已上传完成。尚未发起生图。",
+    "v2_reference_not_bound": "规划时未能保留必需的参考图。尚未发起生图，请保留原任务编号并联系支持。",
     "task_partial": "任务仅部分完成，请保留已有结果并核对未完成项。",
     "task_cancelled": "原任务已取消，请核对已有交付。",
     "task_blocked": "任务被阻止，请检查素材和请求要求。",
@@ -185,7 +189,23 @@ def _fields(detail):
     return result
 
 
+_V2_BINDING_FIELDS = {
+    "v2_edit_source_required": "edit_source_asset_id",
+    "v2_edit_source_unavailable": "edit_source_asset_id",
+    "v2_reference_unavailable": "assets",
+}
+_V2_BINDING_CODES = {*_V2_BINDING_FIELDS, "v2_reference_not_bound"}
+_LEGACY_EDIT_ACTION = "请上传并选定要修改的原图，或选用一张历史图片。若要生成新图，请写明新图需求。"
+
+
 def _action(status, code, read):
+    if code in _V2_BINDING_FIELDS:
+        if _V2_BINDING_FIELDS[code] == "assets":
+            return "fix_request", "检查 assets 中每张图的 asset_id 和上传状态，使用当前账户已就绪的 V2 素材。"
+        return "fix_request", (
+            "编辑时将原图加入 assets，用其已就绪的 asset_id 填写 edit_source_asset_id。"
+            "若仅参考多图生成新图，请说明合成需求，省略该字段和 revision 模式。"
+        )
     if code in {"billing_finalization_paused", "lab_settlement_target_required"}:
         return "check_settlement", "只处理原任务结算，不要重新生图。"
     if status < 300 or status == 409 or code in {"submission_not_found", "image_submission_not_found", "exploration_submission_not_found"}:
@@ -210,7 +230,8 @@ def _code(error):
     attention = _obj(error.get("detail")).get("attention_code")
     if raw == "bridge_terminal" and isinstance(attention, str) and attention in ATTENTION:
         return "bridge_" + attention
-    return raw if isinstance(raw, str) and raw in _CODES else None
+    # A child error cannot assert that the parent stopped before dispatch.
+    return raw if isinstance(raw, str) and raw in _CODES and raw not in _V2_BINDING_CODES else None
 
 
 def _http_error(data, status):
@@ -306,6 +327,15 @@ def _task_issue(data, product=None):
         code = issue or "task_failed"
     else:
         code = next((_code(err) for err in errors if _code(err)), issue)
+    if product == "v2" and task.get("run_id"):
+        # Only a failed run with no image jobs can authorize pre-dispatch advice.
+        # Old persisted runs have the original exact action instead of a code.
+        reason = task.pop("failure_code", None)
+        if code == "task_failed" and task.get("generation_jobs") == [] and not errors:
+            if reason is None and task.get("next_actions") == [_LEGACY_EDIT_ACTION]:
+                reason = "v2_edit_source_required"
+            if isinstance(reason, str) and reason in _V2_BINDING_CODES:
+                task["failure_code"] = code = reason
     for row in rows:
         progress = _obj(row.get("progress"))
         if "message" in progress and not item_only:
@@ -338,6 +368,10 @@ def _task_issue(data, product=None):
 
 
 def _phase(status, code, path):
+    if code in _V2_BINDING_FIELDS:
+        return "validation"
+    if code == "v2_reference_not_bound":
+        return "planning"
     if code == "original_image_invalid":
         return "delivery"
     if code in {"billing_finalization_paused", "lab_settlement_target_required", "settlement_not_paused"}:
@@ -384,6 +418,8 @@ def _project(body, status, headers, scope, product, request_id):
             return None
         code, task_id = failure
         message, fields = _CODES[code], []
+        if field := _V2_BINDING_FIELDS.get(code):
+            fields = [{"loc": ["body", field], "path": f"body.{field}", "type": code, "reason": message}]
     action, hint = _action(status, code, scope["method"] in ("GET", "HEAD"))
     phase = _phase(status, code, scope["path"])
     diagnostic = {
@@ -401,6 +437,8 @@ def _project(body, status, headers, scope, product, request_id):
     english = wants_english(Headers(raw=scope.get("headers", [])).get("accept-language", ""))
     if english:
         translate(diagnostic)
+    if code in _V2_BINDING_CODES:
+        data["next_actions"] = [diagnostic["message"]]
     data["diagnostic"] = diagnostic
     log.warning("api request_id=%s product=%s method=%s status=%s stage=%s code=%s",
                 request_id, product, scope["method"], status, phase, code)

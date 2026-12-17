@@ -121,10 +121,13 @@ _SURFACES = {
     ],
     "v2": [
         _tool("alchemy_v2_create_creative_run", "For V2 uploads, templates or document reflow use this tool. "
-              "Use asset_ids or assets with per-image role, notes and reference_mode. With references or a selection_id "
+              "Use asset_ids or assets with per-image role, notes and reference_mode. Only for editing one selected "
+              "original, set edit_source_asset_id to that upload's ID in the same list. Omit it for new compositions. "
+              "With references or a selection_id "
               "it queues one run. Poll the returned run_id. Never start a second image job for it.",
               ["user_prompt"], user_prompt=_TEXT, template_case_id=_ID_SCHEMA, count={"type": "integer", "minimum": 1, "maximum": 8},
-              asset_ids=_IDS, assets=_V2_ASSETS, selection_id=_SUBMISSION_ID, aspect_ratio=_RATIO),
+              asset_ids=_IDS, assets=_V2_ASSETS, edit_source_asset_id=_ID_SCHEMA,
+              selection_id=_SUBMISSION_ID, aspect_ratio=_RATIO),
         _tool("alchemy_v2_get_creative_run", "Read exactly one V2 creative run.", ["run_id"], run_id=_ID_SCHEMA),
         _tool("alchemy_v2_upload_asset", "Upload one explicitly selected local image to V2.", ["file_path"], file_path=_TEXT, role=_V2_ROLE, intended_use=_TEXT, constraint_strength=_STRENGTH),
         _tool("alchemy_v2_create_image_job", "Low-level V2 job for an already composed prompt. For document copy "
@@ -169,10 +172,12 @@ VERSIONED_TOOL_SCHEMAS.extend([
           "for each returned output and attach the native media in chat. For explicitly requested reference images, "
           "upload through the selected product's tool. Use asset_ids for V1/V2/V3, or for per-image purposes use "
           "V1 asset_intents, V2 assets (extract_content for source entries, style_only for style), LAB lab_reference_assets. "
+          "For V2 edits only, set edit_source_asset_id to the chosen original in the same list. Never infer it from order. "
           "Use only one list and preserve ordering. Never infer consent. On LAB receipt loss use alchemy_lab_get_session "
           "by selection_id.", ["selection", "prompt", "user_confirmed"],
           selection=_SELECTION, prompt=_TEXT, user_confirmed={"type": "boolean"}, asset_ids=_IDS,
-          asset_intents=_V1_INTENTS, assets=_V2_ASSETS, lab_reference_assets={"type": "array", "items": _REFERENCE}),
+          asset_intents=_V1_INTENTS, assets=_V2_ASSETS, edit_source_asset_id=_ID_SCHEMA,
+          lab_reference_assets={"type": "array", "items": _REFERENCE}),
     _tool("alchemy_get_workbench_run",
           "Read the original workbench run. Stop on polling_paused and ask the user to check the original payment. "
           "Only poll this same ID while neither paused nor terminal. Never resubmit for a missing result. "
@@ -290,6 +295,20 @@ def _check_references(product, args):
     supplied = {field for field in ("asset_ids", "asset_intents", "assets", "lab_reference_assets") if args.get(field)}
     if len(supplied) > 1 or not supplied.issubset(allowed[product]):
         raise VersionedToolError("workbench_reference_type_invalid")
+    if source := args.get("edit_source_asset_id"):
+        if product != "v2":
+            raise VersionedToolError("workbench_reference_type_invalid")
+        refs = args.get("assets") or args.get("asset_ids") or []
+        if not any((item["asset_id"] if isinstance(item, dict) else item) == source for item in refs):
+            raise VersionedToolError("v2_edit_source_unavailable")
+
+
+_V2_BINDING_ERRORS = {
+    "v2_edit_source_required": "Choose the original to edit and include its edit_source_asset_id. For a new composition describe the references without selecting an edit base.",
+    "v2_edit_source_unavailable": "The edit_source_asset_id must be a ready V2 upload in this request.",
+    "v2_reference_unavailable": "Check that all V2 references belong to this account and are ready.",
+    "v2_reference_not_bound": "A required reference could not be attached. Keep the original run_id and contact support.",
+}
 
 
 def _reviewed_output(output_id, image):
@@ -642,6 +661,8 @@ class VersionedTools:
                                mode_hint="template_customize" if case_id else "smart_enhance", template_case_id=case_id)
             if assets:
                 payload["assets"] = assets
+            if args.get("edit_source_asset_id"):
+                payload["edit_source_asset_id"] = args["edit_source_asset_id"]
             path = "/api/v2/creative/runs/async"
         elif product == "lab":
             styles, per_style = params.get("selected_style_ids", []), params.get("images_per_style", 0)
@@ -908,6 +929,10 @@ class VersionedTools:
         if product == "v2" and status == "pending_confirmation":
             result.update(polling_paused=True, follow_up="Keep this original ID for manual confirmation. Do not resubmit.")
         if product == "v2" and status == "failed":
+            reason = payload.get("failure_code")
+            if payload.get("generation_jobs") == [] and isinstance(reason, str) and reason in _V2_BINDING_ERRORS:
+                result["error"] = {"code": reason, "message": _V2_BINDING_ERRORS[reason]}
+                result["follow_up"] = "No image request was sent. Explain the issue and do not resubmit automatically."
             for job in payload.get("generation_jobs", []):
                 error = job.get("error") or {}
                 detail = error.get("detail") or {}
@@ -1002,6 +1027,8 @@ class VersionedTools:
                 refs = args.get("assets") or args.get("asset_ids")
                 if refs:
                     body["assets"] = refs
+                if args.get("edit_source_asset_id"):
+                    body["edit_source_asset_id"] = args["edit_source_asset_id"]
                 if refs or args.get("selection_id"):
                     result = self._submit_with_receipt("v2", "/api/v2/creative/runs/async", body, args.get("selection_id"))
                 else:

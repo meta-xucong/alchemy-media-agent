@@ -83,6 +83,10 @@ MESSAGES = {
     "veyra_insufficient_balance": "Insufficient balance. Check the original payment.",
     "insufficient_balance": "Insufficient balance. Check the original payment.",
     "task_failed": "The task failed. Check the failed stage and any delivered images.",
+    "v2_edit_source_required": "This request was interpreted as an edit. Select the original with edit_source_asset_id. No image request was sent.",
+    "v2_edit_source_unavailable": "The original selected by edit_source_asset_id is unavailable in this request or is still uploading. No image request was sent.",
+    "v2_reference_unavailable": "A reference is unavailable. Check ownership and upload status. No image request was sent.",
+    "v2_reference_not_bound": "Planning could not retain a required reference. No image request was sent. Contact support with the original task ID.",
     "task_partial": "Some images were delivered. Keep them and check the remaining items.",
     "task_cancelled": "The original task was canceled. Check for delivered images.",
     "task_blocked": "The task was blocked. Check the request and inputs.",
@@ -171,6 +175,13 @@ def translate(diagnostic):
     code = diagnostic["code"]
     diagnostic["message"] = MESSAGES.get(code, MESSAGES["request_failed"])
     diagnostic["hint"] = UUID_HINT if code == "invalid_submission_id" else HINTS[diagnostic["action"]]
+    if code in {"v2_edit_source_required", "v2_edit_source_unavailable"}:
+        diagnostic["hint"] = (
+            "Include the original in assets and set edit_source_asset_id to its ready asset_id. "
+            "For a new composition, describe how to combine the references and omit this field and revision mode."
+        )
+    elif code == "v2_reference_unavailable":
+        diagnostic["hint"] = "Check each asset_id in assets. Use ready V2 uploads from the same account."
     translated = []
     for field in diagnostic["fields"]:
         kind = field["type"]

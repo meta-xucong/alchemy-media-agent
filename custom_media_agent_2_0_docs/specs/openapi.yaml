@@ -667,6 +667,7 @@ components:
           type: [string, "null"]
         edit_source_asset_id:
           type: [string, "null"]
+          description: For edits, the ready original in assets. Omit for reference-based generation or template fills.
         assets:
           type: array
           items:
@@ -693,6 +694,7 @@ components:
         created_at: {type: string, format: date-time}
         updated_at: {type: string, format: date-time}
         progress_summary: {type: object}
+        failure_code: {type: [string, "null"]}
         next_actions: {type: array, items: {type: string}}
         safety_decision:
           type: [object, "null"]
@@ -740,6 +742,7 @@ components:
       type: object
       required: [run_id, status, mode, created_at]
       properties:
+        failure_code: {type: [string, "null"]}
         run_id:
           type: string
         status:

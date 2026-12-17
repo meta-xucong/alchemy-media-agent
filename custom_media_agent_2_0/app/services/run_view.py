@@ -10,6 +10,7 @@ _COMPACT_FIELDS = {
     "status": True,
     "mode": True,
     "trace_id": True,
+    "failure_code": True,
     "created_at": True,
     "updated_at": True,
     "next_actions": True,

@@ -42,6 +42,46 @@ def request_for(*items, prompt=MENU, template=None):
                                     output={"count": 1, **({"aspect_ratio": "3:4"} if template else {})})
 
 
+def test_two_originals_preserve_document_and_still_life_without_choosing_an_edit_base(source, monkeypatch):
+    """Replay the rejected dual-reference request up to the planner, with no model or image call."""
+    from app.agents import runtime
+
+    prompt = (
+        "只生成一张竖版 3:4 咖啡菜单海报，必须同时使用上传的两张原图。"
+        "请重新排版菜单明细，保留原菜单的双栏分组、两行英文标题、所有中英文品名、括号内文字和每项对应的价格，逐字清晰准确，别增删商品或添加新文案。"
+        "用另一张照片里的白色杯子和橘子做页脚静物，完整呈现它们，忠实保留原始外观、左右关系、杯把朝向和叶片数量。"
+        "留足文字空间，静物不遮挡价格。奶油色纸张，深咖啡色印刷。"
+    )
+    menu = source("menu", role="subject_reference", notes="按这张菜单原图完整保留标题、品类、每条饮品的中英文名称和对应的价格。")
+    still = source("still", lines=[], role="subject_reference", notes="使用照片中的白色马克杯和橘子作为静物主体，保留位置关系、杯把方向和果实上的两片绿叶。")
+    req = CreateCreativeRunRequest(user_prompt=prompt, output={"count": 1, "aspect_ratio": "3:4"},
+        assets=[dict(item, reference_mode="preserve", constraint_strength="required") for item in (menu, still)])
+    original = req.model_dump()
+    stages = []
+    ctx = binding.build_asset_context(req)
+    monkeypatch.setattr(runtime, "build_asset_context", lambda request: ctx)
+    monkeypatch.setattr(runtime.task_queue, "persist_claimed_operation", lambda operation: operation())
+    monkeypatch.setattr(runtime.repository, "save_creative_run", lambda run: stages.append(run.status) or run)
+
+    class ReachedPlanner(Exception):
+        pass
+
+    def inspect_plan(**kwargs):
+        assert kwargs["request"] == req
+        assert ctx["task_relationship_model"]["source_copy_asset_ids"] == ["asset_menu"]
+        assert not source_copy_problem(ctx)
+        assert {i.asset_id for i in binding.provider_input_images_from_context(ctx) if i.provider_input_required} == {
+            "asset_menu", "asset_still",
+        }
+        raise ReachedPlanner
+
+    monkeypatch.setattr(runtime, "orchestrate_creative_request", inspect_plan)
+    monkeypatch.setattr(CreativeManagerRuntime, "_retrieve_candidate_summaries", lambda *_a, **_kw: [])
+    with pytest.raises(ReachedPlanner):
+        CreativeManagerRuntime()._prepare_run(req, run_id="offline", trace_id="offline", created_at=utc_now())
+    assert req.model_dump() == original and "failed" not in stages
+
+
 @pytest.mark.parametrize("template,notes", [(None, ""), ("case_poster", None)])
 def test_implicit_resize_owns_content_even_with_default_style_role(source, tmp_path, template, notes):
     req = request_for(source(notes=notes), template=template)

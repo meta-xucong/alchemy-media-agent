@@ -214,8 +214,12 @@ def response_content(method, product, route):
     if product == "lab" and route.startswith(("rare-style-explorer/submissions/", "rare-style-explorer/sessions")):
         return json_content(record(session=record("id", "status"), board=record("session_id")))
     if product == "v2" and (route.startswith("creative/runs") or "/revisions" in route):
-        return json_content(record("run_id", "status", generation_jobs={
-            "type": "array", "items": record("job_id", "status")}))
+        return json_content(record(
+            "run_id", "status",
+            failure_code={"type": ["string", "null"], "description": "Pre-dispatch failure, when available. See x-alchemy-errors."},
+            next_actions={"type": "array", "items": {"type": "string"}},
+            generation_jobs={"type": "array", "items": record("job_id", "status")},
+        ))
     if route.startswith("image/jobs"):
         return json_content(record("id" if product == "v1" else "job_id", "status"))
     if product == "v3" and (route == "jobs/{job_id}" or route == "projects/{project_id}/jobs"):

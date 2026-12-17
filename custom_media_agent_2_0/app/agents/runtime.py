@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-import re
 from concurrent.futures import ThreadPoolExecutor
 from contextvars import copy_context
 from datetime import datetime
@@ -22,6 +21,7 @@ from app.schemas import (
     SearchPromptCasesRequest,
 )
 from app.services.case_intelligence import build_case_profile, get_prompt_case, search_prompt_cases
+from app.services.edit_intent import requests_existing_image_edit as _requests_existing_image_edit
 from app.services.claude_orchestrator import orchestrate_creative_request
 from app.services.asset_binding import apply_orchestrator_task_intent, build_asset_context, provider_input_images_from_context
 from app.services.source_copy import source_copy_problem
@@ -39,7 +39,12 @@ from app.services.task_queue import update_task_snapshot
 _PLANNERS = ThreadPoolExecutor(max_workers=settings.max_concurrent_image_generations,
                               thread_name_prefix="v2-planner")
 
-EDIT_SOURCE_REQUIRED = "请上传并选定要修改的原图，或选用一张历史图片。若要生成新图，请写明新图需求。"
+_BINDING_MESSAGES = {
+    "v2_edit_source_required": "请上传并选定要修改的原图，在素材上点击「设为原图」。其他图片可继续作为参考。本次未提交生图。",
+    "v2_edit_source_unavailable": "请上传并选定要修改的原图。当前所选原图不可用，请等待上传完成或重新选择。本次未提交生图。",
+    "v2_reference_unavailable": "Uploaded asset binding failed. Check that every reference is uploaded and ready. No image request was sent.",
+    "v2_reference_not_bound": "未能将必需的原图或参考图传给生图服务。请保留任务编号并联系支持。本次未提交生图。",
+}
 
 try:
     from agents import Agent, function_tool  # type: ignore
@@ -269,14 +274,17 @@ class CreativeManagerRuntime:
             next_actions=["Building the initial case retrieval and asset-understanding plan."],
         )
         asset_context = build_asset_context(request)
-        asset_binding_error = _asset_binding_failure(asset_context)
-        edit_source_id = request.edit_source_asset_id
-        needs_source = bool(edit_source_id) or _requests_existing_image_edit(request.user_prompt)
-        if needs_source and not any(
-            item.get("asset_id") == edit_source_id and item.get("status") == "ready"
-            for item in asset_context.get("uploaded_assets", [])
-        ):
-            asset_binding_error = EDIT_SOURCE_REQUIRED
+        # Freeze the mandatory IDs before creative planning. A count cannot
+        # distinguish an omitted original from a different uploaded reference.
+        required_ids = {
+            item["asset_id"] for item in asset_context["asset_binding_plan"]["bindings"]
+            if item.get("provider_input_required")
+        }
+        if request.edit_source_asset_id:
+            required_ids.add(request.edit_source_asset_id)
+        asset_binding_error = _asset_binding_failure(
+            request, asset_context, required_ids, template_locked=template_locked,
+        )
         if asset_binding_error:
             return self._save_run_stage(
                 request,
@@ -286,7 +294,8 @@ class CreativeManagerRuntime:
                 status="failed",
                 mode=fallback_mode,
                 selected_cases=[],
-                next_actions=[asset_binding_error],
+                failure_code=asset_binding_error,
+                next_actions=[_BINDING_MESSAGES[asset_binding_error]],
             )
         if problem := source_copy_problem(asset_context):
             return self._save_run_stage(
@@ -468,11 +477,10 @@ class CreativeManagerRuntime:
         elif safety_decision.decision == "need_user_confirmation":
             status = "waiting_for_user"
             next_actions = ["Collect explicit user authorization before image generation."]
-        elif edit_source_id and not any(
-            image.asset_id == edit_source_id and image.provider_input_required for image in input_images
-        ):
+        elif not required_ids.issubset(image.asset_id for image in input_images if image.provider_input_required):
             status = "failed"
-            next_actions = [EDIT_SOURCE_REQUIRED]
+            plan = plan.model_copy(update={"failure_code": "v2_reference_not_bound"})
+            next_actions = [_BINDING_MESSAGES["v2_reference_not_bound"]]
         else:
             image_request = CreateImageJobRequest(
                 run_id=run_id,
@@ -502,6 +510,7 @@ class CreativeManagerRuntime:
         safety_decision=None,
         orchestrator_decision=None,
         generation_jobs=None,
+        failure_code: str | None = None,
         next_actions: list[str] | None = None,
         progress_events: list[dict[str, Any]] | None = None,
         progress_summary: dict[str, Any] | None = None,
@@ -519,6 +528,7 @@ class CreativeManagerRuntime:
             orchestrator_decision=orchestrator_decision,
             generation_jobs=list(generation_jobs or []),
             trace_id=trace_id,
+            failure_code=failure_code,
             next_actions=next_actions or [],
             progress_events=list(progress_events or []),
             progress_summary=dict(progress_summary or {}),
@@ -795,50 +805,25 @@ def _claude_progress_elapsed_ms(events: list[dict[str, Any]], completed_events: 
     return int(sum(float(item.get("duration_ms") or 0) for item in completed_events))
 
 
-def _requests_existing_image_edit(prompt: str) -> bool:
-    source = re.search(
-        r"原图|原照片|上一张图|已有图片|现有图片|已上传的图片"
-        r"|\b(?:original|existing|previous|attached|uploaded) (?:image|photo|poster)\b",
-        prompt, re.I,
-    )
-    change = re.search(
-        r"修改|调整|优化|替换|保留|保持|修图|换成|重绘"
-        r"|\b(?:edit|adjust|improve|replace|keep|preserve|retouch|change|remove)\b",
-        prompt, re.I,
-    )
-    if (source and change) or re.search(r"(?:修改|调整|优化|编辑|重绘)(?:一下)?这张(?:图|照片)", prompt):
-        return True
-    image_text = r"(?:图片|照片|图)(?:中|里|内|上)的?(?:文字|文案|标题|字体)"
-    local_change = r"(?:修改|调整|优化|修正|校正|替换)"
-    return bool(
-        re.search(rf"{local_change}(?:一下|下)?{image_text}|{image_text}.{{0,6}}{local_change}", prompt)
-        and not re.search(r"从头|从零|(?:生成|新建|设计|绘制)(?:一张|一幅)?(?:全新|新的)?(?:海报|插画|主图|图片|图像)", prompt)
-    )
+def _asset_binding_failure(
+    request: CreateCreativeRunRequest, asset_context: dict, required_ids: set[str], *, template_locked: bool,
+) -> str | None:
+    source = request.edit_source_asset_id
+    if not source and (
+        request.mode_hint == "revision" or _requests_existing_image_edit(request.user_prompt, template_locked=template_locked)
+    ):
+        return "v2_edit_source_required"
 
-
-def _asset_binding_failure(asset_context: dict | None) -> str | None:
-    if not asset_context:
-        return None
-    plan = asset_context.get("asset_binding_plan") if isinstance(asset_context.get("asset_binding_plan"), dict) else {}
-    conflicts = plan.get("conflicts") if isinstance(plan, dict) else []
-    missing = []
-    if isinstance(conflicts, list):
-        missing = [
-            str(item.get("asset_id"))
-            for item in conflicts
-            if isinstance(item, dict) and item.get("type") == "asset_missing" and item.get("asset_id")
-        ]
-    if missing:
-        return (
-            "Uploaded asset binding failed: requested uploaded image(s) are not available to the V2 worker: "
-            + ", ".join(sorted(set(missing)))
-            + ". Please upload again before generation."
-        )
-    bindings = plan.get("bindings") if isinstance(plan, dict) else []
-    hard_bindings = [item for item in bindings if isinstance(item, dict) and item.get("provider_input_required")]
-    provider_plan = plan.get("provider_input_plan") if isinstance(plan, dict) and isinstance(plan.get("provider_input_plan"), dict) else {}
-    if hard_bindings and not provider_plan.get("reference_image_count"):
-        return "Uploaded asset binding failed: hard visual constraints require provider input images, but no reference image was prepared."
+    # Only resolved uploads from this request can be an edit source. Never
+    # promote the first available file or switch to a different reference.
+    ready = {item["asset_id"] for item in asset_context.get("uploaded_assets", []) if item.get("status") == "ready"}
+    if source and source not in ready:
+        return "v2_edit_source_unavailable"
+    plan = asset_context.get("asset_binding_plan") or {}
+    if required_ids - ready or any(item.get("type") == "asset_missing" for item in plan.get("conflicts", [])):
+        return "v2_reference_unavailable"
+    if required_ids and not (plan.get("provider_input_plan") or {}).get("reference_image_count"):
+        return "v2_reference_not_bound"
     return None
 
 

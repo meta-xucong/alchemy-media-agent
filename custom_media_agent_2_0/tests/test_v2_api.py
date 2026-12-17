@@ -4290,6 +4290,116 @@ def test_edit_requires_the_designated_ready_source_instead_of_a_style_reference(
         assert run["status"] == "failed"
         assert not run["generation_jobs"]
         assert "请上传并选定要修改的原图" in run["next_actions"][0]
+        assert run["failure_code"] == ("v2_edit_source_unavailable" if source else "v2_edit_source_required")
+        for view in ("compact", "full"):
+            read = client.get(f"/api/v2/creative/runs/{run['run_id']}?view={view}").json()
+            assert read["failure_code"] == run["failure_code"]
+            assert read["next_actions"] == run["next_actions"]
+            assert not read["generation_jobs"]
+
+
+@pytest.mark.parametrize("prompt", [
+    "使用两张原图合成一张新海报，保留图一的人物，换成图二的背景。",
+    "参考这两张照片，把新封面的颜色改为图一的配色。",
+    "把模板里的商品替换为第一张图的人物，使用第二张图的场景。",
+    "Replace the template background with the original image and keep both products.",
+    "按模板生成商品海报，保留原图产品的颜色，调整画面光线。",
+    "参考原图，保留人物特征和服饰。",
+    "不要修改原图，参考它的配色绘制一张新插画。",
+    "Create a new cover from the uploaded photo and keep the product colors.",
+    "Combine the original images, preserve the layout of the selected template.",
+    "Do not edit the original image. Use it as a reference for a new poster.",
+    "保留原图的颜色，重新生成一张 3:4 画面，优化图中文字。",
+    "保持原图构图。请用这两张图生成一张新封面，调整新封面的色温。",
+    "原图只作参考，不要把原图背景换成蓝色。",
+    "保持原图构图，不要调整标题。",
+    "按模板生成两张图，保留原图，替换模板里的产品。",
+    "Keep the original image. Generate a new layout and change its background.",
+])
+def test_preserving_reference_content_does_not_select_an_edit_base(prompt):
+    assert not runtime_module._requests_existing_image_edit(prompt)
+
+
+@pytest.mark.parametrize("prompt", [
+    "请直接修改原图，把背景换成蓝色。",
+    "在原图上只替换标题，保留其他内容。",
+    "原图中的价格改成 29 元，其他不变。",
+    "编辑第一张图，第二张只参考颜色。",
+    "将图一的背景换成图二的天空，其他部分不变。",
+    "保留原图构图，只调整标题，生成一张竖版海报。",
+    "Edit the first image using the second as a reference.",
+    "Change the title on the original poster. Keep everything else.",
+    "Preserve the original image and adjust the headline.",
+    "以第一张图为底图，第二张提取主体。",
+    "在原图基础上修改文字，其他不动。",
+    "把这张图里的标题改小，别动产品。",
+    "只改原图的标题，第二张只提供配色。",
+    "Use the first image as the base and add the logo from the second.",
+    "请仔细识别原图里的文字并修改原图，只改标题。",
+])
+def test_explicit_edits_still_require_a_target(prompt):
+    assert runtime_module._requests_existing_image_edit(prompt)
+
+
+def test_template_is_still_the_frame_and_neither_reference_becomes_a_source(monkeypatch):
+    client = fresh_client()
+    ids = [upload_test_asset(client, color=c) for c in [(80, 130, 190), (30, 80, 120)]]
+    template = "case_github_evolinkai_ad_0001"
+    req = runtime_module.CreateCreativeRunRequest(
+        user_prompt="按选定模板制作一张宣传图，保留两张原图中的产品，替换模板对应主体。",
+        template_case_id=template,
+        assets=[{"asset_id": a, "role": "subject_reference", "constraint_strength": "required"} for a in ids],
+        output={"provider_hint": "mock_image"},
+    )
+    manager = runtime_module.CreativeManagerRuntime()
+    plan, image = manager._prepare_run(req, run_id=None, trace_id=None, created_at=None)
+    assert plan.mode == "template_customize" and plan.selected_cases[0].case_id == template
+    assert plan.prompt_plan.user_variables["primary_case_id"] == template
+    assert {i.asset_id for i in image.input_images if i.provider_input_required} == set(ids)
+    assert req.edit_source_asset_id is None
+    with monkeypatch.context() as patch:
+        patch.setattr(runtime_module, "provider_input_images_from_context", lambda ctx: image.input_images[:1])
+        stopped = manager._prepare_run(req, run_id=None, trace_id=None, created_at=None)
+        assert stopped.status == "failed" and stopped.failure_code == "v2_reference_not_bound"
+        assert not stopped.generation_jobs
+    monkeypatch.setattr(runtime_module, "orchestrate_creative_request", lambda **kw: pytest.fail("unexpected planner"))
+    for update in ({"user_prompt": "修改第一张图，只替换标题，用第二张图作参考。"},
+                   {"edit_source_asset_id": "missing"}, {"mode_hint": "revision"}):
+        run = manager._prepare_run(req.model_copy(update=update), run_id=None, trace_id=None, created_at=None)
+        assert run.status == "failed" and not run.generation_jobs
+        assert run.failure_code == ("v2_edit_source_unavailable" if "edit_source_asset_id" in update
+                                    else "v2_edit_source_required")
+
+
+def test_v2_pending_second_upload_cannot_be_dropped_from_a_composition(monkeypatch):
+    client = fresh_client()
+    monkeypatch.setattr(runtime_module, "orchestrate_creative_request", lambda **kw: pytest.fail("unexpected planner"))
+    pending = client.post("/api/v2/uploads", json={
+        "filename": "pending.png", "mime_type": "image/png", "size_bytes": 100,
+    }).json()["asset_id"]
+    run = client.post("/api/v2/creative/runs", json={
+        "user_prompt": "参考两张原图生成新海报，保留原图的角色和配色。",
+        "assets": [upload_test_asset(client), {"asset_id": pending, "constraint_strength": "required"}],
+    }).json()
+    assert run["failure_code"] == "v2_reference_unavailable" and not run["generation_jobs"]
+
+
+def test_v2_missing_edit_target_stops_the_queue_and_is_readable_without_retry(monkeypatch):
+    client = fresh_client()
+    monkeypatch.setattr(runtime_module, "orchestrate_creative_request", lambda **kw: pytest.fail("unexpected planner"))
+    monkeypatch.setattr(runtime_module, "create_running_image_job", lambda *_: pytest.fail("unexpected dispatch"))
+    queued = client.post("/api/v2/creative/runs/async", json={
+        "user_prompt": "修改第一张图，第二张只参考风格。",
+        "assets": [upload_test_asset(client), upload_test_asset(client, role="style_reference")],
+    }).json()
+    worker = queue_worker_service.process_next_task_once
+    assert worker(main_module.creative_manager, "edit-worker")
+    for view in ("compact", "full"):
+        run = client.get(f"/api/v2/creative/runs/{queued['run_id']}?view={view}").json()
+        assert run["status"] == "failed" and not run["generation_jobs"]
+        assert run["failure_code"] == "v2_edit_source_required"
+        assert "设为原图" in run["next_actions"][0]
+    assert not worker(main_module.creative_manager, "other-worker")
 
 
 def test_designated_source_reaches_the_provider_and_keeps_the_selected_case(monkeypatch) -> None:

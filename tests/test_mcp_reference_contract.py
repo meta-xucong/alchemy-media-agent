@@ -142,6 +142,40 @@ def test_references_keep_order_and_purpose(client, workbench):
     assert v1.args[2]["prompt"] == v2.args[2]["user_prompt"] == lab.args[2]["idea"] == PROMPT
 
 
+@pytest.mark.parametrize("workbench", [False, True])
+@pytest.mark.parametrize("refs", [{"assets": V2}, {"asset_ids": ["menu", "style"]}])
+def test_v2_mcp_edit_base_is_explicit_and_part_of_this_selection(client, workbench, refs):
+    def call(source):
+        if workbench:
+            return client.call("alchemy_generate_workbench", selection("v2", **refs, edit_source_asset_id=source))
+        return client.call("alchemy_v2_create_creative_run", {
+            "user_prompt": PROMPT, "selection_id": KEY, **refs, "edit_source_asset_id": source})
+
+    with pytest.raises(VersionedToolError, match="v2_edit_source_unavailable"):
+        call("absent")
+    assert not client._request.called
+    client._request.return_value = RUN
+    call("menu")
+    client._request.assert_called_once()
+    sent = client._request.call_args
+    assert sent.args[2]["edit_source_asset_id"] == "menu"
+    assert sent.args[2]["assets"] == next(iter(refs.values()))
+    assert sent.kwargs["submission_id"] == KEY
+
+
+def test_v2_workbench_reports_source_failure_without_restarting(client):
+    client._request.return_value = {**RUN, "status": "failed", "generation_jobs": [],
+        "failure_code": "v2_edit_source_required", "next_actions": ["private-provider-message"]}
+    result = client.call("alchemy_get_workbench_run", {"product": "v2", "run_id": RUN["run_id"]})
+    assert result["terminal"] and not result["outputs"]
+    assert result["error"]["code"] == "v2_edit_source_required"
+    assert "edit_source_asset_id" in result["error"]["message"] and "private" not in str(result)
+    assert client._request.call_count == 1 and client._request.call_args.args[0] == "GET"
+    with pytest.raises(VersionedToolError):
+        client.call("alchemy_generate_workbench", selection("v1", asset_ids=["menu"], edit_source_asset_id="menu"))
+    assert client._request.call_count == 1
+
+
 def test_old_ids_and_direct_jobs(client):
     client._request.return_value = RUN
     client.call("alchemy_generate_workbench", selection("v2", "2:3", asset_ids=["menu"]))

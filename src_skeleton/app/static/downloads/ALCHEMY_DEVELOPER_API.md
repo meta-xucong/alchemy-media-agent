@@ -71,6 +71,14 @@ V2 的 `assets` 可传字符串编号，也可按[公开规范](ALCHEMY_OPENAPI.
 {"assets":[{"asset_id":"READY_ASSET_ID","role":"subject_reference","reference_mode":"extract_content","notes":"Keep each item and its price"}]}
 ```
 
+### V2 多图参考与原图编辑
+
+生成新构图或填充模板时，把参考图放在 `assets`，按图说明用途。即使需要保留原图的内容，也可以省略 `edit_source_asset_id`。手选模板继续控制构图。
+
+修改某张已有图片时，将该图也放入 `assets`，并把它的就绪编号写入顶层 `edit_source_asset_id`。例如 `{"assets":["BASE_ID","REFERENCE_ID"],"edit_source_asset_id":"BASE_ID"}`。顺序不会自动指定底图。`mode_hint: "revision"` 也需要明确原图。
+
+即使 HTTP 为 200 或 202，也要检查任务状态。若 `status` 为 `failed`，读取 `diagnostic.code` 或 `failure_code`。`v2_edit_source_required` 表示未指定编辑原图，`v2_edit_source_unavailable` 表示所选原图不可用，`v2_reference_unavailable` 表示参考素材不可用。若返回 `v2_reference_not_bound`，请保留原任务编号并联系支持。以上校验均在生图前停止。不要自动重发，修改请求体后须由用户确认新任务并生成新键。
+
 ## 4. 四个接入示例，仅在确认付费后使用
 
 **以下每条都是独立的付费示例，不要批量执行。** 新任务目录必须尚不存在，父目录须可写。只选一个产品，先替换路径和编号。一个业务订单对应一个目录，已存在时停止，先按第 5 节查原任务。示例按一张提交，费用以实际账户规则为准。
