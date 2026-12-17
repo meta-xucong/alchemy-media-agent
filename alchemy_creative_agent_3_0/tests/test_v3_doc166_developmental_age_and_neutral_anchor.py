@@ -244,16 +244,33 @@ def test_doc166_finalizer_requires_current_request_owned_age_receipt() -> None:
     assert "Do not append feature instructions" in payload["remote_response_contract"]
 
 
+@pytest.mark.parametrize("presence_receipt", ("valid", "missing_once", "invalid_on_retry"))
 def test_doc166_runtime_carries_age_capture_and_view_to_one_brain_signoff(
     tmp_path,
     monkeypatch: pytest.MonkeyPatch,
+    presence_receipt,
 ) -> None:
     monkeypatch.setenv("V3_CAPABILITY_ACTIVATION_MODE", "enforced")
     monkeypatch.setenv("V3_LLM_BRAIN_ENABLED", "true")
     monkeypatch.setenv("V3_LLM_BRAIN_REMOTE_ENABLED", "true")
     source = tmp_path / "identity-root.png"
     Image.new("RGB", (640, 640), (172, 138, 121)).save(source)
-    brain = EcommerceRemoteBrainTestProvider(
+    class PresenceReceiptProvider(EcommerceRemoteBrainTestProvider):
+        def run(self, request):
+            reply = super().run(request)
+            if request.stage == "provider_prompt_finalize" and presence_receipt != "valid":
+                item = reply["canonical_provider_prompts"][-1]
+                recovery = request.metadata.get("canonical_prompt_signoff_recovery")
+                if recovery is None:
+                    del item["human_developmental_presence_decision"]
+                else:
+                    assert recovery["missing_output_receipt"] == "human_developmental_presence_decision"
+                    self.recovery_wire = build_remote_payload(request)
+                    if presence_receipt == "invalid_on_retry":
+                        item["human_developmental_presence_decision"]["status"] = "approved|rewritten"
+            return reply
+
+    brain = PresenceReceiptProvider(
         developmental_age_intent="current_request_assigns_stage"
     )
     runtime = ScenarioRuntime(llm_brain_adapter=V3LLMBrainAdapter(provider=brain))
@@ -289,8 +306,20 @@ def test_doc166_runtime_carries_age_capture_and_view_to_one_brain_signoff(
         }
     )
 
+    finalizers = [request for request in brain.requests if request["stage"] == "provider_prompt_finalize"]
+    if presence_receipt == "valid":
+        assert len(finalizers) == 1
+    else:
+        assert len(finalizers) == 2
+        assert "inside every output item" in json.dumps(brain.recovery_wire)
+        assert finalizers[0]["metadata"]["canonical_prompt_context"] == finalizers[1]["metadata"]["canonical_prompt_context"]
+    if presence_receipt == "invalid_on_retry":
+        assert result.status.value == "blocked"
+        assert any("human_developmental_presence_decision_missing" in w for w in result.warnings)
+        assert result.planning_result is None
+        return
     assert result.status.value == "planned"
-    finalizer = [request for request in brain.requests if request["stage"] == "provider_prompt_finalize"][-1]
+    finalizer = finalizers[-1]
     context = finalizer["metadata"]["canonical_prompt_context"]
     assert context["reference_bindings"][0]["professional_anchor_lineage_role"] == "identity_root"
     assert context["human_realism_age_resolution"]["developmental_age_coherence"] == (
@@ -329,10 +358,12 @@ def test_doc166_runtime_carries_age_capture_and_view_to_one_brain_signoff(
     assert audit["human_developmental_age_signoff_mode"] == "combined_finalizer"
     assert audit["human_developmental_presence_signoff_mode"] == "combined_finalizer"
     assert audit["canonical_provider_prompt_stages"] == ["provider_prompt_finalize"]
-    assert [request["stage"] for request in brain.requests] == [
-        "plan",
-        "provider_prompt_finalize",
-    ]
+    assert [request["stage"] for request in brain.requests] == ["plan", *(
+        ["provider_prompt_finalize"] if presence_receipt == "valid" else ["provider_prompt_finalize"] * 2
+    )]
+    if presence_receipt == "missing_once":
+        assert audit["canonical_prompt_signoff_recovery_reason"] == "developmental_presence_receipt_invalid"
+        assert audit["human_developmental_presence_decision_signed"] is True
 
 
 def test_doc166_adapter_rejects_missing_developmental_age_receipt(

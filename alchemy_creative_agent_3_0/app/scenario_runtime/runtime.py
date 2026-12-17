@@ -2992,10 +2992,13 @@ class ScenarioRuntime:
                         "professional_anchor_view_contract_recovery_attempted": True,
                         "professional_anchor_view_contract_recovery_succeeded": True,
                     }
-            elif isinstance(first_exc, BrainPromptContractInvalid) and not isinstance(
+            elif isinstance(
+                first_exc, (BrainPromptContractInvalid, BrainDevelopmentalPresenceDecisionMissing),
+            ) and not isinstance(
                 first_exc,
                 (BrainPromptRequestContractInvalid, BrainCreativeExplorationRepairExhausted),
             ):
+                missing_presence_receipt = isinstance(first_exc, BrainDevelopmentalPresenceDecisionMissing)
                 recovery_request = signing_request.model_copy(
                     update={
                         "metadata": {
@@ -3004,6 +3007,11 @@ class ScenarioRuntime:
                                 "contract_version": "v3_canonical_prompt_signoff_recovery_v1",
                                 "attempt": 1,
                                 "same_frozen_context": True,
+                                **(
+                                    {"missing_output_receipt": "human_developmental_presence_decision"}
+                                    if missing_presence_receipt
+                                    else {}
+                                ),
                                 **(
                                     {"creative_exploration_rejection": first_exc.feedback}
                                     if isinstance(first_exc, BrainCreativeExplorationSignoffInvalid)
@@ -3026,6 +3034,11 @@ class ScenarioRuntime:
                         **audit,
                         "canonical_prompt_signoff_recovery_attempted": True,
                         "canonical_prompt_signoff_recovery_succeeded": True,
+                        **(
+                            {"canonical_prompt_signoff_recovery_reason": "developmental_presence_receipt_invalid"}
+                            if missing_presence_receipt
+                            else {}
+                        ),
                     }
             if failure is not None:
                 recovered_brain_result = (

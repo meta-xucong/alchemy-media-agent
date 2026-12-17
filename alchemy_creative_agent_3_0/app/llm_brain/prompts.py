@@ -2761,7 +2761,9 @@ def _canonical_provider_prompt_finalization_payload(request: BrainRunRequest) ->
             "unrequested mouth/eye geometry for the person's integrated presence; rewrite it as one observational person-in-situation "
             "direction instead. "
             "For every output, return the exact schema-only human_developmental_presence_decision receipt with owner "
-            "remote_v3_llm_brain and status approved or rewritten."
+            "remote_v3_llm_brain and one literal status: approved or rewritten. The receipt belongs inside each "
+            "canonical_provider_prompts array item, including the last output; do not put it only at the top level. "
+            "Return only the five shown receipt fields and do not copy required or frozen_binding into the receipt."
         )
     if is_developmental_presence_verify:
         response_contract += (
@@ -3017,6 +3019,20 @@ def _canonical_provider_prompt_finalization_payload(request: BrainRunRequest) ->
             "context after the previous response failed schema validation. Return the exact full JSON schema again; "
             "do not return a patch, explanation, fallback direction, or local repair text."
         )
+        if (
+            presence_decision_required
+            and signoff_recovery.get("missing_output_receipt") == "human_developmental_presence_decision"
+        ):
+            payload["canonical_prompt_signoff_recovery"]["missing_output_receipt"] = (
+                "human_developmental_presence_decision"
+            )
+            payload["remote_response_contract"] += (
+                " The previous response lacked a valid developmental-presence receipt on one or more output slots. "
+                "Re-evaluate each entire requested composition against the unchanged frozen developmental-presence "
+                "obligation. Return a complete independently reviewed renderer prompt and exactly one valid "
+                "human_developmental_presence_decision object inside every output item. If it needs changes, rewrite "
+                "the prompt before returning rewritten. Do not merely append approval or copy the frozen request object."
+            )
         rejection = signoff_recovery.get("creative_exploration_rejection")
         if delivered_concepts and isinstance(rejection, dict):
             payload["canonical_prompt_signoff_recovery"]["creative_exploration_rejection"] = rejection
