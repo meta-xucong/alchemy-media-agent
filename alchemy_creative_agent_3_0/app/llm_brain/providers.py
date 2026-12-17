@@ -17,7 +17,7 @@ import time
 from typing import Any
 from uuid import uuid4
 
-from render_bridge_primary.thinking_models import GPT, retryable as route_retryable
+from render_bridge_primary.thinking_models import GPT, retryable as route_retryable, thinking_request_model
 from render_bridge_primary.thinking_responses import has_refusal as _openai_response_has_policy_refusal, response_text
 from ..model_routing import build_v3_model_candidates, model_protocol, resolve_claude_model, v3_gateway_credentials
 from .contracts import (
@@ -1102,7 +1102,7 @@ class V3LLMBrainProvider:
                 _mark_transport_event("complete_response_call_entered")
                 _mark_transport_event("request_call_entered")
                 response = client.responses.create(
-                    model=self.model,
+                    model=thinking_request_model(self.model, base_url),
                     input=[
                         {
                             "role": "system",
@@ -1187,7 +1187,7 @@ class V3LLMBrainProvider:
                 },
             )
             payload = {
-                "model": self.model,
+                "model": thinking_request_model(self.model, base_url),
                 "messages": [
                     {
                         "role": "system",
@@ -1278,7 +1278,7 @@ class V3LLMBrainProvider:
                 )
                 token_parameter = {_chat_completion_token_parameter(self.model): self.max_tokens}
                 response = client.chat.completions.create(
-                    model=self.model,
+                    model=thinking_request_model(self.model, base_url),
                     messages=[
                         {
                             "role": "system",

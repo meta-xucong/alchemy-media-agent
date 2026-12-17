@@ -9,11 +9,19 @@ CLAUDE = "claude-sonnet-5-5"
 STRUCTURED_CLAUDE = "claude-sonnet-5-5-alchemy-structured"
 KIMI = "kimi-k3"
 GPT = "gpt-6.3-astra"
+STRUCTURED_GPT = "gpt-6.3-astra-alchemy-structured"
 
 
 def is_aiself_gateway(base_url: str | None) -> bool:
     gateway = urlsplit((base_url or "").strip())
     return gateway.scheme == "https" and gateway.hostname == "aiself.vip"
+
+
+def thinking_request_model(model: str, base_url: str | None) -> str:
+    """Translate at the wire boundary. The alias is never a second GPT candidate."""
+    if model == GPT and is_aiself_gateway(base_url):
+        return STRUCTURED_GPT
+    return model
 
 
 def claude_model(preferred: str | None, base_url: str | None) -> str:

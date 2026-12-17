@@ -3,10 +3,10 @@ from __future__ import annotations
 
 from typing import Any
 
-from .thinking_models import GPT
+from .thinking_models import GPT, thinking_request_model
 
 
-def json_request(content: list[dict], *, max_tokens: int, instructions: str = "",
+def json_request(content: list[dict], *, base_url: str | None, max_tokens: int, instructions: str = "",
                  effort: str | None = None) -> dict[str, Any]:
     blocks = []
     for part in content:
@@ -17,7 +17,7 @@ def json_request(content: list[dict], *, max_tokens: int, instructions: str = ""
         else:
             raise ValueError("unsupported thinking input")
     payload: dict[str, Any] = {
-        "model": GPT, "store": False,
+        "model": thinking_request_model(GPT, base_url), "store": False,
         "input": [{"role": "user", "content": blocks}],
         "max_output_tokens": max_tokens,
         "text": {"format": {"type": "json_object"}},

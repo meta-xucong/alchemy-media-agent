@@ -8,7 +8,7 @@ from typing import Any
 
 import httpx
 
-from render_bridge_primary.thinking_models import retryable, thinking_candidates
+from render_bridge_primary.thinking_models import retryable, thinking_candidates, thinking_request_model
 from render_bridge_primary.thinking_responses import response_text
 from app.config import openai_sdk_client_kwargs, settings
 from app.schemas import ImagePromptPlan
@@ -419,7 +419,7 @@ async def _ask_openai_for_json_plan(
         )
         return _loads_json_object(_chat_completion_text(response))
     response = await client.responses.create(
-        model=model,
+        model=thinking_request_model(model, settings.llm_gateway_base_url),
         input=messages,
         reasoning={"effort": reasoning_effort},
         text={"format": {"type": "json_object"}},
@@ -512,7 +512,7 @@ async def _ask_openai_for_prompt_plan(
         )
         return _loads_json_object(_chat_completion_text(response))
     response = await client.responses.create(
-        model=model,
+        model=thinking_request_model(model, settings.llm_gateway_base_url),
         input=messages,
         reasoning={"effort": profile["reasoning_effort"]},
         text={"format": {"type": "json_object"}},

@@ -75,7 +75,8 @@ def _request_once(*, api_key: str, base_url: str, protocol: str, model: str, tim
     elif model == GPT:
         endpoint += "/responses"
         instructions = "Return only a JSON object conforming to this schema: " + json.dumps(schema, ensure_ascii=False) if schema else ""
-        body = json_request(body["messages"][0]["content"], max_tokens=max_tokens, instructions=instructions)
+        body = json_request(body["messages"][0]["content"], base_url=base_url,
+                            max_tokens=max_tokens, instructions=instructions)
     else:
         endpoint += "/chat/completions"
         body["max_tokens"] = max_tokens

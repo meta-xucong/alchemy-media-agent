@@ -35,6 +35,27 @@ def workspace(tmp_path, monkeypatch):
     return tmp_path
 
 
+def test_dedicated_astra_failure_cannot_reenter_shared_pool(monkeypatch, workspace):
+    monkeypatch.setattr(c, "settings", replace(c.settings, llm_gateway_base_url="https://aiself.vip/v1"))
+    seen = []
+
+    async def post(self, url, *, headers, json):
+        seen.append(json)
+        status = [503, 429, 200][len(seen)-1]
+        return httpx.Response(status, request=httpx.Request("POST", url),
+                              json={"choices": [{"message": {"content": '{"ok":true}'}}]})
+
+    monkeypatch.setattr(httpx.AsyncClient, "post", post)
+    result, _ = c._invoke_checkpoint_stage_with_micro(
+        command=[], workspace=workspace, stage_name="intent", prompt="JSON", micro_prompt="JSON",
+        trace=[], schema={"type": "object", "required": ["ok"]})
+    assert result["ok"]
+    assert [body["model"] for body in seen] == [
+        "gpt-6.3-astra-alchemy-structured", "claude-sonnet-5-5-alchemy-structured", "kimi-k3"]
+    assert [x["image_url"] for x in seen[0]["input"][0]["content"][1:]] == [
+        x["image_url"]["url"] for x in seen[2]["messages"][1]["content"][1:]]
+
+
 @pytest.mark.parametrize("statuses", [[200], [503, 200], [429, 502, 200], [503, 503, 503], [503, 401], [400],
                                       [403], ["timeout", "invalid", 200], ["refusal"], [503, "refusal"],
                                       ["upstream", 200], ["upstream", 503, 200]])

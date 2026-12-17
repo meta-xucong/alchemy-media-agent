@@ -16,6 +16,59 @@ ORDER = ["gpt-6.3-astra", "claude-sonnet-5-5", "kimi-k3"]
 PROVIDER_400 = {"type": "upstream_error", "message": "The request could not be processed. Please check the request parameters."}
 
 
+@pytest.mark.parametrize("base,expected", [
+    ("https://aiself.vip/v1", "gpt-6.3-astra-alchemy-structured"),
+    ("https://AISELF.vip/", "gpt-6.3-astra-alchemy-structured"),
+    ("https://aiself.vip.example/v1", ORDER[0]),
+    ("http://aiself.vip/v1", ORDER[0]),
+    ("https://gateway.invalid/v1", ORDER[0]),
+    (None, ORDER[0]),
+])
+def test_astra_route_is_only_an_aiself_wire_alias(base, expected):
+    from render_bridge_primary.thinking_models import thinking_request_model, thinking_candidates
+    from render_bridge_primary.thinking_responses import json_request
+    assert thinking_candidates(None, base)[0] == ("openai", ORDER[0])
+    assert thinking_request_model(ORDER[0], base) == expected
+    for model in (*ORDER[1:], "gpt-image-2", "gpt-6.1-sol"):
+        assert thinking_request_model(model, base) == model
+    parts = [{"type": "text", "text": "JSON"}, {"type": "image_url", "image_url": {"url": "data:image/png;base64,AA=="}}]
+    actual = json_request(parts, base_url=base, max_tokens=4096, effort="medium")
+    assert actual == {**json_request(parts, base_url=None, max_tokens=4096, effort="medium"), "model": expected}
+
+
+def test_aiself_sdk_outlets_send_only_dedicated_astra(monkeypatch):
+    from alchemy_creative_agent_3_0.app.llm_brain import providers as brain
+    url = "https://aiself.vip/v1"
+    for key, value in {"llm_gateway_api_key": "offline", "llm_gateway_base_url": url,
+                       "llm_prompt_planning_enabled": True, "lab_llm_enabled": True}.items():
+        monkeypatch.setattr(settings, key, value)
+    monkeypatch.setenv("LLM_GATEWAY_API_KEY", "offline")
+    monkeypatch.setenv("LLM_GATEWAY_BASE_URL", url)
+    monkeypatch.setenv("V3_LLM_BRAIN_REMOTE_ENABLED", "true")
+    seen = []
+
+    def capture(self, request, **kwargs):
+        body = json.loads(request.content)
+        seen.append((str(request.url), body["model"]))
+        return httpx.Response(200, request=request, json={"status": "completed", "output": [
+            {"type": "message", "role": "assistant", "content": [
+                {"type": "output_text", "text": '{"main_subject":"menu","ok":true}', "annotations": []}]}]})
+
+    async def capture_async(self, request, **kwargs):
+        return capture(self, request, **kwargs)
+
+    monkeypatch.setattr(httpx.Client, "send", capture)
+    monkeypatch.setattr(httpx.AsyncClient, "send", capture_async)
+    _, p = asyncio.run(work_intensity.apply_work_intensity(
+        work_intensity.ImagePromptPlan(main_subject="menu"), original_prompt="menu",
+        work_intensity="balanced", provider_preference=None))
+    _, lab = asyncio.run(alchemy_lab_llm.plan_lab_json(system_prompt="JSON", user_payload={}, image_paths=[]))
+    v3 = brain.V3LLMBrainProvider().run(brain.BrainRunRequest(
+        stage="plan", user_input="menu", template_id="general_template", requested_image_count=1))
+    assert seen == [(url + "/responses", "gpt-6.3-astra-alchemy-structured")] * 3
+    assert p["selected_model"] == lab["selected_model"] == v3[brain._TRANSPORT_RECEIPT_KEY]["selected_model"] == ORDER[0]
+
+
 @pytest.mark.parametrize("error,advance", [
     (PROVIDER_400, True),
     ({**PROVIDER_400, "code": None, "param": ""}, True),

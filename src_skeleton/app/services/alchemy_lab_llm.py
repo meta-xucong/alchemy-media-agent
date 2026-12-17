@@ -9,7 +9,7 @@ from typing import Any
 import httpx
 
 from render_bridge_primary.thinking_images import DEFAULT_VISION_SECONDS, ThinkingImage, prepare_image
-from render_bridge_primary.thinking_models import GPT, retryable, thinking_candidates
+from render_bridge_primary.thinking_models import GPT, retryable, thinking_candidates, thinking_request_model
 from render_bridge_primary.thinking_responses import response_text
 from app.config import openai_sdk_client_kwargs, settings
 from app.services.alchemy_lab_uploads import MAX_LAB_REFERENCE_ASSET_COUNT
@@ -274,7 +274,7 @@ async def _ask_openai_json(
     if model != GPT:
         response_kwargs["temperature"] = temperature
     response = await client.responses.create(
-        model=model,
+        model=thinking_request_model(model, settings.llm_gateway_base_url),
         input=[{"role": "system", "content": system_prompt}, {"role": "user", "content": content}],
         reasoning={"effort": reasoning_effort},
         text={"format": {"type": "json_object"}},

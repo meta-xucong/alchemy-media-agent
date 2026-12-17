@@ -10,10 +10,27 @@ The previous order put Claude first and left separate routes for some
 compatibility calls. V1, V2, V3 and Lab now use the same order for text,
 reference analysis, planning, repair and visual review.
 
-1. GPT-6.3 Astra (`gpt-6.3-astra`) uses Responses.
+1. GPT-6.3 Astra (`gpt-6.3-astra`) uses Responses. For HTTPS requests to
+   `aiself.vip`, the transport sends `gpt-6.3-astra-alchemy-structured`.
 2. Claude Sonnet 5.5 uses Messages, with the
    `claude-sonnet-5-5-alchemy-structured` alias on the aiself gateway.
 3. Kimi K3 (`kimi-k3`) uses Chat Completions.
+
+### Dedicated Astra route
+
+The public Astra pool can dispatch identical model names to different
+providers. To isolate structured inference, provision the dedicated alias
+before activating this client. Pass the alias unchanged through aiself,
+with Astra pricing, and map it to `gpt-6.3-astra` on the Wokey GPT account
+only. Check the effective account mappings after scheduler refresh. Removing
+Wokey from the set of available accounts must leave zero eligible accounts
+for this alias. Keep the general Astra route unchanged.
+
+Product settings, stored decisions and the candidate order continue to use
+the canonical model. Check the effective provider using the request and
+upstream records. A retryable failure advances to Claude and then Kimi.
+The public Astra route must never become an extra attempt. Roll back the
+client before retiring the alias. Image rendering uses independent routes.
 
 The shared transport policy owns these three slots. Existing settings
 may choose a Claude variant only. Legacy model lists, historical

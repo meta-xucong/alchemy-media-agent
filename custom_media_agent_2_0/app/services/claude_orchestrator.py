@@ -1422,7 +1422,7 @@ def _invoke_gateway_stage_json(
         endpoint = f"{_claude_cli_gateway_base_url(settings.llm_gateway_base_url)}/v1/responses"
         content = [{"type": "text", "text": prompt}]
         content.extend({"type": "image_url", "image_url": {"url": image.data_url}} for image in images)
-        payload = json_request(content, instructions=system, max_tokens=_checkpoint_stage_max_output_tokens(),
+        payload = json_request(content, base_url=endpoint, instructions=system, max_tokens=_checkpoint_stage_max_output_tokens(),
                                effort=_openai_reasoning_effort(model, reasoning_effort))
     else:
         endpoint = _openai_chat_completions_url(settings.llm_gateway_base_url)

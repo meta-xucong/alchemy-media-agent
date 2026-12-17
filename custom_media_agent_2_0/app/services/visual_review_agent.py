@@ -253,7 +253,7 @@ async def _request_verdict(content: list[dict], model: str, *, timeout: float, f
         endpoint = base + "/messages"
     elif model == GPT:
         endpoint = base + "/responses"
-        payload = json_request(content, max_tokens=max(2048, 512 + 6 * field_count))
+        payload = json_request(content, base_url=base, max_tokens=max(2048, 512 + 6 * field_count))
     else:
         payload = {"model": model, "max_tokens": max(1024, 512 + 6 * field_count), "response_format": {"type": "json_object"},
                    "messages": [{"role": "user", "content": content}]}

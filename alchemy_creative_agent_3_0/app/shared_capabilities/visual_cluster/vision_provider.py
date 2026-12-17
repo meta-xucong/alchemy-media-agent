@@ -395,7 +395,7 @@ class OpenAIVisionInspectionProvider:
         content.extend({"type": "image_url", "image_url": {"url": url}} for url in [data_url, *reference_data_urls])
         limit = _vision_output_token_limit(metadata)
         if model == GPT:
-            response = client.responses.create(timeout=timeout, **json_request(content, max_tokens=limit))
+            response = client.responses.create(timeout=timeout, **json_request(content, base_url=base_url, max_tokens=limit))
             try:
                 return response_text(response.model_dump())
             except PermissionError as exc:
