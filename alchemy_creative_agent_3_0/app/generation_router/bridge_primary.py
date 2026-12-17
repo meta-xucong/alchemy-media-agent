@@ -341,6 +341,8 @@ def _projection(result):
                   "task_id": result.task_id, "receipt_id": result.receipt_id}
     if result.provenance.get("v3_canvas_route", {}).get("mode") == "recovery":
         projection["canvas_recovered"] = True
+    if result.route == 'bridge' and result.provenance.get('execution_profile_id') == 'alchemy-exact-image':
+        projection.update(execution_profile_id='alchemy-exact-image', executor_kind='openai_images_api')
     if result.provenance.get("canvas"):
         projection["canvas"] = result.provenance["canvas"]
     rejection = result.provenance.get("capability_rejection")
@@ -549,12 +551,17 @@ async def generate(app_request, legacy_generate, output_store, *, poll_budget_se
         context = dict(app_request.prompt_plan.variables.get(CONTEXT) or {})
         certified = None
         needs_native_canvas = False
+        prefer_exact_bridge = False
         if settings.enabled and canvas_provider_factory and os.environ.get("ALCHEMY_V3_CERTIFIED_CANVAS"):
             from .certified_canvas import canvas_policy, certified_request, requires_native_canvas
 
             policy = canvas_policy()
             needs_native_canvas = requires_native_canvas(request, policy)
             certified = certified_request(app_request, request, canvas_provider_factory(), policy)
+            prefer_exact_bridge = bool(certified and needs_native_canvas
+                and policy.get('bridge_exact_profile') == 'alchemy-exact-image'
+                and certified[0]['size'] == '864x1536' and certified[0]['mime_type'] == 'image/png'
+                and certified[0]['model'] == 'gpt-image-2' and not transparency_requested)
         async with _gate_for(settings, app_request) as gate:
             gate.assert_current()
             owned_batch = transport.bindings_for("v3", request.owner_id, context["job_id"] + ":")
@@ -568,7 +575,7 @@ async def generate(app_request, legacy_generate, output_store, *, poll_budget_se
                                  message="No certified renderer is available for this canvas and reference mode. No image was requested.",
                                  api_transport_outcome={"request_state": "not_submitted", "retryability": "never"})
                 if certified:
-                    transport.prepare_v3_canvas(request, certified[0])
+                    transport.prepare_v3_canvas(request, certified[0], prefer_exact_bridge=prefer_exact_bridge)
             result = None if use_legacy else await transport.resolve(request)
         if use_legacy:
             return await legacy_generate(app_request)
@@ -711,7 +718,8 @@ async def generate(app_request, legacy_generate, output_store, *, poll_budget_se
         if result.image is None:
             raise _error(result.state, provenance)
         image = result.image
-        return ImageGenerationResult(provider="render_bridge", model=settings.profile,
+        return ImageGenerationResult(provider="render_bridge",
+            model=provenance.get("execution_profile_id", settings.profile),
             outputs=[{"b64_json": base64.b64encode(image.content).decode(), "mime_type": image.mime_type,
                       "format": image.mime_type.split("/")[-1], "width": image.width, "height": image.height,
                   PROVENANCE: provenance}],

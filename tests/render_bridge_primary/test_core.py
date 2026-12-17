@@ -1217,3 +1217,48 @@ def test_cached_result_absent_does_not_create_ledger(tmp_path):
     t = PrimaryTransport(settings(tmp_path), client=Client())
     assert t.cached_result(request()) is None
     assert not t.path.exists()
+
+
+
+@pytest.mark.parametrize('outcome', ['healthy', 'offline', 'lost', 'old_primary'])
+def test_v3_exact_profile_routing_freezes_transport_and_fallback(tmp_path, outcome):
+    from render_bridge_primary.canvas import Canvas
+    profile = 'alchemy-exact-image'
+    unit = PrimaryRequest('v3', 'owner', 'job:0', 'fixture',
+                          {'codex_adapter': 'codex_cli_imagegen_v1', 'width': 1152, 'height': 2048},
+                          canvas=Canvas.parse('1152x2048'))
+    certificate = {'mode': 'primary', 'size': '864x1536', 'model': 'gpt-image-2',
+                   'mime_type': 'image/png', 'profile': 'openai_standard', 'operation': 'generate'}
+
+    class ExactClient(Client):
+        async def capabilities(self):
+            value = await super().capabilities()
+            contract = value['profiles'][0]
+            contract['execution_profile_id'] = profile
+            contract['parameter_contract'].update(
+                native_sizes=['864x1536'], dimension_semantics='exact_output_match',
+                executor_kind='openai_images_api')
+            value['routing_availability_v1']['profiles'] = [{
+                'profile_id': profile, 'profile_revision': '1',
+                'health': 'unknown' if outcome == 'offline' else 'available'}]
+            return value
+
+    c = ExactClient()
+    if outcome == 'lost':
+        c.outcome = BridgeError('bridge_unreachable')
+    t = PrimaryTransport(settings(tmp_path), client=c)
+    t.prepare_v3_canvas(unit, certificate, prefer_exact_bridge=outcome != 'old_primary')
+    result = asyncio.run(t.resolve(unit))
+    if outcome in ('offline', 'old_primary'):
+        assert result.route == 'api' and result.state == 'api_ready'
+        assert result.provenance['v3_canvas_route'] == certificate
+        assert c.calls == 0
+    else:
+        assert result.route == 'bridge'
+        assert c.payload['execution_profile_id'] == profile
+        assert c.payload['parameters'] == {'width': 864, 'height': 1536, 'image_options': {
+            'schema_version': '1', 'quality': 'auto', 'output_format': 'png'}}
+        again = asyncio.run(PrimaryTransport(settings(tmp_path), client=c).resolve(unit))
+        assert again.route == 'bridge' and c.calls == 1
+        if outcome == 'lost':
+            assert again.state == 'bridge_submission_unknown'

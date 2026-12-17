@@ -36,3 +36,20 @@ Match endpoint, model and profile to the running provider. Do not apply the exam
 3. Activate only after the actual runtime path passes. Start with one pinned, observed ratio and keep the regular deployment guards. The certificate does not promise upstream uptime. Any route/key/version change affecting capabilities needs re-verification.
 
 References: [Images generation size documentation](https://developers.openai.com/api/reference/resources/images/methods/generate), [Images edit size documentation](https://developers.openai.com/api/reference/resources/images/methods/edit). These describe OpenAI's API, not the actual Aiself gateway route.
+
+## RB32: pass native 9:16 back to the Bridge
+
+Optional field: add "bridge_exact_profile":"alchemy-exact-image" to the
+existing certified V3 canvas configuration after the dedicated Bridge worker
+passes real generation and edit. This uses the existing Bridge endpoint and
+workspace but durably selects a distinct profile for newly admitted certified
+864x1536 V3 requests. When the exact profile is unavailable before submission,
+the existing native API path remains available. Never route an already
+submitted or uncertain Bridge task to the API. Preserve old units and receipts.
+
+A Bridge success has execution_profile_id=alchemy-exact-image and
+executor_kind=openai_images_api in its image provenance, plus the Bridge
+task/receipt and native versus final delivery dimensions. This identifies a
+Bridge-managed image API backend, not native Codex or an Alchemy direct call.
+Do not change V1, V2, Lab, 404token, or other canvas routing. For rollback,
+remove the new field first; keep resolving and acknowledging frozen units.
