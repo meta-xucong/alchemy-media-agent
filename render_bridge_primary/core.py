@@ -365,7 +365,7 @@ class PrimaryTransport:
                 db.execute('UPDATE units SET state=?,data=?,image=COALESCE(?,image) WHERE key=?',
                            (state, _json(data), image, key))
 
-    def _start(self, request, *, v3_canvas_recovery=None, v3_canvas_route=None):
+    def _start(self, request, *, v3_canvas_recovery=None, v3_canvas_route=None, v3_exact_bridge=False):
         data = dict(product=request.product, owner_hash=_hash(request.owner_id.encode()), unit_id=request.unit_id, route='bridge', state='preflight', reason='bridge_primary', origin_key='rb_'+request.key,
                     execution_key=request.execution_key, endpoint=self.settings.base_url,
                     workspace=self.settings.workspace, profile=self.settings.profile)
@@ -374,14 +374,17 @@ class PrimaryTransport:
         if v3_canvas_recovery is not None:
             data['v3_canvas_recovery'] = v3_canvas_recovery
         if v3_canvas_route is not None:
-            data.update(route='api', state='api_ready', reason='v3_certified_canvas')
+            if v3_exact_bridge:
+                data['profile'] = 'alchemy-exact-image'
+            else:
+                data.update(route='api', state='api_ready', reason='v3_certified_canvas')
             data['v3_canvas_route'] = v3_canvas_route
         with self._db() as db:
             db.execute('INSERT OR IGNORE INTO units(key,digest,state,data) VALUES(?,?,?,?)',
                        (request.key,request.digest,data['state'],_json(data)))
         return self._read(request)
 
-    def prepare_v3_canvas(self, request, contract, *, recovery_parent=None):
+    def prepare_v3_canvas(self, request, contract, *, recovery_parent=None, prefer_exact_bridge=False):
         """Bind a new V3 unit under the existing per-job admission gate.
 
         The original Bridge failure is never rewritten. The recovery is a
@@ -405,7 +408,12 @@ class PrimaryTransport:
                 return None
         if recovery_parent is None and contract['mode'] == 'recovery':
             return self._result(self._start(request, v3_canvas_recovery=contract))
-        binding = self._start(request, v3_canvas_route=contract)
+        if prefer_exact_bridge and (recovery_parent is not None or contract.get('mode') != 'primary'
+                or request.canvas.ratio != '9:16' or contract.get('size') != '864x1536'
+                or contract.get('model') != 'gpt-image-2' or contract.get('mime_type') != 'image/png'
+                or len(request.references) > 1):
+            raise PrimaryError('bridge_invalid_canvas_binding')
+        binding = self._start(request, v3_canvas_route=contract, v3_exact_bridge=prefer_exact_bridge)
         return self._result(binding)
 
     def finish_v3_canvas_api(self, request, canvas, *, image=None, failure=None):
@@ -798,8 +806,7 @@ class PrimaryTransport:
         if data.get('reason') in CANVAS_ERRORS:
             return self._result(row)
         if data['route']=='api' or row['image'] is not None or row['state']=='acked' or (row['state']=='canceled' and not data.get('payload')): return self._result(row)
-        if (data['endpoint'],data['workspace'],data['profile']) != (self.settings.base_url,self.settings.workspace,self.settings.profile):
-            raise PrimaryError('bridge_scope_changed')
+        self._check_scope(data)
         if data['state']=='preflight':
             if not self.settings.enabled: return self._api(request,data,'bridge_disabled')
             if not self.settings.base_url or not self.settings.token:
@@ -816,8 +823,28 @@ class PrimaryTransport:
                     if type(value) is int and value>=0: data[target]=value
                 if 'queue_active_count' in data or 'queue_limit' in data:
                     data['queue_observed_at']=datetime.now(timezone.utc).isoformat()
-            payload_request=self._codex_native_defaults(request,caps,self.settings.profile)
-            rejection=self._safe_support_rejection(payload_request,caps,self.settings.profile)
+            profile = data['profile']
+            if profile == 'alchemy-exact-image':
+                advertised = next((item for item in caps.get('profiles', []) if isinstance(item, dict)
+                                   and item.get('execution_profile_id') == profile
+                                   and item.get('execution_profile_revision') == '1'), {})
+                contract = advertised.get('parameter_contract')
+                contract = contract if isinstance(contract, dict) else {}
+                health = caps.get('routing_availability_v1')
+                availability = health.get('profiles') if isinstance(health, dict) else None
+                availability = availability if isinstance(availability, list) else []
+                ready = any(isinstance(item, dict) and item.get('profile_id') == profile
+                            and item.get('profile_revision') == '1' and item.get('health') == 'available'
+                            for item in availability)
+                if (not ready or contract.get('native_sizes') != ['864x1536']
+                        or contract.get('executor_kind') != 'openai_images_api'
+                        or contract.get('dimension_semantics') != 'exact_output_match'):
+                    return self._api(request,data,'bridge_exact_executor_unavailable')
+                payload_request=replace(request, parameters={'width': 864, 'height': 1536,
+                    'image_options': {'schema_version': '1', 'quality': 'auto', 'output_format': 'png'}})
+            else:
+                payload_request=self._codex_native_defaults(request,caps,profile)
+            rejection=self._safe_support_rejection(payload_request,caps,profile)
             if rejection is not None:
                 if request.product in {'v2', 'v3'}:
                     data['capability_rejection'] = rejection
@@ -863,7 +890,7 @@ class PrimaryTransport:
                 reason = 'bridge_reference_upload_unavailable' if request.product == 'v3' else 'bridge_unavailable'
                 return self._api(request,data,reason,failure_stage=reference_stage,error=error)
             payload=dict(schema_version='1',origin_key=data['origin_key'],binding_id=request.binding_id or self._key(request),
-                         operation='image.generate',execution_profile_id=self.settings.profile,execution_profile_revision='1',
+                         operation='image.generate',execution_profile_id=data['profile'],execution_profile_revision='1',
                          prompt=request.prompt,parameters=payload_request.parameters,references=references,output_slot={'slot_id':'primary','count':1},
                          deadline=(datetime.now(timezone.utc)+timedelta(days=1)).isoformat(),routing='bridge_only')
             data.update(payload=payload,state='bridge_submission_unknown')
@@ -951,7 +978,8 @@ class PrimaryTransport:
             target = request.canvas
             data['canvas'] = dict(aspect_ratio=target.ratio, native_width=width, native_height=height, native_bytes=len(content),
                                   target_width=target.width, target_height=target.height, exact=target.exact)
-            if not target.matches(width, height):
+            if (not target.matches(width, height)
+                    or (data['profile'] == 'alchemy-exact-image' and (width, height) != (864, 1536))):
                 data['reason'] = 'bridge_canvas_mismatch'
                 self._save(request, data, state='failed')
                 return
@@ -974,7 +1002,11 @@ class PrimaryTransport:
         self._save(request,data,state='artifacts_ready',image=content)
 
     def _check_scope(self, data):
-        if (data['endpoint'], data['workspace'], data['profile']) != (self.settings.base_url, self.settings.workspace, self.settings.profile):
+        exact = (data.get('product') == 'v3' and data.get('profile') == 'alchemy-exact-image'
+                 and (data.get('v3_canvas_route') or {}).get('size') == '864x1536'
+                 and (data.get('v3_canvas_route') or {}).get('mode') == 'primary')
+        if ((data['endpoint'], data['workspace']) != (self.settings.base_url, self.settings.workspace)
+                or (not exact and data['profile'] != self.settings.profile)):
             raise PrimaryError('bridge_scope_changed')
 
     async def _ack_saved(self, key, data):
@@ -1153,8 +1185,7 @@ class PrimaryTransport:
             if data['state'] in {'preflight','api_ready'}: data['state']='canceled'
             db.execute('UPDATE units SET state=?,data=? WHERE key=?',(data['state'],_json(data),key))
         if data['route']=='bridge' and data.get('payload'):
-            if (data['endpoint'],data['workspace'],data['profile']) != (self.settings.base_url,self.settings.workspace,self.settings.profile):
-                raise PrimaryError('bridge_scope_changed')
+            self._check_scope(data)
             try:
                 task=await self.client.by_origin(data['origin_key'])
                 if task.get('origin_key')!=data['origin_key'] or task.get('request')!=data['payload']:
