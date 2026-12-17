@@ -4,7 +4,7 @@ import json
 import os
 from typing import Any
 
-from app.services.model_routing import configured_fallback_models, resolve_claude_model, visual_review_models
+from app.services.model_routing import configured_fallback_models, visual_review_models
 from app.config import settings
 from app.schemas import V2RuntimeModelSettingsRequest, V2RuntimeModelSettingsResponse
 
@@ -89,7 +89,7 @@ def get_runtime_model_settings() -> V2RuntimeModelSettingsResponse:
         output_review_agent_model=visual_review_models(settings)[0],
         claude_orchestrator_enabled=settings.claude_orchestrator_enabled,
         claude_orchestrator_cli=settings.claude_orchestrator_cli,
-        claude_orchestrator_model=resolve_claude_model(settings, settings.claude_orchestrator_model),
+        claude_orchestrator_model=visual_review_models(settings)[0],
         claude_orchestrator_multimodal_model=visual_review_models(settings)[0],
         claude_orchestrator_fallback_model=configured_fallback_models(settings)[0],
         claude_orchestrator_effort=settings.claude_orchestrator_effort,

@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import os
 from render_bridge_primary.thinking_models import (
-    GPT as V3_FINAL_FALLBACK_MODEL,
+    GPT,
+    KIMI as V3_FINAL_FALLBACK_MODEL,
     STRUCTURED_CLAUDE as AISELF_WOKEY_CLAUDE_MODEL,
     claude_model as resolve_claude_model,
     is_aiself_gateway,
@@ -26,7 +27,7 @@ def build_v3_model_candidates(
     backup_model: str | None,
 ) -> tuple[tuple[str, str], ...]:
     """Keep the old call signature without honoring legacy queue overrides."""
-    return thinking_candidates(primary_model, v3_gateway_credentials()[1])
+    return thinking_candidates(primary_model, v3_gateway_credentials()[1], backup_model or os.getenv("V3_LLM_BRAIN_BACKUP_MODEL"))
 
 
 def v3_gateway_credentials() -> tuple[str | None, str | None]:
@@ -41,4 +42,4 @@ def v3_gateway_credentials() -> tuple[str | None, str | None]:
 
 def v3_vision_gateway() -> tuple[str | None, str | None, str]:
     key, base_url = v3_gateway_credentials()
-    return key, base_url, resolve_claude_model(os.getenv("V3_LLM_BRAIN_MODEL"), base_url)
+    return key, base_url, GPT

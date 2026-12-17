@@ -7,7 +7,7 @@ import pytest
 from alchemy_creative_agent_3_0.app.project_mode import ecommerce_view_activation as views
 from alchemy_creative_agent_3_0.app.project_mode.source_evidence import SourceAnalysisFailure
 
-MODELS = ["claude-sonnet-5-5", "kimi-k3", "gpt-6.1-sol"]
+MODELS = ["gpt-6.3-astra", "claude-sonnet-5-5", "kimi-k3"]
 PROFILE = {"evidence_state": "observed", "subject_kind": "object_or_product",
            "view_kind": "front", "affordances": ["object_front_presentation"]}
 
@@ -31,10 +31,12 @@ def test_ecommerce_reference_at_transport_boundary(vision_png, monkeypatch, stat
         if status == 0:
             raise httpx.ReadTimeout("offline")
         if status == "refusal":
-            response = {"stop_reason": "refusal", "content": []}
+            response = {"output": [{"type": "message", "content": [{"type": "refusal"}]}]}
         else:
             text = "{}" if status == "invalid" else encoded
-            response = ({"content": [{"type": "text", "text": text}]} if len(sent) == 1 else
+            response = ({"status": "completed", "output": [{"type": "message", "content": [
+                            {"type": "output_text", "text": text}]}]} if len(sent) == 1 else
+                        {"content": [{"type": "text", "text": text}]} if len(sent) == 2 else
                         {"choices": [{"message": {"content": text}}]})
         return httpx.Response(status if isinstance(status, int) else 200, json=response,
                               request=httpx.Request("POST", url))
@@ -50,13 +52,13 @@ def test_ecommerce_reference_at_transport_boundary(vision_png, monkeypatch, stat
     assert [body["model"] for _, body, _ in sent] == MODELS[:len(statuses)]
     assert (result == [PROFILE]) is success
     for index, (url, body, headers) in enumerate(sent):
-        assert url == "https://gateway.invalid/v1/" + ("messages" if index == 0 else "chat/completions")
+        assert url == "https://gateway.invalid/v1/" + ("responses", "messages", "chat/completions")[index]
         assert headers["authorization"] == "Bearer offline"
         assert "temperature" not in body
         assert "secret-id" not in json.dumps(body)
         assert base64.b64encode(vision_png()).decode() in json.dumps(body)
-        if index == 2:
-            assert "max_completion_tokens" in body
+        if index == 0:
+            assert "max_output_tokens" in body and not body["store"] and "input" in body
 
 @pytest.mark.parametrize("route", ["general", "body", "cross_view"])
 def test_other_visual_decisions_reuse_all_pixels_until_valid(vision_png, monkeypatch, route):

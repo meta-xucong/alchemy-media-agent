@@ -9,8 +9,8 @@ from pathlib import Path
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 
 DEFAULT_CLAUDE_CODE_FALLBACK_MODELS: tuple[str, ...] = (
+    "claude-sonnet-5-5",
     "kimi-k3",
-    "gpt-6.1-sol",
 )
 
 

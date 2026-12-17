@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
@@ -19,7 +20,7 @@ def test_v2_fallback_queue_accepts_settings_without_legacy_field() -> None:
         claude_orchestrator_fallback_models=("kimi-k3", "gpt-6.1-sol"),
     )
 
-    assert configured_fallback_models(config) == ["kimi-k3", "gpt-6.1-sol"]
+    assert configured_fallback_models(config) == ["claude-sonnet-5-5", "kimi-k3"]
 
 
 def test_v2_aiself_wokey_routes_orchestration_and_review_with_original_fallbacks(monkeypatch) -> None:
@@ -33,7 +34,7 @@ def test_v2_aiself_wokey_routes_orchestration_and_review_with_original_fallbacks
     )
     monkeypatch.setattr(claude_orchestrator, "settings", config)
     assert claude_orchestrator._claude_code_source_selection().model == alias
-    assert visual_review_models(config) == [alias, "kimi-k3", "gpt-6.1-sol"]
+    assert visual_review_models(config) == ["gpt-6.3-astra", alias, "kimi-k3"]
     env = {}
     claude_orchestrator._configure_wokey_cli(env, alias)
     assert env["ANTHROPIC_BASE_URL"] == "https://aiself.vip"
@@ -54,8 +55,8 @@ def test_v2_fallback_uses_selected_model_and_unified_gateway(monkeypatch) -> Non
         ),
     )
 
-    assert claude_orchestrator._claude_code_model_fallback_queue() == ["kimi-k3", "gpt-6.1-sol"]  # noqa: SLF001
-    assert claude_orchestrator._claude_code_model_fallback_queue(exclude_model="gpt-6.1-sol") == ["kimi-k3", "gpt-6.1-sol"]  # noqa: SLF001
+    assert claude_orchestrator._claude_code_model_fallback_queue() == ["claude-sonnet-5-5", "kimi-k3"]  # noqa: SLF001
+    assert claude_orchestrator._claude_code_model_fallback_queue(exclude_model="gpt-6.1-sol") == ["claude-sonnet-5-5", "kimi-k3"]  # noqa: SLF001
     env = {"ANTHROPIC_MODEL": "kimi-k3", "CLAUDE_CODE_FALLBACK_MODEL": "custom-backup"}
     claude_orchestrator._configure_wokey_cli(env, "claude-sonnet-5-5")
     assert env["ANTHROPIC_MODEL"] == "claude-sonnet-5-5"
@@ -98,69 +99,44 @@ def test_v2_legacy_fallback_cannot_add_another_model(monkeypatch) -> None:
     )
 
     assert claude_orchestrator._claude_code_model_fallback_queue() == [  # noqa: SLF001
+        "claude-sonnet-5-5",
         "kimi-k3",
-        "gpt-6.1-sol",
     ]
 
 
-def test_v2_falls_through_kimi_to_gpt_after_eligible_kimi_failure(monkeypatch, tmp_path) -> None:
-    monkeypatch.setattr(
-        claude_orchestrator,
-        "settings",
-        SimpleNamespace(
-            claude_orchestrator_fallback_max_models_per_stage=3,
-            claude_orchestrator_fallback_stage_timeout_seconds=30.0,
-        ),
-    )
-    monkeypatch.setattr(claude_orchestrator, "_claude_code_source_selection", lambda _workspace: SimpleNamespace(model="claude-sonnet-5-5"))
-    monkeypatch.setattr(claude_orchestrator, "_claude_code_model_fallback_queue", lambda **_kwargs: ["kimi-k3", "gpt-6.1-sol"])
-    calls: list[str] = []
+@pytest.mark.parametrize("gpt_timeout", [False, True])
+def test_v2_primary_and_claude_keep_time_for_kimi(monkeypatch, tmp_path, gpt_timeout) -> None:
+    c = claude_orchestrator
+    monkeypatch.setattr(c, "settings", replace(
+        settings, llm_gateway_api_key="offline", llm_gateway_base_url="https://gateway.invalid/v1",
+        claude_orchestrator_model="claude-sonnet-5-5", claude_checkpoint_max_stage_retries=0,
+        claude_checkpoint_stage_timeout_seconds=90, claude_orchestrator_timeout_seconds=90,
+        claude_checkpoint_soft_stage_timeout_seconds=90, claude_orchestrator_fallback_stage_timeout_seconds=90,
+    ))
+    clock = [0.0]
+    monkeypatch.setattr(c, "time", SimpleNamespace(perf_counter=lambda: clock[0]))
+    calls = []
 
-    def invoke(*, model, **_kwargs):
-        calls.append(model)
-        if model == "kimi-k3":
-            raise claude_orchestrator.ClaudeInvocationError("openai_fallback_http_retryable", status_code=503, retryable=True)
-        return {"decision": "accepted"}
-
-    monkeypatch.setattr(claude_orchestrator, "_invoke_openai_compatible_stage_json", invoke)
-    result, meta = claude_orchestrator._invoke_claude_code_model_fallbacks(  # noqa: SLF001
-        command=[], workspace=tmp_path, stage_name="test", prompt="x", schema={"type": "object"}
-    )
-    assert calls == ["kimi-k3", "gpt-6.1-sol"]
-    assert result == {"decision": "accepted"}
-    assert meta["model"] == "gpt-6.1-sol"
-
-
-def test_v2_kimi_timeout_keeps_a_bounded_slice_for_gpt(monkeypatch, tmp_path) -> None:
-    monkeypatch.setattr(
-        claude_orchestrator,
-        "settings",
-        SimpleNamespace(
-            claude_orchestrator_fallback_max_models_per_stage=2,
-            claude_orchestrator_fallback_stage_timeout_seconds=30.0,
-        ),
-    )
-    monkeypatch.setattr(claude_orchestrator, "_claude_code_source_selection", lambda _workspace: SimpleNamespace(model="claude-sonnet-5-5"))
-    monkeypatch.setattr(claude_orchestrator, "_claude_code_model_fallback_queue", lambda **_kwargs: ["kimi-k3", "gpt-6.1-sol"])
-    calls: list[tuple[str, float]] = []
-    fake_clock = [0.0]
-    monkeypatch.setattr(claude_orchestrator.time, "perf_counter", lambda: fake_clock[0])
-
-    def invoke(*, model, timeout_seconds, **_kwargs):
+    def invoke(*, model, timeout_seconds, **kwargs):
         calls.append((model, timeout_seconds))
-        if model == "kimi-k3":
-            fake_clock[0] += timeout_seconds
-            raise claude_orchestrator.ClaudeInvocationError("openai_fallback_timeout", retryable=True)
+        if model == "gpt-6.3-astra":
+            if gpt_timeout:
+                clock[0] += timeout_seconds
+                raise c.ClaudeInvocationError("openai_fallback_timeout", retryable=True)
+            raise c.ClaudeInvocationError("openai_fallback_http_retryable", status_code=503, retryable=True)
+        if model.startswith("claude-"):
+            clock[0] += timeout_seconds
+            raise c.ClaudeInvocationError("claude_upstream_unavailable", status_code=503, retryable=True)
         return {"decision": "accepted"}
 
-    monkeypatch.setattr(claude_orchestrator, "_invoke_openai_compatible_stage_json", invoke)
-    result, meta = claude_orchestrator._invoke_claude_code_model_fallbacks(  # noqa: SLF001
-        command=[], workspace=tmp_path, stage_name="test", prompt="x", schema={"type": "object"}, deadline=30.0
+    monkeypatch.setattr(c, "_invoke_gateway_stage_json", invoke)
+    result, attempts = c._invoke_checkpoint_stage_with_micro(
+        command=[], workspace=tmp_path, stage_name="intent", schema={"type": "object"},
+        prompt="test", micro_prompt="compact", trace=[],
     )
-    assert [model for model, _timeout in calls] == ["kimi-k3", "gpt-6.1-sol"]
-    assert all(timeout <= 15.0 for _model, timeout in calls)
+    assert calls == [("gpt-6.3-astra", 30), ("claude-sonnet-5-5", 30 if gpt_timeout else 60), ("kimi-k3", 30)]
+    assert attempts == 3
     assert result == {"decision": "accepted"}
-    assert meta["model"] == "gpt-6.1-sol"
 
 
 def test_v2_status_reports_one_gateway_without_per_route_key_status() -> None:
@@ -182,7 +158,8 @@ def test_v2_gpt_fallback_has_an_absolute_wall_clock_deadline(monkeypatch, tmp_pa
     monkeypatch.setattr(
         claude_orchestrator,
         "settings",
-        SimpleNamespace(llm_gateway_api_key="one-gateway-key", llm_gateway_base_url="https://gateway.test/v1"),
+        SimpleNamespace(llm_gateway_api_key="one-gateway-key", llm_gateway_base_url="https://gateway.test/v1",
+                        claude_orchestrator_max_output_tokens=4096),
     )
 
     class SlowClient:
@@ -202,7 +179,7 @@ def test_v2_gpt_fallback_has_an_absolute_wall_clock_deadline(monkeypatch, tmp_pa
             stage_name="deadline_test",
             prompt="small test prompt",
             schema={"type": "object"},
-            model="gpt-6.1-sol",
+            model="gpt-6.3-astra",
             timeout_seconds=0.01,
         )
     assert failure.value.retryable is True

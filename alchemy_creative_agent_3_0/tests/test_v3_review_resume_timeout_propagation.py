@@ -83,23 +83,17 @@ def test_openai_vision_provider_uses_review_timeout_for_upstream_request(
     def _claude_unavailable(self, **kwargs):  # noqa: ANN001, ANN003
         raise RuntimeError("Claude model unavailable")
 
-    class _Completions:
-        def create(self, **kwargs):  # noqa: ANN003
+    class _Responses:
+        def create(self, **kwargs):
             captured.update(kwargs)
-            return SimpleNamespace(
-                choices=[
-                    SimpleNamespace(
-                        message=SimpleNamespace(content='{"status":"pass","confidence":0.95,"issue_codes":[]}')
-                    )
-                ]
-            )
-
-    class _Chat:
-        completions = _Completions()
+            return SimpleNamespace(model_dump=lambda: {
+                "status": "completed",
+                "output_text": '{"status":"pass","confidence":0.95,"issue_codes":[]}',
+            })
 
     class _OpenAI:
-        def __init__(self, **kwargs):  # noqa: ANN003
-            self.chat = _Chat()
+        def __init__(self, **kwargs):
+            self.responses = _Responses()
 
     monkeypatch.setitem(sys.modules, "openai", SimpleNamespace(OpenAI=_OpenAI))
     monkeypatch.setenv("V3_VISION_INSPECTION_ENABLED", "true")
@@ -127,4 +121,4 @@ def test_openai_vision_provider_uses_review_timeout_for_upstream_request(
 
     assert payload["status"] == "pass"
     assert captured["timeout"] == 180
-    assert captured["model"] == "kimi-k3"
+    assert captured["model"] == "gpt-6.3-astra"

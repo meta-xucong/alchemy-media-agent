@@ -5003,7 +5003,7 @@ def _is_non_v1_history_record(record: dict) -> bool:
 def _runtime_provider_settings_response(runtime_persistence_warning: str | None = None) -> RuntimeProviderSettingsResponse:
     from render_bridge_primary.thinking_models import thinking_candidates
 
-    primary, backup, _ = thinking_candidates(settings.default_llm_model, settings.llm_gateway_base_url)
+    primary, backup, _ = thinking_candidates(settings.default_llm_model, settings.llm_gateway_base_url, settings.backup_llm_model)
     return RuntimeProviderSettingsResponse(
         default_image_provider=settings.default_image_provider,
         default_image_model=settings.default_image_model,
@@ -5016,7 +5016,7 @@ def _runtime_provider_settings_response(runtime_persistence_warning: str | None 
         default_llm_model=primary[1],
         backup_llm_provider=backup[0],
         backup_llm_model=backup[1],
-        openai_llm_model=settings.openai_llm_model,
+        openai_llm_model=primary[1],
         kimi_llm_model=settings.kimi_llm_model,
         deepseek_llm_model=settings.deepseek_llm_model,
         image_work_intensity=settings.image_work_intensity,

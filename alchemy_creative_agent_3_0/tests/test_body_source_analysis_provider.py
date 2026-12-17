@@ -554,6 +554,6 @@ def test_responses_transport_sends_same_closed_literal_schema(vision_png, monkey
         timeout_seconds=1,
     )
 
-    assert captured["model"] == "claude-sonnet-5-5"
-    assert captured["protocol"] == "anthropic"
+    assert captured["model"] == "gpt-6.3-astra"
+    assert captured["protocol"] == "openai"
     assert captured["schema"] == _provider(_FakeAnalysisTransport()).analysis_response_schema

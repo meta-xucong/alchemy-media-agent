@@ -1479,7 +1479,7 @@ def test_work_intensity_llm_planner_passes_reasoning_effort(monkeypatch):
     assert captured["client_kwargs"]["api_key"] == "sk-test-planner"
     assert captured["client_kwargs"]["base_url"] == "https://gateway.example.test/v1"
     assert captured["reasoning"]["effort"] == "high"
-    assert captured["model"] == "gpt-6.1-sol"
+    assert captured["model"] == "gpt-6.3-astra"
     planner_payload = json.loads(captured["input"][1]["content"])
     assert planner_payload["asset_context"]["provider_input_plan"]["reference_image_count"] == 1
     assert planner_payload["asset_context_rule"].startswith("Use structured asset context")
@@ -1557,7 +1557,7 @@ def test_work_intensity_uses_backup_llm_when_primary_fails(monkeypatch):
     class FakeResponses:
         async def create(self, **kwargs):
             captured["models"].append(kwargs["model"])
-            if kwargs["model"] == "gpt-5.5-test":
+            if kwargs["model"] == "gpt-6.3-astra":
                 # Route timeouts permit failover; a generic RuntimeError is a
                 # local defect and must not silently select another model.
                 raise TimeoutError("primary planner unavailable")
@@ -1612,7 +1612,7 @@ def test_work_intensity_uses_backup_llm_when_primary_fails(monkeypatch):
         )
     )
 
-    assert captured["models"] == ["claude-sonnet-5-5", "kimi-k3"]
+    assert captured["models"] == ["gpt-6.3-astra", "claude-sonnet-5-5", "kimi-k3"]
     for client_kwargs in captured["client_kwargs"]:
         assert client_kwargs["api_key"] == "sk-test-planner"
         assert client_kwargs["base_url"] == "https://gateway.example.test/v1"
@@ -1622,6 +1622,7 @@ def test_work_intensity_uses_backup_llm_when_primary_fails(monkeypatch):
     assert summary["llm_model"] == "kimi-k3"
     assert summary["fallback_used"] is True
     assert [(attempt["model"], attempt["outcome"]) for attempt in summary["model_attempts"]] == [
+        ("gpt-6.3-astra", "failed"),
         ("claude-sonnet-5-5", "failed"),
         ("kimi-k3", "accepted"),
     ]

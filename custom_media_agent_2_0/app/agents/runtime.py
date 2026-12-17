@@ -362,7 +362,7 @@ class CreativeManagerRuntime:
                 mode=fallback_mode,
                 case_retrieval_plan=fallback_retrieval_plan,
                 selected_cases=orchestrator_candidate_summaries,
-                next_actions=[progress_summary.get("message") or "Claude Code is orchestrating the prompt."],
+                next_actions=[progress_summary.get("message") or "Preparing the image prompt."],
                 progress_events=progress_events,
                 progress_summary=progress_summary,
             )
@@ -752,8 +752,8 @@ def _claude_progress_summary(events: list[dict[str, Any]]) -> dict[str, Any]:
     unique_events: dict[tuple, dict[str, Any]] = {}
     for item in events:
         stage = str(item.get("stage") or "")
-        if item.get("provider") == "claude-code-model-fallback" and not (
-            "_model_fallback_" in stage and stage.rsplit("_model_fallback_", 1)[1].isdigit()
+        if item.get("provider") == "claude-code-model-fallback" and stage.endswith(
+            ("_model_fallback", "_model_fallback_after_compression")
         ):
             continue
         key = (stage, item.get("provider"), item.get("model"), item.get("attempt"), item.get("status"), item.get("created_at"))
@@ -779,7 +779,7 @@ def _claude_progress_summary(events: list[dict[str, Any]]) -> dict[str, Any]:
         "status": last.get("status"),
         "provider": last.get("provider"),
         "model": last.get("model"),
-        "message": last.get("message") or "Claude Code is orchestrating the prompt.",
+        "message": last.get("message") or "Preparing the image prompt.",
         "elapsed_ms": elapsed_ms,
         "last_duration_ms": last.get("duration_ms"),
         "finished_stage_count": finished_stage_count,
@@ -836,7 +836,7 @@ def _claude_required_failure_message(orchestrator_decision) -> str | None:
     reason = str(orchestrator_decision.fallback_reason or "")
     if "claude_multimodal_required_unavailable" in reason or "claude_reasoning_not_supported" in reason:
         return (
-            "Claude Code multimodal orchestration is required for uploaded-image understanding, "
+            "Multimodal orchestration is required for uploaded-image understanding, "
             "but the selected multimodal source is unavailable or rejected the request. "
             "Image generation was stopped instead of using a text-only fallback that cannot inspect uploaded images."
         )
@@ -844,8 +844,8 @@ def _claude_required_failure_message(orchestrator_decision) -> str | None:
         reason.startswith("claude_") or reason.startswith("claude_checkpoint")
     ):
         return (
-            "Claude Code central orchestration did not produce a recoverable checkpointed decision; "
-            "image generation was stopped instead of using a deterministic creative fallback."
+            "The planner did not produce a recoverable checkpointed decision. "
+            "Image generation stopped to prevent a deterministic creative fallback."
         )
     return None
 

@@ -8,7 +8,7 @@ import httpx
 CLAUDE = "claude-sonnet-5-5"
 STRUCTURED_CLAUDE = "claude-sonnet-5-5-alchemy-structured"
 KIMI = "kimi-k3"
-GPT = "gpt-6.1-sol"
+GPT = "gpt-6.3-astra"
 
 
 def is_aiself_gateway(base_url: str | None) -> bool:
@@ -23,9 +23,11 @@ def claude_model(preferred: str | None, base_url: str | None) -> str:
     return name if name.lower().startswith("claude-") else CLAUDE
 
 
-def thinking_candidates(preferred: str | None, base_url: str | None) -> tuple[tuple[str, str], ...]:
+def thinking_candidates(preferred: str | None, base_url: str | None, backup: str | None = None) -> tuple[tuple[str, str], ...]:
     """Only the Claude variant is configurable. Protocol is independent of rank."""
-    return (("anthropic", claude_model(preferred, base_url)), ("openai", KIMI), ("openai", GPT))
+    if not (preferred or "").strip().lower().startswith("claude-"):
+        preferred = backup
+    return (("openai", GPT), ("anthropic", claude_model(preferred, base_url)), ("openai", KIMI))
 
 
 def model_denied(body: object) -> bool:

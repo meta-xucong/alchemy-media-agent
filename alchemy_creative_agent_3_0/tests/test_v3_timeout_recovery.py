@@ -73,14 +73,14 @@ def test_provider_preserves_sdk_timeout_as_timeout_error(tmp_path, monkeypatch):
     image_path = tmp_path / "review.png"
     image_path.write_bytes(b"not-decoded-by-the-fake-provider")
 
-    class _ChatCompletions:
-        def create(self, **_kwargs):
+    class _Responses:
+        def create(self, **kwargs):
+            assert kwargs["model"] == "gpt-6.3-astra"
             raise RuntimeError("Request timed out.")
 
     class _OpenAI:
         def __init__(self, **_kwargs):
-            self.chat = SimpleNamespace(completions=_ChatCompletions())
-            self.responses = SimpleNamespace()
+            self.responses = _Responses()
 
     monkeypatch.setitem(__import__("sys").modules, "openai", SimpleNamespace(OpenAI=_OpenAI))
     monkeypatch.setenv("V3_VISION_INSPECTION_ENABLED", "true")

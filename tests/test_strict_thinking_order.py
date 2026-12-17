@@ -12,7 +12,21 @@ from app.services import alchemy_lab_llm, work_intensity
 from alchemy_creative_agent_3_0.app.model_routing import build_v3_model_candidates
 from custom_media_agent_2_0.app.services.model_routing import configured_fallback_models, visual_review_models
 
-ORDER = ["claude-sonnet-5-5", "kimi-k3", "gpt-6.1-sol"]
+ORDER = ["gpt-6.3-astra", "claude-sonnet-5-5", "kimi-k3"]
+
+
+@pytest.mark.parametrize("reader,invalid", [
+    (work_intensity._response_text, work_intensity.LLMStructuredOutputError),
+    (alchemy_lab_llm._response_text, alchemy_lab_llm.LabStructuredOutputError),
+])
+def test_astra_envelope_overrides_valid_looking_partial_text(reader, invalid):
+    partial = '{"ok": true}'
+    with pytest.raises(invalid):
+        reader(SimpleNamespace(output_text=partial, status="incomplete"))
+    with pytest.raises(PermissionError):
+        reader(SimpleNamespace(output_text=partial, refusal="blocked"))
+    with pytest.raises(PermissionError):
+        reader(SimpleNamespace(output_text=partial, status="incomplete", incomplete_details={"reason": "content_filter"}))
 
 
 def test_legacy_models_cannot_replace_or_reorder_thinking_slots(monkeypatch):
@@ -56,7 +70,7 @@ def test_lab_gateway_transports(monkeypatch, tmp_path, outcome, image):
         assert headers["x-api-key"] == "offline"
         assert url == "https://gateway.invalid/v1/messages"
         request = httpx.Request("POST", url)
-        if outcome in {"timeout", "all-down"}:
+        if outcome in {"bad-json", "denied", "all-down"}:
             raise httpx.ReadTimeout("offline")
         if outcome == "bad-json":
             return httpx.Response(200, content=b"truncated", request=request)
@@ -68,14 +82,24 @@ def test_lab_gateway_transports(monkeypatch, tmp_path, outcome, image):
 
     async def chat(**kwargs):
         record(kwargs)
-        if outcome != "timeout":
+        if outcome == "all-down":
             raise TimeoutError()
         return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content='{"ok":true}'))])
 
     async def responses(**kwargs):
         record(kwargs)
-        if outcome == "all-down":
+        assert kwargs["model"] == ORDER[0] and "temperature" not in kwargs and not kwargs["store"]
+        if outcome in {"auth", "denied"}:
+            request = httpx.Request("POST", "https://gateway.invalid/v1/responses")
+            response = httpx.Response(403, json={"error": {"code": "model_access_denied",
+                                      "scope": "model" if outcome == "denied" else "gateway"}}, request=request)
+            response.raise_for_status()
+        if outcome in {"timeout", "all-down"}:
             raise TimeoutError()
+        if outcome == "refusal":
+            return SimpleNamespace(output=[SimpleNamespace(type="refusal")])
+        if outcome == "bad-json":
+            return SimpleNamespace(output_text="broken")
         return SimpleNamespace(output_text='{"ok":true}')
 
     def client(**kwargs):

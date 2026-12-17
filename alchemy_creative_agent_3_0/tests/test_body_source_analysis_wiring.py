@@ -27,7 +27,7 @@ def test_factory_reads_shared_gateway_only(monkeypatch):
     assert isinstance(provider, OpenAICompatibleBodySourceAnalysisProvider)
     assert provider.api_key == "configured"
     assert provider.base_url == "https://vision.example/v1"
-    assert provider.model == "claude-sonnet-5-5"
+    assert provider.model == "gpt-6.3-astra"
 
 
 @pytest.mark.parametrize("missing", ["LLM_GATEWAY_API_KEY", "LLM_GATEWAY_BASE_URL"])
@@ -66,7 +66,7 @@ def test_default_product_api_wires_cross_view_reviewer_from_gateway(monkeypatch)
     assert service.body_cross_view_review_provider.output_store is service.output_store
     assert service.body_cross_view_review_provider.api_key == "configured"
     assert service.body_cross_view_review_provider.base_url == "https://vision.example/v1"
-    assert service.body_cross_view_review_provider.model == "claude-sonnet-5-5"
+    assert service.body_cross_view_review_provider.model == "gpt-6.3-astra"
 
 
 def test_explicit_analyzer_injection_is_not_replaced_by_factory(monkeypatch) -> None:

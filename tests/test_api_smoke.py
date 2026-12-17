@@ -1959,7 +1959,7 @@ def test_frontend_static_app_is_served():
     assert "videoProviderList" not in index.text
     assert "手机 H5" in index.text
     assert "window.location.replace(`/h5${window.location.search}${window.location.hash}`)" in index.text
-    assert 'params.get("desktop") === "1"' in index.text
+    assert 'path === "/" && params.get("desktop") !== "1"' in index.text
     assert "sampleGuideModal" in index.text
     assert "Coffee Poster Atelier" in index.text
     assert "case-carousel" in index.text
@@ -1976,9 +1976,9 @@ def test_frontend_static_app_is_served():
     assert "自动应用" in index.text
     assert "Gemini Image" in index.text
     assert "Gemini 生图 Base URL" in index.text
-    assert 'id="llmModelList"' in index.text
-    assert 'value="claude-sonnet-5-5" list="llmModelList"' in index.text
-    assert 'value="kimi-k3" list="llmModelList"' in index.text
+    assert "Claude Sonnet 5.5 → Kimi K3" in index.text
+    assert 'value="gpt-6.3-astra" readonly' in index.text
+    assert 'value="claude-sonnet-5-5" readonly' in index.text
     assert "Kimi 思考模型" not in index.text
     assert "Kimi Base URL" not in index.text
     assert "geminiImageBaseUrlInput" in index.text
@@ -2154,7 +2154,8 @@ def test_frontend_static_app_is_served():
     assert "点击加载更多" in script.text
     assert "target_count" in script.text
     assert "fitAlchemyLabQuantities" in script.text
-    assert "每种最多 ${imagesPerStyle} 张" in script.text
+    assert "labImagesPerStyleValue.textContent = String(imagesPerStyle)" in script.text
+    assert "预计 ${total} 张 · ${breakdown}" in script.text
     assert "generation_interval_seconds" in script.text
     assert "labDefaultGenerationIntervalSeconds = 8" in script.text
     assert "function scheduleLabPolling" in script.text
@@ -2227,14 +2228,14 @@ def test_frontend_static_app_is_served():
     assert "openaiLlmModelInput" in script.text
     assert "agentLlmModelInput" in script.text
     assert "textProviderForModel" in script.text
-    assert 'default_llm_model: els.agentLlmModelInput.value.trim() || "claude-sonnet-5-5"' in script.text
-    assert 'backup_llm_model: els.openaiLlmModelInput.value.trim() || "kimi-k3"' in script.text
-    assert 'id="agentLlmModelInput" type="text" value="claude-sonnet-5-5" list="llmModelList"' in index.text
-    assert 'id="openaiLlmModelInput" type="text" value="kimi-k3" list="llmModelList"' in index.text
+    assert 'default_llm_model: els.agentLlmModelInput.value.trim() || "gpt-6.3-astra"' in script.text
+    assert 'backup_llm_model: els.openaiLlmModelInput.value.trim() || "claude-sonnet-5-5"' in script.text
+    assert 'id="agentLlmModelInput" type="text" value="gpt-6.3-astra" readonly' in index.text
+    assert 'id="openaiLlmModelInput" type="text" value="claude-sonnet-5-5" readonly' in index.text
     assert "anthropicBaseUrlInput" not in script.text
     assert "default_llm_provider" in script.text
     assert "selectedAssetRoles" in script.text
-    assert "asset_intents: state.assetIds.flatMap" in script.text
+    assert "asset_intents: AlchemyAssetConsent.forAssets(state.assets, state.assetIds, roles)" in script.text
     assert "default_llm_model" in script.text
     assert "openai_image_model" in script.text
     assert "doubao_image_model" in script.text
@@ -2516,7 +2517,8 @@ def test_mobile_h5_app_is_served_independently():
     assert "lab-rare-style-explorer" not in mobile_script.text
     assert "openLabModuleSurface" not in mobile_script.text
     assert "fitAlchemyLabQuantities" in mobile_script.text
-    assert "每种最多 ${imagesPerStyle} 张" in mobile_script.text
+    assert "labImagesPerStyleValue.textContent = String(imagesPerStyle)" in mobile_script.text
+    assert "预计 ${total} 张 · ${breakdown}" in mobile_script.text
     assert "generation_interval_seconds" in mobile_script.text
     assert "labDefaultGenerationIntervalSeconds = 8" in mobile_script.text
     assert "function scheduleLabPolling" in mobile_script.text
@@ -2651,8 +2653,8 @@ def test_v1_frontend_generation_success_is_not_overridden_by_refresh_failures():
         gallery_position = text.index("renderGallery(completedJob.outputs)")
         assert gallery_position < text.index("await refreshV1GenerationSideEffects();", gallery_position)
         assert "function textProviderForModel" in text
-        assert 'default_llm_model: els.agentLlmModelInput.value.trim() || "claude-sonnet-5-5"' in text
-        assert 'backup_llm_model: els.openaiLlmModelInput.value.trim() || "kimi-k3"' in text
+        assert 'default_llm_model: els.agentLlmModelInput.value.trim() || "gpt-6.3-astra"' in text
+        assert 'backup_llm_model: els.openaiLlmModelInput.value.trim() || "claude-sonnet-5-5"' in text
         assert "V1 post-generation" in text
         assert "scrollV1GalleryIntoView();" in text
         assert "else if (v1ImageJobDeferred(completedJob))" in text
@@ -4883,11 +4885,11 @@ def test_runtime_provider_settings_are_safe_and_take_effect(tmp_path):
         assert body["gemini_image_model"] == "gemini-image-test"
         assert body["gemini_image_base_url"] == "https://gemini-image.example.test"
         assert body["gemini_image_api_key_configured"] is True
-        assert body["default_llm_provider"] == "anthropic"
-        assert body["default_llm_model"] == "claude-sonnet-5-5"
-        assert body["openai_llm_model"] == "gpt-primary-test"
+        assert body["default_llm_provider"] == "openai"
+        assert body["default_llm_model"] == "gpt-6.3-astra"
+        assert body["openai_llm_model"] == "gpt-6.3-astra"
         assert body["kimi_llm_model"] == "kimi-for-coding-test"
-        assert body["backup_llm_model"] == "kimi-k3"
+        assert body["backup_llm_model"] == "claude-sonnet-5-5"
         assert body["default_llm_model"] != body["default_image_model"]
         assert body["image_work_intensity"] == "studio"
         assert body["openai_base_url"] == "https://example.test/v1"
@@ -4954,7 +4956,8 @@ def test_runtime_provider_settings_are_safe_and_take_effect(tmp_path):
         settings.llm_gateway_base_url = original_gateway_base_url
 
 
-def test_runtime_provider_settings_show_effective_route_after_legacy_update():
+def test_runtime_provider_settings_show_effective_route_after_legacy_update(monkeypatch):
+    monkeypatch.setattr(settings, "llm_gateway_base_url", "https://aiself.vip/v1")
     client = TestClient(app)
     original_persist = settings.persist_runtime_settings
     original_llm_provider = settings.default_llm_provider
@@ -4984,12 +4987,12 @@ def test_runtime_provider_settings_show_effective_route_after_legacy_update():
 
         assert response.status_code == 200
         body = response.json()
-        assert body["default_llm_provider"] == "anthropic"
-        assert body["default_llm_model"] == "claude-sonnet-5-5"
-        assert body["backup_llm_provider"] == "openai"
-        assert body["backup_llm_model"] == "kimi-k3"
-        assert body["lab_llm_provider"] == "anthropic"
-        assert body["lab_llm_model"] == "claude-sonnet-5-5"
+        assert body["default_llm_provider"] == "openai"
+        assert body["default_llm_model"] == "gpt-6.3-astra"
+        assert body["backup_llm_provider"] == "anthropic"
+        assert body["backup_llm_model"] == "claude-sonnet-5-5-alchemy-structured"
+        assert body["lab_llm_provider"] == "openai"
+        assert body["lab_llm_model"] == "gpt-6.3-astra"
     finally:
         settings.persist_runtime_settings = original_persist
         settings.default_llm_provider = original_llm_provider
@@ -5034,13 +5037,13 @@ def test_lab_text_uses_unified_models_and_image_planner_never_routes_to_deepseek
         image_candidates = alchemy_lab_llm_module._planner_candidates(image_paths=True)
 
         assert text_candidates == [
+            {"provider": "openai", "model": "gpt-6.3-astra"},
             {"provider": "anthropic", "model": "claude-sonnet-5-5"},
             {"provider": "openai", "model": "kimi-k3"},
-            {"provider": "openai", "model": "gpt-6.1-sol"},
         ]
         assert image_candidates == text_candidates
         assert "deepseek" not in {candidate["provider"] for candidate in image_candidates}
-        assert image_candidates[1]["model"] == "kimi-k3"
+        assert image_candidates[2]["model"] == "kimi-k3"
     finally:
         settings.lab_llm_provider = original_lab_provider
         settings.lab_vision_provider = original_lab_vision_provider
@@ -5064,8 +5067,8 @@ def test_lab_status_reports_the_effective_vision_route(monkeypatch):
 
     status = alchemy_lab_llm_module.lab_llm_status()
 
-    assert status["vision_provider"] == "anthropic"
-    assert status["vision_model"] == "claude-sonnet-5-5"
+    assert status["vision_provider"] == "openai"
+    assert status["vision_model"] == "gpt-6.3-astra"
     assert status["vision_configured"] is True
 
 

@@ -10,6 +10,8 @@ from app.schemas import CaseRetrievalPlan, CreateCreativeRunRequest
 def controller(monkeypatch, tmp_path):
     monkeypatch.setattr(orchestrator, "settings", replace(orchestrator.settings,
         claude_orchestrator_enabled=True, claude_checkpoint_orchestrator_enabled=True))
+    # Isolate the diagnostics boundary after GPT has yielded to Claude.
+    monkeypatch.setattr(orchestrator, "_invoke_checkpoint_stage_with_micro", orchestrator._invoke_claude_continuation)
     monkeypatch.setattr(orchestrator, "_read_cached_decision", lambda *_: None)
     monkeypatch.setattr(orchestrator, "_read_semantic_cached_decision", lambda *_: None)
     monkeypatch.setattr("app.services.runtime_model_settings.refresh_runtime_gateway_credentials", lambda: None)

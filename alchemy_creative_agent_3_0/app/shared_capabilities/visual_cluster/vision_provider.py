@@ -14,6 +14,7 @@ from pathlib import Path
 import time
 from typing import Any, Protocol
 
+from render_bridge_primary.thinking_responses import json_request, response_text
 from render_bridge_primary.thinking_models import GPT, retryable
 from ...model_routing import build_v3_model_candidates, v3_gateway_credentials
 from ..apparel_construction import apparel_construction_review_contract
@@ -390,24 +391,20 @@ class OpenAIVisionInspectionProvider:
                 max_retries=0,
             )
         )
+        content = [{"type": "text", "text": prompt}]
+        content.extend({"type": "image_url", "image_url": {"url": url}} for url in [data_url, *reference_data_urls])
+        limit = _vision_output_token_limit(metadata)
+        if model == GPT:
+            response = client.responses.create(timeout=timeout, **json_request(content, max_tokens=limit))
+            try:
+                return response_text(response.model_dump())
+            except PermissionError as exc:
+                raise VisionInspectionProviderPolicyRefusal("vision inspection model refused the request") from exc
+            except ValueError as exc:
+                raise VisionInspectionProviderMalformedJSON("vision inspection returned no complete message") from exc
         response = client.chat.completions.create(
-            model=model,
-            messages=[
-                {
-                    "role": "user",
-                    "content": [
-                        {"type": "text", "text": prompt},
-                        {"type": "image_url", "image_url": {"url": data_url}},
-                        *[
-                            {"type": "image_url", "image_url": {"url": item}}
-                            for item in reference_data_urls
-                        ],
-                    ],
-                }
-            ],
-            response_format={"type": "json_object"},
-            timeout=timeout,
-            **{"max_completion_tokens" if model == GPT else "max_tokens": _vision_output_token_limit(metadata)},
+            model=model, messages=[{"role": "user", "content": content}],
+            response_format={"type": "json_object"}, timeout=timeout, max_tokens=limit,
         )
         if not getattr(response, "choices", None) or not getattr(response.choices[0], "message", None):
             raise VisionInspectionProviderMalformedJSON("vision inspection returned no message")

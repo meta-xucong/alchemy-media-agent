@@ -161,7 +161,7 @@ def test_vision_provider_is_enabled_by_default_and_can_be_explicitly_disabled(mo
     assert provider.available() is False
 
 
-def test_vision_provider_uses_shared_claude_kimi_gpt_route_and_disables_retries(tmp_path, monkeypatch) -> None:
+def test_vision_provider_uses_astra_responses_and_disables_retries(tmp_path, monkeypatch) -> None:
     from alchemy_creative_agent_3_0.app.model_routing import build_v3_model_candidates, v3_gateway_credentials
 
     calls: list[str] = []
@@ -171,21 +171,17 @@ def test_vision_provider_uses_shared_claude_kimi_gpt_route_and_disables_retries(
         calls.append(kwargs["model"])
         raise TimeoutError("Claude gateway unavailable")
 
-    class FakeChatCompletions:
+    class FakeResponses:
         def create(self, **kwargs):  # noqa: ANN003
             calls.append(kwargs["model"])
             captured["request"] = kwargs
-            return SimpleNamespace(
-                choices=[SimpleNamespace(message=SimpleNamespace(content='{"status":"pass","confidence":0.95}'))]
-            )
-
-    class FakeChat:
-        completions = FakeChatCompletions()
+            return SimpleNamespace(model_dump=lambda: {"status": "completed", "output": [
+                {"type": "message", "content": [{"type": "output_text", "text": '{"status":"pass","confidence":0.95}'}]}]})
 
     class FakeOpenAI:
         def __init__(self, **kwargs):  # noqa: ANN003
             captured["client"] = kwargs
-            self.chat = FakeChat()
+            self.responses = FakeResponses()
 
     monkeypatch.setitem(sys.modules, "openai", SimpleNamespace(OpenAI=FakeOpenAI))
     monkeypatch.setenv("V3_VISION_INSPECTION_ENABLED", "true")
@@ -200,51 +196,43 @@ def test_vision_provider_uses_shared_claude_kimi_gpt_route_and_disables_retries(
     brain = V3LLMBrainProvider()
     assert provider.model_candidates == build_v3_model_candidates(brain.model, brain.backup_model)
     assert brain._credentials() == v3_gateway_credentials() == ("test-key", "https://vision.example/v1")
-    assert calls == ["claude-sonnet-5-5", "kimi-k3"]
+    assert calls == ["gpt-6.3-astra"]
     assert payload["status"] == "pass"
-    assert payload["_vision_route_receipt"]["selected_model"] == "kimi-k3"
-    assert payload["_vision_route_receipt"]["fallback_used"] is True
+    assert payload["_vision_route_receipt"]["selected_model"] == "gpt-6.3-astra"
+    assert payload["_vision_route_receipt"]["fallback_used"] is False
     assert captured["client"]["max_retries"] == 0
     assert captured["request"]["timeout"] == 23
     assert "temperature" not in captured["request"]
-    assert captured["request"]["response_format"] == {"type": "json_object"}
+    assert captured["request"]["text"]["format"] == {"type": "json_object"}
+    assert not captured["request"]["store"]
+    assert captured["request"]["input"][0]["content"][1]["type"] == "input_image"
 
 
-def test_vision_provider_falls_back_after_malformed_claude_json(tmp_path, monkeypatch) -> None:
+def test_vision_provider_falls_back_after_malformed_astra_json(tmp_path, monkeypatch) -> None:
     calls: list[str] = []
 
-    def claude_malformed(self, **kwargs):  # noqa: ANN001, ANN003
+    def astra_malformed(self, **kwargs):  # noqa: ANN001, ANN003
         calls.append(kwargs["model"])
         return '{"status":"pass"'
 
-    class FakeChatCompletions:
-        def create(self, **kwargs):  # noqa: ANN003
-            calls.append(kwargs["model"])
-            return SimpleNamespace(
-                choices=[SimpleNamespace(message=SimpleNamespace(content='{"status":"pass","confidence":0.95}'))]
-            )
+    def claude_success(self, **kwargs):
+        calls.append(kwargs["model"])
+        return '{"status":"pass","confidence":0.95}'
 
-    class FakeChat:
-        completions = FakeChatCompletions()
-
-    class FakeOpenAI:
-        def __init__(self, **kwargs):  # noqa: ANN003
-            self.chat = FakeChat()
-
-    monkeypatch.setitem(sys.modules, "openai", SimpleNamespace(OpenAI=FakeOpenAI))
+    monkeypatch.setattr(OpenAIVisionInspectionProvider, "_inspect_with_anthropic_messages", claude_success)
     monkeypatch.setenv("V3_VISION_INSPECTION_ENABLED", "true")
     monkeypatch.setenv("LLM_GATEWAY_API_KEY", "test-key")
     monkeypatch.setenv("LLM_GATEWAY_BASE_URL", "https://vision.example/v1")
-    monkeypatch.setattr(OpenAIVisionInspectionProvider, "_inspect_with_anthropic_messages", claude_malformed)
+    monkeypatch.setattr(OpenAIVisionInspectionProvider, "_inspect_with_chat_completions", astra_malformed)
 
     payload = OpenAIVisionInspectionProvider().inspect(_ready_resolution(tmp_path))
 
-    assert calls == ["claude-sonnet-5-5", "kimi-k3"]
-    assert payload["_vision_route_receipt"]["selected_model"] == "kimi-k3"
+    assert calls == ["gpt-6.3-astra", "claude-sonnet-5-5"]
+    assert payload["_vision_route_receipt"]["selected_model"] == "claude-sonnet-5-5"
     assert payload["_vision_route_receipt"]["model_attempts"][0]["failure_class"] == "malformed_json"
 
 
-def test_vision_provider_reaches_gpt_only_after_claude_and_kimi_fail(tmp_path, monkeypatch) -> None:
+def test_vision_provider_reaches_kimi_only_after_astra_and_claude_fail(tmp_path, monkeypatch) -> None:
     calls: list[str] = []
 
     def fail_model(self, **kwargs):  # noqa: ANN001, ANN003
@@ -253,8 +241,8 @@ def test_vision_provider_reaches_gpt_only_after_claude_and_kimi_fail(tmp_path, m
 
     def chat_model(self, **kwargs):  # noqa: ANN001, ANN003
         calls.append(kwargs["model"])
-        if kwargs["model"] == "kimi-k3":
-            raise TimeoutError("Kimi route unavailable")
+        if kwargs["model"] == "gpt-6.3-astra":
+            raise TimeoutError("Astra route unavailable")
         return '{"status":"pass","confidence":0.95}'
 
     monkeypatch.setenv("V3_VISION_INSPECTION_ENABLED", "true")
@@ -266,8 +254,8 @@ def test_vision_provider_reaches_gpt_only_after_claude_and_kimi_fail(tmp_path, m
 
     payload = provider.inspect(_ready_resolution(tmp_path))
 
-    assert calls == ["claude-sonnet-5-5", "kimi-k3", "gpt-6.1-sol"]
-    assert payload["_vision_route_receipt"]["selected_model"] == "gpt-6.1-sol"
+    assert calls == ["gpt-6.3-astra", "claude-sonnet-5-5", "kimi-k3"]
+    assert payload["_vision_route_receipt"]["selected_model"] == "kimi-k3"
     assert payload["_vision_route_receipt"]["fallback_used"] is True
 
 
@@ -287,7 +275,7 @@ def test_batch_review_restarts_in_order_only_for_verified_transient_exhaustion(t
     def inspect(self, *, metadata, model, **kwargs):
         key = metadata["item"]
         calls[key].append(model)
-        if model == "kimi-k3" and key == "b" and case != "no_peer":
+        if model == "claude-sonnet-5-5" and key == "b" and case != "no_peer":
             return '{"status":"pass","confidence":0.99}'
         if key == "a" and len(calls[key]) == 1:
             if case == "auth":
@@ -308,7 +296,7 @@ def test_batch_review_restarts_in_order_only_for_verified_transient_exhaustion(t
         if key == "a" and case == "changed" and len(calls[key]) == 3:
             Path(first.file_path).write_bytes(base64.b64decode(_png_base64(120, 110)))
         raise httpx.HTTPStatusError("unavailable", request=httpx.Request("POST", "https://vision.example"),
-                                    response=httpx.Response({"claude-sonnet-5-5":429, "kimi-k3":502, "gpt-6.1-sol":503}[model]))
+                                    response=httpx.Response({"gpt-6.3-astra":429, "claude-sonnet-5-5":502, "kimi-k3":503}[model]))
 
     monkeypatch.setattr(OpenAIVisionInspectionProvider, "_inspect_with_anthropic_messages", inspect)
     monkeypatch.setattr(OpenAIVisionInspectionProvider, "_inspect_with_chat_completions", inspect)
@@ -364,6 +352,10 @@ def test_claude_vision_request_uses_native_messages_without_temperature(tmp_path
     monkeypatch.delenv("V3_VISION_INSPECTION_API_KEY", raising=False)
     monkeypatch.delenv("V3_VISION_INSPECTION_BASE_URL", raising=False)
 
+    def unavailable(self, **kwargs):
+        assert kwargs["model"] == "gpt-6.3-astra"
+        raise TimeoutError("primary unavailable")
+    monkeypatch.setattr(OpenAIVisionInspectionProvider, "_inspect_with_chat_completions", unavailable)
     payload = OpenAIVisionInspectionProvider(timeout_seconds=300).inspect(_ready_resolution(tmp_path))
 
     request = captured["request"]
@@ -380,19 +372,19 @@ def test_claude_vision_request_uses_native_messages_without_temperature(tmp_path
 def test_vision_provider_refusal_does_not_fallback(tmp_path, monkeypatch) -> None:
     calls: list[str] = []
 
-    def claude_refusal(self, **kwargs):  # noqa: ANN001, ANN003
+    def astra_refusal(self, **kwargs):  # noqa: ANN001, ANN003
         calls.append(kwargs["model"])
         raise VisionInspectionProviderPolicyRefusal("refused")
 
     monkeypatch.setenv("V3_VISION_INSPECTION_ENABLED", "true")
     monkeypatch.setenv("LLM_GATEWAY_API_KEY", "test-key")
     monkeypatch.setenv("LLM_GATEWAY_BASE_URL", "https://vision.example/v1")
-    monkeypatch.setattr(OpenAIVisionInspectionProvider, "_inspect_with_anthropic_messages", claude_refusal)
+    monkeypatch.setattr(OpenAIVisionInspectionProvider, "_inspect_with_chat_completions", astra_refusal)
 
     with pytest.raises(VisionInspectionProviderPolicyRefusal):
         OpenAIVisionInspectionProvider().inspect(_ready_resolution(tmp_path))
 
-    assert calls == ["claude-sonnet-5-5"]
+    assert calls == ["gpt-6.3-astra"]
 
 
 @pytest.mark.parametrize("status_code", [401, 403])
@@ -401,7 +393,7 @@ def test_vision_provider_auth_error_does_not_fallback(tmp_path, monkeypatch, sta
 
     calls: list[str] = []
 
-    def claude_auth_failure(self, **kwargs):  # noqa: ANN001, ANN003
+    def astra_auth_failure(self, **kwargs):  # noqa: ANN001, ANN003
         calls.append(kwargs["model"])
         request = httpx.Request("POST", "https://gateway.example/v1/messages")
         response = httpx.Response(status_code, request=request)
@@ -412,16 +404,16 @@ def test_vision_provider_auth_error_does_not_fallback(tmp_path, monkeypatch, sta
     monkeypatch.setenv("LLM_GATEWAY_BASE_URL", "https://vision.example/v1")
     monkeypatch.setattr(
         OpenAIVisionInspectionProvider,
-        "_inspect_with_anthropic_messages",
-        claude_auth_failure,
+        "_inspect_with_chat_completions",
+        astra_auth_failure,
     )
 
     with pytest.raises(VisionInspectionProviderError, match="rejected authentication or permission") as exc_info:
         OpenAIVisionInspectionProvider().inspect(_ready_resolution(tmp_path))
 
-    assert calls == ["claude-sonnet-5-5"]
+    assert calls == ["gpt-6.3-astra"]
     receipt = exc_info.value.vision_route_receipt
-    assert receipt["selected_model"] == "claude-sonnet-5-5"
+    assert receipt["selected_model"] == "gpt-6.3-astra"
     assert receipt["model_attempts"][0]["failure_class"] == f"http_{status_code}"
     assert "gateway.example" not in str(exc_info.value)
 
@@ -431,7 +423,7 @@ def test_vision_provider_model_scoped_403_falls_back_like_brain(tmp_path, monkey
 
     calls: list[str] = []
 
-    def claude_model_forbidden(self, **kwargs):  # noqa: ANN001, ANN003
+    def astra_model_forbidden(self, **kwargs):  # noqa: ANN001, ANN003
         calls.append(kwargs["model"])
         request = httpx.Request("POST", "https://gateway.example/v1/messages")
         response = httpx.Response(
@@ -441,7 +433,7 @@ def test_vision_provider_model_scoped_403_falls_back_like_brain(tmp_path, monkey
         )
         raise httpx.HTTPStatusError("model access denied", request=request, response=response)
 
-    def kimi_success(self, **kwargs):  # noqa: ANN001, ANN003
+    def claude_success(self, **kwargs):  # noqa: ANN001, ANN003
         calls.append(kwargs["model"])
         return '{"status":"pass","confidence":0.95}'
 
@@ -450,19 +442,19 @@ def test_vision_provider_model_scoped_403_falls_back_like_brain(tmp_path, monkey
     monkeypatch.setenv("LLM_GATEWAY_BASE_URL", "https://vision.example/v1")
     monkeypatch.setattr(
         OpenAIVisionInspectionProvider,
-        "_inspect_with_anthropic_messages",
-        claude_model_forbidden,
+        "_inspect_with_chat_completions",
+        astra_model_forbidden,
     )
     monkeypatch.setattr(
         OpenAIVisionInspectionProvider,
-        "_inspect_with_chat_completions",
-        kimi_success,
+        "_inspect_with_anthropic_messages",
+        claude_success,
     )
 
     payload = OpenAIVisionInspectionProvider().inspect(_ready_resolution(tmp_path))
 
-    assert calls == ["claude-sonnet-5-5", "kimi-k3"]
-    assert payload["_vision_route_receipt"]["selected_model"] == "kimi-k3"
+    assert calls == ["gpt-6.3-astra", "claude-sonnet-5-5"]
+    assert payload["_vision_route_receipt"]["selected_model"] == "claude-sonnet-5-5"
     assert payload["_vision_route_receipt"]["model_attempts"][0]["failure_class"] == "http_403"
 
 
@@ -629,6 +621,11 @@ def test_vision_provider_uses_shared_gateway_even_when_lab_route_is_configured(t
         def __init__(self, **kwargs):  # noqa: ANN003
             captured["client"] = kwargs
             self.chat = FakeChat()
+            self.responses = SimpleNamespace(create=self.unavailable)
+
+        def unavailable(self, **kwargs):
+            assert kwargs["model"] == "gpt-6.3-astra"
+            raise TimeoutError("first slot offline")
 
     try:
         monkeypatch.delenv("V3_VISION_INSPECTION_API_KEY", raising=False)
@@ -682,6 +679,11 @@ def test_openai_lab_settings_do_not_override_shared_brain_route(tmp_path, monkey
         def __init__(self, **kwargs):  # noqa: ANN003
             captured["client"] = kwargs
             self.chat = FakeChat()
+            self.responses = SimpleNamespace(create=self.unavailable)
+
+        def unavailable(self, **kwargs):
+            assert kwargs["model"] == "gpt-6.3-astra"
+            raise TimeoutError("first slot offline")
 
     try:
         monkeypatch.setenv("LLM_GATEWAY_API_KEY", "sk-shared-gateway")

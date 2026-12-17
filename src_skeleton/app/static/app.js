@@ -179,9 +179,9 @@ const v2TagLabels = {
 };
 const v2PromptTransformModes = {
   auto: { label: "自动", hint: "系统按 V2 场景自动选择：手选模板走原样保框架；智能增强、修图和批量走增强保约束；不会自动进入探索。" },
-  stable: { label: "原样", hint: "弱介入：保留 Claude 输出的最终提示词，不额外包增强规则，适合做基准对比或看自然稳定效果。" },
-  enhanced: { label: "增强", hint: "中介入：让 Claude 优化创意提示词，并在生成前加保真守护，适合文字、Logo、尺寸或素材用途必须稳住的任务。" },
-  exploration: { label: "探索", hint: "强创意介入：让 Claude 主动换一种创意路径，例如角度、姿态、光影、背景层次或色彩氛围；适合找灵感和更大胆的备选方向。" },
+  stable: { label: "原样", hint: "弱介入：保留 AI 输出的最终提示词，不额外包增强规则，适合做基准对比或看自然稳定效果。" },
+  enhanced: { label: "增强", hint: "中介入：让 AI 优化创意提示词，并在生成前加保真守护，适合文字、Logo、尺寸或素材用途必须稳住的任务。" },
+  exploration: { label: "探索", hint: "强创意介入：让 AI 主动换一种创意路径，例如角度、姿态、光影、背景层次或色彩氛围；适合找灵感和更大胆的备选方向。" },
 };
 
 const state = {
@@ -14340,7 +14340,7 @@ function renderV2SimpleCaseSummary(state = "idle", cases = []) {
         : "自动匹配案例库";
   const detail =
     state === "matching"
-      ? "Claude 中枢会从案例库提炼视觉结构，再结合你的需求生成。"
+      ? "思考模型会从案例库提炼视觉结构，再结合你的需求生成。"
       : selectedCases.length
         ? "案例库已参与本次视觉策略。"
         : "无需手选案例，生成时自动选择视觉参考。";
@@ -14990,8 +14990,8 @@ async function loadProviders() {
   els.openaiImageModelInput.value = runtime.openai_image_model || "gpt-image-2";
   els.doubaoImageModelInput.value = runtime.doubao_image_model || "doubao-seedream-4-0-250828";
   els.geminiImageModelInput.value = runtime.gemini_image_model || "gemini-3-pro-image-preview";
-  els.openaiLlmModelInput.value = runtime.backup_llm_model || "kimi-k3";
-  els.agentLlmModelInput.value = runtime.default_llm_model || "claude-sonnet-5-5";
+  els.openaiLlmModelInput.value = runtime.backup_llm_model || "claude-sonnet-5-5";
+  els.agentLlmModelInput.value = runtime.default_llm_model || "gpt-6.3-astra";
   els.llmGatewayBaseUrlInput.value = runtime.llm_gateway_base_url || "";
   els.doubaoImageBaseUrlInput.value = runtime.doubao_image_base_url || "";
   els.geminiImageBaseUrlInput.value = runtime.gemini_image_base_url || "";
@@ -15237,13 +15237,13 @@ async function syncProviderSettings({ silent, version = providerChangeVersion })
       doubao_image_base_url: els.doubaoImageBaseUrlInput.value.trim(),
       gemini_image_model: els.geminiImageModelInput.value.trim() || "gemini-3-pro-image-preview",
       gemini_image_base_url: els.geminiImageBaseUrlInput.value.trim(),
-      default_llm_provider: textProviderForModel(els.agentLlmModelInput.value, "anthropic"),
-      default_llm_model: els.agentLlmModelInput.value.trim() || "claude-sonnet-5-5",
-      backup_llm_provider: textProviderForModel(els.openaiLlmModelInput.value, "openai"),
-      backup_llm_model: els.openaiLlmModelInput.value.trim() || "kimi-k3",
-      openai_llm_model: els.openaiLlmModelInput.value.trim() || "kimi-k3",
-      lab_llm_provider: textProviderForModel(els.agentLlmModelInput.value, "anthropic"),
-      lab_llm_model: els.agentLlmModelInput.value.trim() || "claude-sonnet-5-5",
+      default_llm_provider: textProviderForModel(els.agentLlmModelInput.value, "openai"),
+      default_llm_model: els.agentLlmModelInput.value.trim() || "gpt-6.3-astra",
+      backup_llm_provider: textProviderForModel(els.openaiLlmModelInput.value, "anthropic"),
+      backup_llm_model: els.openaiLlmModelInput.value.trim() || "claude-sonnet-5-5",
+      openai_llm_model: els.agentLlmModelInput.value.trim() || "gpt-6.3-astra",
+      lab_llm_provider: textProviderForModel(els.agentLlmModelInput.value, "openai"),
+      lab_llm_model: els.agentLlmModelInput.value.trim() || "gpt-6.3-astra",
       llm_gateway_base_url: els.llmGatewayBaseUrlInput.value.trim(),
       image_work_intensity: state.selectedIntensity,
       openai_base_url: els.openaiBaseUrlInput.value.trim(),
@@ -15299,7 +15299,7 @@ function selectedImageModel() {
 }
 
 function selectedThinkingModel() {
-  return els.agentLlmModelInput.value.trim() || "claude-sonnet-5-5";
+  return els.agentLlmModelInput.value.trim() || "gpt-6.3-astra";
 }
 
 function textProviderForModel(model, defaultProvider = "openai") {
@@ -15414,14 +15414,14 @@ function renderV2ModelSettings() {
   setInputValue(els.v2ClaudeModelInput, settings.claude_orchestrator_model || "");
   setInputValue(
     els.v2ClaudeFallbackModelInput,
-    settings.claude_orchestrator_fallback_model || settings.claude_orchestrator_fallback_models?.[0] || "kimi-k3",
+    settings.claude_orchestrator_fallback_model || settings.claude_orchestrator_fallback_models?.[0] || "claude-sonnet-5-5",
   );
   setInputValue(els.v2CaseIntelligenceProviderInput, settings.case_intelligence_provider || "rules");
   setInputValue(els.v2CaseIntelligenceModelInput, settings.case_intelligence_model || "");
   setInputValue(els.v2ReviewModelInput, settings.claude_orchestrator_multimodal_model || settings.claude_orchestrator_model || "");
 
   const imageModel = v2ImageModelName(selectedImageProvider, settings);
-  const claudeModel = settings.claude_orchestrator_model || "Claude Code 默认模型";
+  const claudeModel = settings.claude_orchestrator_model || "gpt-6.3-astra";
   const caseSource = v2CaseIntelligenceSourceLabel(settings.case_intelligence_provider);
   if (els.v2ModelSummary) {
     els.v2ModelSummary.textContent = `生图 ${imageModel} · 中枢 ${claudeModel} · 案例理解 ${caseSource}`;
@@ -15475,7 +15475,7 @@ function renderV2ModelCards(settings = v2State.modelSettings || {}) {
         : settings.gemini_image_model || "gemini-2.5-flash-image"
       : "需 V2 API";
   }
-  if (els.v2BrainActiveLabel) els.v2BrainActiveLabel.textContent = "Claude Code";
+  if (els.v2BrainActiveLabel) els.v2BrainActiveLabel.textContent = "GPT-6.3 Astra";
   if (els.v2BrainModelState) {
     els.v2BrainModelState.textContent = settings.claude_orchestrator_model || v2State.orchestratorStatus?.model || "默认模型";
   }
@@ -15571,7 +15571,7 @@ function setInputValue(input, value) {
 function v2CaseIntelligenceSourceLabel(value) {
   const labels = {
     rules: "本地案例画像",
-    "claude-code": "Claude Code",
+    "claude-code": "思考模型",
   };
   return labels[value] || value || "本地案例画像";
 }
@@ -15580,18 +15580,10 @@ function hydrateV2CaseIntelligenceModelHint() {
   if (!els.v2CaseIntelligenceProviderInput || !els.v2CaseIntelligenceModelInput) return;
   const source = els.v2CaseIntelligenceProviderInput.value;
   if (source === "claude-code") {
-    els.v2CaseIntelligenceModelInput.placeholder = els.v2ClaudeModelInput?.value || "Claude Code 默认模型";
+    els.v2CaseIntelligenceModelInput.placeholder = els.v2ClaudeModelInput?.value || "gpt-6.3-astra";
   } else {
     els.v2CaseIntelligenceModelInput.placeholder = "本地案例画像不调用 LLM";
   }
-}
-
-function v2ClaudeFallbackModelQueue() {
-  const primary = els.v2ClaudeModelInput?.value.trim() || "";
-  const explicitFallback = els.v2ClaudeFallbackModelInput?.value.trim() || "";
-  return ["kimi-k3", explicitFallback, "gpt-6.1-sol"]
-    .map((model) => model.trim())
-    .filter((model, index, models) => model && model !== primary && models.indexOf(model) === index);
 }
 
 async function applyV2ModelSettings() {
@@ -15615,9 +15607,6 @@ async function applyV2ModelSettings() {
         default_agent_model: els.v2AgentModelInput?.value.trim() || "gpt-4.1-mini",
         output_review_agent_enabled: true,
         claude_orchestrator_enabled: true,
-        claude_orchestrator_model: els.v2ClaudeModelInput?.value.trim(),
-        claude_orchestrator_fallback_model: els.v2ClaudeFallbackModelInput?.value.trim(),
-        claude_orchestrator_fallback_models: v2ClaudeFallbackModelQueue(),
         case_intelligence_provider: caseSource,
         case_intelligence_model: caseModel,
       },
@@ -15666,7 +15655,7 @@ function renderV2ProviderInheritance() {
   const thinkerReady = modelSettings.case_intelligence_provider === "claude-code" ? agentReady : true;
   els.v2InheritedProviderState.textContent = imageReady && thinkerReady ? "可用" : imageReady ? "缺中枢" : "待配置";
   const imageModel = v2ImageModelName(imageProvider, modelSettings);
-  const claudeModel = modelSettings.claude_orchestrator_model || v2State.orchestratorStatus?.model || "Claude Code 默认模型";
+  const claudeModel = modelSettings.claude_orchestrator_model || v2State.orchestratorStatus?.model || "gpt-6.3-astra";
   const imageChannel = v2ImageChannelLabel(imageProvider);
   const caseSource = v2CaseIntelligenceSourceLabel(modelSettings.case_intelligence_provider || "rules");
   if (els.v2ProviderModelState) els.v2ProviderModelState.textContent = `${imageChannel} ${imageModel}`;
@@ -16419,12 +16408,12 @@ function v2ProgressDetailForRun(stageKey, run) {
   if (waitingMessage) return waitingMessage;
   if (stageKey === "composing_prompt" && claudeProgress?.message) {
     const elapsed = v2DurationFromMs(claudeProgress.elapsed_ms);
-    return elapsed ? `${claudeProgress.message} · Claude累计 ${elapsed}` : claudeProgress.message;
+    return elapsed ? `${claudeProgress.message} · 规划累计 ${elapsed}` : claudeProgress.message;
   }
   if (decision?.fallback_reason) return v2FallbackReasonLabel(decision.fallback_reason);
   if (decision?.semantic_cache_hit || decision?.cache_hit) return "命中中枢缓存，正在快速复用高质量提示词。";
   if (stageKey === "queued") return "任务已提交，正在进入 Agent 流程。";
-  if (stageKey === "planning") return "Claude Code 中枢正在理解需求并制定策略。";
+  if (stageKey === "planning") return "思考模型正在理解需求并制定策略。";
   if (stageKey === "retrieving_cases") return `已匹配 ${(run?.selected_cases || []).length} 个案例，正在提炼可复用特征。`;
   if (stageKey === "composing_prompt") return "正在生成精简、可直接交给 Image 引擎的最终提示词。";
   if (stageKey === "safety_checking") return "正在检查提示词、素材绑定和生图通道是否可以安全执行。";
@@ -16487,18 +16476,18 @@ function v2BridgeWaitMessage(run) {
 function v2FallbackReasonLabel(reason) {
   const text = String(reason || "");
   if (/claude_timeout|TimeoutExpired/i.test(text)) {
-    return "Claude 中枢触达时间边界，系统应压缩续跑；若仍无可恢复结果则停止出图。";
+    return "思考模型触达时间边界，系统应压缩续跑；若仍无可恢复结果则停止出图。";
   }
   if (/claude_output_token_limit|output token maximum|MAX_OUTPUT_TOKENS/i.test(text)) {
-    return "Claude 中枢输出触达上限，系统应压缩续跑；若仍无可恢复结果则停止出图。";
+    return "思考模型输出触达上限，系统应压缩续跑；若仍无可恢复结果则停止出图。";
   }
   if (/kimi_context_canceled|context canceled|kimi/i.test(text)) {
-    return "Kimi 主源连接波动，系统会尝试压缩续跑或备用源接力。";
+    return "Kimi 连接暂时不可用。";
   }
   if (/claude_api_error|api error/i.test(text)) {
-    return "Claude 中枢暂时不可用，系统会尝试备用源接力；无可恢复结果则停止出图。";
+    return "思考模型暂时不可用，系统会尝试备用源接力；无可恢复结果则停止出图。";
   }
-  return "Claude 中枢未产出可恢复结果，流程已按中枢原则处理。";
+  return "思考模型未产出可恢复结果，流程已按中枢原则处理。";
 }
 
 async function runV2Creative(options = {}) {
@@ -16572,7 +16561,7 @@ async function runV2Creative(options = {}) {
     els.v2TraceId.textContent = queuedRun.trace_id || queuedRun.run_id || "planning";
     options.onRunUpdate?.(queuedRun);
     if (shouldShowV2ProfessionalProgress(options)) {
-      setV2Progress("planning", "任务已创建，Claude Code 中枢开始规划。", "info", { forceNotice: true });
+      setV2Progress("planning", "任务已创建，思考模型开始规划。", "info", { forceNotice: true });
     }
     const run = await pollV2Run(queuedRun.run_id, options, queuedRun, !receiptOnly);
     v2State.currentRun = run;
@@ -16791,7 +16780,7 @@ function v2RunNotice(run) {
     if (reviews.some((review) => review?.analysis_mode !== "vision_model")) {
       return { message: `已生成 ${liveCount} 张，视觉审核未完成核实，待人工确认，图片已保留。`, type: "warning" };
     }
-    const brain = decision?.cache_hit ? "命中中枢缓存" : decision?.provider === "claude-code" ? "Claude 中枢已参与" : "中枢已完成";
+    const brain = decision?.cache_hit ? "命中中枢缓存" : decision?.provider === "claude-code" ? "思考模型已参与" : "中枢已完成";
     return { message: `V2.0 Agent 已生成 ${liveCount} 张，视觉审核通过，${v2ProviderResultText(job, job.outputs?.[0])}，${brain}。`, type: "success" };
   }
   if (decision?.fallback_reason) {
@@ -16865,8 +16854,9 @@ function renderV2Brain(decision, status = null) {
     const provider =
       decision.provider === "claude-code"
         ? decision.cache_hit
-          ? "Claude Code（复用缓存）"
-          : "Claude Code"
+          ? "复用规划缓存"
+          : [...(decision.claude_stage_trace || [])].reverse().find((event) => event.status === "success" && event.model)?.model
+            || claudeProgress?.model || "思考模型"
         : "安全回退";
     const selectedCaseCount = Array.isArray(decision.selected_case_ids) ? decision.selected_case_ids.length : 0;
     const caseSource = v2CaseIntelligenceSourceLabel(v2State.modelSettings?.case_intelligence_provider || "rules");
@@ -16883,13 +16873,13 @@ function renderV2Brain(decision, status = null) {
   } else if (status) {
     const caseSource = v2CaseIntelligenceSourceLabel(v2State.modelSettings?.case_intelligence_provider || "rules");
     const caseCount = Array.isArray(v2State.templates) ? v2State.templates.length : 0;
-    rows.push(["中枢", status.enabled ? "Claude Code 已开启" : "安全回退模式", status.enabled ? "ok" : "warn"]);
+    rows.push(["中枢", status.enabled ? "已开启智能规划" : "安全回退模式", status.enabled ? "ok" : "warn"]);
     rows.push(["状态", status.enabled ? "待命" : "备用流程待命", status.enabled ? "ok" : "warn"]);
     rows.push(["案例", caseCount ? `${caseSource} · ${caseCount} 个案例` : caseSource, ""]);
   }
   if (claudeProgress?.message) {
     const isWarn = ["error", "failed", "missing_decision"].includes(claudeProgress.status);
-    rows.push(["Claude阶段", claudeProgress.message, isWarn ? "warn" : "ok"]);
+    rows.push(["规划阶段", claudeProgress.message, isWarn ? "warn" : "ok"]);
     const elapsed = v2DurationFromMs(claudeProgress.elapsed_ms);
     const meta = [
       elapsed ? `累计 ${elapsed}` : "",
@@ -16897,10 +16887,10 @@ function renderV2Brain(decision, status = null) {
       claudeProgress.retry_count ? `压缩续跑 ${claudeProgress.retry_count} 次` : "",
       claudeProgress.fallback_count ? `备用接力 ${claudeProgress.fallback_count} 次` : "",
     ].filter(Boolean);
-    if (meta.length) rows.push(["Claude耗时", meta.join(" · "), isWarn ? "warn" : ""]);
+    if (meta.length) rows.push(["规划耗时", meta.join(" · "), isWarn ? "warn" : ""]);
     claudeEvents.slice(-3).forEach((event) => {
       const duration = v2DurationFromMs(event.duration_ms);
-      const value = `${event.stage_label || event.stage || "Claude"} · ${event.status || ""}${duration ? ` · ${duration}` : ""}`;
+      const value = `${event.stage_label || event.stage || "思考模型"} · ${event.status || ""}${duration ? ` · ${duration}` : ""}`;
       const tone = ["error", "failed", "missing_decision"].includes(event.status) ? "warn" : "";
       rows.push(["最近", value, tone]);
     });
@@ -17024,7 +17014,7 @@ function renderV2PromptPlan(plan, run = v2State.currentRun) {
       const events = v2ClaudeProgressEvents(run).slice(-5);
       const elapsed = v2DurationFromMs(claudeProgress.elapsed_ms);
       const lines = [
-        "Claude 调度进度",
+        "规划进度",
         claudeProgress.message,
         elapsed ? `累计耗时: ${elapsed}` : "",
         claudeProgress.retry_count ? `压缩续跑: ${claudeProgress.retry_count} 次` : "",
@@ -17032,7 +17022,7 @@ function renderV2PromptPlan(plan, run = v2State.currentRun) {
         "",
         ...events.map((event) => {
           const duration = v2DurationFromMs(event.duration_ms);
-          return `- ${event.stage_label || event.stage || "Claude"} · ${event.status || "-"}${duration ? ` · ${duration}` : ""}`;
+          return `- ${event.stage_label || event.stage || "思考模型"} · ${event.status || "-"}${duration ? ` · ${duration}` : ""}`;
         }),
       ].filter((line, index, list) => line || list[index - 1]);
       globalThis.AlchemyLocale?.preserve(els.v2PromptPlan, false);
@@ -17482,7 +17472,7 @@ function v2PromptTextFromJob(job) {
   const variables = v2PlanVariables(plan);
   const original = v2CleanPromptText(variables.user_prompt || variables.original_prompt);
   const finalPrompt = v2CleanPromptText(variables.generation_prompt || plan.prompt);
-  const finalLabel = plan.user_variables?.claude_final_prompt_used ? "Claude 思考后的最终提示词" : "Agent 最终提示词";
+  const finalLabel = "Agent 最终提示词";
   const blocks = [`${promptUiLabel("原始提示词")}\n${original || promptUiLabel("未记录原始提示词。")}`];
   if (finalPrompt) blocks.push(`${promptUiLabel(finalLabel)}\n${finalPrompt}`);
   const transformText = v2PromptTransformText(variables.prompt_transform);
@@ -17496,7 +17486,7 @@ function v2PromptTextFromHistory(item) {
   const metadata = item?.metadata || {};
   const original = v2CleanPromptText(metadata.original_prompt || metadata.user_prompt || metadata.original_user_prompt);
   const finalPrompt = v2CleanPromptText(metadata.final_prompt || item?.prompt);
-  const finalLabel = metadata.claude_final_prompt_used ? "Claude 思考后的最终提示词" : "Agent 最终提示词";
+  const finalLabel = "Agent 最终提示词";
   const blocks = [`${promptUiLabel("原始提示词")}\n${original || promptUiLabel("这条旧历史记录未保存原始提示词。")}`];
   if (finalPrompt) blocks.push(`${promptUiLabel(finalLabel)}\n${finalPrompt}`);
   const transformText = v2PromptTransformText(metadata.prompt_transform);

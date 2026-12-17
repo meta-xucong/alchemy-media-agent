@@ -1,6 +1,7 @@
 """V2 pixel review using the configured model queue and one total deadline."""
 from __future__ import annotations
 
+from render_bridge_primary.thinking_responses import json_request, response_text
 from render_bridge_primary.thinking_models import GPT, retryable
 
 import asyncio
@@ -250,8 +251,11 @@ async def _request_verdict(content: list[dict], model: str, *, timeout: float, f
         payload = {"model": model, "max_tokens": max(2048, 512 + 6 * field_count), "messages": [{"role": "user", "content": blocks}]}
         headers.update({"x-api-key": settings.llm_gateway_api_key, "anthropic-version": "2023-06-01"})
         endpoint = base + "/messages"
+    elif model == GPT:
+        endpoint = base + "/responses"
+        payload = json_request(content, max_tokens=max(2048, 512 + 6 * field_count))
     else:
-        payload = {"model": model, ("max_completion_tokens" if model == GPT else "max_tokens"): max(1024, 512 + 6 * field_count), "response_format": {"type": "json_object"},
+        payload = {"model": model, "max_tokens": max(1024, 512 + 6 * field_count), "response_format": {"type": "json_object"},
                    "messages": [{"role": "user", "content": content}]}
         endpoint = base + "/chat/completions"
     # Each candidate is called once, using only the remaining shared budget.
@@ -279,6 +283,9 @@ async def _request_verdict(content: list[dict], model: str, *, timeout: float, f
                 provider_usage["reasoning_tokens"] = reasoning_tokens
         output_details = usage.get("output_tokens_details")
         if isinstance(output_details, dict):
+            reasoning_tokens = output_details.get("reasoning_tokens")
+            if type(reasoning_tokens) is int and 0 <= reasoning_tokens <= 2_147_483_647:
+                provider_usage["reasoning_tokens"] = reasoning_tokens
             thinking_tokens = output_details.get("thinking_tokens")
             if type(thinking_tokens) is int and 0 <= thinking_tokens <= 2_147_483_647:
                 provider_usage["thinking_tokens"] = thinking_tokens
@@ -292,6 +299,13 @@ async def _request_verdict(content: list[dict], model: str, *, timeout: float, f
         if provider_reason != "end_turn":
             raise ReviewModelError("review_incomplete", provider_reason=provider_reason or "missing", provider_usage=provider_usage)
         text = "".join(str(item.get("text") or "") for item in parts if item.get("type") == "text")
+    elif model == GPT:
+        try:
+            text = response_text(body)
+        except PermissionError as error:
+            raise ReviewModelError("review_refused", provider_reason="refusal", provider_usage=provider_usage) from error
+        except ValueError as error:
+            raise ReviewModelError("review_incomplete", provider_reason="incomplete", provider_usage=provider_usage) from error
     else:
         try:
             choice = body["choices"][0]

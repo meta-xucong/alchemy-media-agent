@@ -33,7 +33,7 @@ def configured(monkeypatch):
 def test_queue_ignores_configured_order_and_empty(monkeypatch, configured, models, legacy):
     monkeypatch.setattr(c, "settings", replace(c.settings,
         claude_orchestrator_fallback_models=models, claude_orchestrator_fallback_model=legacy))
-    assert c._claude_code_model_fallback_queue() == ["kimi-k3", "gpt-6.1-sol"]
+    assert c._claude_code_model_fallback_queue() == ["claude-sonnet-5-5", "kimi-k3"]
 
 
 def test_observer_claim_loss_prevents_next_stage_invocation(monkeypatch, configured, tmp_path):
@@ -188,6 +188,7 @@ def test_subprocess_normal_completion_unchanged(monkeypatch, tmp_path):
 def test_unconfirmed_cleanup_stops_checkpoint_before_relay(monkeypatch, configured, tmp_path):
     invoke = Mock(side_effect=c.ClaudeInvocationError("claude_process_cleanup_unconfirmed", retryable=False))
     backup = Mock(side_effect=AssertionError("Must not relay"))
+    monkeypatch.setattr(c, "_invoke_checkpoint_stage_with_micro", c._invoke_claude_continuation)
     monkeypatch.setattr(c, "_invoke_claude_stage_json", invoke)
     monkeypatch.setattr(c, "_invoke_claude_code_model_fallbacks", backup)
     with pytest.raises(c.ClaudeInvocationError, match="claude_process_cleanup_unconfirmed"):
@@ -212,6 +213,7 @@ def test_terminal_backup_failure_does_not_restart_primary(monkeypatch, configure
     backup = Mock(side_effect=c.ClaudeInvocationError(failure, retryable=False))
     def claude(**kwargs):
         return backup(**kwargs) if kwargs.get("model_override") else primary(**kwargs)
+    monkeypatch.setattr(c, "_invoke_checkpoint_stage_with_micro", c._invoke_claude_continuation)
     monkeypatch.setattr(c, "_invoke_claude_stage_json", claude)
     monkeypatch.setattr(c, "_invoke_openai_compatible_stage_json", backup)
     with pytest.raises(c.ClaudeInvocationError, match=failure):

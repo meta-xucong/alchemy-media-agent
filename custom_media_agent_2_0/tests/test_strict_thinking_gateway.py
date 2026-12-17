@@ -10,7 +10,7 @@ from PIL import Image
 
 from app.services import claude_orchestrator as c, uploaded_assets
 
-ORDER = ["claude-sonnet-5-5", "kimi-k3", "gpt-6.1-sol"]
+ORDER = ["gpt-6.3-astra", "claude-sonnet-5-5", "kimi-k3"]
 
 
 def _png(key):
@@ -46,8 +46,14 @@ def test_image_stage_preserves_both_references_and_order(monkeypatch, workspace,
         if status == "timeout":
             raise httpx.ReadTimeout("test")
         content = "broken" if status == "invalid" else '{"ok":true}'
-        reply = {"content": [{"type": "text", "text": content}]} if len(calls) == 1 else {
-            "choices": [{"message": {"content": content}}]}
+        assert url.endswith(("/v1/responses", "/v1/messages", "/v1/chat/completions")[len(calls)-1])
+        if len(calls) == 1:
+            assert not json["store"] and json["input"][0]["content"][1]["type"] == "input_image"
+            reply = {"status": "completed", "output": [{"type": "message", "content": [
+                {"type": "refusal" if status == "refusal" else "output_text", "text": content}]}]}
+        else:
+            reply = ({"content": [{"type": "text", "text": content}]} if len(calls) == 2
+                     else {"choices": [{"message": {"content": content}}]})
         if status == "refusal":
             reply.update(stop_reason="refusal", choices=[{"message": {"refusal": "no"}}])
         return httpx.Response(status if isinstance(status, int) else 200, json=reply, request=httpx.Request("POST", url))
@@ -62,7 +68,7 @@ def test_image_stage_preserves_both_references_and_order(monkeypatch, workspace,
     assert [body["model"] for body in calls] == ORDER[:len(statuses)]
     assert bool(result) == (statuses[-1] == 200)
     for body in calls:
-        blocks = json.dumps(body["messages"])
+        blocks = json.dumps(body.get("input") or body["messages"])
         one, two = (base64.b64encode(_png(key)).decode() for key in ("one", "two"))
         assert blocks.index(one) < blocks.index(two)
 
@@ -95,7 +101,7 @@ def test_large_upload_is_prepared_once_per_operation_and_never_replaces_original
     assert reads == ["one", "two"] * 2
     assert [req["model"] for req in requests] == ORDER * 2
     assert all(len(json.dumps(req)) < 1100000 for req in requests)
-    images = [item["source"]["data"] for item in requests[0]["messages"][0]["content"][1:]]
+    images = [item["source"]["data"] for item in requests[1]["messages"][0]["content"][1:]]
     assert len(images) == 2 and images[0] != images[1]
     assert all(all(encoded in json.dumps(req) for encoded in images) for req in requests)
     assert all(len(data) > 4000000 for data in originals.values())
@@ -122,7 +128,6 @@ def test_visual_checkpoint_reuses_only_this_operation_and_rechecks_binding(monke
 
 def test_visual_stage_budget_includes_preparation(monkeypatch, workspace):
     monkeypatch.setattr(c, "settings", replace(c.settings, claude_orchestrator_fallback_stage_timeout_seconds=90))
-    assert c._relay_reserve(180, visual=True) == 90
     assert c._relay_reserve(180) == 60
     clock = SimpleNamespace(now=0.0)
     monkeypatch.setattr(c, "time", SimpleNamespace(perf_counter=lambda: clock.now))
@@ -164,7 +169,7 @@ def test_legacy_single_decision_mode_uses_complete_route(tmp_path, monkeypatch, 
 
     def primary(*args, **kwargs):
         calls.append(c._claude_code_primary_model())
-        if failures:
+        if len(calls) <= failures:
             raise c.ClaudeInvocationError("claude_connection_error")
         return {"accepted": True}
 
@@ -178,7 +183,7 @@ def test_legacy_single_decision_mode_uses_complete_route(tmp_path, monkeypatch, 
         monkeypatch.setattr(c, "_invoke_legacy_primary", primary)
     else:
         monkeypatch.setattr(c, "_invoke_claude_inline_json", primary)
-    monkeypatch.setattr(c, "_invoke_openai_compatible_stage_json", backup)
+    monkeypatch.setattr(c, "_invoke_gateway_stage_json", backup)
     try:
         result = c._invoke_claude_file_mode(request=SimpleNamespace(), fallback=None,
                                             candidate_cases=[], candidate_case_details=[])

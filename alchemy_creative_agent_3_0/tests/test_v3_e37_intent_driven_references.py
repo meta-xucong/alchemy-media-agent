@@ -42,7 +42,7 @@ def setup_case(tmp_path, monkeypatch, observations, *, model="vision-test"):
 
     def observe(**kw):
         # A retry is another observation of the same original.
-        index = sum(call["protocol"] == "anthropic" for call in calls) - int(kw["protocol"] != "anthropic")
+        index = sum(call["model"] == "gpt-6.3-astra" for call in calls) - int(kw["model"] != "gpt-6.3-astra")
         calls.append(kw)
         item = observations[index]
         if isinstance(item, Exception):
@@ -154,9 +154,9 @@ def test_source_failure_survives_planning_poll_and_reopen_without_dispatch(tmp_p
         assert "private provider content" not in str(item)
     assert not ps._require_project(pid).job_ids
     assert [call["model"] for call in calls] == (
-        ["claude-sonnet-5-5", "kimi-k3", "gpt-6.1-sol"]
+        ["gpt-6.3-astra", "claude-sonnet-5-5", "kimi-k3"]
         if isinstance(failure, TimeoutError) or getattr(failure, "status_code", 0) in {429, 503}
-        else ["claude-sonnet-5-5"]
+        else ["gpt-6.3-astra"]
     )
     assert not ps.project_store.list_private_records(pid, "doc270_phase4_resolution_decisions")
 

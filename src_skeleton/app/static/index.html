@@ -551,14 +551,14 @@
                     <span id="thinkingActiveLabel" class="state-pill">GPT</span>
                   </div>
                   <div class="model-options" role="radiogroup" aria-label="思考模型">
-                    <button class="model-option active" data-llm-provider="anthropic" type="button" disabled aria-disabled="true">
+                    <button class="model-option active" data-llm-provider="openai" type="button" disabled aria-disabled="true">
                       <span>首选</span>
-                      <strong>Claude Sonnet 5.5</strong>
+                      <strong>GPT-6.3 Astra</strong>
                       <small id="agentThinkingState">检查中</small>
                     </button>
-                    <button class="model-option" data-llm-provider="openai" type="button" disabled aria-disabled="true">
+                    <button class="model-option" data-llm-provider="anthropic" type="button" disabled aria-disabled="true">
                       <span>备用</span>
-                      <strong>Kimi K3 → GPT-6.1-sol</strong>
+                      <strong>Claude Sonnet 5.5 → Kimi K3</strong>
                       <small id="openaiThinkingState">检查中</small>
                     </button>
                   </div>
@@ -626,7 +626,7 @@
                   <section class="api-subpanel">
                     <h4>思考模型 API</h4>
                     <label class="field">
-                      <span>统一文本模型网关 API Key（Claude Sonnet 5.5 / Kimi K3 / GPT-6.1-sol 共用）</span>
+                      <span>统一文本模型网关 API Key（GPT-6.3 Astra / Claude Sonnet 5.5 / Kimi K3 共用）</span>
                       <input id="llmGatewayApiKeyInput" type="password" autocomplete="off" placeholder="粘贴一次，主备模型共用" />
                     </label>
                     <label class="field">
@@ -635,20 +635,12 @@
                     </label>
                     <label class="field">
                       <span>首选模型</span>
-                      <input id="agentLlmModelInput" type="text" value="claude-sonnet-5-5" list="llmModelList" />
+                      <input id="agentLlmModelInput" type="text" value="gpt-6.3-astra" readonly />
                     </label>
                     <label class="field">
                       <span>备用模型</span>
-                      <input id="openaiLlmModelInput" type="text" value="kimi-k3" list="llmModelList" />
+                      <input id="openaiLlmModelInput" type="text" value="claude-sonnet-5-5" readonly />
                     </label>
-                    <datalist id="llmModelList">
-                      <option value="claude-sonnet-5-5"></option>
-                      <option value="gpt-6.1-sol"></option>
-                      <option value="kimi-k3"></option>
-                      <option value="gpt-5.6-terra"></option>
-                      <option value="deepseek-v4-pro"></option>
-                      <option value="kimi-k2.6"></option>
-                    </datalist>
                     <p class="model-help">Gemini 生图已接入；V2.0 可通过模型调度选择 Gemini 通道。</p>
                     <div id="providerList" class="provider-list compact-provider-list"></div>
                   </section>
@@ -1004,47 +996,22 @@
                       <option value="gpt-4.1-mini"></option>
                       <option value="gpt-4.1"></option>
                       <option value="gpt-5.6-terra"></option>
-                      <option value="gpt-6.1-sol"></option>
+                      <option value="gpt-6.3-astra"></option>
                     </datalist>
                   </label>
                   <label class="field">
-                    <span>Claude 中枢模型</span>
-                    <input id="v2ClaudeModelInput" type="text" list="v2ClaudeModelList" placeholder="留空使用 Claude Code 默认模型" />
-                    <datalist id="v2ClaudeModelList">
-                      <option value="deepseek-v4-pro"></option>
-                      <option value="deepseek-v4-pro-260425"></option>
-                      <option value="deepseek-v4-flash"></option>
-                      <option value="deepseek-v4-flash-260425"></option>
-                      <option value="deepseek-v3-2-251201"></option>
-                      <option value="doubao-seed-2-0-lite-260428"></option>
-                      <option value="doubao-seed-2.0-lite"></option>
-                      <option value="doubao-seed-2.0-pro"></option>
-                      <option value="gpt-5.6-terra"></option>
-                      <option value="kimi-k2.6"></option>
-                      <option value="kimi-for-coding"></option>
-                      <option value="claude-sonnet-4-20250514"></option>
-                      <option value="claude-opus-4-20250514"></option>
-                    </datalist>
+                    <span>首选思考模型</span>
+                    <input id="v2ClaudeModelInput" type="text" value="gpt-6.3-astra" readonly />
                   </label>
                   <label class="field">
-                    <span>Claude 兜底模型</span>
-                    <input id="v2ClaudeFallbackModelInput" type="text" list="v2FallbackModelList" placeholder="kimi-k3" />
-                    <datalist id="v2FallbackModelList">
-                      <option value="kimi-k3"></option>
-                      <option value="gpt-6.1-sol"></option>
-                      <option value="gpt-5.6-terra"></option>
-                      <option value="claude-sonnet-5-5"></option>
-                      <option value="deepseek-v4-pro"></option>
-                      <option value="deepseek-v4-flash"></option>
-                      <option value="kimi-k2.6"></option>
-                      <option value="kimi-for-coding"></option>
-                    </datalist>
+                    <span>第一备用模型</span>
+                    <input id="v2ClaudeFallbackModelInput" type="text" value="claude-sonnet-5-5" readonly />
                   </label>
                   <label class="field">
                     <span>案例理解来源</span>
                     <select id="v2CaseIntelligenceProviderInput">
                       <option value="rules">本地案例画像</option>
-                      <option value="claude-code">Claude Code 中枢</option>
+                      <option value="claude-code">思考模型</option>
                     </select>
                   </label>
                   <label class="field">
@@ -1054,7 +1021,7 @@
                   <label class="field">
                     <span>复检 Agent 模型</span>
                     <input id="v2ReviewModelInput" type="text" readonly aria-describedby="v2ReviewModelHint" />
-                    <small id="v2ReviewModelHint">跟随中枢模型队列，GPT 最后；图片审核使用配置的看图模型。</small>
+                    <small id="v2ReviewModelHint">图片审核和提示词规划使用相同的模型顺序。</small>
                   </label>
                   <button id="v2ModelApplyBtn" class="button secondary" type="button">应用高级调度</button>
                 </div>
@@ -1105,14 +1072,14 @@
                   <div class="mini-head">
                     <div>
                       <h4>思考模型</h4>
-                      <p class="model-help">V2.0 当前由 Claude Code 作为中枢大脑。</p>
+                      <p class="model-help">优先使用 GPT-6.3 Astra，依次备用 Claude 和 Kimi。</p>
                     </div>
-                    <span id="v2BrainActiveLabel" class="state-pill">Claude Code</span>
+                    <span id="v2BrainActiveLabel" class="state-pill">GPT-6.3 Astra</span>
                   </div>
                   <div class="model-options v2-single-model" role="radiogroup" aria-label="V2 思考模型">
                     <button class="model-option active" data-v2-brain-provider="claude-code" type="button" disabled>
                       <span>Agent</span>
-                      <strong>Claude Code</strong>
+                      <strong>GPT-6.3 Astra</strong>
                       <small id="v2BrainModelState">默认选定</small>
                     </button>
                   </div>

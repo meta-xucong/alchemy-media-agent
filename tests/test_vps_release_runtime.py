@@ -131,9 +131,9 @@ def test_v3_brain_route_is_explicit_in_all_runtime_bootstraps() -> None:
     expected = {
         "V3_LLM_BRAIN_ENABLED": "true",
         "V3_LLM_BRAIN_REMOTE_ENABLED": "true",
-        "V3_LLM_BRAIN_PROVIDER": "anthropic",
-        "V3_LLM_BRAIN_MODEL": "claude-sonnet-5-5",
-        "V3_LLM_BRAIN_BACKUP_MODEL": "kimi-k3",
+        "V3_LLM_BRAIN_PROVIDER": "openai",
+        "V3_LLM_BRAIN_MODEL": "gpt-6.3-astra",
+        "V3_LLM_BRAIN_BACKUP_MODEL": "claude-sonnet-5-5",
         "V3_LLM_BRAIN_TRANSPORT": "chat_nonstream",
         "V3_LLM_BRAIN_TIMEOUT_SECONDS": "300",
         "V3_LLM_BRAIN_EXECUTION_BUDGET_SECONDS": "2200",

@@ -17,7 +17,8 @@ import time
 from typing import Any
 from uuid import uuid4
 
-from render_bridge_primary.thinking_models import KIMI, retryable as route_retryable
+from render_bridge_primary.thinking_models import GPT, retryable as route_retryable
+from render_bridge_primary.thinking_responses import has_refusal as _openai_response_has_policy_refusal, response_text
 from ..model_routing import build_v3_model_candidates, model_protocol, resolve_claude_model, v3_gateway_credentials
 from .contracts import (
     BRAIN_EXECUTION_BUDGET_DEFAULT_SECONDS,
@@ -447,12 +448,11 @@ class V3LLMBrainProvider:
 
     def __init__(self) -> None:
         gateway_url = v3_gateway_credentials()[1]
-        self.model = resolve_claude_model(_env("V3_LLM_BRAIN_MODEL") or "claude-sonnet-5-5", gateway_url)
+        route = build_v3_model_candidates(_env("V3_LLM_BRAIN_MODEL"), _env("V3_LLM_BRAIN_BACKUP_MODEL"))
+        self.provider, self.model = route[0]
+        self.backup_provider, self.backup_model = route[1] if len(route) > 1 else (None, None)
         structured_model = _env("V3_LLM_BRAIN_STRUCTURED_CLAUDE_MODEL")
         self.structured_claude_model = resolve_claude_model(structured_model, gateway_url) if structured_model else None
-        self.backup_model = KIMI
-        self.provider = _model_protocol(self.model) or "unsupported"
-        self.backup_provider = _model_protocol(self.backup_model) or "unsupported"
         # A provider-specific reasoning control is opt-in. The collector can
         # observe private reasoning without changing the model's creative
         # decision policy; transport compatibility must not silently change
@@ -575,14 +575,14 @@ class V3LLMBrainProvider:
             "health_checked": False,
         }
 
-    def _primary_model_for_request(self, request: BrainRunRequest) -> str:
-        if not self.structured_claude_model or not _is_claude_sonnet_55(self.model):
-            return self.model
+    def _claude_variant_for_request(self, request: BrainRunRequest) -> str | None:
+        if not self.structured_claude_model or not _is_claude_sonnet_55(self.backup_model):
+            return self.backup_model
         if request.stage == "plan":
             if not _requires_remote_creative_contract(request):
-                return self.model
+                return self.backup_model
         elif request.stage != "provider_prompt_finalize":
-            return self.model
+            return self.backup_model
         if not _is_claude_sonnet_55(self.structured_claude_model):
             raise BrainProviderUnavailable(
                 "The configured structured route is not a Claude Sonnet 5.5 model.",
@@ -598,7 +598,7 @@ class V3LLMBrainProvider:
             # single-model transport path charges local preparation time
             # against every candidate's slice.
             budget.start_remote_clock()
-        candidates = list(build_v3_model_candidates(self._primary_model_for_request(request), self.backup_model))
+        candidates = list(build_v3_model_candidates(self.model, self._claude_variant_for_request(request)))
         attempts: list[dict[str, Any]] = []
         last_error: BrainProviderError | None = None
         for index, (provider_name, model_name) in enumerate(candidates):
@@ -680,8 +680,7 @@ class V3LLMBrainProvider:
             raise BrainPromptRequestContractInvalid("An internal exploration repair is required.")
         self._ensure_budget_available()
         candidate = copy.copy(self)
-        primary_model = self._primary_model_for_request(request)
-        route = build_v3_model_candidates(primary_model, self.backup_model)
+        route = build_v3_model_candidates(self.model, self._claude_variant_for_request(request))
         candidate.provider, candidate.model = route[candidate_index]
         runner = (candidate._run_anthropic_compatible if candidate.provider == "anthropic"
                   else candidate._run_openai_compatible)
@@ -699,7 +698,7 @@ class V3LLMBrainProvider:
         finally:
             _ACTIVE_CANDIDATE_DEADLINE.reset(token)
         result[_TRANSPORT_RECEIPT_KEY].update(
-            primary_model=primary_model, selected_model=candidate.model,
+            primary_model=route[0][1], selected_model=candidate.model,
             selected_provider=candidate.provider, fallback_used=candidate_index > 0,
         )
         return result
@@ -1015,7 +1014,9 @@ class V3LLMBrainProvider:
         # handoff floor and leave the canonical sign-off with a partial
         # budget.  Keep the existing grace behavior, but make it budget-
         # neutral for the later stage.
-        progress_grace_reserve = min(_STREAM_PROGRESS_GRACE_SECONDS, base_timeout)
+        # Astra waits for a complete Responses envelope. No stream can
+        # consume grace on this path. The outer deadline still caps the call.
+        progress_grace_reserve = 0.0 if getattr(self, "model", None) == GPT else min(_STREAM_PROGRESS_GRACE_SECONDS, base_timeout)
         stage_timeout_budget = available_for_stage - progress_grace_reserve
         if finalizer_reserve and stage_timeout_budget < BRAIN_TRANSPORT_TIMEOUT_MIN_SECONDS:
             raise BrainExecutionBudgetExceeded(
@@ -1047,11 +1048,8 @@ class V3LLMBrainProvider:
                 request=request,
                 json_recovery=json_recovery,
             )
-        # Chat Completions is the portable OpenAI-compatible contract.  A
-        # gateway may accept the request but leave the newer Responses route
-        # hanging instead of returning a protocol error, so Responses is an
-        # explicit opt-in rather than an implicit first attempt.
-        if (_env("V3_LLM_BRAIN_TRANSPORT") or "chat").strip().lower() != "responses":
+        # Astra uses Responses even with a legacy chat transport setting.
+        if self.model != GPT and (_env("V3_LLM_BRAIN_TRANSPORT") or "chat").strip().lower() != "responses":
             return self._run_openai_chat_completions(
                 api_key=api_key,
                 base_url=base_url,
@@ -1113,6 +1111,7 @@ class V3LLMBrainProvider:
                         {"role": "user", "content": build_remote_payload(request)},
                     ],
                     **_responses_model_parameters(self.model, self.reasoning_effort),
+                    store=False,
                     text={"format": {"type": "json_object"}},
                     timeout=httpx.Timeout(timeout_seconds, connect=min(8.0, timeout_seconds)),
                     max_output_tokens=self.max_tokens,
@@ -1120,13 +1119,14 @@ class V3LLMBrainProvider:
                 _mark_transport_event("request_dispatched")
                 _mark_transport_event("complete_response_started")
                 _mark_transport_event("complete_response_observed")
-                if _openai_response_has_policy_refusal(response):
-                    raise BrainPolicyRefusalError("remote Brain policy refusal")
-                text = getattr(response, "output_text", None) or ""
-                if not text:
-                    text = _response_text_from_openai(response)
-                if _response_ended_at_output_limit(response):
+                if _response_ended_at_output_limit(response) and not _openai_response_has_policy_refusal(response):
                     raise BrainOutputTruncated("remote brain response ended at the configured output-token limit")
+                try:
+                    text = response_text(response)
+                except PermissionError as exc:
+                    raise BrainPolicyRefusalError("remote Brain policy refusal") from exc
+                except ValueError as exc:
+                    raise BrainInvalidJsonResponse(str(exc), json_parse_started=False) from exc
                 _mark_transport_event("json_parse_started")
                 parsed = _loads_json_object(text)
                 _mark_transport_event("json_parse_completed")
@@ -2786,7 +2786,7 @@ def _chat_model_parameters(
     normalized_effort = str(reasoning_effort or "").strip().lower()
     if _is_kimi_k3(normalized_model):
         return {"reasoning_effort": _kimi_reasoning_effort(normalized_effort)}
-    if normalized_model.startswith("gpt-6.1-sol"):
+    if normalized_model.startswith("gpt-6."):
         params: dict[str, Any] = {}
         if normalized_effort in _SUPPORTED_REASONING_EFFORTS:
             params["reasoning_effort"] = normalized_effort
@@ -2801,13 +2801,13 @@ def _chat_model_parameters(
 def _chat_completion_token_parameter(model: str | None) -> str:
     """Select the output-token field supported by the specific chat model."""
 
-    return "max_completion_tokens" if str(model or "").strip().lower().startswith("gpt-6.1-sol") else "max_tokens"
+    return "max_completion_tokens" if str(model or "").strip().lower().startswith("gpt-6.") else "max_tokens"
 
 
 def _responses_model_parameters(model: str | None, reasoning_effort: str | None) -> dict[str, Any]:
     normalized_model = str(model or "").strip().lower()
     normalized_effort = str(reasoning_effort or "").strip().lower()
-    if normalized_model.startswith("gpt-6.1-sol") and normalized_effort in _SUPPORTED_REASONING_EFFORTS:
+    if normalized_model.startswith("gpt-6.") and normalized_effort in _SUPPORTED_REASONING_EFFORTS:
         return {"reasoning": {"effort": normalized_effort}}
     return {}
 
@@ -3055,36 +3055,6 @@ def pop_transport_receipt(payload: dict[str, Any]) -> dict[str, Any]:
                 "state": state,
             }
     return receipt
-
-
-def _response_text_from_openai(response: Any) -> str:
-    if _openai_response_has_policy_refusal(response):
-        raise BrainPolicyRefusalError("remote Brain policy refusal")
-    chunks: list[str] = []
-    for item in getattr(response, "output", []) or []:
-        for content in getattr(item, "content", []) or []:
-            text = getattr(content, "text", None)
-            if text:
-                chunks.append(str(text))
-    return "\n".join(chunks)
-
-
-def _openai_response_has_policy_refusal(response: Any) -> bool:
-    def field(value: Any, name: str) -> Any:
-        return value.get(name) if isinstance(value, dict) else getattr(value, name, None)
-
-    status = str(field(response, "status") or "").strip().lower()
-    incomplete = field(response, "incomplete_details")
-    incomplete_reason = str(field(incomplete, "reason") or "").strip().lower()
-    if status == "refusal" or incomplete_reason in {"content_filter", "refusal"}:
-        return True
-    for item in field(response, "output") or []:
-        if str(field(item, "type") or "").strip().lower() == "refusal":
-            return True
-        for content in field(item, "content") or []:
-            if str(field(content, "type") or "").strip().lower() == "refusal":
-                return True
-    return False
 
 
 def _anthropic_text(payload: dict[str, Any]) -> str:

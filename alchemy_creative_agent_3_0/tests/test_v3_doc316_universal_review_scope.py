@@ -127,8 +127,9 @@ def test_aiself_v3_brain_and_visual_review_use_the_same_claude_route(monkeypatch
     monkeypatch.setenv("LLM_GATEWAY_BASE_URL", "https://aiself.vip/v1")
     monkeypatch.setenv("V3_LLM_BRAIN_MODEL", "claude-sonnet-5-5")
     monkeypatch.setenv("V3_LLM_BRAIN_BACKUP_MODEL", "claude-sonnet-5-5")
-    assert V3LLMBrainProvider().model == alias
-    assert OpenAIVisionInspectionProvider().model_chain == (alias, "kimi-k3", "gpt-6.1-sol")
+    assert V3LLMBrainProvider().model == "gpt-6.3-astra"
+    assert V3LLMBrainProvider().backup_model == alias
+    assert OpenAIVisionInspectionProvider().model_chain == ("gpt-6.3-astra", alias, "kimi-k3")
 
 
 def test_lighting_refinement_uses_only_the_targeted_output_evidence() -> None:

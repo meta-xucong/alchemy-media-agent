@@ -9,6 +9,7 @@ from typing import Any
 import httpx
 
 from render_bridge_primary.thinking_models import retryable, thinking_candidates
+from render_bridge_primary.thinking_responses import response_text
 from app.config import openai_sdk_client_kwargs, settings
 from app.schemas import ImagePromptPlan
 
@@ -232,7 +233,7 @@ def _planner_candidates() -> list[dict[str, str]]:
         return []
     return [
         {"provider": protocol, "model": model}
-        for protocol, model in thinking_candidates(settings.default_llm_model, settings.llm_gateway_base_url)
+        for protocol, model in thinking_candidates(settings.default_llm_model, settings.llm_gateway_base_url, settings.backup_llm_model)
     ]
 
 
@@ -658,27 +659,10 @@ def _is_failover_eligible(exc: BaseException) -> bool:
 
 
 def _response_text(response: Any) -> str:
-    incomplete = getattr(response, "incomplete_details", None)
-    incomplete_reason = getattr(incomplete, "reason", None)
-    if str(incomplete_reason or "").lower() in {"content_filter", "refusal"}:
-        raise PermissionError("OpenAI-compatible model refused or filtered the request; fallback is not permitted")
-    output_text = getattr(response, "output_text", None)
-    chunks: list[str] = []
-    for item in getattr(response, "output", []) or []:
-        if str(getattr(item, "type", "")).lower() == "refusal":
-            raise PermissionError("OpenAI-compatible model refused the request; fallback is not permitted")
-        for content in getattr(item, "content", []) or []:
-            content_type = str(getattr(content, "type", "")).lower()
-            if content_type == "refusal" or getattr(content, "refusal", None):
-                raise PermissionError("OpenAI-compatible model refused the request; fallback is not permitted")
-            text = getattr(content, "text", None)
-            if text:
-                chunks.append(text)
-    if output_text and str(getattr(response, "status", "")).lower() != "incomplete":
-        return output_text
-    if chunks:
-        return "".join(chunks)
-    raise LLMStructuredOutputError("LLM planner response did not include text")
+    try:
+        return response_text(response)
+    except ValueError as exc:
+        raise LLMStructuredOutputError(str(exc)) from exc
 
 
 def _chat_completion_text(response: Any) -> str:

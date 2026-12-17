@@ -23,7 +23,7 @@ def source():
     return {"analysis_bytes": buf.getvalue(), "mime_type": "image/png"}
 
 
-def test_photo_429_then_timeout_then_gpt_with_one_bound_preview(monkeypatch, caplog):
+def test_photo_429_then_timeout_then_kimi_with_one_bound_preview(monkeypatch, caplog):
     caplog.set_level("INFO", logger=vision.__name__)
     entry = source()
     original = entry["analysis_bytes"]
@@ -47,7 +47,7 @@ def test_photo_429_then_timeout_then_gpt_with_one_bound_preview(monkeypatch, cap
     result = OpenAICompatibleSourceEvidenceAnalyzer(**CONFIG).analyze(project_id="hidden", entries=[entry])
     assert result == [PROFILE]
     assert [c["timeout"] for c in calls] == [40, 58, 58]
-    assert [c["model"] for c in calls] == ["claude-sonnet-5-5", "kimi-k3", "gpt-6.1-sol"]
+    assert [c["model"] for c in calls] == ["gpt-6.3-astra", "claude-sonnet-5-5", "kimi-k3"]
     assert all(c["content"] is calls[0]["content"] for c in calls)
     assert len(json.dumps(calls[0]["content"])) < 530000
     assert entry["analysis_bytes"] is original

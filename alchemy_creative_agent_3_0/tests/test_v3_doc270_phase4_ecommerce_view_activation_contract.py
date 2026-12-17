@@ -770,9 +770,9 @@ def test_doc270_bundled_policy_observes_independently_of_output_count(monkeypatc
 
 
 @pytest.mark.parametrize("failure,expected", [
-    (TimeoutError(), ["claude-sonnet-5-5", "kimi-k3"]),
-    (PermissionError(), ["claude-sonnet-5-5"]),
-    (RuntimeError("local"), ["claude-sonnet-5-5"]),
+    (TimeoutError(), ["gpt-6.3-astra", "claude-sonnet-5-5"]),
+    (PermissionError(), ["gpt-6.3-astra"]),
+    (RuntimeError("local"), ["gpt-6.3-astra"]),
 ])
 def test_doc270_compatibility_analyzer_keeps_gateway_order(vision_png, monkeypatch, failure, expected):
     calls = []
@@ -839,7 +839,7 @@ def test_doc270_phase4_analyzer_rejects_noncompliant_json_across_all_candidates(
         project_id="project_doc270",
         entries=[{"analysis_bytes": vision_png(), "mime_type": "image/png"}],
     ) is None
-    assert [call["model"] for call in calls] == ["claude-sonnet-5-5", "kimi-k3", "gpt-6.1-sol"]
+    assert [call["model"] for call in calls] == ["gpt-6.3-astra", "claude-sonnet-5-5", "kimi-k3"]
 
 
 def test_doc270_phase4_private_store_freezes_nested_records_and_persists_outside_project_json(tmp_path) -> None:

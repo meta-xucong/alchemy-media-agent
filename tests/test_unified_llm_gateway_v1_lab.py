@@ -26,14 +26,14 @@ def test_v1_and_lab_text_candidates_share_one_unified_key(monkeypatch) -> None:
     monkeypatch.setattr(settings, "lab_llm_model", "claude-sonnet-5-5")
 
     assert work_intensity._planner_candidates() == [  # noqa: SLF001 - contract assertion
+        {"provider": "openai", "model": "gpt-6.3-astra"},
         {"provider": "anthropic", "model": "claude-sonnet-5-5"},
         {"provider": "openai", "model": "kimi-k3"},
-        {"provider": "openai", "model": "gpt-6.1-sol"},
     ]
     assert alchemy_lab_llm._planner_candidates(image_paths=False) == [  # noqa: SLF001
+        {"provider": "openai", "model": "gpt-6.3-astra"},
         {"provider": "anthropic", "model": "claude-sonnet-5-5"},
         {"provider": "openai", "model": "kimi-k3"},
-        {"provider": "openai", "model": "gpt-6.1-sol"},
     ]
     assert work_intensity._planner_configured("anthropic")
     assert alchemy_lab_llm.lab_llm_status()["configured"] is True
@@ -68,9 +68,9 @@ def test_aiself_v1_and_lab_pin_only_claude_and_lab_uses_native_vision(monkeypatc
     monkeypatch.setattr(settings, "kimi_llm_model", "claude-sonnet-5-5")
 
     expected = [
+        {"provider": "openai", "model": "gpt-6.3-astra"},
         {"provider": "anthropic", "model": alias},
         {"provider": "openai", "model": "kimi-k3"},
-        {"provider": "openai", "model": "gpt-6.1-sol"},
     ]
     assert work_intensity._planner_candidates() == expected
     assert alchemy_lab_llm._planner_candidates(image_paths=False) == expected
@@ -100,7 +100,7 @@ def test_aiself_v1_and_lab_pin_only_claude_and_lab_uses_native_vision(monkeypatc
     assert result == {"color": "blue"}
     assert receipt["selected_model"] == alias
     assert receipt["selected_provider"] == "anthropic"
-    assert receipt["fallback_used"] is False
+    assert receipt["fallback_used"] is True
 
 
 def test_v1_and_lab_slow_primary_is_cancelled_before_fallback(monkeypatch) -> None:
@@ -116,7 +116,7 @@ def test_v1_and_lab_slow_primary_is_cancelled_before_fallback(monkeypatch) -> No
 
     async def slow_v1_primary(_provider, model, *_args, **_kwargs):
         v1_calls.append(model)
-        if model == "claude-sonnet-5-5":
+        if model == "gpt-6.3-astra":
             await asyncio.sleep(0.03)
             raise AssertionError("primary should have been cancelled by the hard deadline")
         return {"main_subject": "fallback result"}
@@ -130,7 +130,7 @@ def test_v1_and_lab_slow_primary_is_cancelled_before_fallback(monkeypatch) -> No
             provider_preference=None,
         )
     )
-    assert v1_calls == ["claude-sonnet-5-5", "kimi-k3"]
+    assert v1_calls == ["gpt-6.3-astra", "claude-sonnet-5-5"]
     assert summary["fallback_used"] is True
 
     v1_json_calls: list[str] = []
@@ -144,19 +144,19 @@ def test_v1_and_lab_slow_primary_is_cancelled_before_fallback(monkeypatch) -> No
         v1_json_calls.append(kwargs["model"])
         return {"ok": True}
 
-    monkeypatch.setattr(work_intensity, "_ask_anthropic_for_json_plan", slow_v1_json_primary)
-    monkeypatch.setattr(work_intensity, "_ask_openai_for_json_plan", fast_v1_json_backup)
+    monkeypatch.setattr(work_intensity, "_ask_openai_for_json_plan", slow_v1_json_primary)
+    monkeypatch.setattr(work_intensity, "_ask_anthropic_for_json_plan", fast_v1_json_backup)
     (json_result, _meta) = asyncio.run(
         work_intensity.ask_llm_json_plan(system_prompt="test", user_payload={})
     )
     assert json_result == {"ok": True}
-    assert v1_json_calls == ["claude-sonnet-5-5", "kimi-k3"]
+    assert v1_json_calls == ["gpt-6.3-astra", "claude-sonnet-5-5"]
 
     lab_calls: list[str] = []
 
     async def slow_lab_primary(**kwargs):
         lab_calls.append(kwargs["model"])
-        if kwargs["model"] == "claude-sonnet-5-5":
+        if kwargs["model"] == "gpt-6.3-astra":
             await asyncio.sleep(0.03)
             raise AssertionError("primary should have been cancelled by the hard deadline")
         return {"ok": True}
@@ -166,7 +166,7 @@ def test_v1_and_lab_slow_primary_is_cancelled_before_fallback(monkeypatch) -> No
         alchemy_lab_llm.plan_lab_json(system_prompt="test", user_payload={})
     )
     assert lab_result == {"ok": True}
-    assert lab_calls == ["claude-sonnet-5-5", "kimi-k3"]
+    assert lab_calls == ["gpt-6.3-astra", "claude-sonnet-5-5"]
     assert lab_meta["fallback_used"] is True
 
 
@@ -176,9 +176,9 @@ def test_legacy_models_do_not_replace_slots(monkeypatch, legacy):
     monkeypatch.setattr(settings, "default_llm_model", legacy)
     monkeypatch.setattr(settings, "backup_llm_model", "custom")
     expected = [
+        {"provider": "openai", "model": "gpt-6.3-astra"},
         {"provider": "anthropic", "model": "claude-sonnet-5-5"},
         {"provider": "openai", "model": "kimi-k3"},
-        {"provider": "openai", "model": "gpt-6.1-sol"},
     ]
     assert work_intensity._planner_candidates() == expected
     assert alchemy_lab_llm._planner_candidates(image_paths=False) == expected
@@ -236,7 +236,7 @@ def test_openai_refusals_are_terminal_for_v1_and_lab(monkeypatch) -> None:
         pass
     else:
         raise AssertionError("LAB must stop after an OpenAI-compatible refusal")
-    assert provider_calls == ["v1-primary", "v1-openai", "lab-primary", "lab-openai"]
+    assert provider_calls == ["v1-openai", "lab-openai"]
 
 
 def test_openai_response_refusal_markers_raise_terminal_permission_error() -> None:
@@ -281,7 +281,7 @@ def test_lab_vision_uses_gateway_even_with_legacy_key(monkeypatch, legacy):
     monkeypatch.setattr(settings, "llm_gateway_api_key", "gateway")
     assert alchemy_lab_llm._planner_candidates(image_paths=True) == work_intensity._planner_candidates()
     status = alchemy_lab_llm.lab_llm_status()
-    assert status["vision_model"] == status["model"] == "claude-sonnet-5-5"
+    assert status["vision_model"] == status["model"] == "gpt-6.3-astra"
     monkeypatch.setattr(settings, "llm_gateway_api_key", None)
     assert not alchemy_lab_llm.lab_llm_status()["vision_configured"]
     assert not alchemy_lab_llm._planner_candidates(image_paths=True)
@@ -330,19 +330,19 @@ def test_v1_json_planner_returns_model_attempt_receipt(monkeypatch) -> None:
     calls: list[str] = []
 
     async def fail_primary(**_kwargs):
-        calls.append("claude-sonnet-5-5")
+        calls.append(_kwargs["model"])
         raise httpx.ConnectError("gateway route unavailable")
 
-    async def accept_kimi(**_kwargs):
-        calls.append("kimi-k3")
+    async def accept_claude(**_kwargs):
+        calls.append(_kwargs["model"])
         return {"ok": True}
 
-    monkeypatch.setattr(work_intensity, "_ask_anthropic_for_json_plan", fail_primary)
-    monkeypatch.setattr(work_intensity, "_ask_openai_for_json_plan", accept_kimi)
+    monkeypatch.setattr(work_intensity, "_ask_openai_for_json_plan", fail_primary)
+    monkeypatch.setattr(work_intensity, "_ask_anthropic_for_json_plan", accept_claude)
     result, provenance = asyncio.run(work_intensity.ask_llm_json_plan(system_prompt="test", user_payload={}))
     assert result == {"ok": True}
-    assert calls == ["claude-sonnet-5-5", "kimi-k3"]
-    assert provenance["selected_model"] == "kimi-k3"
+    assert calls == ["gpt-6.3-astra", "claude-sonnet-5-5"]
+    assert provenance["selected_model"] == "claude-sonnet-5-5"
     assert [item["outcome"] for item in provenance["model_attempts"]] == ["failed", "accepted"]
 
 
@@ -357,7 +357,7 @@ def test_lab_refusal_is_terminal_even_for_image_conditioned_requests() -> None:
         raise AssertionError("a refusal must not be converted into a fallback-eligible parse failure")
 
 
-def test_v1_and_lab_advance_to_kimi_after_primary_transport_failure(monkeypatch) -> None:
+def test_v1_and_lab_advance_to_claude_after_primary_transport_failure(monkeypatch) -> None:
     monkeypatch.setattr(settings, "llm_gateway_api_key", "test-unified-key")
     monkeypatch.setattr(settings, "llm_prompt_planning_enabled", True)
     monkeypatch.setattr(settings, "lab_llm_enabled", True)
@@ -365,7 +365,7 @@ def test_v1_and_lab_advance_to_kimi_after_primary_transport_failure(monkeypatch)
 
     async def fake_v1(provider, model, *_args, **_kwargs):
         calls.append((provider, model))
-        if provider == "anthropic":
+        if provider == "openai":
             raise httpx.ConnectError("gateway route unavailable")
         return {"main_subject": "validated"}
 
@@ -379,17 +379,17 @@ def test_v1_and_lab_advance_to_kimi_after_primary_transport_failure(monkeypatch)
         )
     )
     assert plan.main_subject == "validated"
-    assert provenance["llm_model"] == "kimi-k3"
+    assert provenance["llm_model"] == "claude-sonnet-5-5"
     assert provenance["fallback_used"] is True
     assert [item["outcome"] for item in provenance["model_attempts"]] == ["failed", "accepted"]
-    assert provenance["primary_model"] == "claude-sonnet-5-5"
-    assert provenance["selected_model"] == "kimi-k3"
+    assert provenance["primary_model"] == "gpt-6.3-astra"
+    assert provenance["selected_model"] == "claude-sonnet-5-5"
 
     lab_calls: list[tuple[str, str]] = []
 
     async def fake_lab(**kwargs):
         lab_calls.append((kwargs["provider"], kwargs["model"]))
-        if kwargs["provider"] == "anthropic":
+        if kwargs["provider"] == "openai":
             raise httpx.ConnectError("gateway route unavailable")
         return {"validated": True}
 
@@ -398,15 +398,15 @@ def test_v1_and_lab_advance_to_kimi_after_primary_transport_failure(monkeypatch)
         alchemy_lab_llm.plan_lab_json(system_prompt="test", user_payload={})
     )
     assert result == {"validated": True}
-    assert lab_provenance["llm_model"] == "kimi-k3"
+    assert lab_provenance["llm_model"] == "claude-sonnet-5-5"
     assert lab_provenance["fallback_used"] is True
     assert [item["outcome"] for item in lab_provenance["model_attempts"]] == ["failed", "accepted"]
-    assert lab_provenance["selected_model"] == "kimi-k3"
-    assert calls == [("anthropic", "claude-sonnet-5-5"), ("openai", "kimi-k3")]
-    assert lab_calls == [("anthropic", "claude-sonnet-5-5"), ("openai", "kimi-k3")]
+    assert lab_provenance["selected_model"] == "claude-sonnet-5-5"
+    assert calls == [("openai", "gpt-6.3-astra"), ("anthropic", "claude-sonnet-5-5")]
+    assert lab_calls == [("openai", "gpt-6.3-astra"), ("anthropic", "claude-sonnet-5-5")]
 
 
-def test_v1_and_lab_advance_to_gpt_when_kimi_also_fails(monkeypatch) -> None:
+def test_v1_and_lab_advance_to_kimi_when_claude_also_fails(monkeypatch) -> None:
     monkeypatch.setattr(settings, "llm_gateway_api_key", "test-unified-key")
     monkeypatch.setattr(settings, "llm_prompt_planning_enabled", True)
     monkeypatch.setattr(settings, "lab_llm_enabled", True)
@@ -414,7 +414,7 @@ def test_v1_and_lab_advance_to_gpt_when_kimi_also_fails(monkeypatch) -> None:
 
     async def fail_primary_and_kimi(provider, model, *_args, **_kwargs):
         calls.append(model)
-        if model != "gpt-6.1-sol":
+        if model != "kimi-k3":
             raise httpx.ConnectError(f"{provider} route unavailable")
         return {"main_subject": "gpt recovery"}
 
@@ -424,22 +424,22 @@ def test_v1_and_lab_advance_to_gpt_when_kimi_also_fails(monkeypatch) -> None:
             ImagePromptPlan(main_subject="test"), original_prompt="test", work_intensity="balanced", provider_preference=None
         )
     )
-    assert calls == ["claude-sonnet-5-5", "kimi-k3", "gpt-6.1-sol"]
-    assert meta["llm_model"] == "gpt-6.1-sol"
+    assert calls == ["gpt-6.3-astra", "claude-sonnet-5-5", "kimi-k3"]
+    assert meta["llm_model"] == "kimi-k3"
     assert [item["outcome"] for item in meta["model_attempts"]] == ["failed", "failed", "accepted"]
 
     lab_calls: list[str] = []
 
     async def fail_lab_primary_and_kimi(**kwargs):
         lab_calls.append(kwargs["model"])
-        if kwargs["model"] != "gpt-6.1-sol":
+        if kwargs["model"] != "kimi-k3":
             raise httpx.ConnectError("route unavailable")
         return {"ok": True}
 
     monkeypatch.setattr(alchemy_lab_llm, "_ask_provider_for_json", fail_lab_primary_and_kimi)
     _result, lab_meta = asyncio.run(alchemy_lab_llm.plan_lab_json(system_prompt="test", user_payload={}))
-    assert lab_calls == ["claude-sonnet-5-5", "kimi-k3", "gpt-6.1-sol"]
-    assert lab_meta["llm_model"] == "gpt-6.1-sol"
+    assert lab_calls == ["gpt-6.3-astra", "claude-sonnet-5-5", "kimi-k3"]
+    assert lab_meta["llm_model"] == "kimi-k3"
     assert [item["outcome"] for item in lab_meta["model_attempts"]] == ["failed", "failed", "accepted"]
 
 
@@ -597,7 +597,7 @@ def test_v1_gpt6_responses_request_omits_sampling_fields(monkeypatch) -> None:
 
     monkeypatch.setitem(sys.modules, "openai", SimpleNamespace(AsyncOpenAI=FakeAsyncOpenAI))
     result = asyncio.run(work_intensity._ask_openai_for_json_plan(  # noqa: SLF001
-        system_prompt="Return JSON.", user_payload={"task": "plan"}, model="gpt-6.1-sol",
+        system_prompt="Return JSON.", user_payload={"task": "plan"}, model="gpt-6.3-astra",
         reasoning_effort="xhigh", temperature=0, timeout_seconds=3,
     ))
 
@@ -696,7 +696,7 @@ def test_lab_gpt6_responses_request_omits_sampling_fields(monkeypatch) -> None:
 
     monkeypatch.setitem(sys.modules, "openai", SimpleNamespace(AsyncOpenAI=FakeAsyncOpenAI))
     result = asyncio.run(alchemy_lab_llm._ask_openai_json(  # noqa: SLF001
-        system_prompt="Return JSON.", user_payload={"task": "plan"}, model="gpt-6.1-sol",
+        system_prompt="Return JSON.", user_payload={"task": "plan"}, model="gpt-6.3-astra",
         reasoning_effort="high", temperature=0, timeout_seconds=3, images=(),
     ))
 
@@ -708,8 +708,8 @@ def test_lab_gpt6_responses_request_omits_sampling_fields(monkeypatch) -> None:
 @pytest.mark.parametrize(
     ("model", "with_image", "expects_temperature"),
     [
-        ("gpt-6.1-sol", False, False),
-        ("gpt-6.1-sol", True, False),
+        ("gpt-6.3-astra", False, False),
+        ("gpt-6.3-astra", True, False),
         ("gpt-5.6-terra", False, True),
         ("gpt-5.6-terra", True, True),
     ],

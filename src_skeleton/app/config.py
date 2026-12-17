@@ -191,19 +191,19 @@ class Settings(BaseModel):
     gemini_image_generation_enabled: bool = os.getenv("GEMINI_IMAGE_GENERATION_ENABLED", "false").lower() in {"1", "true", "yes", "on"}
     google_api_key: str | None = os.getenv("GOOGLE_API_KEY")
     byteplus_api_key: str | None = os.getenv("BYTEPLUS_API_KEY")
-    default_llm_provider: str = os.getenv("DEFAULT_LLM_PROVIDER", "anthropic")
-    default_llm_model: str = os.getenv("DEFAULT_LLM_MODEL", "claude-sonnet-5-5")
-    backup_llm_provider: str = os.getenv("BACKUP_LLM_PROVIDER", "openai")
-    backup_llm_model: str = os.getenv("BACKUP_LLM_MODEL", "kimi-k3")
-    openai_llm_model: str = os.getenv("OPENAI_LLM_MODEL", "gpt-6.1-sol")
+    default_llm_provider: str = os.getenv("DEFAULT_LLM_PROVIDER", "openai")
+    default_llm_model: str = os.getenv("DEFAULT_LLM_MODEL", "gpt-6.3-astra")
+    backup_llm_provider: str = os.getenv("BACKUP_LLM_PROVIDER", "anthropic")
+    backup_llm_model: str = os.getenv("BACKUP_LLM_MODEL", "claude-sonnet-5-5")
+    openai_llm_model: str = os.getenv("OPENAI_LLM_MODEL", "gpt-6.3-astra")
     kimi_llm_model: str = os.getenv("KIMI_LLM_MODEL", "kimi-for-coding")
     deepseek_llm_model: str = os.getenv("DEEPSEEK_LLM_MODEL", "deepseek-v4-pro")
     deepseek_llm_base_url: str | None = _deepseek_base_url_from_env()
     deepseek_llm_api_key: str | None = _deepseek_api_key_from_env()
     llm_prompt_planning_enabled: bool = os.getenv("LLM_PROMPT_PLANNING_ENABLED", "true").lower() in {"1", "true", "yes", "on"}
     lab_llm_enabled: bool = os.getenv("LAB_LLM_ENABLED", "true").lower() in {"1", "true", "yes", "on"}
-    lab_llm_provider: str = os.getenv("LAB_LLM_PROVIDER", "anthropic")
-    lab_llm_model: str = os.getenv("LAB_LLM_MODEL", "claude-sonnet-5-5")
+    lab_llm_provider: str = os.getenv("LAB_LLM_PROVIDER", "openai")
+    lab_llm_model: str = os.getenv("LAB_LLM_MODEL", "gpt-6.3-astra")
     lab_openai_api_key: str | None = _normalize_openai_api_key(
         os.getenv("LAB_OPENAI_API_KEY")
         or os.getenv("V2_OPENAI_API_KEY")

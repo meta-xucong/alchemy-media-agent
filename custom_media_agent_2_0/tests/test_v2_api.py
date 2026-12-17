@@ -1439,7 +1439,16 @@ def test_claude_final_prompt_strips_internal_reference_ids(monkeypatch) -> None:
     assert "uploaded visual reference" in prompt
 
 
-def test_checkpoint_orchestrator_runs_all_stages_and_compresses_output(monkeypatch) -> None:
+@pytest.fixture
+def claude_continuation(monkeypatch):
+    """Isolate checkpoint compression after the first slot has yielded."""
+    monkeypatch.setattr(
+        claude_orchestrator_service, "_invoke_checkpoint_stage_with_micro",
+        claude_orchestrator_service._invoke_claude_continuation,
+    )
+
+
+def test_checkpoint_orchestrator_runs_all_stages_and_compresses_output(monkeypatch, claude_continuation) -> None:
     client = fresh_client()
     object.__setattr__(settings, "claude_orchestrator_enabled", True)
     object.__setattr__(settings, "claude_checkpoint_orchestrator_enabled", True)
@@ -1534,7 +1543,7 @@ def test_checkpoint_orchestrator_runs_all_stages_and_compresses_output(monkeypat
     assert run["generation_jobs"][0]["provider_id"] == "mock_image"
 
 
-def test_checkpoint_task_intent_visual_grammar_plan_survives_compression(monkeypatch) -> None:
+def test_checkpoint_task_intent_visual_grammar_plan_survives_compression(monkeypatch, claude_continuation) -> None:
     client = fresh_client()
     object.__setattr__(settings, "claude_orchestrator_enabled", True)
     object.__setattr__(settings, "claude_checkpoint_orchestrator_enabled", True)
@@ -1675,7 +1684,7 @@ def test_checkpoint_task_intent_visual_grammar_plan_survives_compression(monkeyp
     assert "not an equal-card meal catalog" in prompt
 
 
-def test_creative_run_exposes_claude_progress_summary(monkeypatch) -> None:
+def test_creative_run_exposes_claude_progress_summary(monkeypatch, claude_continuation) -> None:
     client = fresh_client()
     object.__setattr__(settings, "claude_orchestrator_enabled", True)
     object.__setattr__(settings, "claude_checkpoint_orchestrator_enabled", True)
@@ -1730,7 +1739,7 @@ def test_creative_run_exposes_claude_progress_summary(monkeypatch) -> None:
     assert run["progress_summary"]["finished_stage_count"] == 3
     assert run["progress_events"][0]["status"] == "running"
     assert run["progress_events"][-1]["status"] == "success"
-    assert "Claude Code" in run["progress_summary"]["message"]
+    assert "claude-sonnet-5-5" in run["progress_summary"]["message"]
     assert len(run["orchestrator_decision"]["claude_stage_trace"]) == 3
 
 
@@ -1774,7 +1783,7 @@ def test_claude_progress_summary_uses_wall_clock_not_aggregate_duration() -> Non
     assert summary["elapsed_ms"] == 156000
 
 
-def test_checkpoint_orchestrator_micro_retries_output_limit_stage(monkeypatch) -> None:
+def test_checkpoint_orchestrator_micro_retries_output_limit_stage(monkeypatch, claude_continuation) -> None:
     client = fresh_client()
     object.__setattr__(settings, "claude_orchestrator_enabled", True)
     object.__setattr__(settings, "claude_checkpoint_orchestrator_enabled", True)
@@ -1835,7 +1844,7 @@ def test_checkpoint_orchestrator_micro_retries_output_limit_stage(monkeypatch) -
     assert decision["attempts"] == 4
 
 
-def test_checkpoint_orchestrator_micro_retries_timeout_stage(monkeypatch) -> None:
+def test_checkpoint_orchestrator_micro_retries_timeout_stage(monkeypatch, claude_continuation) -> None:
     client = fresh_client()
     object.__setattr__(settings, "claude_orchestrator_enabled", True)
     object.__setattr__(settings, "claude_checkpoint_orchestrator_enabled", True)
@@ -1897,7 +1906,7 @@ def test_checkpoint_orchestrator_micro_retries_timeout_stage(monkeypatch) -> Non
     assert decision["attempts"] == 4
 
 
-def test_checkpoint_orchestrator_recovers_from_intent_after_visual_timeout_exhaustion(monkeypatch) -> None:
+def test_checkpoint_orchestrator_recovers_from_intent_after_visual_timeout_exhaustion(monkeypatch, claude_continuation) -> None:
     client = fresh_client()
     object.__setattr__(settings, "claude_orchestrator_enabled", True)
     object.__setattr__(settings, "claude_checkpoint_orchestrator_enabled", True)
@@ -1956,7 +1965,7 @@ def test_checkpoint_orchestrator_recovers_from_intent_after_visual_timeout_exhau
     assert "deterministic" not in decision["provider"]
 
 
-def test_checkpoint_orchestrator_compacts_from_checkpoints_after_final_output_limit(monkeypatch) -> None:
+def test_checkpoint_orchestrator_compacts_from_checkpoints_after_final_output_limit(monkeypatch, claude_continuation) -> None:
     client = fresh_client()
     object.__setattr__(settings, "claude_orchestrator_enabled", True)
     object.__setattr__(settings, "claude_checkpoint_orchestrator_enabled", True)
@@ -2012,7 +2021,7 @@ def test_checkpoint_orchestrator_compacts_from_checkpoints_after_final_output_li
     assert "deterministic" not in decision["provider"]
 
 
-def test_checkpoint_orchestrator_continues_after_final_soft_timeout(monkeypatch) -> None:
+def test_checkpoint_orchestrator_continues_after_final_soft_timeout(monkeypatch, claude_continuation) -> None:
     client = fresh_client()
     object.__setattr__(settings, "claude_orchestrator_enabled", True)
     object.__setattr__(settings, "claude_checkpoint_orchestrator_enabled", True)
@@ -2067,7 +2076,7 @@ def test_checkpoint_orchestrator_continues_after_final_soft_timeout(monkeypatch)
     assert decision["fallback_reason"] is None
 
 
-def test_checkpoint_orchestrator_retries_structured_output_exhaustion(monkeypatch) -> None:
+def test_checkpoint_orchestrator_retries_structured_output_exhaustion(monkeypatch, claude_continuation) -> None:
     client = fresh_client()
     object.__setattr__(settings, "claude_orchestrator_enabled", True)
     object.__setattr__(settings, "claude_checkpoint_orchestrator_enabled", True)
@@ -2128,7 +2137,7 @@ def test_checkpoint_orchestrator_retries_structured_output_exhaustion(monkeypatc
     assert decision["attempts"] == 4
 
 
-def test_checkpoint_orchestrator_retries_kimi_sub2api_502(monkeypatch) -> None:
+def test_checkpoint_orchestrator_retries_kimi_sub2api_502(monkeypatch, claude_continuation) -> None:
     client = fresh_client()
     object.__setattr__(settings, "claude_orchestrator_enabled", True)
     object.__setattr__(settings, "claude_checkpoint_orchestrator_enabled", True)
@@ -2189,7 +2198,7 @@ def test_checkpoint_orchestrator_retries_kimi_sub2api_502(monkeypatch) -> None:
     assert decision["attempts"] == 4
 
 
-def test_checkpoint_orchestrator_stops_generation_after_initial_checkpoint_exhaustion(monkeypatch) -> None:
+def test_checkpoint_orchestrator_stops_generation_after_initial_checkpoint_exhaustion(monkeypatch, claude_continuation) -> None:
     client = fresh_client()
     object.__setattr__(settings, "claude_orchestrator_enabled", True)
     object.__setattr__(settings, "claude_checkpoint_orchestrator_enabled", True)
@@ -2319,7 +2328,7 @@ def test_checkpoint_retry_plan_skips_duplicate_micro_prompt(monkeypatch, tmp_pat
         }
 
     monkeypatch.setattr(claude_orchestrator_service, "_invoke_claude_stage_json", fake_stage_json)
-    result, attempts = claude_orchestrator_service._invoke_checkpoint_stage_with_micro(
+    result, attempts = claude_orchestrator_service._invoke_claude_continuation(
         command=["claude"],
         workspace=tmp_path,
         stage_name="intent",
@@ -2647,17 +2656,17 @@ def test_runtime_model_settings_can_switch_v2_models() -> None:
     assert body["default_agent_model"] == "gpt-4.1"
     assert body["output_review_agent_enabled"] is True
     assert body["claude_orchestrator_enabled"] is True
-    assert body["claude_orchestrator_model"] == "claude-sonnet-test"
-    assert body["claude_orchestrator_multimodal_model"] == "claude-sonnet-test"
-    assert body["claude_orchestrator_fallback_models"] == ["kimi-k3", "gpt-6.1-sol"]
+    assert body["claude_orchestrator_model"] == "gpt-6.3-astra"
+    assert body["claude_orchestrator_multimodal_model"] == "gpt-6.3-astra"
+    assert body["claude_orchestrator_fallback_models"] == ["claude-sonnet-test", "kimi-k3"]
     assert body["claude_checkpoint_orchestrator_enabled"] is True
     assert body["case_intelligence_provider"] == "claude-code"
     assert body["case_intelligence_model"] == "claude-sonnet-test"
 
     status = client.get("/api/v2/orchestrator/status")
     assert status.status_code == 200
-    assert status.json()["model"] == "claude-sonnet-test"
-    assert status.json()["multimodal_model"] == "claude-sonnet-test"
+    assert status.json()["model"] == "gpt-6.3-astra"
+    assert status.json()["multimodal_model"] == "gpt-6.3-astra"
     assert status.json()["timeout_seconds"] == settings.claude_orchestrator_timeout_seconds
     assert status.json()["max_output_tokens"] == settings.claude_orchestrator_max_output_tokens
     assert status.json()["checkpoint_enabled"] is True
@@ -4594,7 +4603,7 @@ def test_claude_required_failure_message_reports_multimodal_source_error() -> No
     message = runtime_module._claude_required_failure_message(decision)
 
     assert message is not None
-    assert "multimodal orchestration is required" in message
+    assert "Multimodal orchestration is required" in message
     assert "text-only fallback" in message
 
 
@@ -6066,7 +6075,7 @@ def test_claude_code_fallback_model_queue_rejects_configured_reordering() -> Non
 
     queue = claude_orchestrator_service._claude_code_model_fallback_queue()
 
-    assert queue == ["kimi-k3", "gpt-6.1-sol"]
+    assert queue == ["claude-sonnet-5-5", "kimi-k3"]
 
 
 def test_selected_openai_model_fallback_uses_openai_compatible_checkpoint_lane(monkeypatch, tmp_path: Path) -> None:
@@ -6152,9 +6161,9 @@ def test_selected_openai_model_fallback_uses_openai_compatible_checkpoint_lane(m
 
 
 def test_v2_effort_translation_omits_unsupported_openai_compatible_models() -> None:
-    assert claude_orchestrator_service._openai_reasoning_effort("gpt-6.1-sol", "medium") == "medium"  # noqa: SLF001
-    assert claude_orchestrator_service._openai_reasoning_effort("gpt-6.1-sol", "max") == "max"  # noqa: SLF001
-    assert claude_orchestrator_service._openai_reasoning_effort("gpt-6.1-sol", "xhigh") == "xhigh"  # noqa: SLF001
+    assert claude_orchestrator_service._openai_reasoning_effort("gpt-6.3-astra", "medium") == "medium"  # noqa: SLF001
+    assert claude_orchestrator_service._openai_reasoning_effort("gpt-6.3-astra", "max") == "max"  # noqa: SLF001
+    assert claude_orchestrator_service._openai_reasoning_effort("gpt-6.3-astra", "xhigh") == "xhigh"  # noqa: SLF001
     assert claude_orchestrator_service._openai_reasoning_effort("kimi-k3", "medium") == "high"  # noqa: SLF001
     assert claude_orchestrator_service._openai_reasoning_effort("kimi-k3", "xhigh") == "max"  # noqa: SLF001
     assert claude_orchestrator_service._openai_reasoning_effort("deepseek-v4-pro", "high") is None  # noqa: SLF001
@@ -6195,7 +6204,7 @@ def test_checkpoint_stage_soft_timeout_retries_kimi_before_model_fallback(monkey
     monkeypatch.setattr(claude_orchestrator_service, "_invoke_claude_stage_json", fake_claude_stage)
     trace: list[dict[str, object]] = []
 
-    result, attempts = claude_orchestrator_service._invoke_checkpoint_stage_with_micro(
+    result, attempts = claude_orchestrator_service._invoke_claude_continuation(
         command=["claude"],
         workspace=tmp_path,
         stage_name="intent",
@@ -6212,7 +6221,7 @@ def test_checkpoint_stage_soft_timeout_retries_kimi_before_model_fallback(monkey
         {"stage_name": "intent", "model_override": None},
         {"stage_name": "intent_micro_retry_1", "model_override": None},
     ]
-    assert all(item.get("provider") != "claude-code-model-fallback" for item in trace)
+    assert all(item.get("model") != "kimi-k3" for item in trace)
 
 
 def test_checkpoint_stage_emits_progress_events(monkeypatch, tmp_path) -> None:
@@ -6235,7 +6244,7 @@ def test_checkpoint_stage_emits_progress_events(monkeypatch, tmp_path) -> None:
     monkeypatch.setattr(claude_orchestrator_service, "_invoke_claude_stage_json", fake_claude_stage)
     trace: list[dict[str, object]] = []
 
-    result, attempts = claude_orchestrator_service._invoke_checkpoint_stage_with_micro(
+    result, attempts = claude_orchestrator_service._invoke_claude_continuation(
         command=["claude"],
         workspace=tmp_path,
         stage_name="intent",
@@ -6250,7 +6259,7 @@ def test_checkpoint_stage_emits_progress_events(monkeypatch, tmp_path) -> None:
     assert attempts == 1
     assert events[0]["status"] == "running"
     assert events[0]["stage_label"] == "意图与素材理解"
-    assert "主源 claude-sonnet-5-5" in str(events[0]["message"])
+    assert "备用源 claude-sonnet-5-5" in str(events[0]["message"])
     assert events[-1]["status"] == "success"
     assert events[-1]["duration_ms"] >= 0
     assert "完成" in str(events[-1]["message"])
@@ -6287,7 +6296,7 @@ def test_checkpoint_stage_external_primary_cannot_override_claude(monkeypatch, t
     monkeypatch.setattr(claude_orchestrator_service, "_invoke_claude_stage_json", fake_claude_stage)
     trace: list[dict[str, object]] = []
 
-    result, attempts = claude_orchestrator_service._invoke_checkpoint_stage_with_micro(
+    result, attempts = claude_orchestrator_service._invoke_claude_continuation(
         command=["claude"],
         workspace=tmp_path,
         stage_name="intent",
@@ -6309,15 +6318,15 @@ def test_checkpoint_stage_external_primary_cannot_override_claude(monkeypatch, t
             "strip_model_fallback_env": None,
         }
     ]
-    assert trace[-1]["provider"] == "claude-code-primary"
+    assert trace[-1]["provider"] == "claude-code-model-fallback"
     assert trace[-1]["model"] == "claude-sonnet-5-5"
-    assert events[0]["provider"] == "claude-code-primary"
+    assert events[0]["provider"] == "claude-code-model-fallback"
     assert events[0]["model"] == "claude-sonnet-5-5"
-    assert "主源 claude-sonnet-5-5" in str(events[0]["message"])
+    assert "备用源 claude-sonnet-5-5" in str(events[0]["message"])
     assert "Kimi 主源" not in str(events[0]["message"])
 
 
-def test_claude_source_selection_pins_claude_for_text_only() -> None:
+def test_claude_source_selection_pins_astra_for_text_only() -> None:
     fresh_client()
     object.__setattr__(settings, "claude_orchestrator_model", "deepseek-v4-pro-260425")
     object.__setattr__(settings, "claude_orchestrator_multimodal_model", "doubao-seed-2-0-lite-260428")
@@ -6330,13 +6339,13 @@ def test_claude_source_selection_pins_claude_for_text_only() -> None:
         asset_context={"uploaded_assets": [], "provider_input_images": [], "asset_binding_plan": {}},
     )
 
-    assert selection["provider"] == "claude-code-primary"
-    assert selection["model"] == "claude-sonnet-5-5"
+    assert selection["provider"] == "openai"
+    assert selection["model"] == "gpt-6.3-astra"
     assert selection["reason"] == "default_text_primary"
     assert selection["multimodal_requested"] is False
 
 
-def test_claude_source_selection_pins_claude_for_uploaded_hard_reference() -> None:
+def test_claude_source_selection_pins_astra_for_uploaded_hard_reference() -> None:
     fresh_client()
     object.__setattr__(settings, "claude_orchestrator_model", "deepseek-v4-pro-260425")
     object.__setattr__(settings, "claude_orchestrator_multimodal_model", "doubao-seed-2-0-lite-260428")
@@ -6362,8 +6371,8 @@ def test_claude_source_selection_pins_claude_for_uploaded_hard_reference() -> No
         },
     )
 
-    assert selection["provider"] == "claude-code-primary"
-    assert selection["model"] == "claude-sonnet-5-5"
+    assert selection["provider"] == "openai"
+    assert selection["model"] == "gpt-6.3-astra"
     assert selection["reason"] == "provider_input_images_required"
     assert selection["multimodal_requested"] is True
 
@@ -6410,7 +6419,7 @@ def test_checkpoint_stage_ignores_workspace_multimodal_primary(monkeypatch, tmp_
     monkeypatch.setattr(claude_orchestrator_service, "_invoke_claude_stage_json", fake_claude_stage)
     trace: list[dict[str, object]] = []
 
-    result, attempts = claude_orchestrator_service._invoke_checkpoint_stage_with_micro(
+    result, attempts = claude_orchestrator_service._invoke_claude_continuation(
         command=["claude"],
         workspace=tmp_path,
         stage_name="intent",
@@ -6432,11 +6441,11 @@ def test_checkpoint_stage_ignores_workspace_multimodal_primary(monkeypatch, tmp_
             "strip_model_fallback_env": None,
         }
     ]
-    assert trace[-1]["provider"] == "claude-code-primary"
+    assert trace[-1]["provider"] == "claude-code-model-fallback"
     assert trace[-1]["model"] == "claude-sonnet-5-5"
     assert trace[-1]["source_reason"] == "provider_input_images_required"
     assert events[0]["model"] == "claude-sonnet-5-5"
-    assert "主源 claude-sonnet-5-5" in str(events[0]["message"])
+    assert "备用源 claude-sonnet-5-5" in str(events[0]["message"])
 
 
 def test_checkpoint_stage_required_multimodal_blocks_text_model_fallback_on_reasoning_error(
@@ -6474,7 +6483,7 @@ def test_checkpoint_stage_required_multimodal_blocks_text_model_fallback_on_reas
     trace: list[dict[str, object]] = []
 
     with pytest.raises(claude_orchestrator_service.ClaudeInvocationError) as exc:
-        claude_orchestrator_service._invoke_checkpoint_stage_with_micro(
+        claude_orchestrator_service._invoke_claude_continuation(
             command=["claude"],
             workspace=tmp_path,
             stage_name="intent",
@@ -6489,7 +6498,7 @@ def test_checkpoint_stage_required_multimodal_blocks_text_model_fallback_on_reas
     assert calls == [{"stage_name": "intent", "model_override": None}]
     assert trace[-1]["text_fallback_blocked"] is True
     assert trace[-1]["failure_code"] == "claude_multimodal_required_unavailable:claude_reasoning_not_supported"
-    assert all(item.get("provider") != "claude-code-model-fallback" for item in trace)
+    assert all(item.get("model") != "kimi-k3" for item in trace)
     assert events[-1]["status"] == "failed"
     assert "多模态主源不可用" in str(events[-1]["message"])
 
@@ -6528,7 +6537,7 @@ def test_checkpoint_stage_required_multimodal_structured_exhaustion_allows_check
     monkeypatch.setattr(claude_orchestrator_service, "_invoke_claude_stage_json", fake_claude_stage)
     trace: list[dict[str, object]] = []
 
-    result, attempts = claude_orchestrator_service._invoke_checkpoint_stage_with_micro(
+    result, attempts = claude_orchestrator_service._invoke_claude_continuation(
         command=["claude"],
         workspace=tmp_path,
         stage_name="generation_decision",
@@ -6547,7 +6556,7 @@ def test_checkpoint_stage_required_multimodal_structured_exhaustion_allows_check
     ]
     assert trace[-1]["text_fallback_blocked"] is True
     assert trace[-1]["checkpoint_recovery_allowed"] is True
-    assert all(item.get("provider") != "claude-code-model-fallback" for item in trace)
+    assert all(item.get("model") != "kimi-k3" for item in trace)
     assert events[-1]["status"] == "missing_decision"
 
 
@@ -6571,7 +6580,7 @@ def test_checkpoint_stage_legacy_kimi_primary_reports_claude(monkeypatch, tmp_pa
 
     monkeypatch.setattr(claude_orchestrator_service, "_invoke_claude_stage_json", fake_claude_stage)
 
-    result, _ = claude_orchestrator_service._invoke_checkpoint_stage_with_micro(
+    result, _ = claude_orchestrator_service._invoke_claude_continuation(
         command=["claude"],
         workspace=tmp_path,
         stage_name="intent",
@@ -6583,12 +6592,12 @@ def test_checkpoint_stage_legacy_kimi_primary_reports_claude(monkeypatch, tmp_pa
     )
 
     assert result is not None
-    assert events[0]["provider"] == "claude-code-primary"
+    assert events[0]["provider"] == "claude-code-model-fallback"
     assert events[0]["model"] == "claude-sonnet-5-5"
-    assert "主源 claude-sonnet-5-5" in str(events[0]["message"])
+    assert "备用源 claude-sonnet-5-5" in str(events[0]["message"])
 
 
-def test_checkpoint_stage_uses_claude_code_model_fallback_after_kimi_exhaustion(monkeypatch, tmp_path) -> None:
+def test_checkpoint_stage_uses_kimi_after_astra_and_claude_fail(monkeypatch, tmp_path) -> None:
     fresh_client()
     object.__setattr__(settings, "llm_gateway_api_key", "one-unified-test-key")
     object.__setattr__(settings, "llm_gateway_base_url", "https://aiself.vip/v1")
@@ -6618,9 +6627,9 @@ def test_checkpoint_stage_uses_claude_code_model_fallback_after_kimi_exhaustion(
             "confidence": 0.82,
         }
 
-    def fake_gpt_stage(*, workspace, stage_name, prompt, schema, model, timeout_seconds, **kwargs):
+    def fake_openai_stage(*, workspace, stage_name, prompt, schema, model, timeout_seconds, **kwargs):
         calls.append({"gpt_stage": stage_name, "model": model, "timeout_seconds": timeout_seconds})
-        if model == "kimi-k3":
+        if model == "gpt-6.3-astra":
             raise claude_orchestrator_service.ClaudeInvocationError("kimi_no_available_accounts")
         return {
             "stage": "intent",
@@ -6635,7 +6644,7 @@ def test_checkpoint_stage_uses_claude_code_model_fallback_after_kimi_exhaustion(
         }
 
     monkeypatch.setattr(claude_orchestrator_service, "_invoke_claude_stage_json", fake_claude_stage)
-    monkeypatch.setattr(claude_orchestrator_service, "_invoke_openai_compatible_stage_json", fake_gpt_stage)
+    monkeypatch.setattr(claude_orchestrator_service, "_invoke_gateway_stage_json", fake_openai_stage)
     trace: list[dict[str, object]] = []
 
     result, attempts = claude_orchestrator_service._invoke_checkpoint_stage_with_micro(
@@ -6651,17 +6660,15 @@ def test_checkpoint_stage_uses_claude_code_model_fallback_after_kimi_exhaustion(
     assert result is not None
     assert result["stage"] == "intent"
     assert attempts == 3
-    assert calls[0]["stage_name"] == "intent"
-    assert [call["model"] for call in calls[1:]] == ["kimi-k3", "gpt-6.1-sol"]
-    assert [call["gpt_stage"] for call in calls[1:]] == [
-        "intent_model_fallback_1",
-        "intent_model_fallback_2",
-    ]
+    assert calls[0]["model"] == "gpt-6.3-astra"
+    assert calls[1]["stage_name"] == "intent"
+    assert calls[2]["model"] == "kimi-k3"
+    assert calls[2]["gpt_stage"] == "intent_model_fallback_1"
     assert trace[-1]["provider"] == "claude-code-model-fallback"
-    assert trace[-1]["model"] == "gpt-6.1-sol"
+    assert trace[-1]["model"] == "kimi-k3"
 
 
-def test_checkpoint_stage_uses_model_fallback_after_compressed_kimi_retries_exhaust(monkeypatch, tmp_path) -> None:
+def test_checkpoint_stage_uses_model_fallback_after_compressed_claude_retries_exhaust(monkeypatch, tmp_path) -> None:
     fresh_client()
     object.__setattr__(settings, "claude_checkpoint_max_stage_retries", 1)
     object.__setattr__(settings, "llm_gateway_api_key", "one-unified-test-key")
@@ -6691,9 +6698,9 @@ def test_checkpoint_stage_uses_model_fallback_after_compressed_kimi_retries_exha
             "confidence": 0.82,
         }
 
-    def fake_gpt_stage(*, workspace, stage_name, prompt, schema, model, timeout_seconds, **kwargs):
+    def fake_openai_stage(*, workspace, stage_name, prompt, schema, model, timeout_seconds, **kwargs):
         calls.append({"stage_name": stage_name, "model_override": model, "timeout_seconds": timeout_seconds})
-        if model == "kimi-k3":
+        if model == "gpt-6.3-astra":
             raise claude_orchestrator_service.ClaudeInvocationError("kimi_no_available_accounts")
         return {
             "stage": "intent",
@@ -6708,7 +6715,7 @@ def test_checkpoint_stage_uses_model_fallback_after_compressed_kimi_retries_exha
         }
 
     monkeypatch.setattr(claude_orchestrator_service, "_invoke_claude_stage_json", fake_claude_stage)
-    monkeypatch.setattr(claude_orchestrator_service, "_invoke_openai_compatible_stage_json", fake_gpt_stage)
+    monkeypatch.setattr(claude_orchestrator_service, "_invoke_gateway_stage_json", fake_openai_stage)
     trace: list[dict[str, object]] = []
 
     result, attempts = claude_orchestrator_service._invoke_checkpoint_stage_with_micro(
@@ -6725,18 +6732,15 @@ def test_checkpoint_stage_uses_model_fallback_after_compressed_kimi_retries_exha
     assert result["stage"] == "intent"
     assert attempts == 4
     assert [item["stage_name"] for item in calls] == [
-        "intent",
+        "intent", "intent",
         "intent_micro_retry_1",
         "intent_model_fallback_1",
-        "intent_model_fallback_2",
     ]
-    assert calls[0]["model_override"] is None
-    assert calls[1]["model_override"] is None
-    assert [item["model_override"] for item in calls[2:]] == ["kimi-k3", "gpt-6.1-sol"]
+    assert [item["model_override"] for item in calls] == ["gpt-6.3-astra", None, None, "kimi-k3"]
     assert isinstance(calls[3]["timeout_seconds"], float)
     assert calls[3]["timeout_seconds"] > 0
     assert trace[-1]["provider"] == "claude-code-model-fallback"
-    assert trace[-1]["model"] == "gpt-6.1-sol"
+    assert trace[-1]["model"] == "kimi-k3"
 
 
 def test_claude_failure_classifier_ignores_successful_result_text_noise() -> None:

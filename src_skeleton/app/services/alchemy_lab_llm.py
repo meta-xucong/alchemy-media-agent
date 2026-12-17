@@ -9,7 +9,8 @@ from typing import Any
 import httpx
 
 from render_bridge_primary.thinking_images import DEFAULT_VISION_SECONDS, ThinkingImage, prepare_image
-from render_bridge_primary.thinking_models import retryable, thinking_candidates
+from render_bridge_primary.thinking_models import GPT, retryable, thinking_candidates
+from render_bridge_primary.thinking_responses import response_text
 from app.config import openai_sdk_client_kwargs, settings
 from app.services.alchemy_lab_uploads import MAX_LAB_REFERENCE_ASSET_COUNT
 
@@ -142,7 +143,7 @@ async def describe_lab_images(
 
 
 def lab_llm_status() -> dict[str, Any]:
-    text_provider, text_model = thinking_candidates(settings.default_llm_model, settings.llm_gateway_base_url)[0]
+    text_provider, text_model = thinking_candidates(settings.default_llm_model, settings.llm_gateway_base_url, settings.backup_llm_model)[0]
     return {
         "enabled": bool(settings.lab_llm_enabled),
         "provider": text_provider,
@@ -160,7 +161,7 @@ def _planner_candidates(*, image_paths: bool) -> list[dict[str, str]]:
         return []
     return [
         {"provider": protocol, "model": model}
-        for protocol, model in thinking_candidates(settings.default_llm_model, settings.llm_gateway_base_url)
+        for protocol, model in thinking_candidates(settings.default_llm_model, settings.llm_gateway_base_url, settings.backup_llm_model)
     ]
 
 
@@ -270,7 +271,7 @@ async def _ask_openai_json(
     for image in images:
         content.append({"type": "input_image", "image_url": image.data_url})
     response_kwargs: dict[str, Any] = {}
-    if not _is_gpt_6_1_sol(model):
+    if model != GPT:
         response_kwargs["temperature"] = temperature
     response = await client.responses.create(
         model=model,
@@ -347,10 +348,6 @@ def _is_kimi_k3(model: str) -> bool:
     return str(model or "").strip().lower().startswith("kimi-k3")
 
 
-def _is_gpt_6_1_sol(model: str) -> bool:
-    return str(model or "").strip().lower().startswith("gpt-6.1-sol")
-
-
 def _kimi_reasoning_effort(configured_effort: str | None) -> str:
     normalized = str(configured_effort or "").strip().lower()
     return {
@@ -382,27 +379,10 @@ def _anthropic_max_tokens(provider: str, model: str, requested: int) -> int:
 
 
 def _response_text(response: Any) -> str:
-    incomplete = getattr(response, "incomplete_details", None)
-    incomplete_reason = getattr(incomplete, "reason", None)
-    if str(incomplete_reason or "").lower() in {"content_filter", "refusal"}:
-        raise PermissionError("OpenAI-compatible LAB model refused or filtered the request; fallback is not permitted")
-    output_text = getattr(response, "output_text", None)
-    chunks: list[str] = []
-    for item in getattr(response, "output", []) or []:
-        if str(getattr(item, "type", "")).lower() == "refusal":
-            raise PermissionError("OpenAI-compatible LAB model refused the request; fallback is not permitted")
-        for content in getattr(item, "content", []) or []:
-            content_type = str(getattr(content, "type", "")).lower()
-            if content_type == "refusal" or getattr(content, "refusal", None):
-                raise PermissionError("OpenAI-compatible LAB model refused the request; fallback is not permitted")
-            text = getattr(content, "text", None)
-            if text:
-                chunks.append(text)
-    if output_text and str(getattr(response, "status", "")).lower() != "incomplete":
-        return output_text
-    if chunks:
-        return "".join(chunks)
-    raise LabStructuredOutputError("Lab LLM response did not include text")
+    try:
+        return response_text(response)
+    except ValueError as exc:
+        raise LabStructuredOutputError(str(exc)) from exc
 
 
 def _chat_completion_text(response: Any) -> str:

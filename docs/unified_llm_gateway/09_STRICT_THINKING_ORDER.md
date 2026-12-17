@@ -6,14 +6,17 @@ before and after rendering, including inputs containing images.
 
 ## Failure and correction model
 
-The V3 view recognizer borrowed Lab's active vision model, so a configured
-Kimi could receive a request before Claude. V3 exploration repair ended
-after the second candidate. V2 multimodal and compatibility calls had
-different fallback boundaries. V1 and Lab accepted provider overrides.
+The previous order put Claude first and left separate routes for some
+compatibility calls. V1, V2, V3 and Lab now use the same order for text,
+reference analysis, planning, repair and visual review.
 
-The shared transport policy owns exactly three slots. Claude is first
-(including the structured gateway alias), Kimi second, GPT last. Existing
-settings may choose a Claude variant only. Legacy model lists, historical
+1. GPT-6.3 Astra (`gpt-6.3-astra`) uses Responses.
+2. Claude Sonnet 5.5 uses Messages, with the
+   `claude-sonnet-5-5-alchemy-structured` alias on the aiself gateway.
+3. Kimi K3 (`kimi-k3`) uses Chat Completions.
+
+The shared transport policy owns these three slots. Existing settings
+may choose a Claude variant only. Legacy model lists, historical
 workspace metadata and vision-specific credentials cannot reorder the slots.
 An unconfigured gateway cannot silently activate an independent route.
 Feature enablement, mock adapters and explicit no-inference modes stay local.
@@ -26,7 +29,11 @@ Keep the same references, order and authority for each eligible attempt.
 Never fall through to text-only when pixels are required.
 
 V3 uses this as foundation infrastructure. Specialized modules retain their own
-view and body contracts. V2 retains its own Claude checkpoints and assets.
+view and body contracts. V2 retains its own checkpoints, selected template
+and reference assets. Legacy Claude configuration names identify the V2
+controller. Each new stage starts with Astra. Once Claude takes over a
+stage, its compressed continuation stays within that stage's time budget
+and leaves time for Kimi. Report the actual model for each attempt.
 No image request, storage, billing or task recovery policy belongs to the
 thinking route. Offline acceptance uses stubbed transports and covers first
 success, each failure boundary, exhaustion, terminal errors, reference

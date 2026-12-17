@@ -16,7 +16,15 @@ import httpx
 API_ROOT = "http://127.0.0.1:8020"
 SETTINGS_PATH = "/api/v2/runtime/model-settings"
 REVIEW_STATUS_PATH = "/api/v2/review-agent/status"
-FALLBACK_QUEUE = ["kimi-k3", "gpt-6.1-sol"]
+
+
+def _fallback_queue(settings: dict) -> list[str]:
+    models = settings.get("claude_orchestrator_fallback_models")
+    if (settings.get("claude_orchestrator_model") != "gpt-6.3-astra"
+            or not isinstance(models, list) or len(models) != 2
+            or not str(models[0]).startswith("claude-") or models[1] != "kimi-k3"):
+        raise RuntimeError("v2_unexpected_thinking_route")
+    return models
 
 
 def _read_env(path: Path) -> dict[str, str]:
@@ -99,15 +107,16 @@ def main() -> int:
 
     with httpx.Client(timeout=15.0, trust_env=False) as client:
         before = _request(client, "GET", SETTINGS_PATH, secret=request_secret, user_id=request_user_id)
+        fallback_queue = _fallback_queue(before)
         update = _request(client, "POST", SETTINGS_PATH, secret=request_secret, user_id=request_user_id, json_body={
-            "claude_orchestrator_fallback_models": FALLBACK_QUEUE,
+            "claude_orchestrator_fallback_models": fallback_queue,
         })
         review_status = _request(client, "GET", REVIEW_STATUS_PATH, secret=request_secret, user_id=request_user_id)
 
     expected_primary = update.get("claude_orchestrator_multimodal_model") or update.get("claude_orchestrator_model")
-    expected_queue = [expected_primary, *FALLBACK_QUEUE]
-    if not isinstance(expected_primary, str) or not expected_primary.startswith("claude-"):
-        raise RuntimeError("v2_claude_primary_not_configured")
+    expected_queue = [expected_primary, *fallback_queue]
+    if expected_primary != "gpt-6.3-astra":
+        raise RuntimeError("v2_astra_primary_not_configured")
     if review_status.get("model_queue") != expected_queue:
         raise RuntimeError("v2_review_queue_sync_mismatch")
     for key, value in before.items():
@@ -116,7 +125,7 @@ def main() -> int:
 
     runtime_path = Path(data_dir).expanduser().resolve() / "runtime_model_settings.json"
     runtime = json.loads(runtime_path.read_text(encoding="utf-8"))
-    if runtime.get("claude_orchestrator_fallback_models") != FALLBACK_QUEUE:
+    if runtime.get("claude_orchestrator_fallback_models") != fallback_queue:
         raise RuntimeError("v2_persisted_review_queue_mismatch")
 
     print("SAFE_V2_REVIEW_QUEUE_SYNC=" + json.dumps({

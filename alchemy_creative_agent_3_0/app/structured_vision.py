@@ -12,6 +12,7 @@ from typing import Any, Callable, TypeVar
 import httpx
 
 from render_bridge_primary.thinking_images import prepare_image
+from render_bridge_primary.thinking_responses import json_request, response_text
 from render_bridge_primary.thinking_models import GPT, retryable, thinking_candidates
 
 T = TypeVar("T")
@@ -71,9 +72,13 @@ def _request_once(*, api_key: str, base_url: str, protocol: str, model: str, tim
         body["max_tokens"] = max_tokens
         if schema:
             body["system"] = "Return only a JSON object conforming to this schema: " + json.dumps(schema, ensure_ascii=False)
+    elif model == GPT:
+        endpoint += "/responses"
+        instructions = "Return only a JSON object conforming to this schema: " + json.dumps(schema, ensure_ascii=False) if schema else ""
+        body = json_request(body["messages"][0]["content"], max_tokens=max_tokens, instructions=instructions)
     else:
         endpoint += "/chat/completions"
-        body["max_completion_tokens" if model == GPT else "max_tokens"] = max_tokens
+        body["max_tokens"] = max_tokens
         body["response_format"] = {"type": "json_object"}
         if schema:
             body["messages"].insert(0, {"role": "system", "content":
@@ -106,6 +111,8 @@ def _request_once(*, api_key: str, base_url: str, protocol: str, model: str, tim
             if data.get("stop_reason") == "refusal" or any(p.get("type") == "refusal" for p in data["content"]):
                 raise PermissionError("visual inference refused")
             return "".join(p["text"] for p in data["content"] if p.get("type") == "text")
+        if model == GPT:
+            return response_text(data)
         choice = data["choices"][0]
         if choice.get("finish_reason") == "content_filter" or choice["message"].get("refusal"):
             raise PermissionError("visual inference refused")
