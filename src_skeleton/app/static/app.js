@@ -11790,6 +11790,9 @@ function v3RecoveryProgressPresentation(job, attempt, { statusReadFailed = false
       type: "warning",
     };
   }
+  if (status === "generating" && job?.metadata?.canvas_recovery_active === true) {
+    return { stageKey: "regenerating", detail: "上游返回的画布尺寸不符，正在按原要求重新生成这一张。", type: "info" };
+  }
   if (status === "finalizing") {
     const phase = job?.metadata?.review_stage;
     if (phase === "replanning") {

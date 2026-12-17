@@ -66,6 +66,13 @@ for (const [surface, source, names] of [
     assert.equal(progress(pending, 5).stageKey, "billing");
   });
 
+  test(`${surface} reports canvas recovery only for an active server execution`, () => {
+    const progress = progressHelpers(source, names).resolveProgress;
+    assert.equal(progress({status: "generating", metadata: {canvas_recovery_active: true}}, 1).stageKey, "regenerating");
+    assert.equal(progress({status: "generating", metadata: {canvas_recovery_active: false}}, 1).stageKey, "recovering");
+    assert.equal(progress({status: "finalizing", metadata: {canvas_recovery_active: true, review_stage: "reviewing"}}, 1).stageKey, "reviewing");
+  });
+
   test(`${surface} V3 polling backs off while preserving the base observation window`, () => {
     const helpers = progressHelpers(source, names);
     assert.equal(helpers.resolveDelay(1), 1200);

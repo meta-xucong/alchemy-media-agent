@@ -5,9 +5,12 @@ import asyncio
 import base64
 import hashlib
 import mimetypes
+import os
 import re
 import sqlite3
 import time
+from contextlib import contextmanager
+from threading import Lock
 from dataclasses import replace
 from pathlib import Path
 
@@ -336,6 +339,8 @@ def _projection(result):
     projection = {"route": result.route, "state": result.state, "reason": result.reason,
                   "origin_key": result.origin_key, "execution_key": result.execution_key,
                   "task_id": result.task_id, "receipt_id": result.receipt_id}
+    if result.provenance.get("v3_canvas_route", {}).get("mode") == "recovery":
+        projection["canvas_recovered"] = True
     if result.provenance.get("canvas"):
         projection["canvas"] = result.provenance["canvas"]
     rejection = result.provenance.get("capability_rejection")
@@ -404,6 +409,16 @@ def resumable_project_batch(record, output_store):
     expected = [f"{job}:{plan.asset_id}:{priorities[plan.asset_id]}:0:0"
                 for plan in record.planning_result.generation_plans]
     units = PrimaryTransport.read_batch(settings, "v3", owner, job + ":")
+    for key in tuple(units):
+        if not key.endswith(":canvas"):
+            continue
+        child = units.pop(key)
+        parent_key = key.removesuffix(":canvas")
+        parent = units.get(parent_key)
+        if (parent is None or parent.route != "bridge" or parent.reason != "bridge_canvas_mismatch"
+                or child.route != "api" or child.provenance.get("v3_canvas_route", {}).get("mode") != "recovery"):
+            return False
+        units[parent_key] = child
     if len(set(expected)) != len(expected) or set(units) != set(expected[:len(units)]):
         return False
     outputs = {item.output_id: item for item in output_store.list_by_job(job)}
@@ -420,7 +435,9 @@ def resumable_project_batch(record, output_store):
                     or not _bound_original(original, result, job)):
                 return False
         elif index != len(units) - 1 or not (
-            (result.route == "api" and result.state == "api_ready")
+            (result.route == "api" and (result.state == "api_ready" or
+                (result.state == "api_execution_unknown" and result.image is not None
+                 and result.provenance.get("v3_canvas_route"))))
             or (result.route == "bridge" and (
                 result.state == "preflight" or _bridge_waiting(result)
                 or (result.state == "artifacts_ready" and result.image is not None)
@@ -438,7 +455,7 @@ async def retire_checkpoint(app_request, record):
         return False
     transport = PrimaryTransport(PrimarySettings.from_env(product="v3"))
     try:
-        request = request_for(app_request, transport)
+        request = _checkpoint_unit(request_for(app_request, transport), record.metadata[PROVENANCE])
         # No resolve/network here: cleanup must not admit an unbound task.
         result = transport.cached_result(request)
         if result is None:
@@ -449,7 +466,54 @@ async def retire_checkpoint(app_request, record):
         await transport.close()
 
 
-async def generate(app_request, legacy_generate, output_store, *, poll_budget_seconds=None):
+_canvas_active = set()
+_canvas_active_lock = Lock()
+
+
+@contextmanager
+def _canvas_activity(owner_id, job_id, unit_id, active):
+    """A claimed request is only called 'generating' while this process is sending it."""
+    key = (owner_id, job_id, unit_id)
+    if active:
+        with _canvas_active_lock:
+            _canvas_active.add(key)
+    try:
+        yield
+    finally:
+        if active:
+            with _canvas_active_lock:
+                _canvas_active.discard(key)
+
+
+def canvas_recovery_active(owner_id, job_id):
+    with _canvas_active_lock:
+        return any(owner == owner_id and job == job_id for owner, job, _ in _canvas_active)
+
+
+def _canvas_child(request):
+    return replace(request, unit_id=request.unit_id + ":canvas")
+
+
+def _checkpoint_unit(request, provenance):
+    if provenance.get("canvas_recovered"):
+        return _canvas_child(request)
+    return request
+
+
+def _canvas_result(result):
+    image = result.image
+    provenance = _projection(result)
+    return ImageGenerationResult(
+        provider="openai_gpt_image", model=result.provenance["v3_canvas_route"]["model"],
+        outputs=[{"b64_json": base64.b64encode(image.content).decode("ascii"),
+                  "mime_type": image.mime_type, "format": image.mime_type.split("/")[-1],
+                  "width": image.width, "height": image.height, PROVENANCE: provenance}],
+        raw_response_summary={PROVENANCE: provenance},
+    )
+
+
+async def generate(app_request, legacy_generate, output_store, *, poll_budget_seconds=None,
+                   canvas_provider_factory=None):
     from render_bridge_primary import PrimarySettings, PrimaryTransport, PrimaryError
     from render_bridge_primary.http import BridgeError
     from render_bridge_primary.core import confirmed_pre_tool_failure
@@ -483,6 +547,14 @@ async def generate(app_request, legacy_generate, output_store, *, poll_budget_se
                 capabilities = None
         request = request_for(app_request, transport, capabilities=capabilities)
         context = dict(app_request.prompt_plan.variables.get(CONTEXT) or {})
+        certified = None
+        needs_native_canvas = False
+        if settings.enabled and canvas_provider_factory and os.environ.get("ALCHEMY_V3_CERTIFIED_CANVAS"):
+            from .certified_canvas import canvas_policy, certified_request, requires_native_canvas
+
+            policy = canvas_policy()
+            needs_native_canvas = requires_native_canvas(request, policy)
+            certified = certified_request(app_request, request, canvas_provider_factory(), policy)
         async with _gate_for(settings, app_request) as gate:
             gate.assert_current()
             owned_batch = transport.bindings_for("v3", request.owner_id, context["job_id"] + ":")
@@ -490,6 +562,13 @@ async def generate(app_request, legacy_generate, output_store, *, poll_budget_se
             if not bound and _existing_without_binding(output_store, request):
                 raise _error("bridge_checkpoint_binding_missing")
             use_legacy = not settings.enabled and not bound and not owned_batch
+            if not bound and not use_legacy:
+                if needs_native_canvas and not certified:
+                    raise _error("v3_canvas_route_not_certified", provider="api",
+                                 message="No certified renderer is available for this canvas and reference mode. No image was requested.",
+                                 api_transport_outcome={"request_state": "not_submitted", "retryability": "never"})
+                if certified:
+                    transport.prepare_v3_canvas(request, certified[0])
             result = None if use_legacy else await transport.resolve(request)
         if use_legacy:
             return await legacy_generate(app_request)
@@ -512,9 +591,25 @@ async def generate(app_request, legacy_generate, output_store, *, poll_budget_se
                     result = await transport.resolve(request, existing_only=True, expected_task_id=result.task_id)
             except TimeoutError:
                 pass
+        if result.route == "bridge" and result.reason == "bridge_canvas_mismatch":
+            child = _canvas_child(request)
+            async with _gate_for(settings, app_request) as gate:
+                gate.assert_current()
+                recovery = transport.cached_result(child)
+                if (recovery is None and certified and certified[0]["mode"] == "recovery"
+                        and output_store.get_output(output_id(_projection(result))) is None):
+                    recovery = transport.prepare_v3_canvas(child, certified[0], recovery_parent=request)
+                if recovery is not None:
+                    request, result = child, recovery
         provenance = _projection(result)
-        if result.route == "bridge" and result.reason in CANVAS_ERRORS:
-            raise _error(result.reason, provenance, message=CANVAS_ERRORS[result.reason])
+        if result.reason in CANVAS_ERRORS:
+            raise _error(result.reason, provenance, provider="api" if result.route == "api" else "render_bridge",
+                         message=CANVAS_ERRORS[result.reason],
+                         api_transport_outcome={"request_state": "terminal_failed", "retryability": "never"})
+        if result.route == "api" and result.reason == "v3_canvas_invalid_output":
+            raise _error(result.reason, provenance, provider="api",
+                         message="The image bytes could not be verified. The request was not repeated.",
+                         api_transport_outcome={"request_state": "terminal_failed", "retryability": "never"})
         if result.route == "bridge" and provenance.get("attention_code") in _BRIDGE_STOP_ATTENTION:
             from app.integrations.render_bridge.attention import MESSAGES
 
@@ -538,6 +633,13 @@ async def generate(app_request, legacy_generate, output_store, *, poll_budget_se
                 raise _error("bridge_wait_budget_exhausted", provenance)
             raise _error(result.state, provenance)
         if result.route == "api":
+            canvas_route = result.provenance.get("v3_canvas_route")
+            if canvas_route and result.image is not None:
+                return _canvas_result(result)
+            if canvas_route and result.state == "api_ready" and (not certified or canvas_route != certified[0]):
+                raise _error("v3_canvas_route_not_certified", provenance, provider="api",
+                             message="The certified canvas route is no longer enabled. No image was requested.",
+                             api_transport_outcome={"request_state": "not_submitted", "retryability": "never"})
             previous = stored_failure(result)
             if previous:
                 code, outcome = previous
@@ -551,8 +653,11 @@ async def generate(app_request, legacy_generate, output_store, *, poll_budget_se
                         message="The API may already have accepted this request, so automatic retry is disabled.",
                     )
             try:
-                with claimed_image_execution(result.execution_key):
-                    response = await legacy_generate(app_request)
+                with claimed_image_execution(result.execution_key), _canvas_activity(
+                    request.owner_id, context["job_id"], request.unit_id,
+                    bool(canvas_route and canvas_route["mode"] == "recovery"),
+                ):
+                    response = await legacy_generate(certified[1] if canvas_route else app_request)
             except asyncio.CancelledError as exc:
                 failure_code, api_outcome = _api_failure_outcome(exc)
                 raise _error(
@@ -575,6 +680,26 @@ async def generate(app_request, legacy_generate, output_store, *, poll_budget_se
                     api_error_type=exc.__class__.__name__,
                     api_transport_outcome=api_outcome,
                 ) from None
+            if canvas_route:
+                from .certified_canvas import checked_output
+                from render_bridge_primary.core import OriginalImage
+
+                checked, canvas = checked_output(
+                    response.outputs[0] if len(response.outputs) == 1 else {},
+                    request.canvas, canvas_route["size"], canvas_route["mime_type"],
+                )
+                async with _gate_for(settings, app_request) as gate:
+                    gate.assert_current()
+                    if checked is None:
+                        failure = "bridge_canvas_mismatch" if canvas else "v3_canvas_invalid_output"
+                        result = transport.finish_v3_canvas_api(request, canvas, failure=failure)
+                        raise _error(failure, _projection(result), provider="api",
+                                     message=CANVAS_ERRORS.get(failure, "The image bytes could not be verified."),
+                                     api_transport_outcome={"request_state": "terminal_failed", "retryability": "never"})
+                    image = OriginalImage(base64.b64decode(checked["b64_json"]), checked["mime_type"],
+                                          checked["width"], checked["height"])
+                    result = transport.finish_v3_canvas_api(request, canvas, image=image)
+                return _canvas_result(result)
             if len(response.outputs) != 1 or not response.outputs[0].get("b64_json"):
                 raise _error(
                     "api_output_contract_invalid", provenance, provider="api",
@@ -606,7 +731,7 @@ async def checkpoint(app_request, record):
         return
     transport = PrimaryTransport(PrimarySettings.from_env(product="v3"))
     try:
-        request = request_for(app_request, transport)
+        request = _checkpoint_unit(request_for(app_request, transport), provenance)
         result = transport.cached_result(request)
         if not _bound_original(record, result, app_request.prompt_plan.variables[CONTEXT]["job_id"]):
             raise _error("bridge_checkpoint_not_current")
@@ -622,19 +747,29 @@ async def checkpoint(app_request, record):
         await transport.close()
 
 
-async def assert_bridge_checkpoint_current(app_request, output_store=None):
+async def assert_bridge_checkpoint_current(app_request, output_store=None, *, provenance=None):
     """Reconcile the durable cancellation latch without submitting a new unit."""
     from render_bridge_primary import PrimarySettings, PrimaryTransport, PrimaryError
 
     settings = PrimarySettings.from_env(product="v3")
     transport = PrimaryTransport(settings)
     try:
-        request = request_for(app_request, transport)
+        request = _checkpoint_unit(request_for(app_request, transport), provenance or {})
         async with _gate_for(settings, app_request) as gate:
             gate.assert_current()
         if not transport.has_unit(request):
             raise _error("bridge_checkpoint_binding_missing")
-        result = await transport.resolve(request)
+        result = (transport.cached_result(request) if (provenance or {}).get("reason") == "v3_certified_canvas"
+                  else await transport.resolve(request))
+        if result is None:
+            raise _error("bridge_checkpoint_binding_missing")
+        if result.route == "api" and result.provenance.get("v3_canvas_route"):
+            if result.state in {"api_execution_unknown", "api_completed"} and result.image is not None:
+                return
+            native = output_store.get_output(output_id(_projection(result))) if output_store is not None else None
+            if native is not None and _durable_original(native, result, app_request.prompt_plan.variables[CONTEXT]["job_id"]):
+                return
+            raise _error("bridge_checkpoint_not_current", _projection(result))
         if result.route != "bridge":
             raise _error("bridge_checkpoint_not_current", _projection(result))
         if result.image is None:

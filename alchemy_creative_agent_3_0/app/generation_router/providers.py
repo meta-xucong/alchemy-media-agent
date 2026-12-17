@@ -1382,9 +1382,15 @@ class ProductionImageGenerationProvider(GenerationProvider):
                         refine_round=int(request.metadata.get("refine_round") or 0),
                         retry_attempt=retry_attempt,
                     )
-            if bridge_provenance.get("route") == "bridge":
+            must_check_canvas_checkpoint = (
+                bridge_provenance.get("route") == "bridge"
+                or bridge_provenance.get("reason") == "v3_certified_canvas"
+            )
+            if must_check_canvas_checkpoint:
                 from .bridge_primary import assert_bridge_checkpoint_current
-                _run_async_blocking(assert_bridge_checkpoint_current(app_request, self.output_store), timeout_seconds=15.0)
+                _run_async_blocking(assert_bridge_checkpoint_current(
+                    app_request, self.output_store, provenance=bridge_provenance,
+                ), timeout_seconds=15.0)
             record = self.output_store.save_base64_output(
                 job_id=job_id,
                 candidate_id=candidate_id,
@@ -1396,7 +1402,10 @@ class ProductionImageGenerationProvider(GenerationProvider):
                 # Native checkpoints and the server-owned primary transport
                 # journal can resume identity; renderer payloads cannot.
                 output_id=checkpoint_output_id or None,
-                **({"preserve_original_bytes": True} if bridge_provenance.get("route") == "bridge" else {}),
+                **({"preserve_original_bytes": True} if (
+                    bridge_provenance.get("route") == "bridge" or bridge_provenance.get("canvas")
+                    and bridge_provenance.get("reason") == "v3_certified_canvas"
+                ) else {}),
                 **({"include_content_hash": False} if (
                     bridge_provenance
                     or self.provider_name == "render_bridge_receipt_provider"
@@ -1501,8 +1510,10 @@ class ProductionImageGenerationProvider(GenerationProvider):
             if bridge_provenance:
                 from .bridge_primary import checkpoint
                 _run_async_blocking(checkpoint(app_request, record), timeout_seconds=15.0)
-                if bridge_provenance.get("route") == "bridge":
-                    _run_async_blocking(assert_bridge_checkpoint_current(app_request, self.output_store), timeout_seconds=15.0)
+                if must_check_canvas_checkpoint:
+                    _run_async_blocking(assert_bridge_checkpoint_current(
+                        app_request, self.output_store, provenance=bridge_provenance,
+                    ), timeout_seconds=15.0)
                 record = self.output_store.update_metadata(record.output_id, {"render_bridge_primary_checkpoint_complete": True}) or record
                 try:
                     from .bridge_primary import retire_checkpoint
@@ -1708,6 +1719,7 @@ class ProductionImageGenerationProvider(GenerationProvider):
             legacy_generate,
             self.output_store,
             poll_budget_seconds=self._app_provider_poll_budget_seconds(app_request),
+            canvas_provider_factory=lambda: self._app_provider(provider_name),
         )
 
     def _run_app_provider_with_timeout_retry(
@@ -1965,6 +1977,11 @@ class ProductionImageGenerationProvider(GenerationProvider):
                 result["route"] = route
             if reason and safe_code.fullmatch(reason):
                 result["route_reason"] = reason
+            canvas = provenance.get("canvas")
+            if reason == "bridge_canvas_mismatch" and isinstance(canvas, dict):
+                fields = ("target_width", "target_height", "native_width", "native_height")
+                if all(type(canvas.get(k)) is int and 0 < canvas[k] <= 100_000 for k in fields):
+                    result["canvas_mismatch"] = {k: canvas[k] for k in fields}
             rejection = provenance.get("capability_rejection")
             if isinstance(rejection, dict):
                 safe_rejection = {}

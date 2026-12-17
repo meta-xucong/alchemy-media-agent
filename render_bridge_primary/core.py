@@ -365,16 +365,73 @@ class PrimaryTransport:
                 db.execute('UPDATE units SET state=?,data=?,image=COALESCE(?,image) WHERE key=?',
                            (state, _json(data), image, key))
 
-    def _start(self, request):
+    def _start(self, request, *, v3_canvas_recovery=None, v3_canvas_route=None):
         data = dict(product=request.product, owner_hash=_hash(request.owner_id.encode()), unit_id=request.unit_id, route='bridge', state='preflight', reason='bridge_primary', origin_key='rb_'+request.key,
                     execution_key=request.execution_key, endpoint=self.settings.base_url,
                     workspace=self.settings.workspace, profile=self.settings.profile)
         if request.product == 'v2':
             data['identity_version'] = 'v2_plain_v1'
+        if v3_canvas_recovery is not None:
+            data['v3_canvas_recovery'] = v3_canvas_recovery
+        if v3_canvas_route is not None:
+            data.update(route='api', state='api_ready', reason='v3_certified_canvas')
+            data['v3_canvas_route'] = v3_canvas_route
         with self._db() as db:
             db.execute('INSERT OR IGNORE INTO units(key,digest,state,data) VALUES(?,?,?,?)',
-                       (request.key,request.digest,'preflight',_json(data)))
+                       (request.key,request.digest,data['state'],_json(data)))
         return self._read(request)
+
+    def prepare_v3_canvas(self, request, contract, *, recovery_parent=None):
+        """Bind a new V3 unit under the existing per-job admission gate.
+
+        The original Bridge failure is never rewritten. The recovery is a
+        sibling with its own claim and a deterministic, single logical slot.
+        """
+        if request.product != 'v3' or request.canvas is None:
+            raise PrimaryError('bridge_invalid_canvas_binding')
+        if recovery_parent is not None:
+            old = self._read(recovery_parent)
+            if old is None:
+                return None
+            data = json.loads(old['data'])
+            if (recovery_parent.product != 'v3' or recovery_parent.owner_id != request.owner_id
+                    or request.unit_id != recovery_parent.unit_id + ':canvas'
+                    or data.get('v3_canvas_recovery') != contract
+                    or old['state'] != 'failed' or data.get('route') != 'bridge'
+                    or data.get('reason') != 'bridge_canvas_mismatch'
+                    or not all(data.get(name) for name in ('task_id', 'receipt_id', 'attempt_id', 'canvas'))
+                    or any(data.get(name) for name in ('cancel_requested', 'registration_ref', 'image', 'cache_retired'))
+                    or old['image'] is not None):
+                return None
+        if recovery_parent is None and contract['mode'] == 'recovery':
+            return self._result(self._start(request, v3_canvas_recovery=contract))
+        binding = self._start(request, v3_canvas_route=contract)
+        return self._result(binding)
+
+    def finish_v3_canvas_api(self, request, canvas, *, image=None, failure=None):
+        """Persist the verified return before V3 starts publication."""
+        key = self._key(request)
+        with self._db() as db:
+            db.execute('BEGIN IMMEDIATE')
+            row = db.execute('SELECT * FROM units WHERE key=?', (key,)).fetchone()
+            if not row or row['digest'] != request.digest:
+                raise PrimaryError('bridge_invalid_canvas_binding')
+            data = json.loads(row['data'])
+            if (data.get('route') != 'api' or not data.get('v3_canvas_route')
+                    or row['state'] != 'api_execution_unknown' or data.get('cancel_requested')
+                    or row['image'] is not None):
+                raise PrimaryError('bridge_checkpoint_not_current')
+            data['canvas'] = canvas
+            if failure:
+                data.update(state='failed', reason=failure)
+                content = None
+            else:
+                data['image'] = dict(mime_type=image.mime_type, width=image.width, height=image.height,
+                                     size=len(image.content))
+                content = image.content
+            db.execute('UPDATE units SET state=?,data=?,image=? WHERE key=?',
+                       (data['state'], _json(data), content, key))
+            return self._result(db.execute('SELECT * FROM units WHERE key=?', (key,)).fetchone())
 
     @classmethod
     def read_batch(cls, settings, product, owner_id, unit_prefix):
@@ -406,7 +463,7 @@ class PrimaryTransport:
         if row['image'] is not None and not data.get('cancel_requested'):
             meta=data['image']; image=OriginalImage(bytes(row['image']),meta['mime_type'],meta['width'],meta['height'])
         provenance={k:v for k,v in data.items() if k in {'product','profile','route','state','reason','origin_key','execution_key','task_id','receipt_id','attempt_id','image','queue_active_count','queue_limit','queue_observed_at','capability_rejection'}}
-        for field in (*_BRIDGE_DIAGNOSTIC_FIELDS, 'api_http_status', 'api_not_submitted', 'canvas'):
+        for field in (*_BRIDGE_DIAGNOSTIC_FIELDS, 'api_http_status', 'api_not_submitted', 'canvas', 'v3_canvas_route'):
             if field in data:
                 provenance[field] = data[field]
         deadline = (data.get('payload') or {}).get('deadline')

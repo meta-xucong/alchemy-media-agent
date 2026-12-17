@@ -1732,3 +1732,233 @@ def test_ack_maintenance_retires_only_explicit_completed_checkpoint_without_resu
     assert rig.client.calls == 1 and not rig.api_calls
     again = rig.provider.generate(rig.request)
     assert again.candidates[0].metadata['output_id'] == record.output_id
+
+
+
+def _canvas_fixture(rig, monkeypatch, *, mode, returned=(864, 1536), api_error=None):
+    import json
+    from app.config import settings
+    from app.providers.base import current_image_execution
+    from app.providers.openai_image import OpenAIGPTImageProvider
+
+    monkeypatch.setattr(settings, "openai_api_key", "fixture")
+    monkeypatch.setattr(settings, "openai_base_url", "https://fixture.invalid/v1")
+    monkeypatch.setattr(settings, "openai_image_transport_profile", OpenAIGPTImageProvider._STANDARD_TRANSPORT_PROFILE)
+    monkeypatch.setenv("ALCHEMY_V3_CERTIFIED_CANVAS", json.dumps({
+        "mode": mode, "endpoint": "https://fixture.invalid/v1", "model": "gpt-image-2",
+        "profile": OpenAIGPTImageProvider._STANDARD_TRANSPORT_PROFILE,
+        "generation_sizes": ["864x1536"], "edit_sizes": [], "max_references": 0,
+        "strict_ratios": ["9:16"],
+    }))
+    provider = OpenAIGPTImageProvider(model="gpt-image-2")
+    wire_calls = []
+
+    def pixels(size):
+        buffer = BytesIO()
+        Image.new("RGB", size).save(buffer, format="PNG")
+        return buffer.getvalue()
+
+    rig.client.content = pixels((887, 1774))
+    bridge_receipt = rig.client.receipt
+
+    async def receipt(rid):
+        return {**await bridge_receipt(rid), "dimensions": {"width": 887, "height": 1774}}
+
+    async def fake_generate(request):
+        wire = provider._image_post_kwargs(request.prompt_plan)
+        wire_calls.append((wire["size"], current_image_execution()))
+        if api_error:
+            raise api_error
+        return ImageGenerationResult(provider="mock", model="mock", outputs=[{
+            "b64_json": base64.b64encode(pixels(returned)).decode(),
+            "mime_type": "image/png", "width": 864, "height": 1536,
+        }])
+
+    monkeypatch.setattr(rig.client, "receipt", receipt)
+    monkeypatch.setattr(provider, "generate", fake_generate)
+    monkeypatch.setattr(rig.provider, "_app_provider", lambda _: provider)
+    rig.request.metadata.update(user_input="Poster, 9:16", requested_image_aspect_ratio="9:16")
+    return wire_calls
+
+
+@pytest.mark.parametrize("mode,bridge_calls", [("primary", 0), ("recovery", 1)])
+def test_v3_certified_canvas_one_wire_request_and_reuses_output(rig, monkeypatch, mode, bridge_calls):
+    calls = _canvas_fixture(rig, monkeypatch, mode=mode)
+    first = rig.provider.generate(rig.request)
+    second = rig.provider.generate(rig.request)
+    output_id = first.candidates[0].metadata["output_id"]
+    assert output_id == second.candidates[0].metadata["output_id"]
+    record = rig.store.get_output(output_id)
+    assert (record.width, record.height) == (864, 1536)
+    assert len(calls) == 1 and calls[0][0] == "864x1536" and calls[0][1]
+    assert rig.client.calls == bridge_calls and rig.client.acks == []
+    evidence = record.metadata[adapter.PROVENANCE]
+    assert bool(evidence.get("canvas_recovered")) is (mode == "recovery")
+    assert calls[0][1] == evidence["execution_key"]
+    with rig.transport_type(rig.cfg, client=rig.client)._db() as db:
+        rows = list(db.execute("SELECT state,data FROM units ORDER BY rowid"))
+    assert [r["state"] for r in rows] == (["failed", "api_completed"] if bridge_calls else ["api_completed"])
+    if bridge_calls:
+        assert '"reason":"bridge_canvas_mismatch"' in rows[0]["data"]
+
+
+@pytest.mark.parametrize("returned,error_code", [
+    ((887, 1774), "bridge_canvas_mismatch"),
+    ((1080, 1920), "bridge_canvas_mismatch"),  # certificate is for an actual 864x1536 raster
+])
+def test_v3_certified_canvas_rejects_echoed_size_without_replaying(rig, monkeypatch, returned, error_code):
+    calls = _canvas_fixture(rig, monkeypatch, mode="recovery", returned=returned)
+    for _ in range(2):
+        with pytest.raises(ProviderRuntimeError) as exc:
+            rig.provider.generate(rig.request)
+        assert exc.value.detail["failure_code"] == error_code
+        assert exc.value.detail["transport_outcome"]["request_state"] == "terminal_failed"
+    assert rig.client.calls == len(calls) == 1
+    assert not rig.store.list_by_job(rig.request.metadata["job_id"])
+    assert not rig.client.acks
+
+
+def test_v3_certified_canvas_timeout_does_not_resend_or_fall_back(rig, monkeypatch):
+    calls = _canvas_fixture(rig, monkeypatch, mode="recovery", api_error=TimeoutError())
+    for _ in range(2):
+        with pytest.raises(ProviderRuntimeError) as exc:
+            rig.provider.generate(rig.request)
+        assert exc.value.detail["failure_code"] == "api_execution_unknown"
+    assert rig.client.calls == len(calls) == 1
+    assert rig.client.acks == []
+
+
+def test_v3_new_certificate_does_not_reopen_an_old_failed_job(rig, monkeypatch):
+    calls = _canvas_fixture(rig, monkeypatch, mode="recovery")
+    cert = __import__("os").environ["ALCHEMY_V3_CERTIFIED_CANVAS"]
+    monkeypatch.delenv("ALCHEMY_V3_CERTIFIED_CANVAS")
+    with pytest.raises(ProviderRuntimeError, match="requested aspect ratio"):
+        rig.provider.generate(rig.request)
+    monkeypatch.setenv("ALCHEMY_V3_CERTIFIED_CANVAS", cert)
+    with pytest.raises(ProviderRuntimeError, match="requested aspect ratio"):
+        rig.provider.generate(rig.request)
+    assert rig.client.calls == 1 and calls == []
+
+def test_v3_strict_canvas_never_uses_hint_only_bridge_if_native_size_unavailable(rig, monkeypatch):
+    import json
+    import os
+
+    calls = _canvas_fixture(rig, monkeypatch, mode="primary")
+    cert = json.loads(os.environ["ALCHEMY_V3_CERTIFIED_CANVAS"])
+    cert["generation_sizes"] = ["1024x1536"]
+    monkeypatch.setenv("ALCHEMY_V3_CERTIFIED_CANVAS", json.dumps(cert))
+    with pytest.raises(ProviderRuntimeError) as exc:
+        rig.provider.generate(rig.request)
+    assert exc.value.detail["failure_code"] == "v3_canvas_route_not_certified"
+    assert exc.value.detail["transport_outcome"]["request_state"] == "not_submitted"
+    assert rig.client.calls == 0 and calls == []
+
+
+def test_v3_certified_canvas_exact_pixel_delivery_only_resizes_same_ratio(rig, monkeypatch):
+    calls = _canvas_fixture(rig, monkeypatch, mode="primary")
+    rig.request.metadata.update(user_input="Poster at 1080x1920 pixels")
+    result = rig.provider.generate(rig.request)
+    output = rig.store.get_output(result.candidates[0].metadata["output_id"])
+    assert (output.width, output.height) == (1080, 1920)
+    assert calls[0][0] == "864x1536" and rig.client.calls == 0
+    facts = output.metadata[adapter.PROVENANCE]["canvas"]
+    assert (facts["native_width"], facts["native_height"]) == (864, 1536)
+    assert facts["resized"] is True
+
+
+@pytest.mark.parametrize("editing", [False, True])
+def test_v3_canvas_uses_numeric_size_in_real_sdk_http_body(rig, tmp_path, monkeypatch, editing):
+    import json
+    import os
+    import httpx
+    from app.providers.openai_image import OpenAIGPTImageProvider
+
+    _canvas_fixture(rig, monkeypatch, mode="primary")
+    config = json.loads(os.environ["ALCHEMY_V3_CERTIFIED_CANVAS"])
+    config.update(edit_sizes=["864x1536"], max_references=1)
+    monkeypatch.setenv("ALCHEMY_V3_CERTIFIED_CANVAS", json.dumps(config))
+    provider = OpenAIGPTImageProvider(model="gpt-image-2")
+    app_request = rig.provider._build_app_request(rig.request)[0]
+    if editing:
+        reference = tmp_path / "reference.png"
+        reference.write_bytes(rig.client.content)
+        app_request.asset_plan = {"assets": [{"provider_input_mode": "reference_image",
+                                              "storage_path": str(reference)}]}
+    wire = []
+    stream = BytesIO()
+    Image.new("RGB", (864, 1536)).save(stream, format="PNG")
+    encoded = base64.b64encode(stream.getvalue()).decode()
+
+    def handler(request):
+        body = request.read()
+        wire.append((request.url.path, request.headers.get("x-client-request-id")))
+        if editing:
+            assert request.url.path == "/v1/images/edits"
+            assert b'name="size"' in body and b'864x1536' in body
+            assert b'filename="reference.png"' in body
+        else:
+            assert request.url.path == "/v1/images/generations"
+            assert json.loads(body)["size"] == "864x1536"
+        return httpx.Response(200, json={"data": [{"b64_json": encoded}]})
+
+    monkeypatch.setattr(provider, "_gateway_managed_transport_client",
+                        lambda **kw: httpx.AsyncClient(transport=httpx.MockTransport(handler)))
+    result = asyncio.run(adapter.generate(
+        app_request, provider.generate, rig.store, canvas_provider_factory=lambda: provider,
+    ))
+    assert len(wire) == 1 and wire[0][1] and rig.client.calls == 0
+    assert (result.outputs[0]["width"], result.outputs[0]["height"]) == (864, 1536)
+
+
+
+def test_v3_canvas_recovery_separate_claim_survives_an_interrupted_product_write(rig, monkeypatch):
+    calls = _canvas_fixture(rig, monkeypatch, mode="recovery")
+    app_request = rig.provider._build_app_request(rig.request)[0]
+    provider = rig.provider._app_provider("openai_gpt_image")
+    first = asyncio.run(adapter.generate(
+        app_request, provider.generate, rig.store, canvas_provider_factory=lambda: provider,
+    ))
+    assert rig.store.list_by_job(rig.request.metadata["job_id"]) == []
+    monkeypatch.delenv("ALCHEMY_V3_CERTIFIED_CANVAS")
+    second = asyncio.run(adapter.generate(
+        app_request, provider.generate, rig.store, canvas_provider_factory=lambda: provider,
+    ))
+    assert first.outputs[0] == second.outputs[0]
+    assert rig.client.calls == len(calls) == 1
+    assert second.outputs[0][adapter.PROVENANCE]["canvas_recovered"] is True
+
+
+def test_v3_canvas_recovery_concurrent_observer_cannot_claim_again(rig, monkeypatch):
+    calls = _canvas_fixture(rig, monkeypatch, mode="recovery")
+    app_request = rig.provider._build_app_request(rig.request)[0]
+    context = app_request.prompt_plan.variables[adapter.CONTEXT]
+    provider = rig.provider._app_provider("openai_gpt_image")
+
+    async def run():
+        entered = asyncio.Event()
+        release = asyncio.Event()
+
+        async def provider_post(request):
+            entered.set()
+            await release.wait()
+            return await provider.generate(request)
+
+        first = asyncio.create_task(adapter.generate(
+            app_request, provider_post, rig.store, canvas_provider_factory=lambda: provider,
+        ))
+        try:
+            await asyncio.wait_for(entered.wait(), timeout=3)
+            assert adapter.canvas_recovery_active(context["owner_id"], context["job_id"])
+            assert not adapter.canvas_recovery_active("another-owner", context["job_id"])
+            with pytest.raises(ProviderRuntimeError) as exc:
+                await adapter.generate(
+                    app_request, provider_post, rig.store, canvas_provider_factory=lambda: provider,
+                )
+            assert exc.value.detail["failure_code"] == "api_execution_unknown"
+        finally:
+            release.set()
+            await first
+        assert not adapter.canvas_recovery_active(context["owner_id"], context["job_id"])
+
+    asyncio.run(run())
+    assert rig.client.calls == len(calls) == 1

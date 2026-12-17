@@ -7345,6 +7345,18 @@ class V3ProductApiService:
             prefix = "V3 candidate generation failed"
         failure_code = cls._provider_failure_closed_code(provider_failure_retry)
         classification = cls._provider_failure_closed_classification(provider_failure_retry)
+        if failure_code == "bridge_canvas_mismatch" or fallback_code == "bridge_canvas_mismatch":
+            attempts = (provider_failure_retry or {}).get("attempts", [])
+            dims = next((a.get("canvas_mismatch") for a in reversed(attempts)
+                         if isinstance(a, dict) and isinstance(a.get("canvas_mismatch"), dict)), {})
+            fields = ("target_width", "target_height", "native_width", "native_height")
+            if all(type(dims.get(k)) is int and 0 < dims[k] <= 100_000 for k in fields):
+                sw, sh, dw, dh = (dims[k] for k in fields)
+                wanted_divisor, actual_divisor = math.gcd(sw, sh), math.gcd(dw, dh)
+                wanted, actual = f"{sw // wanted_divisor}:{sh // wanted_divisor}", f"{dw // actual_divisor}:{dh // actual_divisor}"
+                return (f"The image returned at {dw}x{dh} ({actual}) did not meet the requested "
+                        f"canvas {sw}x{sh} ({wanted}); that image was not delivered.")
+            return "The image did not match the requested canvas; that image was not delivered."
         if failure_code == "bridge_wait_budget_exhausted":
             return "Render Bridge 未能在等待时限内确认出图结果。原任务已保留，请勿重复提交。"
         if classification == "non_retryable_input_contract_failure":
@@ -9298,6 +9310,16 @@ class V3ProductApiService:
             }
 
         target_asset_ids = self._visual_retry_target_asset_ids(result, retryable_codes)
+        # Trust only server-owned persisted output metadata for the shared
+        # per-slot additional-attempt budget, not any prompt or review label.
+        recovered_assets = {
+            output.asset_id for output in self.output_store.list_by_job(record.job_id)
+            if ((output.metadata or {}).get("render_bridge_primary") or {}).get("canvas_recovered") is True
+        }
+        if recovered_assets:
+            planned = [asset.asset_id for asset in result.series_plan.assets]
+            target_asset_ids = [asset_id for asset_id in (planned if target_asset_ids is None else target_asset_ids)
+                                if asset_id not in recovered_assets]
         if target_asset_ids == []:
             return {"should_retry": False, "record": self._visual_retry_execution_record(
                 record=record, status="blocked", attempt_index=attempt_index,
@@ -13607,6 +13629,13 @@ class V3ProductApiService:
         status = self._product_status_from_record(record)
         if record.status == ProductJobStatusValue.FINALIZING and not self._billing_owns_finalization(record):
             status.metadata["review_stage"] = self._review_stages.get(self._review_stage_key(record), "reviewing")
+        if record.status == ProductJobStatusValue.GENERATING:
+            from ..generation_router.bridge_primary import canvas_recovery_active
+
+            md = record.request.metadata or {}
+            owner = str(md.get("veyra_user_id") or md.get("owner_user_id") or "server") + ":" + str(md.get("project_id") or "project")
+            if canvas_recovery_active(owner, record.job_id):
+                status.metadata["canvas_recovery_active"] = True
         bill = record.account_image_billing
         if bill is None:
             return status

@@ -6485,6 +6485,9 @@ function mobileV3RecoveryProgressPresentation(job, attempt, { statusReadFailed =
       detail: `暂时无法读取最新任务状态。${checked}系统没有重复提交任务。`,
     };
   }
+  if (status === "generating" && job?.metadata?.canvas_recovery_active === true) {
+    return { stageKey: "regenerating", detail: "上游返回的画布尺寸不符，正在按原要求重新生成这一张。" };
+  }
   if (status === "finalizing") {
     const phase = job?.metadata?.review_stage;
     if (phase === "replanning") {

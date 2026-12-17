@@ -690,15 +690,21 @@ class CentralCreativeBrain:
                         allow_partial_images
                         and (not auto_identity_anchor_enabled or index != 0)
                         and isinstance(bridge, dict)
-                        and bridge.get("route") == "bridge"
                         and bridge.get("state") == "failed"
-                        and bridge.get("task_id")
-                        and detail.get("failure_code") == "bridge_failed"
+                        and (
+                            (bridge.get("route") == "bridge" and bridge.get("task_id")
+                             and (detail.get("failure_code") == "bridge_failed"
+                                  or (detail.get("failure_code") == "bridge_canvas_mismatch"
+                                      and bridge.get("receipt_id") and bridge.get("canvas"))))
+                            or (bridge.get("route") == "api"
+                                and detail.get("failure_code") in {"bridge_canvas_mismatch", "v3_canvas_invalid_output"}
+                                and (detail.get("transport_outcome") or {}).get("request_state") == "terminal_failed")
+                        )
                     ):
                         failed_image_slots.append({
                             "asset_id": asset.asset_id,
                             "output_index": index + 1,
-                            "failure_code": "bridge_failed",
+                            "failure_code": detail["failure_code"],
                         })
                         first_image_failure = first_image_failure or exc
                         continue

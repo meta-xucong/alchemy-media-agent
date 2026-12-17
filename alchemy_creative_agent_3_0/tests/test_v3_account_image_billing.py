@@ -133,8 +133,9 @@ def test_insufficient_balance_blocks_before_generation(make_service, monkeypatch
     assert wallet.debit_calls == []
 
 
-@pytest.mark.parametrize("missing_image", [False, True])
-def test_partial_delivery_charges_only_the_final_images(make_service, missing_image):
+@pytest.mark.parametrize("failure_code", [None, "bridge_failed", "bridge_canvas_mismatch"])
+def test_partial_delivery_charges_only_the_final_images(make_service, failure_code):
+    missing_image = failure_code is not None
     wallet = Wallet()
     service = make_service(wallet)
     statuses = ["pass"] if missing_image else ["pass", "fail_retryable", "warning"]
@@ -142,7 +143,7 @@ def test_partial_delivery_charges_only_the_final_images(make_service, missing_im
     expected = {outputs[0]} if missing_image else {outputs[0], outputs[2]}
     if missing_image:
         record.generation_result.metadata["failed_image_slots"] = [{
-            "asset_id": "asset_missing", "output_index": 2, "failure_code": "bridge_failed",
+            "asset_id": "asset_missing", "output_index": 2, "failure_code": failure_code,
         }]
 
     def assert_durable_checkpoint():

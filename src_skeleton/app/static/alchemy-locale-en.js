@@ -2512,6 +2512,7 @@ window.AlchemyUiEnglish = Object.freeze({
   "再次审核": "Rechecking",
   "正在根据审核结果重新规划需要修正的图片。": "Revising the plan for the affected images.",
   "正在原任务内重新生成需要修正的图片。": "Regenerating the affected images in this task.",
+  "上游返回的画布尺寸不符，正在按原要求重新生成这一张。": "The provider returned the wrong canvas. Regenerating only this image with the requested dimensions.",
   "正在审核图片，核对主体、画面和你的要求。": "Checking the images against your request.",
   "复检中": "Rechecking",
   "复检提醒": "Review notes",

@@ -50,7 +50,7 @@ def matches_original(result: PrimaryResult, original: Path | bytes, *, mime_type
             return False
         if version is not None and (not isinstance(original, Path) or not version_matches(original, version)):
             return False
-        if result.route == "bridge":
+        if result.route == "bridge" or result.provenance.get("v3_canvas_route"):
             if result.image is not None:
                 image = result.image
                 if (mime_type, width, height) != (image.mime_type, image.width, image.height):
