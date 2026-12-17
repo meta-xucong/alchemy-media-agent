@@ -6476,7 +6476,7 @@ function mobileV3RecoveryProgressPresentation(job, attempt, { statusReadFailed =
   if (["pending", "blocked"].includes(billing?.status) || (billing?.status === "checking" && !billing.unit_price)) {
     return {
       stageKey: billing.status === "blocked" ? "failed" : billing.status === "pending" ? "billing" : "recovering",
-      detail: `${mobileV3ImageBillingNotice(job)}${checked}`,
+      detail: mobileV3ImageBillingNotice(job),
     };
   }
   if (statusReadFailed || !status) {
@@ -6485,7 +6485,19 @@ function mobileV3RecoveryProgressPresentation(job, attempt, { statusReadFailed =
       detail: `暂时无法读取最新任务状态。${checked}系统没有重复提交任务。`,
     };
   }
-  if (mobileV3JobAwaitingFinalDelivery(job)) {
+  if (status === "finalizing") {
+    const phase = job?.metadata?.review_stage;
+    if (phase === "replanning") {
+      return { stageKey: phase, detail: "正在根据审核结果重新规划需要修正的图片。" };
+    }
+    if (phase === "regenerating") {
+      return { stageKey: phase, detail: "正在原任务内重新生成需要修正的图片。" };
+    }
+    if (phase === "reviewing") {
+      return { stageKey: phase, detail: "正在审核图片，核对主体、画面和你的要求。" };
+    }
+  }
+  if (status !== "generating" && mobileV3JobAwaitingFinalDelivery(job)) {
     return {
       stageKey: "recovering",
       detail: `图片已返回，正在完成质量复检和最终交付。${checked}`,
@@ -6534,6 +6546,11 @@ const mobileV3ProgressStages = [
   { key: "planning", percent: 36, label: "理解需求" },
   { key: "generating", percent: 68, label: "生成图片" },
   { key: "recovering", percent: 86, label: "核对结果" },
+  { key: "reviewing", percent: 88, label: "图片审核" },
+  { key: "replanning", percent: 90, label: "重新规划" },
+  { key: "regenerating", percent: 93, label: "重新生成" },
+  { key: "rechecking", percent: 95, label: "再次审核" },
+  { key: "billing", percent: 96, label: "确认扣费" },
   { key: "completed", percent: 100, label: "完成" },
   { key: "review_blocked", percent: 100, label: "未交付" },
   { key: "failed", percent: 100, label: "需重试" },
@@ -6542,9 +6559,8 @@ const mobileV3ProgressStages = [
 function setMobileV3Progress(stageKey, detail = "") {
   const panel = document.querySelector("#mobileV3ProgressPanel");
   if (!panel) return;
-  const stage = stageKey === "billing"
-    ? { key: stageKey, percent: 96, label: "确认扣费" }
-    : mobileV3ProgressStages.find((item) => item.key === stageKey) || mobileV3ProgressStages[0];
+  const rechecking = stageKey === "reviewing" && ["regenerating", "rechecking"].includes(mobileV3State.progressStageKey);
+  const stage = mobileV3ProgressStages.find((item) => item.key === (rechecking ? "rechecking" : stageKey)) || mobileV3ProgressStages[0];
   mobileV3State.progressStage = stage.key;
   mobileV3State.progressStageKey = stage.key;
   mobileV3State.progressDetail = detail || stage.label;
@@ -6557,9 +6573,10 @@ function setMobileV3Progress(stageKey, detail = "") {
   if (fill) fill.style.width = `${stage.percent}%`;
   const steps = document.querySelector("#mobileV3ProgressSteps");
   if (steps) {
-    const visibleOutcome = stage.percent === 100 ? stage.key : "completed";
-    const visibleSteps = mobileV3ProgressStages.filter((item) => item.percent < 100 || item.key === visibleOutcome);
-    const activeIndex = visibleSteps.findIndex((item) => item.key === (stage.key === "billing" ? "recovering" : stage.key));
+    // Reuse the fourth slot for the current review/repair or final outcome.
+    const visibleSteps = mobileV3ProgressStages.slice(0, 3);
+    visibleSteps.push(visibleSteps.includes(stage) ? mobileV3ProgressStages[3] : stage);
+    const activeIndex = visibleSteps.findIndex((item) => item.key === stage.key);
     steps.innerHTML = visibleSteps
       .map((item, index) => `<span class="${index <= activeIndex ? "active" : ""}">${escapeHtml(item.label)}</span>`)
       .join("");

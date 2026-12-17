@@ -47,6 +47,25 @@ for (const [surface, source, names] of [
     billingNextName: "mobileV3JobHasTerminalOutcome",
   }],
 ]) {
+  test(`${surface} only displays substantiated, live V3 review phases`, () => {
+    const progress = progressHelpers(source, names).resolveProgress;
+    const job = (stage, status = "finalizing") => ({
+      status, metadata: { delivery_settling: true, review_stage: stage },
+    });
+    for (const [stage, text] of [["reviewing", "审核"], ["replanning", "重新规划"], ["regenerating", "重新生成"]]) {
+      const result = progress(job(stage), 5);
+      assert.equal(result.stageKey, stage);
+      assert.match(result.detail, new RegExp(text));
+      assert.doesNotMatch(result.detail, /已完成|已交付/);
+    }
+    assert.equal(progress(job("regenerating", "generating"), 5).stageKey, "recovering");
+    assert.match(progress(job(null, "generating"), 5).detail, /正在生成图片/);
+    assert.doesNotMatch(progress(job("not-a-stage"), 5).detail, /not-a-stage/);
+    const pending = job("regenerating");
+    pending.metadata.image_billing = { status: "pending" };
+    assert.equal(progress(pending, 5).stageKey, "billing");
+  });
+
   test(`${surface} V3 polling backs off while preserving the base observation window`, () => {
     const helpers = progressHelpers(source, names);
     assert.equal(helpers.resolveDelay(1), 1200);
@@ -134,7 +153,11 @@ for (const [surface, source, names] of [
 
 test("V3 elapsed time is labeled as cumulative and review stage is named clearly", () => {
   assert.match(desktop, /`累计用时 \$\{elapsed\}`/);
-  assert.match(desktop, /key: "reviewing", percent: 92, label: "复检与交付"/);
+  for (const source of [desktop, mobile]) {
+    assert.match(source, /key: "reviewing", percent: 88, label: "图片审核"/);
+    assert.match(source, /key: "replanning", percent: 90, label: "重新规划"/);
+    assert.match(source, /key: "regenerating", percent: 93, label: "重新生成"/);
+  }
   assert.match(mobile, /累计用时 \$\{elapsed\}/);
   assert.match(mobile, /key: "recovering", percent: 86, label: "核对结果"/);
   assert.match(desktop, /v3State\.progressStageKey === "reviewing" && waitProgress\.stageKey === "recovering"/);

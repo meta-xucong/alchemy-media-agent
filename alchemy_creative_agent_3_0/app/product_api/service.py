@@ -82,7 +82,7 @@ from ..scenario_packs.ecommerce.opaque_provider_rejection_hold import (
     build_ambiguous_provider_request_hold_receipt,
 )
 from ..scenario_packs import ScenarioPackResolution
-from ..scenario_runtime import ScenarioRuntime, ScenarioRuntimeRequest
+from ..scenario_runtime import ScenarioRuntime, ScenarioRuntimeRequest, ScenarioRuntimeResult
 from ..visual_assets import (
     FrozenVisualAssetBindingSet,
     InMemoryVisualAssetCatalog,
@@ -125,6 +125,7 @@ from ..shared_capabilities.visual_cluster.human_photorealism import (
     normalize_human_realism_issue_code,
 )
 from ..shared_capabilities.visual_cluster.review_evidence import ExactReviewEvidenceResolver, review_plan_digest
+from ..shared_capabilities.visual_cluster.vision_inspector import advisory_review_issue
 from ..shared_capabilities.visual_cluster.review_scope import (
     aggregate_review_outcomes,
     classify_review_outcome,
@@ -1611,6 +1612,9 @@ class V3ProductApiService:
         self.account_image_billing = account_image_billing
         self._billing_job_locks = WeakValueDictionary()
         self._billing_job_locks_guard = Lock()
+        # Presentation only. The persisted FINALIZING checkpoint remains the
+        # recovery authority. A prior attempt cannot set a new attempt's phase.
+        self._review_stages: dict[tuple[str, str], str] = {}
         self.job_store = job_store or InMemoryProductJobStore()
         self.ecommerce_planner = ecommerce_planner or EcommerceScenarioPackPlanner()
         self.asset_store = asset_store or V3UploadedAssetStore()
@@ -8542,6 +8546,33 @@ class V3ProductApiService:
         )
         return result.model_copy(update={"asset_pack": asset_pack, "metadata": {**dict(result.metadata), **delivery_metadata}})
 
+    @staticmethod
+    def _review_stage_key(record: ProductJobRecord) -> tuple[str, str]:
+        return record.job_id, str(record.request.metadata.get("background_generation_attempt_id") or "")
+
+    def _generate_review_retry(
+        self, record: ProductJobRecord, request: GenerateJobRequest, strategy: ProviderStrategy,
+        *, generation_asset_ids: list[str] | None = None,
+    ) -> ScenarioRuntimeResult:
+        key = self._review_stage_key(record)
+
+        def rendering() -> None:
+            self._review_stages[key] = "regenerating"
+
+        self._review_stages[key] = "replanning"
+        try:
+            return self.scenario_runtime.generate_job(
+                self._runtime_request_payload(record.request, trusted_capability_plan_reuse=True),
+                mock_profile=QUALITY_MODE_TO_MOCK_PROFILE[request.quality_mode],
+                apply_memory_update=False,
+                provider_strategy=strategy,
+                quality_mode=request.quality_mode,
+                generation_asset_ids=generation_asset_ids,
+                on_render_start=rendering,
+            )
+        finally:
+            self._review_stages.pop(key, None)
+
     def _run_visual_auto_retries(
         self,
         *,
@@ -8599,12 +8630,8 @@ class V3ProductApiService:
             }
             record.request.metadata = retry_metadata
             try:
-                retry_runtime_result = self.scenario_runtime.generate_job(
-                    self._runtime_request_payload(record.request, trusted_capability_plan_reuse=True),
-                    mock_profile=QUALITY_MODE_TO_MOCK_PROFILE[generate_request.quality_mode],
-                    apply_memory_update=False,
-                    provider_strategy=provider_strategy,
-                    quality_mode=generate_request.quality_mode,
+                retry_runtime_result = self._generate_review_retry(
+                    record, generate_request, provider_strategy,
                     generation_asset_ids=plan.get("target_asset_ids"),
                 )
             except Exception as exc:
@@ -8849,13 +8876,7 @@ class V3ProductApiService:
         }
         record.request.metadata = retry_metadata
         try:
-            runtime_result = self.scenario_runtime.generate_job(
-                self._runtime_request_payload(record.request, trusted_capability_plan_reuse=True),
-                mock_profile=QUALITY_MODE_TO_MOCK_PROFILE[generate_request.quality_mode],
-                apply_memory_update=False,
-                provider_strategy=provider_strategy,
-                quality_mode=generate_request.quality_mode,
-            )
+            runtime_result = self._generate_review_retry(record, generate_request, provider_strategy)
             if runtime_result.generation_result is None:
                 raise RuntimeError("identity closeout returned no generation result")
             reviewed = self._attach_post_generation_review(
@@ -9331,7 +9352,10 @@ class V3ProductApiService:
     ) -> tuple[list[str], dict[str, Any], str]:
         brain_signed = self._uses_brain_signed_provider_prompts(result)
         legacy_prompt_compatibility = self._legacy_prompt_compatibility_allowed(result)
-        explicit_codes = self._metadata_issue_codes(request_metadata)
+        # Server-issued continuations can still request a concrete repair.
+        # A generic observation must never force a fresh render.
+        explicit_codes = [code for code in self._metadata_issue_codes(request_metadata)
+                          if not advisory_review_issue(code, "warning")]
         if explicit_codes:
             if brain_signed:
                 codes, _patch, source = self._activation_filtered_retry_signal(
@@ -12776,6 +12800,8 @@ class V3ProductApiService:
         inspections = [item for item in attempt.get("inspections", []) if isinstance(item, dict)]
         statuses = set(self._dedupe_strings(attempt.get("statuses")))
         issue_codes = set(self._dedupe_strings(attempt.get("issue_codes")))
+        if statuses and statuses <= {"pass", "warning"}:
+            issue_codes = {code for code in issue_codes if not advisory_review_issue(code, "warning")}
         hard_gate_passed = not bool(
             statuses.intersection({"fail_final"})
             or issue_codes.intersection(DELIVERY_IDENTITY_HARD_GATE_ISSUES)
@@ -12823,6 +12849,8 @@ class V3ProductApiService:
                 + list(inspection.get("issue_codes", []) if isinstance(inspection.get("issue_codes"), list) else [])
             )
         )
+        if status in {"pass", "warning"}:
+            issue_codes = {code for code in issue_codes if not advisory_review_issue(code, status)}
         hard_gate_failures: list[str] = []
         if status == "fail_final":
             hard_gate_failures.append("fail_final")
@@ -13577,6 +13605,8 @@ class V3ProductApiService:
 
     def _status_from_record(self, record: ProductJobRecord) -> ProductJobStatus:
         status = self._product_status_from_record(record)
+        if record.status == ProductJobStatusValue.FINALIZING and not self._billing_owns_finalization(record):
+            status.metadata["review_stage"] = self._review_stages.get(self._review_stage_key(record), "reviewing")
         bill = record.account_image_billing
         if bill is None:
             return status

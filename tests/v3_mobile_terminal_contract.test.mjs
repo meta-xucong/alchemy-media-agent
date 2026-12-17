@@ -380,6 +380,12 @@ test("mobile progress displays only the matching terminal outcome", () => {
     escapeHtml: (label) => label,
   };
   vm.runInNewContext(source.slice(start, end), context);
+  for (const [stage, label] of [["reviewing", "图片审核"], ["replanning", "重新规划"], ["regenerating", "重新生成"], ["reviewing", "再次审核"], ["billing", "确认扣费"]]) {
+    context.setMobileV3Progress(stage);
+    assert.equal((steps.innerHTML.match(/<span /g) || []).length, 4);
+    assert.match(steps.innerHTML, new RegExp(`class="active">${label}</span>$`));
+    assert.doesNotMatch(steps.innerHTML, />完成<|>未交付<|>需重试</);
+  }
   for (const [stage, label] of [["completed", "完成"], ["review_blocked", "未交付"], ["failed", "需重试"]]) {
     context.setMobileV3Progress(stage);
     const outcomes = [...steps.innerHTML.matchAll(/<span class="([^"]*)">(完成|未交付|需重试)<\/span>/g)];

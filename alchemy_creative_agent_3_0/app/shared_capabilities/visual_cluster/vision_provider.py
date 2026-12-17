@@ -808,6 +808,15 @@ def _inspection_prompt(metadata: dict[str, Any]) -> str:
             ]
         )
         prompt = _scope_inspection_prompt(prompt, metadata)
+    prompt += (
+        "\nJudge the usability of this output against its assigned role. Use warning for a usable image "
+        "with a local variation in pose, framing, styling or finish. Reserve fail_retryable for a "
+        "clearly visible, material defect that requires replacement. Identify the affected region "
+        "and the specific violated requirement in the summary. Use the most specific authorized issue "
+        "code for a missing subject, changed identity, broken anatomy, missing required content or "
+        "wrong deliverable. A generic direction mismatch alone is advisory. Keep all required "
+        "evidence, safety and manual review checks in force."
+    )
     ledger = _execution_envelope(metadata).get("resolved_constraint_ledger") or {}
     projection = ledger.get("provider_projection") or {}
     documents = projection.get("source_documents") or metadata.get("source_documents")

@@ -13,6 +13,49 @@ from alchemy_creative_agent_3_0.tests.test_v3_post_generation_vision_review impo
 )
 
 
+@pytest.mark.parametrize("codes", [
+    ["same_pose_repetition", "composition_mismatch"],
+    ["prompt_owned_channel_ignored"],
+    ["camera_distance_drift", "unstable_composition_balance"],
+    ["weak_depth_and_material_separation", "flat_low_contrast_finish"],
+])
+def test_warnings_are_advisory_in_inspection_retry_and_ranking(tmp_path, codes):
+    inspector = VisionOutputInspector(vision_provider=_StaticVisionProvider({
+        "status": "warning", "confidence": 0.95, "issue_codes": codes,
+    }))
+    report = inspector.inspect(_ready_resolution(tmp_path), metadata={"vision_inspection_mode": "vision_model"})
+    assert report.status == "warning" and not report.retryable
+    assert {item["code"] for item in report.detected_issues} == set(codes)
+    assert all(not item["retryable"] for item in report.detected_issues)
+    assert not report.retry_patch
+    service = object.__new__(V3ProductApiService)
+    _, eligible, failures = service._review_inspection_delivery_score(report.model_dump(mode="json"))
+    assert eligible and not failures
+    assert OutputQualityReviewMerger()._candidate_signal(report).recommended_action == "keep_with_warning"
+
+
+@pytest.mark.parametrize("defect", ["product_identity_drift", "identity_drift", "bad_hands_or_body",
+                                     "delivery_set_role_mismatch", "watermark_or_signature"])
+def test_concrete_defect_only_drives_repair(tmp_path, defect):
+    report = VisionOutputInspector(vision_provider=_StaticVisionProvider({
+        "status": "warning", "confidence": 0.95,
+        "issue_codes": ["prompt_owned_channel_ignored", defect],
+    })).inspect(_ready_resolution(tmp_path), metadata={"vision_inspection_mode": "vision_model"})
+    assert report.status == "fail_retryable" and report.retryable
+    signal = OutputQualityReviewMerger()._candidate_signal(report)
+    assert signal.recommended_action == "retry"
+    expected = "human_anatomy_or_proportion" if defect == "bad_hands_or_body" else defect
+    assert signal.retryable_issue_codes == [expected]
+
+
+@pytest.mark.parametrize("status", ["manual_review", "fail_final"])
+def test_advice_does_not_override_non_delivery_verdict(tmp_path, status):
+    report = VisionOutputInspector(vision_provider=_StaticVisionProvider({
+        "status": status, "confidence": 0.95, "issue_codes": ["same_pose_repetition"],
+    })).inspect(_ready_resolution(tmp_path), metadata={"vision_inspection_mode": "vision_model"})
+    assert report.status == status and not report.retryable
+
+
 @pytest.mark.parametrize("provider_status", ["pass", "warning"])
 @pytest.mark.parametrize("scene", ["portrait", "product", "landscape"])
 def test_usable_aesthetic_advice_does_not_trigger_generation(tmp_path, provider_status, scene):
@@ -95,14 +138,27 @@ def test_missing_durable_direction_does_not_use_request_override(tmp_path):
     ) == [None]
 
 
-@pytest.mark.parametrize("advisory", [False, True])
-def test_two_output_review_runs_only_required_generation_and_delivers_complete_set(tmp_path, monkeypatch, advisory):
+@pytest.mark.parametrize("case", [
+    "advisory", "reject", "historical", "defect_repaired", "still_failed", "lost_receipt", "render_error",
+])
+def test_two_output_review_runs_only_required_generation_and_delivers_complete_set(tmp_path, monkeypatch, case):
     from alchemy_creative_agent_3_0.app.generation_router import GenerationRouter
     from alchemy_creative_agent_3_0.app.generation_router.providers import MockGenerationProvider
     from alchemy_creative_agent_3_0.app.product_api.outputs import V3GeneratedOutputStore
     from alchemy_creative_agent_3_0.app.product_api.output_resolver import GeneratedOutputResolver
     from alchemy_creative_agent_3_0.app.product_api.contracts import GenerateContinuation
+    from alchemy_creative_agent_3_0.app.product_api.service import PersistentProductJobStore
     from alchemy_creative_agent_3_0.tests.test_v3_post_generation_vision_review import _service
+    from alchemy_creative_agent_3_0.tests.test_v3_account_image_billing import Wallet, USER_ID, PRICE
+
+    advisory = case in {"advisory", "historical"}
+    wallet = Wallet(response_lost=case == "lost_receipt")
+    phases = []
+
+    def observe():
+        job = service.get_job(created.job_id, read_only=True)
+        phases.append(job.metadata.get("review_stage"))
+        assert not wallet.transactions
 
     monkeypatch.setenv("ALCHEMY_RENDER_BRIDGE_PRIMARY_CONFIG", str(tmp_path / "absent-control.json"))
     store = V3GeneratedOutputStore(tmp_path / "outputs")
@@ -112,7 +168,11 @@ def test_two_output_review_runs_only_required_generation_and_delivers_complete_s
             self.requests = []
 
         def generate(self, request):
+            if len(self.requests) >= 2:
+                observe()
             self.requests.append(request)
+            if case == "render_error" and len(self.requests) == 3:
+                raise RuntimeError("offline retry had no pixels")
             response = super().generate(request)
             candidate = response.candidates[0]
             saved = store.save_base64_output(
@@ -130,21 +190,38 @@ def test_two_output_review_runs_only_required_generation_and_delivers_complete_s
 
     class PerOutputInspector(_StaticVisionProvider):
         def inspect(self, resolution, *, metadata=None):
+            observe()
             self.calls.append(resolution)
             second = resolution.metadata["output_record"]["metadata"]["output_index"] == 1
             retry = metadata.get("visual_auto_retry_active", False)
             failing = second and not retry
-            return {
+            payload = {
                 "status": "warning" if advisory or not failing else "fail_retryable",
                 "confidence": 0.95,
                 "issue_codes": ["composition_mismatch", "weak_aesthetic_finish"] if failing else [],
                 "human_naturalness_verdict": {"status": "pass", "issue_codes": []},
                 "scores": {"overall": 0.6 if failing and not advisory else 0.95},
             }
+            # Redacted provider observations for the two outputs and the historical
+            # replacement. Replay them before any local issue-code promotion.
+            if case not in {"advisory", "reject"}:
+                if not second:
+                    payload.update(status="warning", confidence=0.94,
+                                   issue_codes=["composition_mismatch", "same_pose_repetition"])
+                elif case == "historical":
+                    payload.update(status="fail_retryable", confidence=0.94,
+                                   issue_codes=["composition_mismatch", "prompt_owned_channel_ignored"])
+                elif retry and case in {"defect_repaired", "lost_receipt"}:
+                    payload.update(status="warning", issue_codes=["prompt_owned_channel_ignored"])
+                else:
+                    payload.update(status="fail_retryable", issue_codes=["visible_text_artifact"])
+            return payload
 
     renderer = PersistedFixtureProvider()
     vision = PerOutputInspector({})
     service = _service(tmp_path, output_store=store, output_resolver=GeneratedOutputResolver(store),
+                       job_store=PersistentProductJobStore(tmp_path / "jobs"),
+                       account_image_billing=wallet,
                        vision_inspector=VisionOutputInspector(vision_provider=vision))
     service.scenario_runtime.generation_router = GenerationRouter(provider=renderer)
     mode_counts = []
@@ -162,7 +239,16 @@ def test_two_output_review_runs_only_required_generation_and_delivers_complete_s
     # request override or a file checksum added by this regression.
     record = service.job_store.get(created.job_id)
     record.request.metadata["render_bridge_primary_no_image_sha"] = True
+    record.request.metadata["veyra_user_id"] = USER_ID
     service.job_store.save(record)
+    original = service.scenario_runtime.generate_job
+
+    def observe_runtime(*args, **kwargs):
+        if renderer.requests:
+            observe()
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(service.scenario_runtime, "generate_job", observe_runtime)
     service.generate_job_with_continuation(created.job_id, {"quality_mode": "standard"},
         continuation=GenerateContinuation(job_id=created.job_id, vision_inspection_mode="vision_model",
                                           max_visual_retry_attempts=1))
@@ -170,14 +256,39 @@ def test_two_output_review_runs_only_required_generation_and_delivers_complete_s
     assert result is not None
     assert vision.calls, [(row["status"], row["detected_issues"], row.get("evidence")) for row in result.metadata["post_generation_review_package"]["inspections"]]
     assert [request.metadata["output_index"] for request in renderer.requests] == ([0, 1] if advisory else [0, 1, 1])
-    assert len(vision.calls) == (2 if advisory else 3)
-    assert len(result.asset_pack.assets) == (2 if advisory else 3)
+    reviewed = 2 if advisory or case == "render_error" else 3
+    assert len(vision.calls) == reviewed
+    assert len(result.asset_pack.assets) == reviewed
     assert mode_counts and set(mode_counts) == {2}
     delivery, output_ids, _ = service._public_final_delivery_projection(result)
     assert delivery["final_delivery_status"] == "ready"
-    assert len(output_ids) == 2
+    assert len(output_ids) == (1 if case in {"still_failed", "render_error"} else 2)
+    expected_phases = ["reviewing", "reviewing"]
+    if not advisory:
+        expected_phases.extend(["replanning", "regenerating"])
+        if case != "render_error":
+            expected_phases.append("reviewing")
+    assert phases == expected_phases
+    assert not service._review_stages
+    assert not service.get_job(created.job_id, read_only=True).metadata.get("review_stage")
+    assert set(service.job_store.get(created.job_id).account_image_billing.output_ids) == output_ids
+    assert wallet.debit_calls == [(USER_ID, PRICE * len(output_ids), created.job_id)]
+    if case == "lost_receipt":
+        restarted = _service(tmp_path, job_store=PersistentProductJobStore(tmp_path / "jobs"),
+                             output_store=V3GeneratedOutputStore(tmp_path / "outputs"), account_image_billing=wallet)
+        pending = restarted.job_store.get(created.job_id)
+        assert pending.account_image_billing.code == "wallet_unavailable"
+        pending.account_image_billing.retry_after = 0
+        restarted.job_store.save(pending)
+        monkeypatch.setattr(restarted.scenario_runtime, "generate_job", lambda *_a, **_kw: pytest.fail("duplicate render"))
+        for _ in range(2):
+            settled = restarted.generate_asset_series(created.job_id)
+            assert settled.metadata["image_billing"]["status"] == "charged"
+        assert len(wallet.debit_calls) == 2 and wallet.debit_calls[0] == wallet.debit_calls[1]
+        assert set(restarted.job_store.get(created.job_id).account_image_billing.output_ids) == output_ids
+    assert wallet.transactions == {created.job_id: (USER_ID, PRICE * len(output_ids))}
     assert vision.calls[0].output_id in output_ids
     if not advisory:
-        assert vision.calls[-1].output_id in output_ids
+        assert (vision.calls[-1].output_id in output_ids) is (case not in {"still_failed", "render_error"})
         assert vision.calls[1].output_id not in output_ids
         assert result.metadata["post_generation_review_package"]["review_evidence_receipt_status"] == "complete"

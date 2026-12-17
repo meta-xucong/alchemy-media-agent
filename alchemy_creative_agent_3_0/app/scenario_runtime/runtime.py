@@ -750,6 +750,7 @@ class ScenarioRuntime:
         provider_strategy: ProviderStrategy = ProviderStrategy.MOCK_GENERATION,
         quality_mode: str = "standard",
         generation_asset_ids: list[str] | None = None,
+        on_render_start: Callable[[], None] | None = None,
     ) -> ScenarioRuntimeResult:
         runtime_request = self._coerce_request(request)
         resolution = self.scenario_registry.resolve(runtime_request.scenario_selection)
@@ -812,6 +813,8 @@ class ScenarioRuntime:
         # the immutable Professional stage selectors must be present here,
         # not only projected onto the result after generation has finished.
         generation_metadata.update(self._frozen_professional_provider_metadata(preparation))
+        if on_render_start is not None:
+            on_render_start()
         generation_result = run_generation_loop(
             user_input=runtime_request.user_input,
             optional_brand_id=runtime_request.optional_brand_id,

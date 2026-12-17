@@ -217,6 +217,7 @@ RETRYABLE_ISSUE_CODES = {
     "brand_asset_drift",
     "deliverable_intent_mismatch",
     "delivery_set_role_mismatch",
+    "delivery_evidence_dimension_mismatch",
     "bad_hands_or_body",
     "face_artifact",
     "ai_face_render",
@@ -282,6 +283,34 @@ RETRYABLE_ISSUE_CODES = {
     *HUMAN_REALISM_REVIEW_DIMENSIONS,
     *BODY_SILHOUETTE_SOURCE_STANDARD_BLOCKING_ISSUE_CODES,
 }
+
+# Broad observations describe *where* a direction differs. They do not
+# establish an unusable result. A material violation must carry the specific
+# evidence code (wrong role, lost identity, missing required copy, etc.).
+_DIRECTION_ADVICE = frozenset({
+    "composition_mismatch", "prompt_owned_channel_ignored",
+    "same_pose_repetition", "same_head_angle_repetition", "same_expression_repetition",
+    "repeated_concept_or_prop",
+})
+
+# For stylistic dimensions the pixel review owns the severity. In particular,
+# a warning must survive both the retry planner and the per-output comparison.
+_FINISH_ADVICE = (_AESTHETIC_STABILITY_ISSUES - {"low_resolution_output"}) | {
+    "camera_distance_drift", "hair_or_outfit_drift", "lighting_mismatch",
+    "prompt_style_underweighted", "prompt_mood_regression", "prompt_color_tone_regression",
+    "flat_catalog_lighting", "weak_lifestyle_context", "low_commercial_finish",
+    "weak_photographic_imperfection", "over_perfect_symmetry", "unflattering_color_cast",
+    "dull_complexion", "gray_brown_skin_cast", "harsh_facial_shadow",
+    "source_lighting_overinherited", "source_color_temperature_overinherited",
+    "source_color_grade_overinherited", "source_camera_mood_overinherited",
+}
+
+
+def advisory_review_issue(code: str, verdict: str) -> bool:
+    return code in _DIRECTION_ADVICE or (
+        verdict in {"pass", "warning"} and code in _FINISH_ADVICE
+    )
+
 
 FINAL_ISSUE_CODES = {
     "policy_or_safety_block",
@@ -626,7 +655,7 @@ class VisionOutputInspector:
         # scope, so legacy data remains legible but cannot revive old prompt
         # atoms or a child-specific review path.
         issue_codes = _dedupe(
-            normalize_human_realism_issue_code(code)
+            normalize_human_realism_issue_code("watermark_or_signature" if code == "visible_watermark" else code)
             for code in _provider_issue_codes(payload)
         )
         review_contract = active_review_contract(metadata)
@@ -721,11 +750,18 @@ class VisionOutputInspector:
                 status = "manual_review"
             retryable = status == "fail_retryable"
         preserve_portrait_identity = "portrait_identity" in set(review_contract.get("active_capability_ids") or [])
+        # Keep the complete observations for the user. Only confirmed repair
+        # reasons can elect this output or enter another generation request.
+        repair_codes = [
+            code for code in issue_codes
+            if retryable and code in RETRYABLE_ISSUE_CODES
+            and not advisory_review_issue(code, str(payload.get("status") or "").strip().lower())
+        ]
         retry_patch = _merge_retry_patches(
-            _retry_patch_for_issues(issue_codes, preserve_portrait_identity=preserve_portrait_identity),
+            _retry_patch_for_issues(repair_codes, preserve_portrait_identity=preserve_portrait_identity),
             payload.get("retry_patch") if retryable and not lighting_unverified else {},
         )
-        detected_issues = [_issue_payload(code, confidence) for code in issue_codes]
+        detected_issues = [_issue_payload(code, confidence, retryable=code in repair_codes) for code in issue_codes]
         if lighting_finding:
             for issue in detected_issues:
                 if issue["code"] == "lighting_mismatch":
@@ -2457,23 +2493,23 @@ def _status_from_issues(issue_codes: list[str], provider_status: str) -> str:
     normalized = provider_status.strip().lower()
     if any(code in FINAL_ISSUE_CODES for code in issue_codes):
         return "fail_final"
-    # A generic aesthetic suggestion does not contradict a usable pixel
-    # verdict. Explicit aesthetic rejection and specific hard defects still
-    # use the existing failure gates below (Doc356).
-    if normalized in {"pass", "warning"} and issue_codes and set(issue_codes) <= {
-        "composition_mismatch", "weak_aesthetic_finish",
-    }:
-        return "warning"
-    if any(code in RETRYABLE_ISSUE_CODES for code in issue_codes):
-        return "fail_retryable"
     if normalized == "manual_review":
         return normalized
-    # Generic composition advice cannot demand another full generation.
-    # Specific frozen role/capability violations retain their own issue gates.
+    # Preserve the composition-only advisory contract even for a reviewer
+    # that rejects on framing alone. Terminal defects above always prevail.
     if issue_codes and set(issue_codes) == {"composition_mismatch"}:
         return "warning"
-    if normalized in {"pass", "warning", "fail_final", "manual_review"}:
+    if normalized == "fail_final":
+        return "fail_final"
+    if any(code in RETRYABLE_ISSUE_CODES and not advisory_review_issue(code, normalized)
+           for code in issue_codes):
+        return "fail_retryable"
+    if any(advisory_review_issue(code, normalized) for code in issue_codes):
+        return "warning"
+    if normalized in {"pass", "warning"}:
         return normalized
+    if normalized == "fail_retryable" and not issue_codes:
+        return "manual_review"
     if issue_codes:
         return "warning"
     return "pass"

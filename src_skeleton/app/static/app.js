@@ -11772,7 +11772,7 @@ function v3RecoveryProgressPresentation(job, attempt, { statusReadFailed = false
   if (["pending", "blocked"].includes(billing?.status) || (billing?.status === "checking" && !billing.unit_price)) {
     return {
       stageKey: billing.status === "blocked" ? "failed" : billing.status === "pending" ? "billing" : "recovering",
-      detail: `${v3ImageBillingNotice(job)}${checked}`,
+      detail: v3ImageBillingNotice(job),
       type: billing.code || billing.status === "blocked" ? "warning" : "info",
     };
   }
@@ -11790,7 +11790,19 @@ function v3RecoveryProgressPresentation(job, attempt, { statusReadFailed = false
       type: "warning",
     };
   }
-  if (v3JobAwaitingFinalDelivery(job)) {
+  if (status === "finalizing") {
+    const phase = job?.metadata?.review_stage;
+    if (phase === "replanning") {
+      return { stageKey: phase, detail: "正在根据审核结果重新规划需要修正的图片。", type: "info" };
+    }
+    if (phase === "regenerating") {
+      return { stageKey: phase, detail: "正在原任务内重新生成需要修正的图片。", type: "info" };
+    }
+    if (phase === "reviewing") {
+      return { stageKey: phase, detail: "正在审核图片，核对主体、画面和你的要求。", type: "info" };
+    }
+  }
+  if (status !== "generating" && v3JobAwaitingFinalDelivery(job)) {
     return {
       stageKey: "reviewing",
       detail: `图片已返回，正在完成质量复检和最终交付。${checked}`,
@@ -12143,7 +12155,10 @@ const v3ProgressStages = [
   { key: "planning", percent: 38, label: "理解需求" },
   { key: "generating", percent: 68, label: "生成图片" },
   { key: "recovering", percent: 82, label: "核对结果" },
-  { key: "reviewing", percent: 92, label: "复检与交付" },
+  { key: "reviewing", percent: 88, label: "图片审核" },
+  { key: "replanning", percent: 90, label: "重新规划" },
+  { key: "regenerating", percent: 93, label: "重新生成" },
+  { key: "rechecking", percent: 95, label: "再次审核" },
   { key: "billing", percent: 96, label: "确认扣费" },
   { key: "completed", percent: 100, label: "完成" },
   { key: "review_blocked", percent: 100, label: "未交付" },
@@ -12196,7 +12211,8 @@ function clearV3RecoverPolling() {
 }
 
 function setV3Progress(stageKey = "planning", detail = "", type = "info", { forceNotice = false } = {}) {
-  const normalized = v3ProgressByKey[stageKey] ? stageKey : "planning";
+  const rechecking = stageKey === "reviewing" && ["regenerating", "rechecking"].includes(v3State.progressStageKey);
+  const normalized = rechecking ? "rechecking" : v3ProgressByKey[stageKey] ? stageKey : "planning";
   const stage = v3ProgressByKey[normalized];
   v3State.progressStageKey = normalized;
   v3State.progressDetail = detail || stage.label;
@@ -12263,7 +12279,11 @@ function renderV3Job(job) {
     else if (reviewWithheldFinalization) label = "人工复核";
     else if (deliveryRouteUnavailable) label = "交付选项";
     else if (ambiguousProviderRequestHold) label = "确认条件";
-    else if (v3JobAwaitingFinalDelivery(job)) label = "交付收尾中";
+    else if (job?.status === "finalizing") {
+      const phase = job?.metadata?.review_stage;
+      label = ["reviewing", "replanning", "regenerating"].includes(phase)
+        ? v3ProgressByKey[phase].label : "交付收尾中";
+    }
     else if (job?.status === "generating" || v3IsTerminalJob(job)) label = v3StatusLabel(job.status);
     els.v3JobStatus.textContent = label;
     els.v3JobStatus.hidden = !label;
@@ -12707,7 +12727,7 @@ function renderV3ResultBoard(job) {
     }
     els.v3ResultBoard.classList.add("empty-v3-board");
     els.v3ResultBoard.textContent = job.status === "finalizing"
-      ? "图片正在完成质量检查和最终交付，请稍候。"
+      ? v3RecoveryProgressPresentation(job, 0).detail
       : "图片正在生成中，请稍候。";
     return;
   }
