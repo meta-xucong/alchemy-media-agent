@@ -6,6 +6,8 @@ from typing import Any, Literal
 
 from pydantic import ConfigDict, Field, PrivateAttr, StrictInt, field_validator, model_validator
 
+from alchemy_creative_agent_3_0.app.variation_history import VariationElement
+
 from ..schemas.models import V3BaseModel
 from ..scenario_packs.ecommerce.contracts import (
     ProfessionalEcommercePoseRole,
@@ -403,6 +405,7 @@ class BrainCanonicalProviderPrompt(V3BaseModel):
     # General multi-image only. Optional keeps single-image, specialized, and
     # historical canonical prompt records readable.
     variation_execution_receipt: VariationExecutionReceipt | None = None
+    retained_variation_elements: list[VariationElement] = Field(default_factory=list, max_length=8, exclude_if=lambda value: not value)
     # This receipt remains optional for historical record readability.  New
     # enforced Human Realism jobs validate that it was explicitly supplied by
     # the remote Brain before they can materialize a renderer operation.

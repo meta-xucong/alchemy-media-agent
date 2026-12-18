@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from alchemy_creative_agent_3_0.app.variation_history import axis_for, fixed_shot_element, validate_variation_elements
+
 from ..reference_input_plan import plan_from_metadata
 
 from .context_digest import compact_brand_visual_context
@@ -50,6 +52,7 @@ from .fallback import build_fallback_result, build_remote_required_result, build
 from .prompts import (
     _compact_required_remote_creative_schema,
     _first_suite_anchor_shot_instruction,
+    delivered_anchor_shot_key,
     _first_suite_continuation_shot_axes,
     creative_exploration_dimensions,
     creative_exploration_history,
@@ -1255,6 +1258,28 @@ class V3LLMBrainAdapter:
             raise BrainProfessionalAnchorViewDecisionMissing(
                 "Remote Brain signed a Character Card Face Identity prompt outside the frozen face/head slot scope."
             )
+        if isinstance(finalizer_context, Mapping) and isinstance(
+            history := finalizer_context.get("retained_variation_history"), dict
+        ):
+            if variation_execution_contract is None:
+                required_axes = [set() for _ in range(expected_count)]
+            else:
+                required_axes = [
+                    {axis_for(axis) for axis in output.variation_axes}
+                    for output in variation_execution_contract.outputs
+                ]
+            try:
+                validate_variation_elements(
+                    prompts_raw,
+                    history,
+                    required_axes=required_axes,
+                    fixed_shots=[
+                        fixed_shot_element(delivered_anchor_shot_key(item.get("prompt")))
+                        for item in prompts_raw
+                    ] if history.get("mode") == "delivery_suite" else None,
+                )
+            except ValueError as exc:
+                raise BrainPromptContractInvalid(f"General variation history rejected the plan: {exc}.") from exc
         try:
             prompts = [BrainCanonicalProviderPrompt.model_validate(item) for item in prompts_raw]
         except ValidationError as exc:

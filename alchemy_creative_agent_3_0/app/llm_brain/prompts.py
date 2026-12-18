@@ -1906,8 +1906,11 @@ def delivered_anchor_shot_key(prompt: object) -> str | None:
 def _first_suite_anchor_shot_instruction(context: object, axes: tuple[str, ...]) -> str:
     if not axes or not isinstance(context, dict) or context.get("delivery_suite_generated_anchor") is not True:
         return ""
-    used = context.get("delivery_suite_used_anchor_shots") or []
-    candidates = _ANCHOR_VIEWPOINT_SHOTS if "viewpoint" in axes else _ANCHOR_POSE_SHOTS
+    used = set(context.get("delivery_suite_used_anchor_shots") or [])
+    history = context.get("retained_variation_history") or {}
+    axis = "viewpoint" if "viewpoint" in axes else "pose"
+    used.update((history.get("used") or {}).get(axis) or ())
+    candidates = _ANCHOR_VIEWPOINT_SHOTS if axis == "viewpoint" else _ANCHOR_POSE_SHOTS
     for key, direction in candidates:
         if key not in used:
             return direction
@@ -1994,13 +1997,15 @@ def _canonical_provider_prompt_finalization_payload(request: BrainRunRequest) ->
             prompt = " ".join(str(candidate.get("prompt") or "").split())
             if int(candidate.get("output_index") or 0) != expected_index or len(prompt) < 24:
                 raise ValueError("Complete-prompt re-signing candidates must preserve the canonical output contract.")
-            candidate_prompts.append(
-                {
-                    "output_index": expected_index,
-                    "prompt": prompt,
-                    "review_status": "approved",
-                }
-            )
+            candidate_record = {
+                "output_index": expected_index,
+                "prompt": prompt,
+                "review_status": "approved",
+            }
+            prior_elements = candidate.get("retained_variation_elements")
+            if isinstance(context.get("retained_variation_history"), dict) and isinstance(prior_elements, list):
+                candidate_record["retained_variation_elements"] = prior_elements
+            candidate_prompts.append(candidate_record)
         if len(candidate_prompts) != request.requested_image_count:
             raise ValueError("Complete-prompt re-signing candidates do not match requested output count.")
     preflight = context.get("final_prompt_semantic_preflight")
@@ -2280,6 +2285,12 @@ def _canonical_provider_prompt_finalization_payload(request: BrainRunRequest) ->
                     ),
                 }
             )
+    retained_history = context.get("retained_variation_history")
+    if isinstance(retained_history, dict):
+        prompt_schema["retained_variation_elements"] = [{
+            "axis": "assigned variable axis from the matching output; use layout for format-layout axes",
+            "value": "concise canonical value, lowercase underscore-separated, without an output number",
+        }]
     if request.metadata.get("require_lossless_user_direction") is True:
         prompt_schema["user_direction_integrity"] = {
             "contract_version": "v3_user_direction_integrity_v1",
@@ -2929,6 +2940,21 @@ def _canonical_provider_prompt_finalization_payload(request: BrainRunRequest) ->
         },
         "remote_response_contract": response_contract,
     }
+    if isinstance(retained_history, dict):
+        payload["remote_response_contract"] += (
+            " For every output write retained_variation_elements for the concrete varying traits in that prompt. "
+            "Cover every actually varied axis from the assigned axes, at least one (use layout for any format "
+            "axis; do not change the fixed canvas). Do not add unassigned axes except the angle of an assigned viewpoint. "
+            "Specify new values for each axis separately, not a new combination of reused values. Compare all "
+            "outputs against frozen_render_context.retained_variation_history.used and each other. Use the same "
+            "canonical value for synonymous directions; do not invent numbering or rename a reused value. "
+            "Use stable camera setup keys, for example opposite_side, raised_same_side, lowered_same_side, "
+            "raised_opposite_side or lowered_opposite_side, when those setups apply; use quarter_turn, "
+            "changed_support or changed_contact for the matching anchor pose instructions. Report camera_angle "
+            "separately when it varies independently. Do not enumerate or alter user-fixed subject, wardrobe, "
+            "scene, canvas or other preserved traits. Never put these receipt tags in the renderer prompt. "
+            "When re-signing an existing candidate, keep its element keys unchanged for traits that remain unchanged."
+        )
     if source_projection_required:
         payload["source_projection_receipt_digest_by_output_index"] = source_projection_receipt_digests
     if continuation_shot_axes and not anchor_shot_instruction:

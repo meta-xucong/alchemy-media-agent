@@ -811,8 +811,10 @@ def test_real_multi_output_loop_replays_first_checkpoint_and_recovers_second(rig
     metadata.update(requested_image_count=2, template_id='general_template', scenario_id='general_creative')
     first_prompt = metadata['llm_brain']['canonical_provider_prompts'][0]
     metadata['llm_brain']['canonical_provider_prompts'] = [
-        {**first_prompt, 'output_index': 1, 'prompt': 'An abstract blue mountain landscape.'},
-        {**first_prompt, 'output_index': 2, 'prompt': 'An abstract orange desert landscape.'}]
+        {**first_prompt, 'output_index': 1, 'prompt': 'An abstract blue mountain landscape.',
+         'retained_variation_elements': [{'axis': 'context', 'value': 'mountain'}]},
+        {**first_prompt, 'output_index': 2, 'prompt': 'An abstract orange desert landscape.',
+         'retained_variation_elements': [{'axis': 'context', 'value': 'desert'}]}]
     if routing:
         metadata.update(requested_image_count=3)
         metadata['llm_brain']['canonical_provider_prompts'].append(
@@ -860,6 +862,14 @@ def test_real_multi_output_loop_replays_first_checkpoint_and_recovers_second(rig
     assert {key: value['request'] for key, value in tasks.items()} == frozen
     assert first_checkpoint.file_path in {item.file_path for item in result.asset_pack.assets}
     assert len(rig.store.list_outputs()) == 2
+    elements_by_output = {
+        record.metadata['final_provider_prompt']: record.metadata['retained_variation_elements']
+        for record in rig.store.list_outputs()
+    }
+    assert elements_by_output == {
+        'An abstract blue mountain landscape.': [{'axis': 'context', 'value': 'mountain'}],
+        'An abstract orange desert landscape.': [{'axis': 'context', 'value': 'desert'}],
+    }
 
 
 def assert_legacy_partial_review_resumes_original(rig, metadata, failed_slot, monkeypatch):

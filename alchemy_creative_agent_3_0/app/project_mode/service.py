@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from alchemy_creative_agent_3_0.app.variation_history import element_key, retained_elements_from_output
+
 from .continuity_anchor import ContinuityAnchorBindingService, NAMESPACE as CONTINUITY_NAMESPACE
 from ..reference_input_plan import PLAN_KEY, plan_from_metadata
 
@@ -5002,6 +5004,12 @@ class V3ProjectModeService:
     ) -> dict[str, Any]:
         state_request = self._coerce_output_state_request(request or {})
         project = self._require_project(project_id)
+        removed_from_results = state_request.metadata.get("removed_from") in ("image_card", "mobile_project_output")
+        # Only the explicit remove action releases elements. Plain text and
+        # unlinking the current reference cannot create that authority.
+        selection_note = state_request.plain_text
+        if selection_note == "用户从当前项目成果中移除了这张图。":
+            selection_note = None
         before = self._continuity_state(project)
         if (before.get("active_continuity_anchor") or {}).get("output_id") == output_id:
             self._anchor_bindings().change(project_id, output_id=None, expected_version=before["version"])
@@ -5021,30 +5029,33 @@ class V3ProjectModeService:
                 changed_at=now,
             ):
                 raise ValueError("identity_anchor_state_unavailable")
-            context = self._refresh_project_context(project)
-            self._append_timeline(
-                project.project_id,
-                TimelineItemType.CANDIDATE_UNSELECTED,
-                "解绑了人物身份锚点",
-                "这张图仍保留在项目成果和历史里，但不会继续作为本项目的自动人物一致性依据。",
-                job_id=str(getattr(record, "job_id", "") or "").strip(),
-                asset_ids=[str(getattr(record, "asset_id", "") or "").strip()],
-                candidate_ids=[str(getattr(record, "candidate_id", "") or "").strip()],
-                metadata={
-                    "output_id": canonical_output_id,
-                    "reference_binding_mode": "automatic_continuity",
-                    "anchor_state": "unbound",
-                },
-            )
-            return self._state_change_response(project, context)
+            if not removed_from_results:
+                context = self._refresh_project_context(project)
+                self._append_timeline(
+                    project.project_id,
+                    TimelineItemType.CANDIDATE_UNSELECTED,
+                    "解绑了人物身份锚点",
+                    "这张图仍保留在项目成果和历史里，但不会继续作为本项目的自动人物一致性依据。",
+                    job_id=str(getattr(record, "job_id", "") or "").strip(),
+                    asset_ids=[str(getattr(record, "asset_id", "") or "").strip()],
+                    candidate_ids=[str(getattr(record, "candidate_id", "") or "").strip()],
+                    metadata={
+                        "output_id": canonical_output_id,
+                        "reference_binding_mode": "automatic_continuity",
+                        "anchor_state": "unbound",
+                    },
+                )
+                return self._state_change_response(project, context)
         ref = self._find_output_ref(project, output_id)
-        self._set_output_state(
+        output_state = self._set_output_state(
             project,
             ref,
             ProjectOutputSelectionStateValue.UNSELECTED,
             now,
-            note=state_request.plain_text,
+            note=selection_note,
         )
+        if removed_from_results:
+            output_state.metadata["removed_from_project_results"] = True
         project.selected_output_refs = [
             existing
             for existing in project.selected_output_refs
@@ -5056,8 +5067,11 @@ class V3ProjectModeService:
         self._append_timeline(
             project.project_id,
             TimelineItemType.CANDIDATE_UNSELECTED,
-            "取消了后续参考",
-            "这张图会保留在历史里，但不会继续影响后面的生成。",
+            "移除了项目成果" if removed_from_results else "取消了后续参考",
+            (
+                "图片仍保存在历史中。没有其他成果使用的变化元素可再次生成。"
+                if removed_from_results else "图片仍保存在历史中，仅取消后续参考。"
+            ),
             job_id=ref.job_id,
             asset_ids=[ref.asset_id] if ref.asset_id else [],
             candidate_ids=[ref.candidate_id] if ref.candidate_id else [],
@@ -10869,6 +10883,7 @@ class V3ProjectModeService:
         existing.selection_state = state
         if state == ProjectOutputSelectionStateValue.SELECTED:
             existing.selected_at = now
+            existing.metadata.pop("removed_from_project_results", None)
             existing.selection_note = note or ref.selection_reason
             existing.unselected_at = None
             existing.rejected_at = None
@@ -11936,11 +11951,12 @@ class V3ProjectModeService:
             ).get("effective_variation_mode")
             or "delivery_suite"
         )
+        retained_elements: dict[str, set[str]] = {}
         completed_role_keys, used_anchor_shots, creative_history = self._project_general_suite_delivery_history(
-            project=project,
-            mode=mode,
+            project=project, mode=mode,
             anchor_output_id=anchor_output_id if mode == "delivery_suite" else None,
             include_creative_history=include_creative_history,
+            retained_elements=retained_elements if include_creative_history else None,
         )
         has_generated_reference_anchor = bool(project.selected_output_refs)
         roles = self._suite_roles_for_mode(mode, requested_count, has_anchor=bool(project.selected_output_refs))
@@ -11972,6 +11988,9 @@ class V3ProjectModeService:
                 "role_count": len(roles),
                 "completed_role_keys": completed_role_keys,
                 "has_generated_reference_anchor": has_generated_reference_anchor,
+                **({"retained_variation_history": {
+                    "mode": mode, "used": {axis: sorted(values) for axis, values in sorted(retained_elements.items())},
+                }} if include_creative_history else {}),
                 **({"delivery_suite_used_anchor_shots": used_anchor_shots} if used_anchor_shots else {}),
                 **({"creative_exploration_history": creative_history} if creative_history else {}),
             },
@@ -11984,6 +12003,7 @@ class V3ProjectModeService:
         mode: str,
         anchor_output_id: str | None = None,
         include_creative_history: bool = False,
+        retained_elements: dict[str, set[str]] | None = None,
     ) -> tuple[list[str], list[str], dict[str, str]]:
         """Read General continuation facts from formally delivered project outputs."""
 
@@ -11995,6 +12015,12 @@ class V3ProjectModeService:
         creative_history: dict[str, str] = {}
         seen_outputs: set[str] = set()
         seen_roles: set[str] = set()
+        removed = {
+            item.output_id for item in getattr(project, "selected_output_states", ())
+            if (item.metadata or {}).get("removed_from_project_results") is True
+            or (item.selection_state == ProjectOutputSelectionStateValue.UNSELECTED
+                and item.selection_note == "用户从当前项目成果中移除了这张图。")
+        }
         for job_id in dict.fromkeys(project.job_ids):
             try:
                 source_job_status = self.product_service.get_job(job_id)
@@ -12034,11 +12060,15 @@ class V3ProjectModeService:
                 if (
                     not output_id
                     or output_id in seen_outputs
+                    or output_id in removed
                     or delivery.get(output_id, {}).get("delivery_state") != "final_delivery"
                 ):
                     continue
                 seen_outputs.add(output_id)
                 record_metadata = dict(getattr(record, "metadata", None) or {})
+                project_id = getattr(project, "project_id", None)
+                if project_id and record_metadata.get("project_id") not in (None, "", project_id):
+                    continue
                 role_recipe = record_metadata.get("mode_role_recipe")
                 if not isinstance(role_recipe, dict):
                     asset_metadata = record_metadata.get("asset_metadata")
@@ -12053,6 +12083,14 @@ class V3ProjectModeService:
                 role_key = str(role_recipe.get("role_key") or "").strip()
                 if recipe_mode != mode:
                     continue
+                if retained_elements is not None:
+                    known_shot = (
+                        delivered_anchor_shot_key(record_metadata.get("final_provider_prompt"))
+                        if mode == "delivery_suite" else None
+                    )
+                    for element in retained_elements_from_output(record_metadata, known_shot=known_shot):
+                        if key := element_key(element.value):
+                            retained_elements.setdefault(element.axis, set()).add(key)
                 if mode == "creative_exploration" and include_creative_history:
                     delivered_prompt = record_metadata.get("final_provider_prompt")
                     if isinstance(delivered_prompt, str) and delivered_prompt.strip():
