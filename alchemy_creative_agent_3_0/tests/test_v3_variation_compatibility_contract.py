@@ -541,6 +541,10 @@ def test_finalizer_context_keeps_frozen_contract_and_old_cluster_records_stay_re
         SimpleNamespace(
             metadata={
                 "variation_execution_contract_enforced": True,
+                "effective_variation_mode": contract.mode,
+                "project_context_snapshot": {"general_suite_role_plan": {"metadata": {
+                    "retained_variation_history": {"mode": contract.mode, "used": {"viewpoint": ["opposite_side"]}},
+                }}},
                 "variation_execution_contract": contract.model_dump(mode="json"),
                 "variation_execution_contract_binding": {
                     "contract_version": contract.contract_version,
@@ -555,6 +559,7 @@ def test_finalizer_context_keeps_frozen_contract_and_old_cluster_records_stay_re
         SimpleNamespace(image_set_plan=SimpleNamespace(shot_plan=[]), visual_task_profile=None),
     )
 
+    assert context["retained_variation_history"]["used"] == {"viewpoint": ["opposite_side"]}
     assert context["variation_execution_contract"] == contract.model_dump(mode="json")
     assert context["variation_execution_suite_direction_authoritative"] is True
     assert context["frozen_binding"]["variation_execution_contract"] == {

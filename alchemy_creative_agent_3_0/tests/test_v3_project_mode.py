@@ -3105,3 +3105,46 @@ def test_general_project_job_infers_explicit_wide_canvas_from_user_input() -> No
     assert record is not None
     assert record.request.metadata["requested_image_count"] == 1
     assert record.request.metadata["requested_image_size"] == "1536x1024"
+
+
+
+@pytest.mark.parametrize("removed_from", ["image_card", "mobile_project_output"])
+def test_retained_variation_history_respects_real_remove_route(tmp_path, monkeypatch, removed_from):
+    handlers = _project_handlers_with_output_store(tmp_path)
+    svc = handlers.project_service
+    project = handlers.post_projects({"user_goal": "Photograph the same artist in a garden"})["project"]
+    pid = project["project_id"]
+    job = handlers.post_project_job(pid, {"user_input": "Photograph the same artist in a garden"})
+    records = [
+        _save_project_output(
+            handlers, job_id=job["job_id"], candidate_id=f"candidate_retained_{i}",
+            asset_id=f"asset_retained_{i}", metadata_override={
+                "project_id": pid,
+                "mode_role_recipe": {"role_key": "portrait", "metadata": {"mode": "delivery_suite"}},
+                "retained_variation_elements": [{"axis": "viewpoint", "value": "raised_side"}],
+            },
+        )
+        for i in range(2)
+    ]
+    # Use a finished review receipt while exercising the real disk output store,
+    # project state, normal unselect route, and next-job history builder.
+    monkeypatch.setattr(svc, "_canonical_final_delivery_output_ids",
+                        lambda _job: {record.output_id for record in records})
+
+    def retained():
+        p = svc.project_store.get_project(pid)
+        return svc._project_general_suite_role_plan(
+            project=p, template_id="general_template", continuation_instruction=p.user_goal,
+            metadata={"variation_mode": "delivery_suite", "requested_image_count": 2},
+            include_creative_history=True,
+        )["metadata"]["retained_variation_history"]["used"]
+
+    assert retained() == {"viewpoint": ["raised_side"]}
+    handlers.post_project_output_unselect(pid, records[0].output_id, {"metadata": {
+        "removed_from": "mobile_reference_board",
+    }})
+    assert retained() == {"viewpoint": ["raised_side"]}
+    for i, record in enumerate(records):
+        handlers.post_project_output_unselect(pid, record.output_id, {"metadata": {"removed_from": removed_from}})
+        assert retained() == ({"viewpoint": ["raised_side"]} if i == 0 else {})
+        assert any(item.output_id == record.output_id for item in handlers.service.output_store.list_by_job(job["job_id"]))

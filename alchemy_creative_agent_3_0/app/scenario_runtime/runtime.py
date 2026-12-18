@@ -3647,6 +3647,17 @@ class ScenarioRuntime:
             # Keep the final Brain sign-off aware of the shared camera/material
             # profile. This is typed capability context, not renderer prose.
             context["human_realism_execution_contract"] = human_realism_execution_contract
+        if projection.get("template_id") == "general_template" and projection.get("scenario_id") == "general_creative":
+            project_context = request.metadata.get("project_context_snapshot") or {}
+            suite_plan = project_context.get("general_suite_role_plan") or {}
+            history = (suite_plan.get("metadata") or {}).get("retained_variation_history")
+            explicit_mode = request.metadata.get("variation_mode_source") == "manual"
+            if (
+                (variation_execution_contract or explicit_mode)
+                and isinstance(history, dict)
+                and history.get("mode") == request.metadata.get("effective_variation_mode")
+            ):
+                context["retained_variation_history"] = history
         if variation_execution_contract:
             # This is the neutral General variation bridge. The final Brain
             # translates it into complete prompts; local code does not append
@@ -4916,6 +4927,10 @@ class ScenarioRuntime:
                         )
                         if used_anchor_shots:
                             suite_payload["metadata"]["delivery_suite_used_anchor_shots"] = used_anchor_shots
+                        if isinstance(project_suite_metadata, dict):
+                            history = project_suite_metadata.get("retained_variation_history")
+                            if isinstance(history, dict) and history.get("mode") == contract.mode:
+                                suite_payload["metadata"]["retained_variation_history"] = history
                         if isinstance(project_suite_metadata, dict) and project_suite_metadata.get("creative_exploration_history"):
                             suite_payload["metadata"]["creative_exploration_history"] = project_suite_metadata[
                                 "creative_exploration_history"

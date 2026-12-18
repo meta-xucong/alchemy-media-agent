@@ -1433,6 +1433,9 @@ class ProductionImageGenerationProvider(GenerationProvider):
                     "reference_input_plan_receipt": asset_plan.get("reference_input_plan_receipt"),
                     "compiled_visual_direction": request.prompt_compilation.visual_prompt,
                     "final_provider_prompt": final_provider_prompt,
+                    **({"retained_variation_elements": elements} if (
+                        elements := (self._brain_canonical_provider_record(request) or {}).get("retained_variation_elements")
+                    ) else {}),
                     "final_provider_prompt_chars": len(final_provider_prompt),
                     "provider_prompt_sha256": app_request.prompt_plan.variables.get("provider_prompt_sha256"),
                     "provider_prompt_target_chars": self.max_provider_prompt_chars or self.provider_prompt_target_chars,
