@@ -414,6 +414,78 @@ def test_two_tabs_do_not_share_an_operation_or_restart_planning(monkeypatch, tem
     assert len(started) == 1
 
 
+@pytest.mark.parametrize("terminal", [ProductJobStatusValue.GENERATED, ProductJobStatusValue.FAILED])
+def test_general_auto_generation_handoff_rejects_a_second_submission_until_terminal(tmp_path, monkeypatch, terminal):
+    from alchemy_creative_agent_3_0.app.product_api.service import PersistentProductJobStore
+
+    def handlers():
+        return V3ProductRouteHandlers(
+            service=V3ProductApiService(job_store=PersistentProductJobStore(tmp_path / "jobs")),
+            project_store=PersistentProjectStore(tmp_path / "projects"),
+        )
+
+    host = handlers()
+    project_service = host.project_service
+    project_id = project_service.create_project({
+        "user_goal": "Studio product", "primary_template_id": "general_template",
+    }).project.project_id
+    queued = []
+    monkeypatch.setattr(app_main, "v3_route_handlers", host)
+    monkeypatch.setattr(app_main._v3_planning_executor, "submit", lambda fn, *args: queued.append((fn, args)))
+    client = TestClient(app_main.app)
+    path = f"/api/v3/creative-agent/projects/{project_id}/jobs"
+    a = {"Idempotency-Key": "12345678-1234-4123-a123-1234567890ab"}
+    b = {"Idempotency-Key": "12345678-1234-4123-a123-1234567890ac"}
+    body = {"template_id": "general_template", "user_input": "Create two more studio shots",
+            "auto_generate": {"metadata": {"require_real_images": True, "requested_image_count": 2}}}
+    assert client.post(path, json=body, headers=a).status_code == 200
+
+    def fake_plan(pid, payload):
+        record = ProductJobRecord(
+            request=CreateCreativeJobRequest(user_input=body["user_input"], metadata=payload["metadata"]),
+            status=ProductJobStatusValue.PLANNED, job_id_value="job_planned_handoff",
+        )
+        host.service.job_store.save(record)
+        project = project_service.project_store.get_project(pid)
+        project.job_ids.append(record.job_id)
+        project_service.project_store.save_project(project)
+        return {"job_id": record.job_id, "status": record.status}
+
+    handoff_checked = []
+
+    def check_other_worker(pid, jid, auto_payload):
+        with monkeypatch.context() as remote:
+            remote.setattr(app_main, "v3_route_handlers", handlers())
+            for status in (ProductJobStatusValue.PLANNED, ProductJobStatusValue.GENERATING,
+                           ProductJobStatusValue.FINALIZING):
+                record = host.service.job_store.get(jid)
+                record.status = status
+                host.service.job_store.save(record)
+                blocked = client.post(path, json=body, headers=b)
+                assert blocked.status_code == 409, blocked.text
+                assert blocked.json()["detail"]["code"] == "workbench_project_planning_in_progress"
+            replay = client.post(path, json=body, headers=a)
+            assert replay.status_code == 200 and replay.json()["job_id"] == jid
+            assert not replay.json()["metadata"]["background_planning_started"]
+            handoff_checked.append(jid)
+        return True
+
+    monkeypatch.setattr(host, "post_project_job", fake_plan)
+    monkeypatch.setattr(app_main, "_start_v3_project_generation_background", check_other_worker)
+    run, args = queued.pop()
+    run(*args)
+    assert handoff_checked == ["job_planned_handoff"]
+    assert not queued
+    record = host.service.job_store.get("job_planned_handoff")
+    record.status = terminal
+    host.service.job_store.save(record)
+    monkeypatch.setattr(app_main, "v3_route_handlers", handlers())
+    next_result = client.post(path, json=body, headers=b)
+    assert next_result.status_code == 200, next_result.text
+    assert next_result.json()["metadata"]["background_planning_started"]
+    assert len(queued) == 1
+
+
 def test_doc277_http_planning_returns_promptly_and_coalesces_one_background_start(monkeypatch) -> None:
     handlers = V3ProductRouteHandlers(
         service=V3ProductApiService(),

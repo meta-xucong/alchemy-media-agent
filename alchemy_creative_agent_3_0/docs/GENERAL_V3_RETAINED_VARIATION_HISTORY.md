@@ -9,3 +9,10 @@ The four General modes continue using their existing role director and renderer.
 * No change to the identity anchor, reference count, canvas, Bridge routing, billing, or rendering model.
 
 Regression coverage includes a 3×2 simulated sequence, mode-scoped history, mixed approved/internal results, true project removal with separate reference unselection, Claude wire format, and fixed aspect/Bridge contracts. Use a synthetic project and keep its receipts when doing a later live image comparison.
+
+### Workbench submissions
+
+A new automatic General submission waits for the preceding automatic Job to leave
+planned, generating, or finalizing before it reads retained history. This also
+covers the persisted planning-to-generation handoff. The same submission key
+still returns its original receipt, and projects do not block each other.

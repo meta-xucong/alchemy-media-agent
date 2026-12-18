@@ -11365,7 +11365,7 @@ async function createV3Job() {
     }
     if (error?.status === 409 && error.message.includes("workbench_project_planning_in_progress")) {
       if (v3State.selectedScenario === "ecommerce") v3SettleEcommerceSubmissionError(error);
-      const message = "项目正在规划，本次需求尚未提交。草稿和参考图已保留，请稍后重试。";
+      const message = "项目上一批仍在规划或生成，本次需求尚未提交。草稿和参考图已保留，请等上一批结束后重试。";
       setV3Progress("failed", message, "warning");
       updateV3Notice(message, "warning");
       return;

@@ -4216,7 +4216,11 @@ class V3ProjectModeService:
                 raise ValueError("workbench_project_template_unsupported")
             if validate_new:
                 validate_new()
-            if pending:
+            if pending or (
+                auto_generate is not None
+                and template_manifest.template_id == GENERAL_TEMPLATE_ID
+                and self._general_project_auto_generation_in_progress(project)
+            ):
                 raise ValueError("workbench_project_planning_in_progress")
             now = _utc_now_iso()
             public_operation = {
@@ -4263,6 +4267,26 @@ class V3ProjectModeService:
             project.updated_at = now
             self.project_store.save_project(project)
             return public_operation
+
+    def _general_project_auto_generation_in_progress(self, project: ProjectRecord) -> bool:
+        # Planning completion and the provider handoff are separate. The
+        # Product Job already carries durable auto-generation intent while
+        # still planned, including when queued or awaiting recovery on reopen.
+        # Inspect the newest such job; a new plan must see its settled outputs.
+        for job_id in reversed(project.job_ids):
+            record = self.product_service.job_store.get(job_id)
+            if record is None:
+                continue
+            intent = (record.request.metadata or {}).get("_v3_auto_generation_intent")
+            options = intent.get("metadata") if isinstance(intent, dict) else None
+            if not isinstance(options, dict) or options.get("require_real_images") is not True:
+                continue
+            return record.status in {
+                ProductJobStatusValue.PLANNED,
+                ProductJobStatusValue.GENERATING,
+                ProductJobStatusValue.FINALIZING,
+            }
+        return False
 
     def complete_project_planning_operation(
         self,
