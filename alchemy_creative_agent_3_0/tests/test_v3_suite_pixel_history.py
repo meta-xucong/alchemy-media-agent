@@ -18,7 +18,7 @@ from alchemy_creative_agent_3_0.app.shared_capabilities.visual_cluster.quality_r
 from alchemy_creative_agent_3_0.app.variation_history import validate_variation_elements
 from alchemy_creative_agent_3_0.app.project_mode.service import V3ProjectModeService
 from alchemy_creative_agent_3_0.app.suite_evidence import (
-    brain_content, comparison_images, comparison_window, read_comparison, suite_scope,
+    brain_content, comparison_images, comparison_window, read_comparison, suite_scope, verified_shots,
 )
 
 MODE = "delivery_suite"
@@ -115,7 +115,8 @@ def test_review_package_uses_pixels_not_distinct_role_labels(result, expected):
                                     project_id="project", job_id="j", status="ready")
     payload = {"status": "pass", "confidence": .93, "observed_shot": OBSERVED,
                "suite_comparison": {"closest": 1, "result": result, "shared": "front view",
-                                    "difference": "tilt", "unmet": "new viewpoint"}}
+                                    "difference": "new visible side" if result == "distinct" else "tilt",
+                                    "unmet": "new viewpoint" if result == "duplicate" else ""}}
     report = VisionOutputInspector()._from_provider_payload(
         res, payload, mode="hybrid", provider_name="fixture", metadata={"_suite_images": ("pixel",)})
     assert report.status == expected
@@ -127,6 +128,44 @@ def test_review_package_uses_pixels_not_distinct_role_labels(result, expected):
         signal = merger._real_review_signal_package(job_id="j", project_id="project", inspections=[report])
         assert signal.mode_quality_status == "retryable_issue"
         assert decisions[0].reason_codes == ["role_collapse"]
+
+
+def test_legacy_claim_with_missing_view_keeps_pixels_but_does_not_close_role():
+    evidence = {"provider_pixel_result_certified": True, "observed_shot": OBSERVED,
+                "suite_comparison": {"closest": 3, "result": "distinct", "unmet": "missing side view"}}
+    inspection = dict(job_id="j", output_id="o", verification_state="verified", mode="hybrid", evidence=evidence)
+    record = NS(generation_result=NS(metadata={"post_generation_review_package": {"inspections": [inspection]}}))
+    assert verified_shots(record, "j")["o"] == (OBSERVED, True)
+    evidence["suite_comparison"]["result"] = "fixed"
+    assert verified_shots(record, "j")["o"] == (OBSERVED, False)
+
+
+@pytest.mark.parametrize("finding,delta,missed,expected", [
+    ("distinct", "Tighter crop and steeper table edge", "three-quarter view absent", "uncertain"),
+    ("reframe_only", "Tighter crop and steeper table edge", "three-quarter view absent", "duplicate"),
+    ("reframe_only", "Prop fills more of frame", "", "uncertain"),
+    ("fixed", "Same requested pose", "", "fixed"),
+    ("new_geometry", "Rear label and reverse overlap now visible", "", "distinct"),
+    ("new_action", "Hand now releasing the tool", "", "distinct"),
+    ("new_detail", "Previously hidden joint now visible", "", "distinct"),
+    ("new_geometry", "Steeper foreground", "new perspective missing", "uncertain"),
+])
+def test_closest_delivery_controls_retry_even_with_advisory_composition(finding, delta, missed, expected):
+    payload = {"status": "warning", "confidence": .91, "issue_codes": ["composition_mismatch"],
+               "observed_shot": OBSERVED,
+               "suite_comparison": {"closest": 3, "result": finding, "shared": "same view and contact",
+                                    "difference": delta, "unmet": missed}}
+    res = GeneratedOutputResolution(resolution_id="r", output_id="o", status="ready", job_id="j")
+    report = VisionOutputInspector()._from_provider_payload(
+        res, payload, mode="hybrid", provider_name="fixture", metadata={"_suite_images": ("a", "b", "c", "d")})
+    assert report.evidence["suite_comparison"]["result"] == expected
+    assert report.retryable == (expected == "duplicate")
+    if report.retryable:
+        assert [i["code"] for i in report.detected_issues if i["retryable"]] == ["role_collapse"]
+        partial = VisionOutputInspector()._from_provider_payload(
+            res, payload, mode="hybrid", provider_name="fixture",
+            metadata={"_suite_images": ("a", "b", "d"), "_suite_missing": True})
+        assert not partial.retryable
 
 
 def bind_suite(plan, user_input="Continue the set", count=2):

@@ -872,7 +872,8 @@ def _review_response_shape(contract: dict[str, Any], *, metadata: dict[str, Any]
     if metadata is not None and "_suite_images" in metadata:
         suite_shape = ',"observed_shot":{"viewpoint":"","camera_angle":"","framing":"","pose":"","gesture":"","context":""}'
         if metadata["_suite_images"]:
-            suite_shape += ',"suite_comparison":{"closest":1,"result":"distinct|duplicate|fixed|uncertain","shared":"","difference":"","unmet":""}'
+            suite_shape += (',"suite_comparison":{"closest":1,"shared":"","difference":"","unmet":"",'
+                            '"result":"new_geometry|new_action|new_detail|reframe_only|fixed|uncertain"}')
     lighting_shape = (
         ',"lighting_mismatch_evidence":{"region":"","expected_excerpt":"","observed":""}'
         if signed_output_direction(metadata or {}) and "lighting_mismatch" in contract.get("issue_codes", ())

@@ -28,8 +28,11 @@ DIRECTION = (
     "and action or spatial arrangement "
     "within the assigned freedoms. Vary both when possible. For a fixed action change the unlocked view or "
     "phase, for a fixed view change the unlocked interaction. If all are fixed honor that constraint. "
-    "Check against every prior frame and sibling, including the first image. A slight tilt, crop, zoom, mirror "
-    "or renamed direction does not count. Specify new visible surfaces, overlaps, foreground/background "
+    "Check against every prior frame and sibling, including the first image. For each proposed shot find "
+    "its closest predecessor, not just the selected anchor. Mentally align scale and horizon. If the same "
+    "surfaces, overlaps and action would still be visible, rethink the unlocked staging before signing. "
+    "A slight tilt, crop, zoom, mirror or renamed direction does not count. Lead with the changed visual "
+    "fact that must appear in the frame, not a camera label. Specify new visible surfaces, overlaps, foreground/background "
     "relationships and contact or weight changes as appropriate. Keep only the resolved blocking throughout "
     "each standalone renderer prompt. Remove conflicting inherited directions. Never refer the renderer to "
     "history or attach comparison images as extra references. Prior pixels override planned descriptions."
@@ -61,8 +64,13 @@ def verified_shots(record, job_id):
                 and item.get("status") not in ("manual_review", "fail_final", "unverified")
                 and item.get("verification_state") == "verified"
                 and evidence.get("provider_pixel_result_certified") is True):
+            comparison = evidence.get("suite_comparison")
             missed = any(isinstance(i, dict) and i.get("code") == "role_collapse"
                          for i in item.get("detected_issues") or [])
+            # Earlier reviewers sometimes claimed a new shot while describing a missed duty.
+            # Keep the observed geometry but do not retire that requested direction.
+            if isinstance(comparison, dict) and comparison.get("result") != "fixed" and comparison.get("unmet"):
+                missed = True
             shots[item.get("output_id")] = observed_shot(evidence.get("observed_shot")), missed
     return shots
 
@@ -169,13 +177,17 @@ def review_instruction(count):
         prompt += (
             f" The LAST {count} images are comparison-only previous deliveries numbered 1 to {count} "
             "in order, separate from all reference truth and identity checks. Compare image 1 with each. "
-            "Add suite_comparison object: closest (1-based integer), shared (visible common geometry), "
-            "difference (visible change), unmet (specific unlocked shot requirement missed, or empty), "
-            "result (distinct, fixed, duplicate or uncertain). Explicit user locks take precedence. "
-            "The same person, wardrobe, setting or a required action alone is never a duplicate. "
-            "Use duplicate only when the new shot materially fails its assigned purpose, repeating visible "
-            "view, action and spatial relationships with only cosmetic changes despite available freedoms. "
-            "Use fixed for required similarity, uncertain for insufficient evidence. Give concrete evidence. "
+            "For suite_comparison choose closest (1-based index of the most similar prior frame). "
+            "Judge shared and difference against ONLY that nearest frame. Ignore differences from other "
+            "frames. Align crop, scale and tilt mentally. State what was visible before versus now. "
+            "Use fixed if user locks require the similarity, uncertain if evidence is insufficient. "
+            "Otherwise classify the visible change, not overall usability or the planned camera label: "
+            "new_geometry requires a changed visible surface, occlusion or spatial relationship, "
+            "new_action a materially different silhouette, contact or action phase, new_detail a newly "
+            "revealed feature serving the assigned purpose. If only size, edge slope, framing, lighting "
+            "or cosmetic details differ, or nothing changes, use reframe_only. In unmet name only a "
+            "material missed unlocked shot change. Leave empty for a fulfilled shot, user locks, or minor "
+            "framing or finish defects (report these separately). Never penalize preserved identity or style. "
             "These comparison facts are for the suite role check, separate from universal quality. "
             "Do not independently add role_collapse for this comparison."
         )
@@ -186,10 +198,20 @@ def read_comparison(payload, count):
     raw = payload.get("suite_comparison")
     if not isinstance(raw, dict) or type(raw.get("closest")) is not int or not 1 <= raw["closest"] <= count:
         return {}
-    if raw.get("result") not in ("distinct", "fixed", "duplicate", "uncertain"):
+    finding = raw.get("result")
+    if finding not in ("new_geometry", "new_action", "new_detail", "reframe_only",
+                       "distinct", "fixed", "duplicate", "uncertain"):
         return {}
     facts = {k: raw[k].strip()[:240] for k in ("shared", "difference", "unmet")
              if isinstance(raw.get(k), str) and raw[k].strip()}
     if not {"shared", "difference"} <= facts.keys() or (raw["result"] == "duplicate" and not facts.get("unmet")):
         return {}
-    return {"closest": raw["closest"], "result": raw["result"], **facts}
+    # Normalize the visual finding once. A legacy verdict with conflicting evidence
+    # cannot certify a new shot or authorize a paid retry.
+    if finding == "reframe_only":
+        result = "duplicate" if facts.get("unmet") else "uncertain"
+    elif finding in ("distinct", "new_geometry", "new_action", "new_detail"):
+        result = "uncertain" if facts.get("unmet") else "distinct"
+    else:
+        result = finding
+    return {"closest": raw["closest"], "result": result, "finding": finding, **facts}

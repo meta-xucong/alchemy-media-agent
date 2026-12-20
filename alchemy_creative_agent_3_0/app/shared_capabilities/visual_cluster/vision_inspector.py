@@ -727,7 +727,8 @@ class VisionOutputInspector:
                 allowed = not review_contract.get("enforced") or "role_collapse" in review_contract["issue_codes"]
                 # A new role label, or a reference similarity alone, proves nothing.
                 # Only a concrete failed duty against a real frame merits repair.
-                if (comparison.get("result") == "duplicate" and allowed and len(observed) >= 2
+                if (comparison.get("result") == "duplicate" and allowed and not metadata.get("_suite_missing")
+                        and len(observed) >= 2
                         and confidence >= self.min_confidence):
                     issue_codes = _dedupe([*issue_codes, "role_collapse"])
                 elif (not observed or metadata.get("_suite_missing")
