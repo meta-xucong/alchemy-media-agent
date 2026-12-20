@@ -68,6 +68,17 @@ def desktop(browser, request):
 
 def test_desktop_review_and_preview_geometry(desktop):
     check_preview_geometry(desktop)
+    assert desktop.evaluate("""() => {
+      const {x,y,width,height}=document.querySelector('.lightbox-panel').getBoundingClientRect();
+      const center=id=>{
+        const r=document.createRange();
+        r.selectNodeContents(document.getElementById(id));
+        const box=r.getBoundingClientRect();
+        return box.top + box.height/2;
+      };
+      return Math.abs(2*x+width-innerWidth)<=1 && Math.abs(2*y+height-innerHeight)<=1
+        && Math.abs(center('lightboxDownload')-center('lightboxPromptBtn'))<=2;
+    }""")
     desktop.evaluate("closeImageLightbox()")
     desktop.evaluate("""long=>{
       const root=document.createElement('div');

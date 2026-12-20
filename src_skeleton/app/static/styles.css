@@ -3540,12 +3540,13 @@ button.v2-live-preview:focus-visible {
   z-index: 1200;
   width: 100vw;
   max-width: none;
-  height: 100vh;
+  height: 100dvh;
   max-height: none;
   margin: 0;
   display: grid;
   place-items: center;
-  padding: 24px;
+  /* The panel reserves its own viewport inset. */
+  padding: 0;
   border: 0;
   background: transparent;
   color: inherit;
@@ -3572,7 +3573,7 @@ button.v2-live-preview:focus-visible {
   max-height: calc(100vh - 48px);
   display: grid;
   grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
-  grid-template-rows: 76px minmax(0, 1fr) 80px 60px;
+  grid-template-rows: 76px minmax(0, 1fr) 94px 60px;
   grid-template-areas: "head head" "photo photo" "info info" "links actions";
   overflow: hidden;
   border: 1px solid rgba(255, 255, 255, 0.36);
@@ -3632,6 +3633,9 @@ button.v2-live-preview:focus-visible {
 }
 
 .lightbox-action-bar .button, .lightbox-foot > * {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   min-width: 0;
   min-height: 0;
   height: 40px;
@@ -3651,6 +3655,8 @@ button.v2-live-preview:focus-visible {
   justify-content: start;
   padding-block: 0;
 }
+
+.lightbox-foot .download-link { font-size: 14px; }
 
 .lightbox-danger-action {
   color: var(--red);
@@ -11789,7 +11795,7 @@ html[lang] body .v2-gallery-grid .v2-gallery-card .v2-gallery-title {
 
 @media (max-width: 720px) {
   .lightbox-panel {
-    grid-template-rows: 72px minmax(0, 1fr) 72px 46px 48px;
+    grid-template-rows: 72px minmax(0, 1fr) 90px 46px 48px;
     grid-template-areas: "head head" "photo photo" "info info" "links links" "actions actions";
   }
   .lightbox-foot, .lightbox-action-bar { gap: 6px; padding: 0 10px; }
