@@ -353,6 +353,19 @@ class ModeAwareRoleDirector:
         )
         if outputs is None:
             return None
+        if role_plan.mode == "delivery_suite" and role_plan.metadata.get("compare_deliveries"):
+            # Give every duty a physical alternative when a user locks one axis.
+            # Preserve unique signatures and leave previously frozen plans alone.
+            signatures = {(row.output_purpose, row.variation_axes) for row in outputs}
+            for i, row in enumerate(outputs):
+                axes = row.variation_axes
+                for axis in ("viewpoint", "pose", "gesture"):
+                    if axis in axes or len(axes) >= 6 or (row.output_purpose, (*axes, axis)) in signatures:
+                        continue
+                    signatures.remove((row.output_purpose, axes))
+                    axes = (*axes, axis)
+                    signatures.add((row.output_purpose, axes))
+                outputs[i] = row.model_copy(update={"variation_axes": axes})
         try:
             contract = VariationExecutionContract(
                 contract_version="v3_general_variation_execution_v1",

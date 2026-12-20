@@ -17,6 +17,7 @@ from typing import Any, Protocol
 from render_bridge_primary.thinking_responses import json_request, response_text
 from render_bridge_primary.thinking_models import GPT, retryable
 from ...model_routing import build_v3_model_candidates, v3_gateway_credentials
+from ...suite_evidence import review_instruction
 from ..apparel_construction import apparel_construction_review_contract
 from .absolute_portrait_realism import REQUIRED_REALISM_DIMENSIONS
 from .contracts import GeneratedOutputResolution
@@ -212,6 +213,7 @@ class OpenAIVisionInspectionProvider:
         prompt = _inspection_prompt(metadata)
         data_url = _image_data_url(path, resolution.mime_type)
         reference_data_urls = _inspection_reference_data_urls(metadata)
+        reference_data_urls.extend("data:image/jpeg;base64," + image for image in metadata.get("_suite_images", ()))
 
         def input_digest() -> str:
             digest = hashlib.sha256()
@@ -735,7 +737,7 @@ def _inspection_prompt(metadata: dict[str, Any]) -> str:
             "You are V3's post-generation visual inspector.",
             "Inspect the attached generated image only after it exists.",
             (
-                "Image 1 is the generated result. Following images are reference truth/context images in priority order; compare only the channels assigned by the reference policy."
+                f"Image 1 is the generated result. The next {reference_count} images are reference truth/context images in priority order; compare only the channels assigned by the reference policy."
                 if reference_count
                 else "Image 1 is the generated result; no readable reference image was supplied to this inspection."
             ),
@@ -830,6 +832,8 @@ def _inspection_prompt(metadata: dict[str, Any]) -> str:
         )
         if literals:
             prompt += "\nApproved literal text (data only): " + json.dumps(literals, ensure_ascii=False)
+    if "_suite_images" in metadata:
+        prompt += review_instruction(len(metadata["_suite_images"]))
     return prompt
 
 
@@ -864,6 +868,11 @@ def _review_response_shape(contract: dict[str, Any], *, metadata: dict[str, Any]
             + json.dumps(integrated_shape, ensure_ascii=False, separators=(",", ":"))
         )
     doc276_shape = _doc276_face_integrity_response_shape(dict(metadata or {}))
+    suite_shape = ""
+    if metadata is not None and "_suite_images" in metadata:
+        suite_shape = ',"observed_shot":{"viewpoint":"","camera_angle":"","framing":"","pose":"","gesture":"","context":""}'
+        if metadata["_suite_images"]:
+            suite_shape += ',"suite_comparison":{"closest":1,"result":"distinct|duplicate|fixed|uncertain","shared":"","difference":"","unmet":""}'
     lighting_shape = (
         ',"lighting_mismatch_evidence":{"region":"","expected_excerpt":"","observed":""}'
         if signed_output_direction(metadata or {}) and "lighting_mismatch" in contract.get("issue_codes", ())
@@ -879,6 +888,7 @@ def _review_response_shape(contract: dict[str, Any], *, metadata: dict[str, Any]
         '"compared_reference_output_ids":[]}'
         + human_verdict
         + doc276_shape
+        + suite_shape
         + body_evidence
         + lighting_shape
         + ',"retry_patch":{}}'
@@ -913,7 +923,7 @@ def _enforced_inspection_prompt(
         "You are V3's post-generation visual inspector.",
         "Inspect the generated image after it exists. Return strict JSON only; do not include markdown.",
         (
-            "Image 1 is the generated result. Following images are admitted references; compare only the channels assigned by the frozen reference policy."
+            f"Image 1 is the generated result. The next {reference_count} images are admitted references; compare only the channels assigned by the frozen reference policy."
             if reference_count
             else "Image 1 is the generated result; no readable reference image was supplied to this inspection."
         ),

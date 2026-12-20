@@ -9,6 +9,8 @@ import threading
 import time
 from typing import Any
 
+from ...suite_evidence import observed_shot, read_comparison
+
 # Bound global provider concurrency; retry safety also requires worker exit.
 # Keep two active multimodal requests at most, with an explicit one-slot
 # setting for low-memory deployments, so review cannot become
@@ -711,6 +713,26 @@ class VisionOutputInspector:
                 issue_codes.remove("lighting_mismatch")
                 issue_codes.append("review_evidence_lighting_unverified")
         confidence = _safe_float(payload.get("confidence"), default=0.5)
+        suite_evidence = {}
+        comparison = {}
+        if "_suite_images" in metadata:
+            count = len(metadata["_suite_images"])
+            observed = observed_shot(payload.get("observed_shot"))
+            comparison = read_comparison(payload, count)
+            if observed:
+                suite_evidence["observed_shot"] = observed
+            if count or metadata.get("_suite_missing"):
+                suite_evidence["suite_comparison"] = comparison or {"result": "unverified"}
+                issue_codes = [code for code in issue_codes if code != "role_collapse"]
+                allowed = not review_contract.get("enforced") or "role_collapse" in review_contract["issue_codes"]
+                # A new role label, or a reference similarity alone, proves nothing.
+                # Only a concrete failed duty against a real frame merits repair.
+                if (comparison.get("result") == "duplicate" and allowed and len(observed) >= 2
+                        and confidence >= self.min_confidence):
+                    issue_codes = _dedupe([*issue_codes, "role_collapse"])
+                elif (not observed or metadata.get("_suite_missing")
+                      or comparison.get("result") not in ("fixed", "distinct")):
+                    issue_codes = _dedupe([*issue_codes, "suite_comparison_unverified"])
         score_card = _provider_score_card(payload.get("scores"), str(payload.get("status") or ""))
         if review_contract.get("enforced"):
             allowed_dimensions = set(review_contract.get("score_dimensions") or [])
@@ -758,10 +780,16 @@ class VisionOutputInspector:
             and not advisory_review_issue(code, str(payload.get("status") or "").strip().lower())
         ]
         retry_patch = _merge_retry_patches(
-            _retry_patch_for_issues(repair_codes, preserve_portrait_identity=preserve_portrait_identity),
+            _retry_patch_for_issues(repair_codes, preserve_portrait_identity=preserve_portrait_identity,
+                                    suite_duplicate=comparison.get("result") == "duplicate"),
             payload.get("retry_patch") if retryable and not lighting_unverified else {},
         )
         detected_issues = [_issue_payload(code, confidence, retryable=code in repair_codes) for code in issue_codes]
+        for issue in detected_issues:
+            if issue["code"] == "role_collapse" and comparison.get("result") == "duplicate":
+                issue["message"] = f"与已交付镜头重复。{comparison['shared']}。未实现的变化为{comparison['unmet']}"
+            elif issue["code"] == "suite_comparison_unverified":
+                issue["message"] = "未能确认与历史镜头的差异，请对照查看。"
         if lighting_finding:
             for issue in detected_issues:
                 if issue["code"] == "lighting_mismatch":
@@ -772,6 +800,8 @@ class VisionOutputInspector:
                 allowed_dimensions = set(review_contract.get("score_dimensions") or [])
                 score_card = {key: value for key, value in score_card.items() if key in allowed_dimensions}
         user_summary = _string_list(payload.get("summary")) or _summary_for_status(status, issue_codes)
+        if comparison.get("result") == "duplicate" and "role_collapse" in issue_codes:
+            user_summary = [f"{comparison['shared']} / {comparison['unmet']}", *user_summary]
         if lighting_unverified:
             user_summary = [issue["message"] for issue in detected_issues]
         return VisualInspectionReport(
@@ -793,6 +823,7 @@ class VisionOutputInspector:
             retryable=retryable,
             retry_patch=retry_patch if retryable else {},
             evidence={
+                **suite_evidence,
                 "resolution_status": resolution.status,
                 "file_path": resolution.file_path,
                 "provider_name": provider_name,
@@ -1451,6 +1482,7 @@ def _retry_patch_for_issues(
     issue_codes: list[str],
     *,
     preserve_portrait_identity: bool = False,
+    suite_duplicate: bool = False,
 ) -> dict[str, Any]:
     prompt_additions: list[str] = []
     negative_additions: list[str] = []
@@ -1706,6 +1738,11 @@ def _retry_patch_for_issues(
             prompt_additions.append("make the frame feel like a real-use lifestyle or context scene with believable environment depth, surface contact, and natural use cues")
             composition_repair.append("avoid another studio-only packshot when the role asks for lifestyle, context, or scenario coverage")
             negative_additions.extend(["studio-only repetition", "empty product packshot", "weak lifestyle context"])
+        elif code == "role_collapse" and suite_duplicate:
+            composition_repair.append(
+                "Resolve the missed shot with visibly different unlocked camera geometry or action. "
+                "Keep explicit locks, identity, wardrobe, setting, light and style. Do not merely reframe."
+            )
         elif code in {"role_collapse", "repeated_concept_or_prop"}:
             prompt_additions.append("separate the image roles clearly and use a different scene duty, camera distance, surface, or prop language for this output")
             composition_repair.append("avoid repeating the same concept, prop, crop, or image duty across the whole set")
@@ -2504,7 +2541,7 @@ def _status_from_issues(issue_codes: list[str], provider_status: str) -> str:
     if any(code in RETRYABLE_ISSUE_CODES and not advisory_review_issue(code, normalized)
            for code in issue_codes):
         return "fail_retryable"
-    if any(advisory_review_issue(code, normalized) for code in issue_codes):
+    if "suite_comparison_unverified" in issue_codes or any(advisory_review_issue(code, normalized) for code in issue_codes):
         return "warning"
     if normalized in {"pass", "warning"}:
         return normalized

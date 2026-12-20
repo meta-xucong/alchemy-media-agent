@@ -11,6 +11,7 @@ from typing import NoReturn
 
 from .context_digest import compact_brand_visual_context
 from ..source_requirements import SOURCE_IMAGE_REQUIRED, has_bound_source
+from ..suite_evidence import DIRECTION
 from .contracts import (
     BrainCanonicalProviderPrompt,
     BrainImageSetPlan,
@@ -46,6 +47,10 @@ from ..scenario_packs.ecommerce import ecommerce_product_truth_reference_budget
 
 GENERAL_VARIATION_MATERIALIZATION_INSTRUCTIONS = (
     "General multi-output variation is an execution obligation, not metadata. "
+    "For a continuing delivery suite a user instruction fixing any channel across the set takes precedence "
+    "over all variation directions below. Work within remaining freedoms. When prior delivery pixels are "
+    "provided the listed physical axes are alternatives within the assigned purpose. Apply these directions "
+    "to the unlocked changes chosen for that row only. "
     "When frozen_render_context.variation_execution_suite_direction_authoritative is true, each row's frozen "
     "shot-changing axes are an explicit suite request, including output 1 when it is the first row of a "
     "continuation. Those axes override only directly conflicting baseline camera, framing, or pose wording from the protected source for "
@@ -1916,6 +1921,10 @@ def _first_suite_anchor_shot_instruction(context: object, axes: tuple[str, ...])
         return ""
     used = set(context.get("delivery_suite_used_anchor_shots") or [])
     history = context.get("retained_variation_history") or {}
+    if history.get("delivered_shots"):
+        # A camera side cannot be prescribed before looking at the actual set
+        # and resolving user locks. Use the Brain-authored first shot below.
+        return ""
     axis = "viewpoint" if "viewpoint" in axes else "pose"
     used.update((history.get("used") or {}).get(axis) or ())
     candidates = _ANCHOR_VIEWPOINT_SHOTS if axis == "viewpoint" else _ANCHOR_POSE_SHOTS
@@ -2294,6 +2303,9 @@ def _canonical_provider_prompt_finalization_payload(request: BrainRunRequest) ->
                 }
             )
     retained_history = context.get("retained_variation_history")
+    continuing_set = bool(isinstance(retained_history, dict)
+                          and retained_history.get("mode") == "delivery_suite"
+                          and retained_history.get("delivered_shots"))
     if isinstance(retained_history, dict):
         prompt_schema["retained_variation_elements"] = [{
             "axis": "assigned variable axis from the matching output; use layout for format-layout axes",
@@ -2489,7 +2501,7 @@ def _canonical_provider_prompt_finalization_payload(request: BrainRunRequest) ->
             "framing, crop/body completeness, camera/depth, landmark/text, and explicit negative requirements. "
             "For a General delivery_suite with variation_execution_suite_direction_authoritative=true, each output "
             "preserves every non-conflicting user-request item, while that row's frozen "
-            "viewpoint/pose/gesture/context axis is authoritative over a directly conflicting baseline "
+            "unlocked viewpoint/pose/gesture/context axis is authoritative over a directly conflicting baseline "
             "camera, framing, or pose item. Do not repeat a negative that directly forbids that authorized axis. "
             "Do not collapse protected facts into generic words such as 'well-composed', 'full scene', or 'clear "
             "background', and do not silently drop non-conflicting facts to make the prompt shorter. Integrate "
@@ -2578,6 +2590,13 @@ def _canonical_provider_prompt_finalization_payload(request: BrainRunRequest) ->
             "change, describe the new arrangement and contact points concretely. Keep the requested identity, "
             "scene, style, and other non-conflicting choices."
         )
+    elif continuation_shot_axes and continuing_set:
+        response_contract += (
+            " In first_continuation_shot.baseline summarize the closest actual prior framing and blocking. "
+            "In first_continuation_shot.direction write a standalone opening sentence for output 1 "
+            "with the resolved camera and action. Use that exact opening in its prompt. Respect explicit "
+            "locks throughout. Do not carry over the old pose or camera where a new one was chosen."
+        )
     elif continuation_shot_axes:
         response_contract += (
             " Output 1 is a new shot in a continuing General delivery suite, not a replay of the anchor. "
@@ -2589,8 +2608,7 @@ def _canonical_provider_prompt_finalization_payload(request: BrainRunRequest) ->
             "that repeats the baseline. Use the exact direction as the opening sentence of output 1's complete "
             "prompt. Keep the rest of the prompt in natural prose; no line break is required. "
             "Never copy the baseline as an instruction, or contradict the new blocking later in the prompt. "
-            "Keep identity, scene, style, and the other non-conflicting choices, even if the baseline prompt "
-            "spells out a different pose or camera. Do not put field names or comparison notes in the renderer text."
+            "Keep identity, scene, style and explicit locks. Do not put field names or comparison notes in the renderer text."
         )
     if preflight_required:
         response_contract += (
@@ -2955,7 +2973,21 @@ def _canonical_provider_prompt_finalization_payload(request: BrainRunRequest) ->
             "geometry and style where needed. Never refer the renderer to another output, a companion "
             "image or a nonexistent file. Keep requested variations and canvases distinct."
         )
-    if isinstance(retained_history, dict):
+    if continuing_set:
+        payload["remote_response_contract"] += (
+            " " + DIRECTION +
+            " The assigned shot axes are available alternatives. Select meaningful unlocked changes for "
+            "each purpose, including a new physical shot, not framing alone. In retained_variation_elements "
+            "record each changed assigned axis with a short stable absolute value. Compare against used "
+            "and sibling values without renaming synonyms. Do not claim a change for a fixed trait. "
+        )
+        if continuation_shot_axes:
+            payload["remote_response_contract"] += (
+                "If the user explicitly fixes every shot freedom, keep all locks, use empty element lists "
+                "and quote the exact user lock in first_continuation_shot.baseline. In that case use the "
+                "resolved fixed arrangement as the direction instead of forcing novelty."
+            )
+    elif isinstance(retained_history, dict):
         payload["remote_response_contract"] += (
             " For every output write retained_variation_elements for the concrete varying traits in that prompt. "
             "Cover every actually varied axis from the assigned axes, at least one (use layout for any format "
@@ -3018,6 +3050,11 @@ def _canonical_provider_prompt_finalization_payload(request: BrainRunRequest) ->
                 "mode may change its visual style, scene story, lighting and palette, or visual hierarchy as needed "
                 "for the new concept. Preserve the other, non-conflicting user choices. "
                 "Judge direction integrity against the fixed facts and the authorized change together."
+            )
+        elif continuing_set:
+            protected_direction_rule = (
+                "Preserve explicit locks and stable continuity on every row. Replace conflicting starting "
+                "camera and action details consistently throughout each prompt only on unlocked axes."
             )
         elif continuation_shot_axes:
             protected_direction_rule = (

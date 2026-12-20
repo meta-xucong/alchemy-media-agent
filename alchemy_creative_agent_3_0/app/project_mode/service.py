@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from alchemy_creative_agent_3_0.app.variation_history import element_key, retained_elements_from_output
+from alchemy_creative_agent_3_0.app.suite_evidence import comparison_window, verified_shots
 
 from .continuity_anchor import ContinuityAnchorBindingService, NAMESPACE as CONTINUITY_NAMESPACE
 from ..reference_input_plan import PLAN_KEY, plan_from_metadata
@@ -11976,8 +11977,10 @@ class V3ProjectModeService:
             or "delivery_suite"
         )
         retained_elements: dict[str, set[str]] = {}
+        delivered_shots = [] if include_creative_history and mode == "delivery_suite" else None
         completed_role_keys, used_anchor_shots, creative_history = self._project_general_suite_delivery_history(
             project=project, mode=mode,
+            delivered_shots=delivered_shots,
             anchor_output_id=anchor_output_id if mode == "delivery_suite" else None,
             include_creative_history=include_creative_history,
             retained_elements=retained_elements if include_creative_history else None,
@@ -12014,6 +12017,7 @@ class V3ProjectModeService:
                 "has_generated_reference_anchor": has_generated_reference_anchor,
                 **({"retained_variation_history": {
                     "mode": mode, "used": {axis: sorted(values) for axis, values in sorted(retained_elements.items())},
+                    **({"delivered_shots": comparison_window(delivered_shots, anchor_output_id)} if delivered_shots else {}),
                 }} if include_creative_history else {}),
                 **({"delivery_suite_used_anchor_shots": used_anchor_shots} if used_anchor_shots else {}),
                 **({"creative_exploration_history": creative_history} if creative_history else {}),
@@ -12028,6 +12032,7 @@ class V3ProjectModeService:
         anchor_output_id: str | None = None,
         include_creative_history: bool = False,
         retained_elements: dict[str, set[str]] | None = None,
+        delivered_shots: list[dict[str, Any]] | None = None,
     ) -> tuple[list[str], list[str], dict[str, str]]:
         """Read General continuation facts from formally delivered project outputs."""
 
@@ -12047,7 +12052,12 @@ class V3ProjectModeService:
         }
         for job_id in dict.fromkeys(project.job_ids):
             try:
-                source_job_status = self.product_service.get_job(job_id)
+                snapshot = getattr(self.product_service, "get_job_read_snapshot", None)
+                source_job = None
+                if delivered_shots is not None and callable(snapshot):
+                    source_job_status, source_job = snapshot(job_id)
+                else:
+                    source_job_status = self.product_service.get_job(job_id)
                 job_status = self._project_output_job_status_projection(source_job_status)
             except Exception:
                 continue
@@ -12056,6 +12066,7 @@ class V3ProjectModeService:
             final_output_ids = self._canonical_final_delivery_output_ids(job_status)
             if final_output_ids is None:
                 continue
+            observations = verified_shots(source_job, job_id)
             try:
                 records = list(output_store.list_by_job(job_id))
             except Exception:
@@ -12102,12 +12113,24 @@ class V3ProjectModeService:
                 recipe_metadata = role_recipe.get("metadata")
                 recipe_mode = str(
                     (recipe_metadata.get("mode") if isinstance(recipe_metadata, dict) else "")
+                    or record_metadata.get("effective_variation_mode")
                     or job_mode
                 ).strip()
                 role_key = str(role_recipe.get("role_key") or "").strip()
                 if recipe_mode != mode:
                     continue
-                if retained_elements is not None:
+                # Do not promote a planned direction to a shot actually taken.
+                # A legacy delivery without observations can still be seen.
+                comparing = delivered_shots is not None
+                if comparing:
+                    observed, missed_role = observations.get(output_id, ({}, False))
+                    delivered_shots.append({"job_id": job_id, "output_id": output_id, "observed": observed})
+                    if retained_elements is not None:
+                        for axis, value in observed.items():
+                            retained_elements.setdefault(axis, set()).add(value)
+                    if missed_role:
+                        continue
+                elif retained_elements is not None:
                     known_shot = (
                         delivered_anchor_shot_key(record_metadata.get("final_provider_prompt"))
                         if mode == "delivery_suite" else None
@@ -12125,7 +12148,7 @@ class V3ProjectModeService:
                     seen_roles.add(role_key)
                     completed.append(role_key)
                 output_index = record_metadata.get("output_index") or role_recipe.get("index")
-                if mode == "delivery_suite" and anchor_output_id and output_index == 1:
+                if not comparing and mode == "delivery_suite" and anchor_output_id and output_index == 1:
                     shot_key = delivered_anchor_shot_key(record_metadata.get("final_provider_prompt"))
                     if shot_key and shot_key not in used_anchor_shots:
                         source_job = self.product_service.job_store.get(job_id)
@@ -16498,7 +16521,7 @@ class V3ProjectModeService:
             "provider_negative_rules", "llm_brain", "file_path", "source_integrity_id",
             "canonical_output_binding", "v3_owned_output", "retry_patch", "retry_patches",
             "prompt_additions", "negative_additions", "reasoning", "provider_payload", "provider_request",
-            "delivery_suite_used_anchor_shots", "creative_exploration_history",
+            "delivery_suite_used_anchor_shots", "creative_exploration_history", "delivered_shots",
         }
         if isinstance(value, dict):
             return {

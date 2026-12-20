@@ -127,6 +127,7 @@ from ..shared_capabilities.visual_cluster.human_photorealism import (
 )
 from ..shared_capabilities.visual_cluster.review_evidence import ExactReviewEvidenceResolver, review_plan_digest
 from ..shared_capabilities.visual_cluster.vision_inspector import advisory_review_issue
+from ..suite_evidence import comparison_images, comparison_rows, is_suite, suite_scope
 from ..shared_capabilities.visual_cluster.review_scope import (
     aggregate_review_outcomes,
     classify_review_outcome,
@@ -2414,13 +2415,14 @@ class V3ProductApiService:
         except EcommerceProductInputNeedsAttention:
             return self._ecommerce_needs_input_status(create_request)
         self._freeze_reference_input_plan(create_request, continuity_snapshot, professional_stage=trusted_professional_anchor_preparation or trusted_professional_character_card)
-        runtime_result = self.scenario_runtime.plan_job(
-            self._runtime_request_payload(
-                create_request,
-                trusted_capability_plan_reuse=trusted_capability_plan_reuse,
-                body_refresh_analysis_context=professional_character_card_body_refresh_analysis_context,
+        with suite_scope(self.output_store, create_request.metadata):
+            runtime_result = self.scenario_runtime.plan_job(
+                self._runtime_request_payload(
+                    create_request,
+                    trusted_capability_plan_reuse=trusted_capability_plan_reuse,
+                    body_refresh_analysis_context=professional_character_card_body_refresh_analysis_context,
+                )
             )
-        )
         self._record_ecommerce_runtime_provenance(create_request, runtime_result, stage="planning")
         planning_result = runtime_result.planning_result
         estimate = self._estimate_for_result(planning_result) if planning_result else self._empty_balance_estimate()
@@ -4306,20 +4308,21 @@ class V3ProductApiService:
                 record.lifecycle = self._build_lifecycle(record)
                 runtime_request = record.request
                 self.job_store.save(record)
-                generation_runtime_result = self.scenario_runtime.generate_job(
-                    self._runtime_request_payload(
-                        runtime_request,
-                        # The current record is the trusted source for a
-                        # frozen plan. External Generate metadata has been
-                        # rejected above and cannot replace this authority.
-                        trusted_capability_plan_reuse=True,
-                        body_refresh_analysis_context=_trusted_body_refresh_analysis_context,
-                    ),
-                    mock_profile=QUALITY_MODE_TO_MOCK_PROFILE[generate_request.quality_mode],
-                    apply_memory_update=False,
-                    provider_strategy=provider_strategy,
-                    quality_mode=generate_request.quality_mode,
-                )
+                with suite_scope(self.output_store, runtime_request.metadata):
+                    generation_runtime_result = self.scenario_runtime.generate_job(
+                        self._runtime_request_payload(
+                            runtime_request,
+                            # The current record is the trusted source for a
+                            # frozen plan. External Generate metadata has been
+                            # rejected above and cannot replace this authority.
+                            trusted_capability_plan_reuse=True,
+                            body_refresh_analysis_context=_trusted_body_refresh_analysis_context,
+                        ),
+                        mock_profile=QUALITY_MODE_TO_MOCK_PROFILE[generate_request.quality_mode],
+                        apply_memory_update=False,
+                        provider_strategy=provider_strategy,
+                        quality_mode=generate_request.quality_mode,
+                    )
         except Exception as exc:
             if not self._background_generation_attempt_is_current(record, background_attempt_id):
                 return self._status_from_record(record)
@@ -7922,6 +7925,15 @@ class V3ProductApiService:
             for metadata in evidence_metadata_by_resolution
         ):
             review_metadata["enable_real_vision_inspection"] = True
+        # Never accept a caller's comparison pixels or persist them as references.
+        review_metadata.pop("_suite_images", None)
+        review_metadata.pop("_suite_missing", None)
+        md = record.request.metadata
+        if (is_suite(md) and generation_result.metadata.get("scenario_id") == "general_creative"
+                and (md.get("variation_mode_source") == "manual" or len(resolutions) > 1 or comparison_rows(md))):
+            images = comparison_images(self.output_store, md)
+            review_metadata["_suite_images"] = images
+            review_metadata["_suite_missing"] = len(images) < len(comparison_rows(md))
         inspections = self._inspect_outputs_in_order(
             self.vision_inspector,
             list(zip(
@@ -8581,15 +8593,16 @@ class V3ProductApiService:
 
         self._review_stages[key] = "replanning"
         try:
-            return self.scenario_runtime.generate_job(
-                self._runtime_request_payload(record.request, trusted_capability_plan_reuse=True),
-                mock_profile=QUALITY_MODE_TO_MOCK_PROFILE[request.quality_mode],
-                apply_memory_update=False,
-                provider_strategy=strategy,
-                quality_mode=request.quality_mode,
-                generation_asset_ids=generation_asset_ids,
-                on_render_start=rendering,
-            )
+            with suite_scope(self.output_store, record.request.metadata):
+                return self.scenario_runtime.generate_job(
+                    self._runtime_request_payload(record.request, trusted_capability_plan_reuse=True),
+                    mock_profile=QUALITY_MODE_TO_MOCK_PROFILE[request.quality_mode],
+                    apply_memory_update=False,
+                    provider_strategy=strategy,
+                    quality_mode=request.quality_mode,
+                    generation_asset_ids=generation_asset_ids,
+                    on_render_start=rendering,
+                )
         finally:
             self._review_stages.pop(key, None)
 

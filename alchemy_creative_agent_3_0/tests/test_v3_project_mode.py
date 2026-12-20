@@ -3121,13 +3121,24 @@ def test_retained_variation_history_respects_real_remove_route(tmp_path, monkeyp
             asset_id=f"asset_retained_{i}", metadata_override={
                 "project_id": pid,
                 "mode_role_recipe": {"role_key": "portrait", "metadata": {"mode": "delivery_suite"}},
-                "retained_variation_elements": [{"axis": "viewpoint", "value": "raised_side"}],
+                "retained_variation_elements": [{"axis": "viewpoint", "value": "planned_only"}],
             },
         )
         for i in range(2)
     ]
     # Use a finished review receipt while exercising the real disk output store,
     # project state, normal unselect route, and next-job history builder.
+    saved = handlers.service.get_job_record(job["job_id"])
+    saved.generation_result = saved.planning_result.model_copy(deep=True)
+    saved.generation_result.metadata["post_generation_review_package"] = {
+        "inspections": [
+            {"job_id": record.job_id, "output_id": record.output_id, "mode": "hybrid",
+             "verification_state": "verified", "evidence": {"provider_pixel_result_certified": True,
+                                                             "observed_shot": {"viewpoint": "raised_side"}}}
+            for record in records
+        ]
+    }
+    handlers.service.job_store.save(saved)
     monkeypatch.setattr(svc, "_canonical_final_delivery_output_ids",
                         lambda _job: {record.output_id for record in records})
 

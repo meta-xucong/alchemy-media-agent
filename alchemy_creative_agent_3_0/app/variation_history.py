@@ -54,6 +54,7 @@ def retained_elements_from_output(metadata: Mapping, *, known_shot: str | None) 
 def validate_variation_elements(
     rows: list, history: Mapping, *, required_axes: list[set[str]],
     fixed_shots: list[VariationElement | None] | None = None,
+    fixed_set: bool = False,
 ) -> None:
     """Check one value per assigned dimension, against prior images and this batch."""
     used = {axis: set(values) for axis, values in (history.get("used") or {}).items()}
@@ -62,6 +63,8 @@ def validate_variation_elements(
     for index, (item, required) in enumerate(zip(rows, required_axes, strict=True)):
         fixed = fixed_shots[index] if fixed_shots else None
         raw = item.get("retained_variation_elements") if isinstance(item, dict) else None
+        if raw == [] and fixed_set:
+            continue
         if not isinstance(raw, list) or not 1 <= len(raw) <= 8:
             raise ValueError("missing per-image variation elements")
         axes = set()
@@ -87,3 +90,6 @@ def validate_variation_elements(
                 raise ValueError("missing assigned variation element axis")
             if axes - allowed:
                 raise ValueError("unassigned variation element axis")
+            physical = required & {"viewpoint", "pose", "gesture", "context"}
+            if history.get("delivered_shots") and physical and not axes.intersection(physical):
+                raise ValueError("continuation needs an unlocked shot change beyond framing")

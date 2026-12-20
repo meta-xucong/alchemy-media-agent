@@ -1,0 +1,208 @@
+"""General suite continuation: plans are not observations."""
+from types import SimpleNamespace as NS
+
+import pytest
+from PIL import Image
+
+from alchemy_creative_agent_3_0.app.llm_brain.adapter import V3LLMBrainAdapter
+from alchemy_creative_agent_3_0.app.llm_brain.contracts import BrainRunRequest
+from alchemy_creative_agent_3_0.app.llm_brain.prompts import (
+    _first_suite_anchor_shot_instruction, build_remote_payload, build_anthropic_structured_output,
+)
+from alchemy_creative_agent_3_0.app.llm_brain.providers import BrainPromptContractInvalid
+from alchemy_creative_agent_3_0.app.scenario_runtime.contracts import ScenarioRuntimeRequest
+from alchemy_creative_agent_3_0.app.scenario_runtime.runtime import ScenarioRuntime
+from alchemy_creative_agent_3_0.app.shared_capabilities.visual_cluster.contracts import GeneratedOutputResolution
+from alchemy_creative_agent_3_0.app.shared_capabilities.visual_cluster.vision_inspector import VisionOutputInspector
+from alchemy_creative_agent_3_0.app.shared_capabilities.visual_cluster.quality_review import OutputQualityReviewMerger
+from alchemy_creative_agent_3_0.app.variation_history import validate_variation_elements
+from alchemy_creative_agent_3_0.app.project_mode.service import V3ProjectModeService
+from alchemy_creative_agent_3_0.app.suite_evidence import (
+    brain_content, comparison_images, comparison_window, read_comparison, suite_scope,
+)
+
+MODE = "delivery_suite"
+OBSERVED = {"viewpoint": "front", "pose": "straight_arm", "framing": "medium"}
+KEYS = {"project_id": "project", "veyra_user_id": 7, "effective_variation_mode": MODE,
+        "template_id": "general_template"}
+
+
+def history(records, inspections):
+    svc = V3ProjectModeService.__new__(V3ProjectModeService)
+    ids = [r.output_id for r in records]
+    status = NS(status="generated", metadata={
+        "final_delivery": {"delivery_gate_applies": True, "automatic_delivery_available": True},
+        "post_generation_review": {"recommended_output_ids": ids},
+    })
+    result = NS(metadata={"post_generation_review_package": {"inspections": inspections}})
+    svc.product_service = NS(
+        output_store=NS(list_by_job=lambda j: records), get_job=lambda j: status,
+        get_job_read_snapshot=lambda j: (status, NS(generation_result=result)),
+    )
+    plan = svc._project_general_suite_role_plan(
+        project=NS(project_id="project", job_ids=["j"], selected_output_refs=[], selected_output_states=[]),
+        template_id="general_template", continuation_instruction="Same subject",
+        metadata={"variation_mode": MODE, "requested_image_count": 2}, include_creative_history=True,
+    )
+    return plan["metadata"]["retained_variation_history"]
+
+
+def test_previous_plan_does_not_certify_a_view_that_was_not_delivered():
+    records = [NS(output_id=oid, job_id="j", created_at=oid, preview_url=f"/images/{oid}", metadata={
+        **KEYS, "mode_role_recipe": {"role_key": "alternate_angle", "metadata": {"mode": MODE}},
+        "retained_variation_elements": [{"axis": "viewpoint", "value": "opposite_side"}],
+    }) for oid in ("a", "b")]
+    inspection = dict(output_id="a", job_id="j", verification_state="verified", mode="hybrid",
+                      evidence={"provider_pixel_result_certified": True, "observed_shot": OBSERVED})
+    past = history(records, [inspection, dict(inspection, output_id="b", verification_state="unverified")])
+    assert past["used"] == {k: [v] for k, v in OBSERVED.items()}
+    assert past["delivered_shots"][1]["observed"] == {}
+    assert not _first_suite_anchor_shot_instruction(
+        {"delivery_suite_generated_anchor": True, "retained_variation_history": past}, ("viewpoint",)
+    )
+    uncertain = dict(inspection, status="manual_review")
+    assert history(records, [uncertain])["used"] == {}
+
+
+def test_recent_comparisons_retain_an_older_selected_anchor_only_if_delivered():
+    rows = [{"output_id": str(i)} for i in range(12)]
+    assert comparison_window(rows, "0") == [rows[0], *rows[-5:]]
+    assert comparison_window(rows, "removed") == rows[-6:]
+    assert comparison_window(rows, "11") == rows[-6:]
+
+
+@pytest.mark.parametrize("wire", ["chat", "responses", "anthropic"])
+def test_pixels_private_bounded_and_only_for_general_suite(tmp_path, wire):
+    Image.new("RGB", (4, 4)).save(tmp_path / "thumbnail.png")
+    out = NS(output_id="a", job_id="j", metadata=KEYS, thumbnail_path=str(tmp_path / "thumbnail.png"))
+    store = NS(get_output=lambda key: out)
+    context = {"general_suite_role_plan": {"metadata": {"retained_variation_history": {
+        "mode": MODE, "delivered_shots": [{"job_id": "j", "output_id": "a", "observed": {}}]}}}}
+    metadata = {**KEYS, "project_context_snapshot": context}
+    req = NS(stage="plan", scenario_id="general_creative", template_id="general_template")
+    assert not comparison_images(store, dict(metadata, veyra_user_id=8))
+    assert not comparison_images(store, dict(metadata, project_id="another"))
+    assert not comparison_images(store, dict(metadata, effective_variation_mode="selection_candidates"))
+    with suite_scope(store, metadata):
+        assert len(brain_content(req, "{}", wire)) == 2
+        req.stage = "provider_prompt_finalize"
+        assert len(brain_content(req, "{}", wire)) == 2
+        req.template_id = "ecommerce_template"
+        assert brain_content(req, "{}", wire) == "{}"
+    req.template_id = "general_template"
+    assert brain_content(req, "{}", wire) == "{}"
+
+
+def test_cross_batch_duplicate_needs_real_comparison_and_respects_locks():
+    payload = {"observed_shot": OBSERVED, "suite_comparison": {
+        "closest": 1, "result": "duplicate", "shared": "same front view and support",
+        "difference": "minor crop only", "unmet": "new action and viewpoint",
+    }}
+    assert read_comparison(payload, 1)["result"] == "duplicate"
+    assert not read_comparison(payload, 0)
+    payload["suite_comparison"]["closest"] = 2
+    assert not read_comparison(payload, 1)
+    payload["suite_comparison"].update(closest=1, result="fixed")
+    assert read_comparison(payload, 1)["result"] == "fixed"
+
+
+@pytest.mark.parametrize("result,expected", [
+    ("duplicate", "fail_retryable"), ("distinct", "pass"), ("fixed", "pass"),
+    ("uncertain", "warning"), ("missing", "warning"),
+])
+def test_review_package_uses_pixels_not_distinct_role_labels(result, expected):
+    res = GeneratedOutputResolution(resolution_id="r", output_id="o", asset_id="a", candidate_id="c",
+                                    project_id="project", job_id="j", status="ready")
+    payload = {"status": "pass", "confidence": .93, "observed_shot": OBSERVED,
+               "suite_comparison": {"closest": 1, "result": result, "shared": "front view",
+                                    "difference": "tilt", "unmet": "new viewpoint"}}
+    report = VisionOutputInspector()._from_provider_payload(
+        res, payload, mode="hybrid", provider_name="fixture", metadata={"_suite_images": ("pixel",)})
+    assert report.status == expected
+    merger = OutputQualityReviewMerger()
+    decisions = merger._auto_retry_decisions("j", "project", [report], max_attempts=1)
+    assert decisions[0].should_retry == (result == "duplicate")
+    assert report.evidence["observed_shot"] == OBSERVED
+    if result == "duplicate":
+        signal = merger._real_review_signal_package(job_id="j", project_id="project", inspections=[report])
+        assert signal.mode_quality_status == "retryable_issue"
+        assert decisions[0].reason_codes == ["role_collapse"]
+
+
+def bind_suite(plan, user_input="Continue the set", count=2):
+    return ScenarioRuntime()._bind_initial_general_variation_contract(
+        ScenarioRuntimeRequest(user_input=user_input, metadata={
+            **KEYS, "requested_image_count": count, "variation_mode": MODE,
+            "variation_mode_source": "manual", "resolved_scenario_id": "general_creative",
+            "resolved_template_id": "general_template",
+            "project_context_snapshot": {"template_id": "general_template", "general_suite_role_plan": plan},
+        }),
+        NS(manifest=NS(scenario_id="general_creative"), selected_mode_id=None, selected_preset_id=None),
+        NS(effective_image_count=count))
+
+
+@pytest.mark.parametrize("count", [2, 4, 6, 16])
+def test_continuation_authorizes_real_alternatives_without_requiring_crop_or_camera_change(count):
+    past = {"mode": MODE, "used": {"pose": ["standing"]}, "delivered_shots": [{"output_id": "old"}]}
+    plan = {"variation_mode": MODE, "metadata": {"completed_role_keys": ["hero_subject", "detail_focus"],
+            "has_generated_reference_anchor": True, "retained_variation_history": past}}
+    md = bind_suite(plan, count=count).metadata
+    outputs = md["variation_execution_contract"]["outputs"]
+    assert len(outputs) == count
+    assert all({"viewpoint", "pose"} <= set(o["variation_axes"]) for o in outputs)
+    assert md["project_context_snapshot"]["general_suite_role_plan"]["metadata"]["retained_variation_history"] == past
+    for axis, value in [("pose", "turning"), ("viewpoint", "profile"), ("gesture", "reaching")]:
+        validate_variation_elements([{"retained_variation_elements": [{"axis": axis, "value": value}]}],
+                                    past, required_axes=[set(outputs[0]["variation_axes"])])
+    with pytest.raises(ValueError, match="beyond framing"):
+        validate_variation_elements([{"retained_variation_elements": [{"axis": "framing", "value": "tight"}]}],
+                                    past, required_axes=[{"pose", "framing"}])
+
+
+@pytest.mark.parametrize("brief,axis,changes", [
+    ("Keep the camera fixed. Continue photographing the dancer in the same outfit.", "pose", ("leap", "bow")),
+    ("产品角度和摆放不变，继续拍摄同一套茶具。", "viewpoint", ("overhead", "side")),
+    ("Keep the stage, action and lighting fixed.", "viewpoint", ("rear", "low_side")),
+    ("锁定所有照片中的机位、构图和动作。", None, ("fixed arrangement", "fixed arrangement")),
+])
+def test_real_finalizer_routes_locks_and_unused_directions(brief, axis, changes):
+    past = {"mode": MODE, "used": {"viewpoint": ["front"], "pose": ["standing"]},
+            "delivered_shots": [{"output_id": "old"}]}
+    plan = {"variation_mode": MODE, "metadata": {"completed_role_keys": ["hero_subject", "detail_focus"],
+            "has_generated_reference_anchor": True, "retained_variation_history": past}}
+    contract = bind_suite(plan, brief).metadata["variation_execution_contract"]
+    req = BrainRunRequest(user_input=brief, stage="provider_prompt_finalize", scenario_id="general_creative",
+                          template_id="general_template", requested_image_count=2, metadata={
+        "canonical_prompt_context": {"delivery_suite_continuation": True, "delivery_suite_generated_anchor": True,
+                                     "retained_variation_history": past, "variation_execution_contract": contract}})
+    assert "first_continuation_shot" in build_remote_payload(req)
+    assert "first_continuation_shot" in build_anthropic_structured_output(req)[1]["schema"]["required"]
+    adapter = V3LLMBrainAdapter(provider=NS(provider="test", model="offline"))
+    rows = [{"output_index": i, "review_status": "approved", "prompt": f"Use {value}. {brief}",
+             "retained_variation_elements": [{"axis": axis, "value": value}] if axis else [],
+             "variation_execution_receipt": {"contract_version": contract["contract_version"],
+                "contract_digest": contract["contract_digest"], "output_index": i,
+                "status": "approved", "owner": "remote_v3_llm_brain"}}
+            for i, value in enumerate(changes, 1)]
+    data = {"canonical_provider_prompts": rows,
+            "first_continuation_shot": {"baseline": "front" if axis else brief, "direction": f"Use {changes[0]}."}}
+    signed, _ = adapter._validate_finalizer_response(req, data, {}, 1)
+    assert [p.prompt for p in signed] == [row["prompt"] for row in rows]
+    if axis:
+        rows[0]["retained_variation_elements"][0]["value"] = past["used"][axis][0]
+    else:
+        data["first_continuation_shot"]["baseline"] = "invented lock"
+    with pytest.raises(BrainPromptContractInvalid):
+        adapter._validate_finalizer_response(req, data, {}, 1)
+
+
+@pytest.mark.parametrize("confidence,missing,expected", [(.3, False, "manual_review"), (.99, True, "warning")])
+def test_uncertain_or_unavailable_comparison_cannot_order_retry(confidence, missing, expected):
+    res = GeneratedOutputResolution(resolution_id="r", output_id="o", status="ready")
+    report = VisionOutputInspector()._from_provider_payload(
+        res, {"status": "pass", "confidence": confidence, "observed_shot": OBSERVED,
+              "suite_comparison": {"closest": 1, "result": "duplicate", "shared": "front",
+                                   "difference": "tilt", "unmet": "new side"}},
+        mode="hybrid", provider_name="fixture",
+        metadata={"_suite_images": () if missing else ("pixel",), "_suite_missing": missing})
+    assert report.status == expected and not report.retryable

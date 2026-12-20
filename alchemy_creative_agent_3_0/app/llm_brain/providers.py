@@ -17,6 +17,8 @@ import time
 from typing import Any
 from uuid import uuid4
 
+from ..suite_evidence import brain_content
+
 from render_bridge_primary.thinking_models import GPT, retryable as route_retryable, thinking_request_model
 from render_bridge_primary.thinking_responses import has_refusal as _openai_response_has_policy_refusal, response_text
 from ..model_routing import build_v3_model_candidates, model_protocol, resolve_claude_model, v3_gateway_credentials
@@ -1108,7 +1110,7 @@ class V3LLMBrainProvider:
                             "role": "system",
                             "content": _system_prompt(request.stage, json_recovery=json_recovery),
                         },
-                        {"role": "user", "content": build_remote_payload(request)},
+                        {"role": "user", "content": brain_content(request, build_remote_payload(request), "responses")},
                     ],
                     **_responses_model_parameters(self.model, self.reasoning_effort),
                     store=False,
@@ -1193,7 +1195,7 @@ class V3LLMBrainProvider:
                         "role": "system",
                         "content": _system_prompt(request.stage, json_recovery=json_recovery),
                     },
-                    {"role": "user", "content": build_remote_payload(request)},
+                    {"role": "user", "content": brain_content(request, build_remote_payload(request), "chat")},
                 ],
                 "response_format": {"type": "json_object"},
                 "stream": True,
@@ -1284,7 +1286,7 @@ class V3LLMBrainProvider:
                             "role": "system",
                             "content": _system_prompt(request.stage, json_recovery=json_recovery),
                         },
-                        {"role": "user", "content": build_remote_payload(request)},
+                        {"role": "user", "content": brain_content(request, build_remote_payload(request), "chat")},
                     ],
                     response_format={"type": "json_object"},
                     **model_parameters,
@@ -1364,7 +1366,7 @@ class V3LLMBrainProvider:
                 "model": self.model,
                 "max_tokens": self.max_tokens,
                 "system": _system_prompt(request.stage, json_recovery=json_recovery),
-                "messages": [{"role": "user", "content": message_content}],
+                "messages": [{"role": "user", "content": brain_content(request, message_content, "anthropic")}],
             }
             if _is_claude_sonnet_55(self.model):
                 effort = getattr(self, "reasoning_effort", None)

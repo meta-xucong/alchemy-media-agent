@@ -3689,7 +3689,8 @@ class ScenarioRuntime:
             if variation_execution_contract.get("mode") == "delivery_suite":
                 role_plan = request.metadata.get("variation_execution_role_plan") or {}
                 role_metadata = role_plan.get("metadata") or {}
-                if role_metadata.get("completed_role_keys") or role_metadata.get("has_generated_reference_anchor"):
+                if (role_metadata.get("completed_role_keys") or role_metadata.get("has_generated_reference_anchor")
+                        or role_metadata.get("compare_deliveries")):
                     context["delivery_suite_continuation"] = True
                     if role_metadata.get("has_generated_reference_anchor") is True:
                         context["delivery_suite_generated_anchor"] = True
@@ -4822,6 +4823,9 @@ class ScenarioRuntime:
                 completed_role_keys=completed_role_keys,
                 selected_size=metadata.get("requested_image_size"),
             )
+            if (resolved_mode == "delivery_suite" and isinstance(project_suite_metadata, dict)
+                    and (project_suite_metadata.get("retained_variation_history") or {}).get("delivered_shots")):
+                role_plan = role_plan.model_copy(update={"metadata": {**role_plan.metadata, "compare_deliveries": True}})
             role_plan_for_binding = role_plan
             contract = director.build_variation_execution_contract(
                 role_plan=role_plan,

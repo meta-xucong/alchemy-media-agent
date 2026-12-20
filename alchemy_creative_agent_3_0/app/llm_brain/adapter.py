@@ -1102,6 +1102,7 @@ class V3LLMBrainAdapter:
                 "Remote Brain did not return the required General variation execution receipts."
             )
         first_continuation_direction = None
+        baseline_text = ""
         finalizer_context = request.metadata.get("canonical_prompt_context")
         delivered_concepts = creative_exploration_history(request)
         if delivered_concepts:
@@ -1270,9 +1271,15 @@ class V3LLMBrainAdapter:
                     for output in variation_execution_contract.outputs
                 ]
             try:
+                fixed_set = bool(
+                    continuation_axes and history.get("delivered_shots")
+                    and baseline_text and baseline_text in " ".join(request.user_input.casefold().split())
+                    and all(item.get("retained_variation_elements") == [] for item in prompts_raw)
+                )
                 validate_variation_elements(
                     prompts_raw,
                     history,
+                    fixed_set=fixed_set,
                     required_axes=required_axes,
                     fixed_shots=[
                         fixed_shot_element(delivered_anchor_shot_key(item.get("prompt")))
