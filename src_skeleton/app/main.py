@@ -1017,6 +1017,7 @@ def _v3_is_ecommerce_opaque_hold_response(response: object, *, job_id: str) -> b
 
 _V3_JOB_BOUND_PLANNING_FAILURE_CODES = frozenset(
     {
+        "source_image_required",
         "planning_job_blocked",
         "remote_brain_unavailable",
         "remote_brain_unauthorized",
@@ -1282,7 +1283,7 @@ def _run_v3_project_generation_background(
         # deadline.  A queued job remains PLANNED until this worker actually
         # claims it; only then does the lifecycle become GENERATING and its
         # watchdog begin counting down.
-        _run_v3_handler(
+        claim = _run_v3_handler(
             v3_route_handlers.mark_project_job_generating,
             project_id,
             job_id,
@@ -1291,6 +1292,8 @@ def _run_v3_project_generation_background(
             background_timeout_owner=timeout_owner,
             background_runtime_id=_v3_background_generation_runtime_id,
         )
+        if isinstance(claim, dict) and claim.get("status") == "blocked":
+            return
         _start_v3_project_generation_watchdog(
             project_id,
             job_id,
@@ -1719,7 +1722,8 @@ def _start_v3_project_generation_background(
             options = dict(worker_payload.get("metadata") or {}, require_real_images=True)
             if "disable_visual_auto_retry" in metadata:
                 options["disable_visual_auto_retry"] = continuation.disable_visual_auto_retry
-            admit(project_id, job_id, {**worker_payload, "metadata": options})
+            if admit(project_id, job_id, {**worker_payload, "metadata": options}) is False:
+                return False
         _v3_background_generation_jobs[key] = background_attempt_id
         _v3_background_generation_live_attempts[key] = background_attempt_id
         _v3_background_generation_owner_by_job[key] = owner_id
@@ -1912,7 +1916,7 @@ def _mark_v3_background_generation_response(response: dict, *, started: bool) ->
         return response
     metadata = dict(response.get("metadata") or {})
     metadata["background_generation_started"] = bool(started)
-    metadata["background_generation_pending"] = True
+    metadata["background_generation_pending"] = bool(started or response.get("status") != "blocked")
     response["metadata"] = metadata
     return response
 

@@ -120,6 +120,8 @@
   function advice(info) {
     const {code, action, http_status: status, state} = info;
     if (code === "invalid_identifier" || code === "identity_mismatch") return "";
+    if (code === "source_image_required")
+      return t("先补充原图或明确从零创作。不要自动重提。", "Supply the original or request a new design. Do not resubmit automatically.");
     if (code === "billing_finalization_paused" || action === "check_settlement")
       return t("先核对结果和余额，经确认后只处理原任务结算。不要重新生图。", "Check results and balance. Confirm before settling the original job. Do not regenerate.");
     if (status === 401 || status === 403 || action === "check_access")

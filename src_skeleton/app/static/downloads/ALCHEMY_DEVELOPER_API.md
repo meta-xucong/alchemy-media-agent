@@ -124,6 +124,8 @@ if (run.status === "completed") {
 
 ### V3 · 项目式生图
 
+修改已有作品或把原稿适配成多个尺寸时，请上传原图并在本次任务的 `uploaded_asset_ids` 中传入素材编号，或明确选用项目里已有的原图。收到 `source_image_required` 表示规划已停止，尚未发送生图请求。请保留原回执，不要自动重提。补齐原图或明确改为从零创作后，由用户确认再用新键发起新任务。只需同一主题的多张新图时，无需上传原图。
+
 ```text
 node run.mjs v3 --generate order-v3 --prompt "A travel poster with a mountain lake"
 ```

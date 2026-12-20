@@ -360,6 +360,25 @@ def test_v3_terminal_planning_preserves_code():
     assert _task_issue(op) == ("planning_request_invalid", "op_x")
 
 
+def test_v3_source_guidance_needs_a_terminal_original_planning_receipt():
+    from app.developer_api import _project, _task_issue
+    code = "source_image_required"
+    op = {"terminal": True, "state": "planning_failed", "operation_id": "op_x", "failure_code": code}
+    failure = {"failure_code": code, "status": "blocked", "owner": "v3_product_api_runtime",
+               "failure_family": "capability_activation", "provider_request_started": False}
+    job = {"job_id": "job_x", "status": "blocked", "metadata": {"generation_lifecycle_failure": failure}}
+    for response in (op, {"metadata": {"current_operation": op}}, job):
+        scope = {"method": "GET", "path": "/api/v3/creative-agent/jobs/job_x",
+                 "headers": [(b"accept-language", b"en-US")]}
+        diagnostic = json.loads(_project(json.dumps(response).encode(), 200, {}, scope, "v3", "req1").body)["diagnostic"]
+        assert diagnostic["code"] == code and diagnostic["stage"] == "planning"
+        assert diagnostic["action"] == "fix_request" and "original image" in diagnostic["message"]
+    failure["provider_request_started"] = True
+    assert _task_issue(job, "v3") == ("task_blocked", "job_x")
+    assert _task_issue({"status": "failed", "error": {"code": code}}, "v1") == ("task_failed", None)
+    assert _task_issue({**op, "terminal": False, "state": "planning"}, "v3") is None
+
+
 @pytest.mark.parametrize("getter,route", [("get_asset", "/v1/assets/a"), ("get_lab_upload", "/api/lab/uploads/a")])
 def test_api_key_cannot_claim_unattributed_browser_upload(native, monkeypatch, getter, route):
     from types import SimpleNamespace

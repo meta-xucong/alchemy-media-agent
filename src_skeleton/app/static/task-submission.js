@@ -571,6 +571,7 @@ globalThis.AlchemyReceipts = (() => {
   // Both clients render the same safe copy on polling, reopen and receipt recovery.
   function sourcePlanningMessage(code) {
     switch (code) {
+      case "source_image_required": return "这次编辑需要原图。请上传原图或选择项目中的原图后再试。如需从零创作，请在需求里说明。尚未发送生图请求。";
       case "source_analysis_request_rejected": return "参考图分析服务拒绝了请求，请联系管理员检查模型和参数配置。尚未发送生图请求。";
       case "source_analysis_unauthorized": return "参考图分析服务认证失败，请联系管理员检查访问权限。尚未发送生图请求。";
       case "source_analysis_rate_limited": return "参考图分析服务当前限流，请稍后重试。尚未发送生图请求。";

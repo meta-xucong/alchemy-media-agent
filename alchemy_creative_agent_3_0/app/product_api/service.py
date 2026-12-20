@@ -8,6 +8,7 @@ balance estimate instead of image-model controls.
 from __future__ import annotations
 
 from ..reference_input_plan import ReferenceInputPlan, PLAN_KEY, plan_from_metadata
+from ..source_requirements import SOURCE_IMAGE_REQUIRED
 
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
@@ -245,6 +246,7 @@ _REMOTE_BRAIN_LIFECYCLE_STAGES = {
 }
 
 _CAPABILITY_ACTIVATION_FAILURE_CODES = {
+    SOURCE_IMAGE_REQUIRED,
     "capability_activation_error",
     "general_variation_suite_direction_not_active",
 }
@@ -3563,12 +3565,14 @@ class V3ProductApiService:
             and len(record.planning_result.generation_plans) > 1
         )
 
-    def admit_background_batch(self, project_id: str, job_id: str, payload: dict) -> None:
-        """Freeze the accepted Generate options before the in-process executor can lose them."""
+    def admit_background_batch(self, project_id: str, job_id: str, payload: dict) -> bool:
+        """Reject terminal planning receipts and freeze accepted batch options before enqueue."""
         record = self.job_store.get(job_id)
-        if (record is None or record.status != ProductJobStatusValue.PLANNED or record.generation_result is not None
+        if record is None or self._blocked_planning_reentry_requires_explicit_resume(record):
+            return False
+        if (record.status != ProductJobStatusValue.PLANNED or record.generation_result is not None
                 or not self._is_primary_project_batch(record, project_id)):
-            return
+            return True
         if record.request.metadata.get("veyra_user_id") != payload["metadata"].get("veyra_user_id"):
             raise ValueError("background_generation_owner_mismatch")
         if record.background_generation_request is None:
@@ -3576,6 +3580,7 @@ class V3ProductApiService:
             self.job_store.save(record)
         elif record.background_generation_request != payload:
             raise ValueError("background_generation_request_mismatch")
+        return True
 
     def interrupted_batch_payload(self, record: ProductJobRecord, project_id: str) -> dict | None:
         """Hand off a dead worker to the original queue. Never re-plan or reopen terminal work."""
@@ -3625,6 +3630,9 @@ class V3ProductApiService:
         record = self.job_store.get(job_id)
         if record is None:
             return self._not_found_status(job_id)
+        # A delayed worker cannot turn a rejected plan back into a runnable job.
+        if self._blocked_planning_reentry_requires_explicit_resume(record):
+            return self._status_from_record(record)
         prior = record.request.metadata.get("background_generation_watchdog") or {}
         review_handoff = (
             record.status == ProductJobStatusValue.FINALIZING and record.background_generation_request
@@ -7174,8 +7182,8 @@ class V3ProductApiService:
     def _blocked_planning_reentry_requires_explicit_resume(
         record: ProductJobRecord,
         *,
-        resume_finalizing_review: bool,
-        resume_interrupted_mcp_materialization: bool,
+        resume_finalizing_review: bool = False,
+        resume_interrupted_mcp_materialization: bool = False,
     ) -> bool:
         """Keep a blocked, result-less planning receipt terminal.
 
@@ -15426,6 +15434,8 @@ class V3ProductApiService:
             allowed=_CAPABILITY_ACTIVATION_FAILURE_CODES,
         )
         if activation_error_code:
+            public_code = (SOURCE_IMAGE_REQUIRED if activation_error_code == SOURCE_IMAGE_REQUIRED
+                           else "capability_activation_blocked")
             return {
                 "schema_version": "v3_generation_lifecycle_failure_v1",
                 "status": "blocked",
@@ -15433,11 +15443,9 @@ class V3ProductApiService:
                 "failure_family": "capability_activation",
                 "quality_assessment": "not_assessed",
                 "quality_failure": False,
-                # Keep the internal activation code out of the beginner-facing
-                # projection.  It remains available in private diagnostics;
-                # public status receives one stable, non-creative category.
-                "failure_code": "capability_activation_blocked",
-                "reason_code": "capability_activation_blocked",
+                # Only the actionable missing-input reason leaves the generic category.
+                "failure_code": public_code,
+                "reason_code": public_code,
                 "provider_request_started": False,
             }
         return None

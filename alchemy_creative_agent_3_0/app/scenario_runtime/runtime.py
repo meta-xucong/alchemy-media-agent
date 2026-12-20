@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 from ..reference_input_plan import PLAN_KEY, plan_from_metadata
+from ..source_requirements import (
+    SOURCE_IMAGE_REQUIRED, defers_to_missing_source, has_bound_source, requests_existing_source,
+)
 
 import document_copy as dc
 from pathlib import Path
@@ -878,13 +881,32 @@ class ScenarioRuntime:
         timeout and makes terminal timing provenance truthful.
         """
 
+        text_only = self._text_only_general(request, resolution)
+        if text_only and requests_existing_source(request.user_input):
+            raise CapabilityActivationError(SOURCE_IMAGE_REQUIRED)
         with self.llm_brain_adapter.execution_scope():
-            return self._prepare_capability_execution_within_brain_budget(
+            prepared = self._prepare_capability_execution_within_brain_budget(
                 request,
                 resolution,
                 stage=stage,
                 quality_mode=quality_mode,
             )
+        if text_only and prepared.brain_result and any(
+            defers_to_missing_source(item.prompt) for item in prepared.brain_result.canonical_provider_prompts
+        ):
+            raise CapabilityActivationError(SOURCE_IMAGE_REQUIRED)
+        return prepared
+
+    def _text_only_general(self, request: ScenarioRuntimeRequest, resolution) -> bool:
+        if (resolution.manifest.scenario_id != "general_creative"
+                or self._template_id(request, resolution) != "general_template"
+                or self._is_professional_mode_selected(request)):
+            return False
+        frozen = plan_from_metadata(request.metadata)
+        if frozen is not None:
+            return not has_bound_source(frozen.facts(), legacy_inputs=False)
+        # Pre-plan jobs may have bound the selected output in the context snapshot.
+        return not (request.uploaded_assets or self._reference_assets_from_request_metadata(request))
 
     def _prepare_capability_execution_within_brain_budget(
         self,
@@ -7547,7 +7569,7 @@ class ScenarioRuntime:
         raw_error_code = str(exc).strip()
         error_code = (
             raw_error_code
-            if raw_error_code.startswith("ecommerce_product_truth_selection_")
+            if raw_error_code == SOURCE_IMAGE_REQUIRED or raw_error_code.startswith("ecommerce_product_truth_selection_")
             else (
                 "general_variation_suite_direction_not_active"
                 if raw_error_code == "general_variation_suite_direction_not_active"
@@ -8188,6 +8210,7 @@ class ScenarioRuntime:
             template_capability_policy=template_capability_policy,
         )
         if frozen is not None:
+            self._require_available_source(request, resolution, frozen)
             return frozen
         base_metadata = self._brain_runtime_metadata(request, resolution, quality_mode=quality_mode)
         # Output controls are server-owned renderer options. They travel with
@@ -8379,10 +8402,17 @@ class ScenarioRuntime:
         if blocked_by_preflight is not None:
             return blocked_by_preflight
         result = self.llm_brain_adapter.run(brain_request)
+        self._require_available_source(request, resolution, result)
         return result.model_copy(update={"audit": {
             **result.audit,
             "brand_visual_context": dict(brain_request.brand_visual_context),
         }})
+
+    def _require_available_source(self, request: ScenarioRuntimeRequest, resolution, result: BrainRunResult) -> None:
+        profile = result.visual_task_profile
+        if (profile and SOURCE_IMAGE_REQUIRED in profile.unknown_requirements
+                and self._text_only_general(request, resolution)):
+            raise CapabilityActivationError(SOURCE_IMAGE_REQUIRED)
 
     @staticmethod
     def _professional_ecommerce_pose_contract_result(

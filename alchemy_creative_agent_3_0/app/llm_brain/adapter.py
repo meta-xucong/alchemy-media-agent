@@ -50,6 +50,7 @@ from .prompt_policy import (
 )
 from .fallback import build_fallback_result, build_remote_required_result, build_skipped_result
 from .prompts import (
+    brain_has_reference_inputs as _brain_request_has_reference_inputs,
     _compact_required_remote_creative_schema,
     _first_suite_anchor_shot_instruction,
     delivered_anchor_shot_key,
@@ -4652,25 +4653,6 @@ def _normalize_remote_visual_task_profile_format(candidate: Any) -> tuple[Any, l
     profile = visit(profile, ("visual_task_profile",))
 
     return profile, list(dict.fromkeys(changed))
-
-
-def _brain_request_has_reference_inputs(request: BrainRunRequest) -> bool:
-    """Whether this frozen Brain request sends any visual reference context."""
-
-    if request.reference_assets or request.selected_output_assets or request.uploaded_assets:
-        return True
-    summary = request.metadata.get("reference_input_summary")
-    if not isinstance(summary, dict):
-        return False
-    for key in (
-        "logical_continuity_reference_count",
-        "logical_mode_input_count",
-        "physical_provider_reference_count",
-    ):
-        count = summary.get(key)
-        if isinstance(count, int) and not isinstance(count, bool) and count > 0:
-            return True
-    return False
 
 
 def _has_complete_remote_visual_task_profile(

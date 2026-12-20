@@ -91,6 +91,14 @@ def test_task_recovery_is_passive_bound_and_sanitized(native, browser, width, la
         lookup("v3", "projectKey", KEY, "projA", {
             V3 + "/project-submissions/" + KEY: {"project_id": "projA", "latest_job_id": "otherJob"},
         })
+        lookup("v3", "operation", "op", "source_image_required", {
+            V3 + "/projects/projA/planning-operations/op": {
+                "operation_id": "op", "state": "planning_failed", "terminal": True,
+                "diagnostic": {"code": "source_image_required", "stage": "planning",
+                               "action": "fix_request", "message": "secret"},
+            },
+        }, "projA")
+        expect(result).to_contain_text("Do not resubmit automatically" if lang == "en" else "不要自动重提")
         lookup("v3", "submission", KEY, "job3", {
             V3 + "/projects/projA/job-submissions/" + KEY: {"project_id": "projA", "operation_id": "op"},
             V3 + "/projects/projA/planning-operations/op": {"state": "completed", "operation_id": "op", "job_id": "job3"},

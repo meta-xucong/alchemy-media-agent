@@ -1268,6 +1268,8 @@ def test_blocked_planning_receipt_is_not_reentered_by_ordinary_generate(
 
     monkeypatch.setattr(service.scenario_runtime, "generate_job", fail_if_reentered)
 
+    late = service.mark_job_generating(blocked.job_id, background_attempt_id="after-failed-planning")
+    assert late.status == ProductJobStatusValue.BLOCKED
     returned = service.generate_job(blocked.job_id, {"quality_mode": "strict", "metadata": {}})
     after_record = service.job_store.get(blocked.job_id)
     assert after_record is not None

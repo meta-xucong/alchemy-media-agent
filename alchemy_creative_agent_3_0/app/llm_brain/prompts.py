@@ -10,6 +10,7 @@ import json
 from typing import NoReturn
 
 from .context_digest import compact_brand_visual_context
+from ..source_requirements import SOURCE_IMAGE_REQUIRED, has_bound_source
 from .contracts import (
     BrainCanonicalProviderPrompt,
     BrainImageSetPlan,
@@ -1022,6 +1023,23 @@ def _requires_remote_creative_contract(request: BrainRunRequest) -> bool:
     )
 
 
+def brain_has_reference_inputs(request: BrainRunRequest) -> bool:
+    return has_bound_source(
+        request.metadata.get("reference_input_summary"),
+        legacy_inputs=bool(request.reference_assets or request.selected_output_assets or request.uploaded_assets),
+    )
+
+
+def _text_only_general(request: BrainRunRequest) -> bool:
+    summary = request.metadata.get("reference_input_summary")
+    return (
+        request.template_id == "general_template" and request.scenario_id == "general_creative"
+        and (not isinstance(summary, dict) or summary.get("project_mode", "standard") == "standard")
+        and request.metadata.get("professional_mode") not in (True, "professional")
+        and not brain_has_reference_inputs(request)
+    )
+
+
 def build_remote_payload(request: BrainRunRequest) -> str:
     if request.stage in {
         "provider_prompt_finalize",
@@ -1077,26 +1095,16 @@ def build_remote_payload(request: BrainRunRequest) -> str:
             "the return schema, never natural-language aliases. Developmental age and expression are governed by "
             "their separate semantic fields and are not reference-channel IDs."
         )
-        reference_input_summary = request.metadata.get("reference_input_summary")
-        reference_counts = (
-            [
-                reference_input_summary.get(key)
-                for key in (
-                    "logical_continuity_reference_count",
-                    "logical_mode_input_count",
-                    "physical_provider_reference_count",
-                )
-            ]
-            if isinstance(reference_input_summary, dict)
-            else []
-        )
-        has_reference_inputs = bool(
-            request.reference_assets
-            or request.selected_output_assets
-            or request.uploaded_assets
-            or any(isinstance(count, int) and not isinstance(count, bool) and count > 0 for count in reference_counts)
-        )
-        if has_reference_inputs:
+        if _text_only_general(request):
+            payload["remote_response_contract"] += (
+                " There is no bound source image. If the user needs an existing original to be edited, "
+                "transcribed or faithfully adapted, include the exact signal "
+                f"'{SOURCE_IMAGE_REQUIRED}' in visual_task_profile.unknown_requirements. "
+                "A new design in several formats or a shared subject across new outputs does not need "
+                "an original. Describe the shared visual facts explicitly for every independent scene. "
+                "Other planned outputs and project history are not attachments."
+            )
+        elif brain_has_reference_inputs(request):
             payload["remote_response_contract"] += (
                 " This frozen request includes visual reference inputs, so set "
                 "visual_task_profile.reference_channel_ownership_intent.applicability to exactly "
@@ -2940,6 +2948,13 @@ def _canonical_provider_prompt_finalization_payload(request: BrainRunRequest) ->
         },
         "remote_response_contract": response_contract,
     }
+    if _text_only_general(request):
+        payload["remote_response_contract"] += (
+            " Each output runs independently with no attached image or previous conversation. "
+            "Write a self-contained prompt for each output, repeating the concrete shared subject, "
+            "geometry and style where needed. Never refer the renderer to another output, a companion "
+            "image or a nonexistent file. Keep requested variations and canvases distinct."
+        )
     if isinstance(retained_history, dict):
         payload["remote_response_contract"] += (
             " For every output write retained_variation_elements for the concrete varying traits in that prompt. "

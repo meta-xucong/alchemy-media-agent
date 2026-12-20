@@ -72,6 +72,7 @@ _CODES = {
     "v3_resource_not_found": "当前账户查不到该 V3 资源，请核对项目、操作和任务编号。",
     "ambiguous_run_view": "查询中重复指定了 view，请只传一次 compact 或 full。",
     "planning_request_invalid": "V3 规划请求参数有误，请核对所选模板和上传素材。",
+    "source_image_required": "请上传原图或选择项目中的原图后再试。如需从零创作，请在需求里说明。尚未发送生图请求。",
     "planning_unavailable": "V3 规划暂时不可用，请核对原操作状态。",
     "session_not_found": "当前账户查不到对应会话，请核对原 session_id。",
     "invalid_v3_request": "V3 请求与项目或模板的参数要求不符。",
@@ -199,6 +200,8 @@ _LEGACY_EDIT_ACTION = "请上传并选定要修改的原图，或选用一张历
 
 
 def _action(status, code, read):
+    if code == "source_image_required":
+        return "fix_request", "请先补充原图或明确从零创作，不要自动重提原请求。"
     if code in _V2_BINDING_FIELDS:
         if _V2_BINDING_FIELDS[code] == "assets":
             return "fix_request", "检查 assets 中每张图的 asset_id 和上传状态，使用当前账户已就绪的 V2 素材。"
@@ -231,7 +234,8 @@ def _code(error):
     if raw == "bridge_terminal" and isinstance(attention, str) and attention in ATTENTION:
         return "bridge_" + attention
     # A child error cannot assert that the parent stopped before dispatch.
-    return raw if isinstance(raw, str) and raw in _CODES and raw not in _V2_BINDING_CODES else None
+    return (raw if isinstance(raw, str) and raw in _CODES
+            and raw not in _V2_BINDING_CODES and raw != "source_image_required" else None)
 
 
 def _http_error(data, status):
@@ -311,13 +315,24 @@ def _task_issue(data, product=None):
         state = str(row.get("status") or row.get("state") or "")
         err = _obj(row.get("error"))
         failure = row.get("failure_code")
-        if row.get("terminal") and failure in ("planning_request_invalid", "planning_unavailable"):
+        if (product == "v3" and (row is task or row is op) and row.get("terminal") is True
+                and state == "planning_failed" and failure == "source_image_required"):
+            issue = failure
+        elif row.get("terminal") and failure in ("planning_request_invalid", "planning_unavailable"):
             issue = failure
         elif state in _FAILED and (not lab or row is task):
             issue = issue or _FAILED[state]
         if err:
             errors.append(err)
         errors.extend(_rows(row.get("errors")))
+    if product == "v3" and task.get("job_id") and task.get("status") == "blocked":
+        lifecycle = _obj(metadata.get("generation_lifecycle_failure"))
+        if (lifecycle.get("owner") == "v3_product_api_runtime"
+                and lifecycle.get("failure_family") == "capability_activation"
+                and lifecycle.get("status") == "blocked"
+                and lifecycle.get("failure_code") == "source_image_required"
+                and lifecycle.get("provider_request_started") is False):
+            issue = "source_image_required"
     item_only = lab and not (issue or paused)
     if not (issue or paused or failed):
         return None
@@ -370,7 +385,7 @@ def _task_issue(data, product=None):
 def _phase(status, code, path):
     if code in _V2_BINDING_FIELDS:
         return "validation"
-    if code == "v2_reference_not_bound":
+    if code in {"v2_reference_not_bound", "source_image_required"}:
         return "planning"
     if code == "original_image_invalid":
         return "delivery"

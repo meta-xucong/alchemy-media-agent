@@ -1,6 +1,7 @@
 // English UI copy keyed by the Chinese text used in the Alchemy frontend.
 // Keep user-entered content and API values out of this catalog.
 window.AlchemyUiEnglish = Object.freeze({
+  "这次编辑需要原图。请上传原图或选择项目中的原图后再试。如需从零创作，请在需求里说明。尚未发送生图请求。": "This edit needs the original image. Upload it or select it in your project, then try again. To create a new design, say so in your brief. No image request was sent.",
   "开放平台 · Alchemy": "Open Platform · Alchemy",
   "开放平台": "Open Platform",
   "打开开放平台": "Go to Open Platform",

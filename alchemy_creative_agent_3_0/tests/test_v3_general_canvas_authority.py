@@ -1,13 +1,17 @@
 """General project intent through the real planner and both transport projections, offline."""
 from __future__ import annotations
 
+import base64
+
 import pytest
 
 from alchemy_creative_agent_3_0.app.generation_router import ProductionImageGenerationProvider, bridge_primary
 from alchemy_creative_agent_3_0.app.generation_router.providers import build_provider_generation_request
 from alchemy_creative_agent_3_0.app.project_mode.service import V3ProjectModeService
 from alchemy_creative_agent_3_0.app.shared_capabilities.visual_cluster import ModeAwareRoleDirector
-from alchemy_creative_agent_3_0.tests.ecommerce_test_support import EcommerceRemoteBrainTestProvider, ecommerce_test_service
+from alchemy_creative_agent_3_0.tests.ecommerce_test_support import (
+    _ONE_PIXEL_PNG, EcommerceRemoteBrainTestProvider, ecommerce_test_service,
+)
 
 FORMAT = "format_layout_adaptation"
 
@@ -21,13 +25,14 @@ LAKE_PAIR = (
 
 
 @pytest.fixture(autouse=True)
-def _offline_provider(monkeypatch):
+def _offline_provider(monkeypatch, tmp_path):
     # Exercise real request materialization with no configured provider or key.
+    monkeypatch.setenv("ALCHEMY_V3_OUTPUT_DIR", str(tmp_path / "outputs"))
     monkeypatch.setattr(ProductionImageGenerationProvider, "_select_provider",
                         lambda self, assets: "openai_gpt_image")
 
 
-def _project(text, count, preset, *, brain=None, mode="auto", legacy=False):
+def _project(text, count, preset, *, brain=None, mode="auto", legacy=False, source=False):
     class Planner(EcommerceRemoteBrainTestProvider):
         def run(self, request):
             payload = super().run(request)
@@ -46,7 +51,18 @@ def _project(text, count, preset, *, brain=None, mode="auto", legacy=False):
         meta["requested_image_count"] = count
     if preset:
         meta["requested_image_size"] = preset
-    created = service.create_project_job(project.project_id, {"user_input": text, "metadata": meta})
+    inputs = []
+    if source:
+        store = api.asset_store
+        upload = store.create_upload({"filename": "original.png", "mime_type": "image/png",
+                                      "size_bytes": len(_ONE_PIXEL_PNG), "role": "style_reference"})
+        store.store_content(upload.asset_id, {"content_base64": base64.b64encode(_ONE_PIXEL_PNG).decode(),
+                                               "mime_type": "image/png"})
+        assert store.complete_upload(upload.asset_id) is not None
+        inputs.append(upload.asset_id)
+    created = service.create_project_job(project.project_id, {
+        "user_input": text, "metadata": meta, "uploaded_asset_ids": inputs,
+    })
     assert created.status.value == "planned"
     plan = api.job_store.get(created.job_id).planning_result
     provider = ProductionImageGenerationProvider()
@@ -62,6 +78,7 @@ def _project(text, count, preset, *, brain=None, mode="auto", legacy=False):
         )
         app, *_ = provider._build_app_request(req)
         unit = bridge_primary.request_for(app)
+        assert len(unit.references) == len(inputs)
         assert unit.canvas is not None
         rows.append((layout.aspect_ratio, app.prompt_plan.size, unit.canvas.ratio, unit.canvas.exact))
     return rows, plan.metadata.get("variation_execution_contract")
@@ -82,7 +99,8 @@ def test_uniform_intent_survives_old_inference_and_missing_count(text, count, si
 
 
 def test_manual_format_single_keeps_user_ratio_and_contract():
-    rows, contract = _project("将这张图适配为 9:16 海报", 1, "1152x2048", mode=FORMAT, brain=("9:16", "1152x2048"))
+    rows, contract = _project("将这张图适配为 9:16 海报", 1, "1152x2048", mode=FORMAT,
+                              brain=("9:16", "1152x2048"), source=True)
     assert contract["mode"] == FORMAT
     assert rows == [("9:16", "1152x2048", "9:16", False)]
 
@@ -165,12 +183,13 @@ def test_subject_or_exclusion_cannot_assign_roles_or_change_canvas(text):
     assert prompt_canvas(text, count=2, preferred="16:9") is None
 
 
-@pytest.mark.parametrize("text", [
-    "做不同尺寸的套图", "Adapt this design to different formats.",
-    "将方形海报做多尺寸适配。", "Adapt this square poster to multiple formats.",
+@pytest.mark.parametrize(("text", "source"), [
+    ("做不同尺寸的套图", False), ("Adapt this design to different formats.", True),
+    ("将方形海报做多尺寸适配。", True), ("Adapt this square poster to multiple formats.", True),
+    ("从零设计一套海报，做多尺寸适配。", False),
 ])
-def test_default_format_suite_without_a_list_still_varies_with_a_preset(text):
-    rows, contract = _project(text, 3, "1:1")
+def test_default_format_suite_without_a_list_still_varies_with_a_preset(text, source):
+    rows, contract = _project(text, 3, "1:1", source=source)
     assert contract["mode"] == FORMAT
     assert [wire for _, _, wire, _ in rows] == ["2:3", "1:1", "3:2"]
 

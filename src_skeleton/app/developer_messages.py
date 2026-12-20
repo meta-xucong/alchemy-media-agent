@@ -48,6 +48,7 @@ MESSAGES = {
     "v3_resource_not_found": "The V3 resource is unavailable. Check the original project, operation and job IDs.",
     "ambiguous_run_view": "Specify view once, using compact or full.",
     "planning_request_invalid": "Check the V3 template and uploaded assets.",
+    "source_image_required": "Upload the original image or select it in your project. To create a new design, say so in your brief. No image request was sent.",
     "planning_unavailable": "V3 planning is temporarily unavailable. Check the original operation.",
     "session_not_found": "The current account cannot find this session.",
     "invalid_v3_request": "The request does not match the project or template requirements.",
@@ -182,6 +183,8 @@ def translate(diagnostic):
         )
     elif code == "v2_reference_unavailable":
         diagnostic["hint"] = "Check each asset_id in assets. Use ready V2 uploads from the same account."
+    elif code == "source_image_required":
+        diagnostic["hint"] = "Supply the original or explicitly request a new design. Do not automatically resubmit."
     translated = []
     for field in diagnostic["fields"]:
         kind = field["type"]

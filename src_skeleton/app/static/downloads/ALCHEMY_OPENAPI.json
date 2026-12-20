@@ -8633,6 +8633,10 @@
       "en": "Manual payment recovery is unavailable for this task.",
       "zh-CN": "该任务不处于可人工恢复结算的状态。"
     },
+    "source_image_required": {
+      "en": "Upload the original image or select it in your project. To create a new design, say so in your brief. No image request was sent.",
+      "zh-CN": "请上传原图或选择项目中的原图后再试。如需从零创作，请在需求里说明。尚未发送生图请求。"
+    },
     "state_conflict": {
       "en": "The operation conflicts with the existing task.",
       "zh-CN": "操作与现有任务状态冲突。"

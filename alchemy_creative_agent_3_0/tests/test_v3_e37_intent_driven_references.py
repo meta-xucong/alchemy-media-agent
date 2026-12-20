@@ -246,7 +246,8 @@ def test_terminal_failure_in_both_clients_is_specific_localized_and_read_only():
                     const msg = mobile ? mobileV3PlanningFailureMessage : v3PlanningFailureMessage;
                     return ['source_analysis_request_rejected','source_analysis_unauthorized',
                         'source_analysis_rate_limited','source_analysis_timeout','source_analysis_invalid_response',
-                        'source_analysis_unavailable','source_input_required','<b>secret</b>'].map(failure_code => {
+                        'source_analysis_unavailable','source_input_required','source_image_required',
+                        '<b>secret</b>'].map(failure_code => {
                             const text = msg({failure_code});
                             return [text, window.AlchemyUiEnglish[text]];
                         });

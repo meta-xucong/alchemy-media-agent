@@ -21,6 +21,7 @@ from alchemy_creative_agent_3_0.tests.ecommerce_test_support import (
     EcommerceRemoteBrainTestProvider,
     ecommerce_test_service,
 )
+from alchemy_creative_agent_3_0.tests.test_v3_general_canvas_authority import LAKE_PAIR
 from render_bridge_primary import PrimaryTransport
 from render_bridge_primary.http import BridgeClient, BridgeError
 
@@ -99,7 +100,8 @@ def offline_worker(tmp_path, monkeypatch, request):
     monkeypatch.setattr(main, "_v3_generation_executor",
                         SimpleNamespace(submit=lambda f, *args: queue.append((f, args))))
     handlers = boot()
-    count = getattr(request, "param", 2)
+    case = getattr(request, "param", 2)
+    count = case if isinstance(case, int) else 2
     project = dict(user_goal="One lake illustration" if count == 1 else "Two lake illustrations",
                    primary_template_id="general_template")
     pid = handlers.post_projects(main._v3_payload_with_veyra_owner(project, 41))["project"]["project_id"]
@@ -109,6 +111,8 @@ def offline_worker(tmp_path, monkeypatch, request):
     body = dict(user_input="Single square print of a boat." if count == 1 else
                 "Two separate square prints of a boat, first sunrise, then sunset.",
                 template_id="general_template", use_project_context=True, uploaded_asset_ids=[], metadata=meta)
+    if isinstance(case, str):
+        body["user_input"] = case
     status = handlers.post_project_job(pid, main._v3_project_job_payload_with_auto_generate_intent(body, auto))
     job = status["job_id"]
     assert status["status"] == "planned"
@@ -186,9 +190,41 @@ def test_only_accepted_executor_work_survives_queued_restart(offline_worker):
     (1, "cancelled"), (1, "unpaid"), (1, "same_runtime"),
 ], indirect=["offline_worker"])
 def test_restart_finalizing_never_reenters_generation(offline_worker, monkeypatch, boundary):
+    _restart_finalizing(offline_worker, monkeypatch, boundary)
+
+
+@pytest.mark.parametrize("offline_worker", [
+    "同一座湖的两张独立方形风景插画，一张是日出，另一张是蓝调时刻。",
+    LAKE_PAIR,
+], indirect=True, ids=["zh-lake", "en-lake"])
+def test_pre_dispatch_rejection_settles_one_batch_even_after_restart(offline_worker, monkeypatch):
+    from alchemy_creative_agent_3_0.tests.test_v3_bridge_primary_transport import Client
+    w = offline_worker
+    attempts = []
+    client = Client()
+
+    async def reject(self, payload):
+        attempts.append(payload)
+        index = len(attempts)
+        return {"remote_task_id": f"task_{index}", "origin_key": payload["origin_key"], "request": payload,
+                "attempt_id": f"attempt_{index}", "state": "failed", "receipt_id": None,
+                "delivery_ack": "pending", "action_required_detail": {"code": "codex_image_tool_arguments_rejected"}}
+
+    monkeypatch.setattr(BridgeClient, "capabilities", lambda self: client.capabilities())
+    monkeypatch.setattr(BridgeClient, "create_task", reject)
+    _restart_finalizing(w, monkeypatch, "charged")
+    assert len(attempts) == len({x["origin_key"] for x in attempts}) == 2
+    assert all(x["references"] == [] for x in attempts)
+    assert len(set(w.calls)) == len(w.calls) == 2
+    service = w.boot().service
+    main._recover_v3_interrupted_background_generations()
+    assert not w.queue and w.debits == [(41, Decimal("2.00"), w.job)]
+    assert len(service.output_store.list_by_job(w.job)) == 2
+
+
+def _restart_finalizing(w, monkeypatch, boundary):
     from app.services.image_recovery import tasks
 
-    w = offline_worker
     count = w.auto["metadata"]["requested_image_count"]
     assert main._start_v3_project_generation_background(w.project, w.job, w.auto)
 

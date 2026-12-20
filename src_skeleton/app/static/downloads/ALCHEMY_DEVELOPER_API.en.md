@@ -124,6 +124,8 @@ if (run.status === "completed") {
 
 ### V3 · Project workflow
 
+To edit an existing design or adapt it to several formats, upload the original and include its ID in `uploaded_asset_ids` for this job, or explicitly select the original in your project. The code `source_image_required` means planning stopped before any image request was sent. Keep the receipt and do not resubmit automatically. Supply the original or ask for a new design from scratch, then confirm with the user before starting a new task with a new key. Multiple new images of the same subject need no upload.
+
 ```text
 node run.mjs v3 --generate order-v3 --prompt "A travel poster with a mountain lake"
 ```
