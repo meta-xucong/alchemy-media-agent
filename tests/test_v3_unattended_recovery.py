@@ -17,13 +17,30 @@ from alchemy_creative_agent_3_0.app.product_api.outputs import V3GeneratedOutput
 from alchemy_creative_agent_3_0.app.product_api.route_handlers import V3ProductRouteHandlers
 from alchemy_creative_agent_3_0.app.product_api.service import PersistentProductJobStore
 from alchemy_creative_agent_3_0.app.project_mode.store import PersistentProjectStore
-from alchemy_creative_agent_3_0.tests.ecommerce_test_support import ecommerce_test_service
+from alchemy_creative_agent_3_0.tests.ecommerce_test_support import (
+    EcommerceRemoteBrainTestProvider,
+    ecommerce_test_service,
+)
 from render_bridge_primary import PrimaryTransport
 from render_bridge_primary.http import BridgeClient, BridgeError
 
 
 class WorkerStopped(BaseException):
     pass
+
+
+class LakeBrain(EcommerceRemoteBrainTestProvider):
+    """Sign both lake shots with the distinct traits required by General variation history."""
+
+    def run(self, request):
+        result = super().run(request)
+        if request.stage == "provider_prompt_finalize" and request.requested_image_count == 2:
+            sunrise, sunset = result["canonical_provider_prompts"]
+            sunrise["prompt"] += " Frame the boat in a wide view of the lake at sunrise."
+            sunrise["retained_variation_elements"] = [{"axis": "framing", "value": "wide_lake_view"}]
+            sunset["prompt"] += " Focus attention on the boat's reflection in the sunset."
+            sunset["retained_variation_elements"] = [{"axis": "attention", "value": "sunset_reflection"}]
+        return result
 
 
 @pytest.fixture
@@ -61,7 +78,8 @@ def offline_worker(tmp_path, monkeypatch, request):
     def boot():
         for name in ("jobs", "live_attempts", "watchdogs", "owner_by_job", "owner_active", "pending_by_owner"):
             monkeypatch.setattr(main, "_v3_background_generation_" + name, {})
-        service = ecommerce_test_service(job_store=PersistentProductJobStore(tmp_path / "jobs"),
+        service = ecommerce_test_service(brain_provider=LakeBrain(),
+                                         job_store=PersistentProductJobStore(tmp_path / "jobs"),
                                          output_store=V3GeneratedOutputStore(tmp_path / "outputs"))
         service.account_image_billing = SimpleNamespace(
             prepare=lambda user, count: Decimal("1.00"),

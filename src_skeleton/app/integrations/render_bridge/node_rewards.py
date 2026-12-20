@@ -7,7 +7,7 @@ import re
 import secrets
 import sqlite3
 import time
-from contextlib import closing
+from contextlib import closing, contextmanager
 from datetime import datetime, timezone
 from decimal import Decimal
 from pathlib import Path
@@ -88,9 +88,15 @@ class NodeRewardAccountStore:
         self.path = Path(database_path)
         self.clock = clock
 
+    @contextmanager
     def _connect(self):
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        con = sqlite3.connect(self.path, timeout=3.0)
+        with closing(sqlite3.connect(self.path, timeout=3.0)) as con, con:
+            self._initialize(con)
+            yield con
+
+    @staticmethod
+    def _initialize(con: sqlite3.Connection) -> None:
         con.row_factory = sqlite3.Row
         con.execute("PRAGMA busy_timeout=3000")
         con.execute("PRAGMA journal_mode=WAL")
@@ -169,7 +175,6 @@ class NodeRewardAccountStore:
             CREATE INDEX IF NOT EXISTS node_reward_node_bindings_user_idx
             ON node_reward_node_bindings(user_id, bound_at)
         """)
-        return con
 
     def bind_node(self, user_id: int, *, pool_id: str, node_id: str,
                   executor_instance: str, baseline_images: int) -> dict:
@@ -227,7 +232,7 @@ class NodeRewardAccountStore:
                                  baseline_images: int) -> dict:
         now = int(self.clock())
         identity = (pool_id, node_id, executor_instance)
-        with closing(self._connect()) as con, con:
+        with self._connect() as con:
             con.execute("BEGIN IMMEDIATE")
             challenge = con.execute("""
                 SELECT expires_at,consumed_at,created_at
@@ -280,7 +285,7 @@ class NodeRewardAccountStore:
         identity = (pool_id, node_id, executor_instance)
         now = int(self.clock())
         close_kind = "unbound" if new_user_id is None else "corrected"
-        with closing(self._connect()) as con, con:
+        with self._connect() as con:
             con.execute("BEGIN IMMEDIATE")
             row = con.execute("""
                 SELECT user_id,bound_at,baseline_images,binding_revision,redemption_floor
@@ -361,13 +366,13 @@ class NodeRewardAccountStore:
         return [dict(row) for row in bindings], [dict(row) for row in history]
 
     def account_snapshot(self, user_id: int) -> tuple[list[dict], list[dict]]:
-        with closing(self._connect()) as con, con:
+        with self._connect() as con:
             con.execute("BEGIN")
             return self._snapshot(con, user_id)
 
     def reserve_redemption(self, user_id: int, snapshot: tuple, observations: list[int]) -> None:
         """Freeze attribution before the separate wallet service credits it."""
-        with closing(self._connect()) as con, con:
+        with self._connect() as con:
             con.execute("BEGIN IMMEDIATE")
             if self._snapshot(con, user_id) != snapshot:
                 raise NodeRewardStoreError("node_reward_binding_changed", 409)
@@ -379,7 +384,7 @@ class NodeRewardAccountStore:
 
     def bound_user_id(self, *, pool_id: str, node_id: str,
                       executor_instance: str) -> int | None:
-        with closing(self._connect()) as con:
+        with self._connect() as con:
             row = con.execute("""
                 SELECT user_id FROM node_reward_node_bindings
                 WHERE pool_id=? AND node_id=? AND executor_instance=?
@@ -387,7 +392,7 @@ class NodeRewardAccountStore:
         return int(row["user_id"]) if row is not None else None
 
     def list_all_bindings(self) -> list[dict]:
-        with closing(self._connect()) as con:
+        with self._connect() as con:
             rows = con.execute("""
                 SELECT pool_id,node_id,executor_instance,user_id,bound_at,baseline_images,
                        binding_revision
@@ -397,7 +402,7 @@ class NodeRewardAccountStore:
         return [dict(row) for row in rows]
 
     def list_all_binding_history(self) -> list[dict]:
-        with closing(self._connect()) as con:
+        with self._connect() as con:
             rows = con.execute("""
                 SELECT pool_id,node_id,executor_instance,user_id,bound_at,corrected_at,
                        baseline_images,final_images,corrected_by_admin_user_id

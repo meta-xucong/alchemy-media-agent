@@ -86,7 +86,7 @@ def _ready_connection() -> sqlite3.Connection:
             else:
                 raise FavoritesIndexNotReadyError("V2 favorites require a completed legacy import.")
         return favorites
-    except Exception:
+    except BaseException:
         favorites.close()
         raise
 
@@ -118,13 +118,13 @@ def _connect() -> sqlite3.Connection:
     path = _database_path()
     path.parent.mkdir(parents=True, exist_ok=True)
     connection = sqlite3.connect(path, timeout=0.75)
-    connection.row_factory = sqlite3.Row
-    connection.execute("PRAGMA busy_timeout=750")
-    key = str(path.resolve())
-    if key not in _INITIALIZED_PATHS:
-        with _SCHEMA_LOCK:
-            if key not in _INITIALIZED_PATHS:
-                try:
+    try:
+        connection.row_factory = sqlite3.Row
+        connection.execute("PRAGMA busy_timeout=750")
+        key = str(path.resolve())
+        if key not in _INITIALIZED_PATHS:
+            with _SCHEMA_LOCK:
+                if key not in _INITIALIZED_PATHS:
                     connection.execute("PRAGMA journal_mode=WAL")
                     connection.execute(
                         """CREATE TABLE IF NOT EXISTS favorites (
@@ -155,10 +155,10 @@ def _connect() -> sqlite3.Connection:
                     _INITIALIZED_PATHS[key] = None
                     while len(_INITIALIZED_PATHS) > _INITIALIZED_PATHS_MAX:
                         _INITIALIZED_PATHS.pop(next(iter(_INITIALIZED_PATHS)))
-                except Exception:
-                    connection.close()
-                    raise
-    return connection
+        return connection
+    except BaseException:
+        connection.close()
+        raise
 
 
 def _legacy_owner_id(value: Any) -> int | None:

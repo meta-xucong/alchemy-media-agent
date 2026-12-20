@@ -355,13 +355,13 @@ def _history_connect(*, prepare: bool = True) -> sqlite3.Connection:
     # URI interpretation is needed for the fixed read-only favorites ATTACH;
     # the main database itself remains the configured V2 filesystem path.
     connection = sqlite3.connect(db_path, timeout=3.0, uri=True)
-    connection.row_factory = sqlite3.Row
-    connection.execute("PRAGMA busy_timeout=3000")
-    # REPLACE must fire its implicit DELETE trigger as well as INSERT so the
-    # disposable count buckets stay exact on all managed write paths.
-    connection.execute("PRAGMA recursive_triggers=ON")
-    if not prepare:
-        try:
+    try:
+        connection.row_factory = sqlite3.Row
+        connection.execute("PRAGMA busy_timeout=3000")
+        # REPLACE must fire its implicit DELETE trigger as well as INSERT so the
+        # disposable count buckets stay exact on all managed write paths.
+        connection.execute("PRAGMA recursive_triggers=ON")
+        if not prepare:
             objects = {row[0] for row in connection.execute(
                 "SELECT name FROM sqlite_master WHERE name IN "
                 "('v2_image_history', 'v2_image_history_page_idx', 'v2_image_history_global_page_idx', "
@@ -384,14 +384,10 @@ def _history_connect(*, prepare: bool = True) -> sqlite3.Connection:
                 if _history_source_has_data():
                     raise HistoryIndexNotReadyError("V2 history requires a completed legacy import.")
             return connection
-        except Exception:
-            connection.close()
-            raise
-    key = str(db_path.resolve())
-    if key not in _HISTORY_DATABASES:
-        with _HISTORY_SCHEMA_LOCK:
-            if key not in _HISTORY_DATABASES:
-                try:
+        key = str(db_path.resolve())
+        if key not in _HISTORY_DATABASES:
+            with _HISTORY_SCHEMA_LOCK:
+                if key not in _HISTORY_DATABASES:
                     connection.execute("PRAGMA journal_mode=WAL")
                     connection.execute(
                         """CREATE TABLE IF NOT EXISTS v2_image_history (
@@ -425,15 +421,11 @@ def _history_connect(*, prepare: bool = True) -> sqlite3.Connection:
                     _HISTORY_DATABASES.move_to_end(key)
                     while len(_HISTORY_DATABASES) > _HISTORY_DATABASES_MAX:
                         _HISTORY_DATABASES.popitem(last=False)
-                except Exception:
-                    connection.close()
-                    raise
-    try:
         ensure_history_counts(connection)
-    except Exception:
+        return connection
+    except BaseException:
         connection.close()
         raise
-    return connection
 
 
 def _history_source_has_data() -> bool:

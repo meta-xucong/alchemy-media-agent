@@ -10,7 +10,7 @@ import re
 import sqlite3
 import time
 import warnings
-from contextlib import closing
+from contextlib import closing, contextmanager
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -217,7 +217,7 @@ def pending_count(settings_or_path):
     root = Path(settings_or_path.state_dir if isinstance(settings_or_path, PrimarySettings) else settings_or_path)
     total = 0
     for path in root.rglob('primary.sqlite3') if root.exists() else []:
-        with sqlite3.connect(f'file:{path}?mode=ro', uri=True) as db:
+        with closing(sqlite3.connect(path.resolve().as_uri() + '?mode=ro', uri=True)) as db:
             total += db.execute("SELECT count(*) FROM units WHERE state NOT IN ('api_ready','api_completed','acked','canceled','failed','expired') AND COALESCE(json_extract(data, '$.cancel_reconciled'), 0)=0").fetchone()[0]
     return total
 
@@ -231,12 +231,14 @@ class PrimaryTransport:
         self._capabilities_snapshot = _CAPABILITIES_UNSET
         self._capabilities_error = None
 
+    @contextmanager
     def _db(self):
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        db = sqlite3.connect(self.path, timeout=15)
-        db.execute('CREATE TABLE IF NOT EXISTS units (key TEXT PRIMARY KEY, digest TEXT NOT NULL, state TEXT NOT NULL, data TEXT NOT NULL, image BLOB)')
-        db.row_factory = sqlite3.Row
-        return db
+        # Keep SQLite's transaction boundary inside the connection lifetime.
+        with closing(sqlite3.connect(self.path, timeout=15)) as db, db:
+            db.execute('CREATE TABLE IF NOT EXISTS units (key TEXT PRIMARY KEY, digest TEXT NOT NULL, state TEXT NOT NULL, data TEXT NOT NULL, image BLOB)')
+            db.row_factory = sqlite3.Row
+            yield db
 
     async def close(self):
         await self.client.close()

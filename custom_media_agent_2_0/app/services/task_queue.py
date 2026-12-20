@@ -7,7 +7,7 @@ import logging
 import sqlite3
 import threading
 import time
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from contextvars import ContextVar, Token
 from dataclasses import dataclass
 from datetime import timedelta
@@ -1056,14 +1056,16 @@ def claimed_task(claim: QueuedTask) -> Iterator[None]:
         _CURRENT_CLAIM.reset(token)
 
 
-def _connect(*, read_only: bool = False) -> sqlite3.Connection:
+@contextmanager
+def _connect(*, read_only: bool = False) -> Iterator[sqlite3.Connection]:
+    """Finish the transaction before releasing the handle, including on early returns."""
     timeout = max(0.1, min(30.0, float(settings.task_queue_busy_timeout_seconds)))
     path = Path(settings.task_queue_db_path)
     location = path.resolve().as_uri() + "?mode=ro" if read_only else path
-    conn = sqlite3.connect(location, uri=read_only, timeout=timeout, isolation_level=None)
-    conn.row_factory = sqlite3.Row
-    conn.execute(f"PRAGMA busy_timeout={int(timeout * 1000)}")
-    return conn
+    with closing(sqlite3.connect(location, uri=read_only, timeout=timeout, isolation_level=None)) as conn, conn:
+        conn.row_factory = sqlite3.Row
+        conn.execute(f"PRAGMA busy_timeout={int(timeout * 1000)}")
+        yield conn
 
 
 def _ensure_wal_mode(conn: sqlite3.Connection) -> int:

@@ -915,13 +915,13 @@ def read_history_page(store, *, surface: str, session_id: str | None = None,
     try:
         for _round in range(READ_ROUNDS):
             connection = connect(store.root / "repository.sqlite3")
-            if favorite:
-                # Favorite intersection sorting is scalar and file-backed;
-                # neither all favorite IDs nor their payloads enter Python.
-                connection.execute("PRAGMA temp_store=FILE")
-                connection.execute("PRAGMA cache_size=-2048")
-            repair_paths: list[str] = []
             try:
+                if favorite:
+                    # Favorite intersection sorting is scalar and file-backed;
+                    # neither all favorite IDs nor their payloads enter Python.
+                    connection.execute("PRAGMA temp_store=FILE")
+                    connection.execute("PRAGMA cache_size=-2048")
+                repair_paths: list[str] = []
                 if metrics is not None:
                     connection.set_progress_handler(lambda: (_metric("sqlite_vm_steps", 100), 0)[1], 100)
                 connection.execute("BEGIN")

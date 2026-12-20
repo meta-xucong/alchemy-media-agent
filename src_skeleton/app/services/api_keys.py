@@ -48,8 +48,8 @@ class ApiKeyStore:
     def _db(self):
         self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         connection = sqlite3.connect(self.path, timeout=KEY_DB_WAIT_SECONDS)
-        connection.row_factory = sqlite3.Row
         try:
+            connection.row_factory = sqlite3.Row
             if os.name != "nt":
                 self.path.chmod(0o600)
             connection.execute("""CREATE TABLE IF NOT EXISTS access_keys (

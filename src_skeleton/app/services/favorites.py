@@ -373,8 +373,8 @@ def set_favorite(output_id: str, favorite: bool, *, veyra_user_id: int | None = 
     clean_id = str(output_id or "").strip()
     if not clean_id:
         raise ValueError("output_id is required")
-    connection = connect(media_store.root / "repository.sqlite3")
     now = datetime.now(timezone.utc).isoformat()
+    connection = connect(media_store.root / "repository.sqlite3")
     try:
         _ensure_imported(connection)
         with connection:

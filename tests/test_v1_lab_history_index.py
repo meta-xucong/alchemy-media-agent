@@ -210,7 +210,7 @@ def test_nested_only_lab_owner_protects_generic_output_authorization(stores, mon
 
 
 def test_lab_media_routes_return_only_accessible_lab_outputs(stores, monkeypatch):
-    from fastapi import HTTPException
+    from fastapi import HTTPException, Request
     from PIL import Image
     from starlette import responses
     from app import main as v1_main
@@ -237,24 +237,25 @@ def test_lab_media_routes_return_only_accessible_lab_outputs(stores, monkeypatch
         return {"user_id": owner, "is_admin": False}
 
     monkeypatch.setattr(v1_main, "_veyra_history_context", history_context)
-    download = asyncio.run(v1_main.lab_output_media(lab_record["id"], "download", None, ""))
+    request = Request({"type": "http", "method": "GET", "headers": []})
+    download = asyncio.run(v1_main.lab_output_media(lab_record["id"], "download", request, ""))
     assert Path(download.path).read_bytes() == lab_path.read_bytes()
     assert download.headers["content-type"] == "image/png"
     assert download.headers["cache-control"] == "private, no-store"
-    preview = asyncio.run(v1_main.lab_output_media(lab_record["id"], "preview", None, ""))
+    preview = asyncio.run(v1_main.lab_output_media(lab_record["id"], "preview", request, ""))
     assert Path(preview.path).read_bytes()[8:12] == b"WEBP"
     assert preview.headers["content-type"] == "image/webp"
     assert preview.headers["cache-control"] == "private, no-store"
     with monkeypatch.context() as fallback:
         fallback.setattr(v1_main, "_ensure_output_preview", lambda _: lab_path)
-        original_preview = asyncio.run(v1_main.lab_output_media(lab_record["id"], "preview", None, ""))
+        original_preview = asyncio.run(v1_main.lab_output_media(lab_record["id"], "preview", request, ""))
     assert original_preview.headers["content-type"] == "image/png"
     with pytest.raises(HTTPException) as wrong_surface:
-        asyncio.run(v1_main.lab_output_media(v1_record["id"], "download", None, ""))
+        asyncio.run(v1_main.lab_output_media(v1_record["id"], "download", request, ""))
     assert wrong_surface.value.status_code == 404
     owner = 77
     with pytest.raises(HTTPException) as forbidden:
-        asyncio.run(v1_main.lab_output_media(lab_record["id"], "download", None, ""))
+        asyncio.run(v1_main.lab_output_media(lab_record["id"], "download", request, ""))
     assert forbidden.value.status_code == 403
 
 

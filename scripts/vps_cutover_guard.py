@@ -66,8 +66,12 @@ def _readonly(path: Path) -> sqlite3.Connection:
     if not path.is_file():
         raise CutoverBlocked("required_database_missing")
     connection = sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=1.0)
-    connection.execute("PRAGMA query_only=ON")
-    return connection
+    try:
+        connection.execute("PRAGMA query_only=ON")
+        return connection
+    except BaseException:
+        connection.close()
+        raise
 
 
 def _tables(connection: sqlite3.Connection) -> set[str]:

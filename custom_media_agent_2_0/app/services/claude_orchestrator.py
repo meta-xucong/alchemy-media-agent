@@ -4185,13 +4185,13 @@ def _decision_cache_connect() -> sqlite3.Connection:
     path = settings.claude_orchestrator_cache_path.with_name("claude_orchestrator_cache.sqlite3")
     path.parent.mkdir(parents=True, exist_ok=True)
     connection = sqlite3.connect(path, timeout=2.0)
-    connection.row_factory = sqlite3.Row
-    connection.execute("PRAGMA busy_timeout=2000")
-    key = str(path.resolve())
-    if key not in _DECISION_CACHE_DATABASES:
-        with _DECISION_CACHE_SCHEMA_LOCK:
-            if key not in _DECISION_CACHE_DATABASES:
-                try:
+    try:
+        connection.row_factory = sqlite3.Row
+        connection.execute("PRAGMA busy_timeout=2000")
+        key = str(path.resolve())
+        if key not in _DECISION_CACHE_DATABASES:
+            with _DECISION_CACHE_SCHEMA_LOCK:
+                if key not in _DECISION_CACHE_DATABASES:
                     connection.execute("PRAGMA journal_mode=WAL")
                     connection.execute(
                         """CREATE TABLE IF NOT EXISTS decisions (
@@ -4205,10 +4205,10 @@ def _decision_cache_connect() -> sqlite3.Connection:
                     _DECISION_CACHE_DATABASES[key] = None
                     while len(_DECISION_CACHE_DATABASES) > _DECISION_CACHE_DATABASES_MAX:
                         _DECISION_CACHE_DATABASES.pop(next(iter(_DECISION_CACHE_DATABASES)))
-                except Exception:
-                    connection.close()
-                    raise
-    return connection
+        return connection
+    except BaseException:
+        connection.close()
+        raise
 
 
 def _cached_decision_payload(entry: Any) -> dict[str, Any] | None:

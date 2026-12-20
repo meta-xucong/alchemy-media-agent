@@ -1150,8 +1150,10 @@ def _cancel_primary_session_checkpoint(session_id: str) -> ExplorationSession:
     # Production Lab and image records share this DB. The optional distinct Lab
     # store used by tests is written while holding the same image-finalization lock.
     jobs_connection = connect(repository.database_path)
-    lab_connection = jobs_connection if Path(lab_store.database_path).resolve() == Path(repository.database_path).resolve() else connect(lab_store.database_path)
+    lab_connection = jobs_connection
     try:
+        if Path(lab_store.database_path).resolve() != Path(repository.database_path).resolve():
+            lab_connection = connect(lab_store.database_path)
         jobs_connection.execute("BEGIN IMMEDIATE")
         if lab_connection is not jobs_connection:
             lab_connection.execute("BEGIN IMMEDIATE")

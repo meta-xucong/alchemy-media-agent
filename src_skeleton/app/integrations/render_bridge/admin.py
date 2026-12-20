@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 from asyncio import sleep as _primary_maintenance_sleep
+from contextlib import closing
 from dataclasses import replace
 from datetime import datetime, timezone
 import inspect
@@ -224,7 +225,7 @@ class BridgeAdminController:
             if not path.exists():
                 continue
             try:
-                with sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=1) as db:
+                with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=1)) as db:
                     placeholders = ",".join("?" for _ in TERMINAL)
                     count += db.execute(f"SELECT COUNT(*) FROM integration_jobs WHERE state NOT IN ({placeholders})", tuple(TERMINAL)).fetchone()[0]
             except sqlite3.Error:

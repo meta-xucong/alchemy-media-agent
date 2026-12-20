@@ -5,6 +5,7 @@ import sqlite3
 import threading
 from collections import OrderedDict
 from collections.abc import Iterator, MutableMapping
+from contextlib import closing
 from pathlib import Path
 from typing import Any, Callable, Generic, TypeVar
 
@@ -18,13 +19,13 @@ def connect(database_path: Path) -> sqlite3.Connection:
     path = Path(database_path)
     path.parent.mkdir(parents=True, exist_ok=True)
     connection = sqlite3.connect(path, timeout=0.75)
-    connection.row_factory = sqlite3.Row
-    connection.execute("PRAGMA busy_timeout = 750")
-    key = str(path.resolve())
-    if key not in _INITIALIZED_DATABASES:
-        with _SCHEMA_LOCK:
-            if key not in _INITIALIZED_DATABASES:
-                try:
+    try:
+        connection.row_factory = sqlite3.Row
+        connection.execute("PRAGMA busy_timeout = 750")
+        key = str(path.resolve())
+        if key not in _INITIALIZED_DATABASES:
+            with _SCHEMA_LOCK:
+                if key not in _INITIALIZED_DATABASES:
                     connection.execute("PRAGMA journal_mode = WAL")
                     connection.execute(
                         """CREATE TABLE IF NOT EXISTS v2_records (
@@ -44,10 +45,10 @@ def connect(database_path: Path) -> sqlite3.Connection:
                     _INITIALIZED_DATABASES.move_to_end(key)
                     while len(_INITIALIZED_DATABASES) > _INITIALIZED_DATABASES_MAX:
                         _INITIALIZED_DATABASES.popitem(last=False)
-                except Exception:
-                    connection.close()
-                    raise
-    return connection
+        return connection
+    except BaseException:
+        connection.close()
+        raise
 
 
 def _json_value(value: Any) -> Any:
@@ -142,16 +143,11 @@ class SQLiteJsonMap(MutableMapping[str, T], Generic[T]):
             connection.close()
 
     def __iter__(self) -> Iterator[str]:
-        connection = connect(self.database_path)
-        cursor = connection.execute(
-            "SELECT record_key FROM v2_records WHERE namespace=? ORDER BY record_key", (self._namespace,)
-        )
-        try:
-            while row := cursor.fetchone():
-                yield row[0]
-        finally:
-            cursor.close()
-            connection.close()
+        with closing(connect(self.database_path)) as connection:
+            sql = "SELECT record_key FROM v2_records WHERE namespace=? ORDER BY record_key"
+            with closing(connection.execute(sql, (self._namespace,))) as cursor:
+                while row := cursor.fetchone():
+                    yield row[0]
 
     def __len__(self) -> int:
         connection = connect(self.database_path)

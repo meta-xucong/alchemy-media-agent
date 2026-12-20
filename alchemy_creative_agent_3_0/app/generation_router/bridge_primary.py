@@ -75,18 +75,27 @@ class BatchAdmissionGate:
         def acquire():
             self.path.parent.mkdir(parents=True, exist_ok=True)
             db = sqlite3.connect(self.path, timeout=120, check_same_thread=False)
-            db.execute("CREATE TABLE IF NOT EXISTS batch (id INTEGER PRIMARY KEY, canceled INTEGER NOT NULL)")
-            db.execute("INSERT OR IGNORE INTO batch VALUES (1, 0)")
-            db.commit()
-            db.execute("BEGIN IMMEDIATE")
-            return db
+            try:
+                db.execute("CREATE TABLE IF NOT EXISTS batch (id INTEGER PRIMARY KEY, canceled INTEGER NOT NULL)")
+                db.execute("INSERT OR IGNORE INTO batch VALUES (1, 0)")
+                db.commit()
+                db.execute("BEGIN IMMEDIATE")
+                return db
+            except BaseException:
+                db.close()
+                raise
         acquisition = asyncio.create_task(asyncio.to_thread(acquire))
         try:
             self.db = await asyncio.shield(acquisition)
-        except BaseException:
-            # A canceled waiter must not leave a background SQLite writer lock.
-            db = await acquisition
-            db.close()
+        except asyncio.CancelledError:
+            # Repeated cancellation must not detach a thread holding a SQLite writer lock.
+            while not acquisition.done():
+                try:
+                    await asyncio.shield(acquisition)
+                except asyncio.CancelledError:
+                    continue
+            if not acquisition.cancelled():
+                acquisition.result().close()
             raise
         return self
 
@@ -102,8 +111,10 @@ class BatchAdmissionGate:
             raise _error("bridge_batch_cancel_requested")
 
     async def __aexit__(self, *_):
-        self.db.commit()
-        self.db.close()
+        try:
+            self.db.commit()
+        finally:
+            self.db.close()
 
 
 def _gate_for(settings, app_request):

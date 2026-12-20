@@ -24,9 +24,13 @@ def _readonly_connect(path: Path) -> sqlite3.Connection:
     if not resolved.is_file():
         raise FileNotFoundError
     connection = sqlite3.connect(f"{resolved.as_uri()}?mode=ro", uri=True, timeout=1.0)
-    connection.row_factory = sqlite3.Row
-    connection.execute("PRAGMA query_only=ON")
-    return connection
+    try:
+        connection.row_factory = sqlite3.Row
+        connection.execute("PRAGMA query_only=ON")
+        return connection
+    except BaseException:
+        connection.close()
+        raise
 
 
 def _table_exists(connection: sqlite3.Connection, table: str) -> bool:

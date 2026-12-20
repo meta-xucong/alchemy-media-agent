@@ -37,8 +37,8 @@ class PreviewStore:
     @contextmanager
     def connection(self):
         db = sqlite3.connect(self.path, timeout=1)
-        db.row_factory = sqlite3.Row
         try:
+            db.row_factory = sqlite3.Row
             with db:
                 yield db
         finally:

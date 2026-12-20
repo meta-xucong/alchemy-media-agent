@@ -35,8 +35,12 @@ _ASYNC_DB_SLOTS = threading.BoundedSemaphore(max(1, min(16, int(settings.resourc
 
 def _connect(path: Path) -> sqlite3.Connection:
     connection = sqlite3.connect(path, timeout=5, isolation_level=None)
-    connection.execute("PRAGMA busy_timeout=5000")
-    return connection
+    try:
+        connection.execute("PRAGMA busy_timeout=5000")
+        return connection
+    except BaseException:
+        connection.close()
+        raise
 
 
 @contextmanager
