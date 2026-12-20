@@ -31,6 +31,7 @@ from alchemy_creative_agent_3_0.app.scenario_packs.ecommerce.reference_projectio
     build_product_truth_admission,
 )
 from alchemy_creative_agent_3_0.app.shared_capabilities.visual_cluster.contracts import VariationExecutionContract
+from alchemy_creative_agent_3_0.app.variation_history import axis_for
 from alchemy_creative_agent_3_0.app.shared_capabilities import AssetRole, UploadedAssetInfo
 from services.alchemy_codex_local_adapter.ecommerce_authority import (
     _LEGACY_TEST_AUTHORITY_CAPABILITY,
@@ -895,6 +896,13 @@ class EcommerceRemoteBrainTestProvider:
             }
             for index in range(1, count + 1)
         ]
+        # General's finalizer checks a distinct assigned element for each output.
+        if variation_contract and isinstance(context.get("retained_variation_history"), dict):
+            for row, output in zip(payload["canonical_provider_prompts"], variation_contract.outputs, strict=True):
+                row["retained_variation_elements"] = [{
+                    "axis": axis_for(output.variation_axes[0]),
+                    "value": f"fixture composition {row['output_index']}",
+                }]
         # Keep the contract fixture honest about successful remote calls. The
         # production adapter uses this private receipt to distinguish a call
         # that was accepted by the transport from a local preflight failure;

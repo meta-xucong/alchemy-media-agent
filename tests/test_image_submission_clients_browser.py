@@ -209,6 +209,27 @@ def test_v3_auto_does_not_turn_single_canvas_into_format_set(client_page):
         state.generationCount = 2;
         results.push(run("两张海报，每张都要 1024×1024 像素"));
         results.push(run("Two vertical posters, each in 9:16 format"));
+        results.push(run("Two distinct square landscape illustrations of the same alpine lake.", "1024x1024"));
+        results.push(run("Two square portraits with a horizontal line behind them."));
+        results.push(run("参考横版照片，两张都做竖版人像。", "1152x2048"));
+        results.push(run("画两张方形风景插画，画面中有一块横版招牌。"));
+        results.push(run("A portrait and a landscape painting on a wall, both images in square format."));
+        results.push(run("Create one landscape and one portrait version.", "1024x1024"));
+        results.push(run("两张分别做横版和竖版。"));
+        results.push(run("Create two square illustrations: a portrait and a landscape."));
+        results.push(run("Draw vertical and horizontal lines on the wall."));
+        results.push(run("画面背景展示横版和竖版的招牌。"));
+        results.push(run("Create both square and landscape formats."));
+        results.push(run("参考原图 4:3，分别输出 16:9 和 9:16。"));
+        results.push(run("Using the 16:9 reference, create one square and one portrait version."));
+        results.push(run("参考 16:9 原图，全部输出 1:1。"));
+        results.push(run("Do not generate portrait and landscape versions. Keep both images square."));
+        results.push(run("不要多画幅适配。两张图都要正方形。"));
+        results.push(run("Show a vertical poster on the wall. Keep both images square."));
+        results.push(run("Adapt this square poster to multiple formats."));
+        results.push(run("将方形海报做多尺寸适配。"));
+        results.push(run("第一张做竖版，第二张做横版。"));
+        results.push(run("First image landscape, second image square."));
         return results;
     }""", width < 500)
     assert modes == [
@@ -217,6 +238,17 @@ def test_v3_auto_does_not_turn_single_canvas_into_format_set(client_page):
         ["format_layout_adaptation", "", 3],
         ["selection_candidates", "1152x2048", 3], ["format_layout_adaptation", "", 3],
         ["selection_candidates", "", 2], ["selection_candidates", "", 2],
+        ["selection_candidates", "1024x1024", 2], ["selection_candidates", "", 2],
+        ["selection_candidates", "1152x2048", 2], ["selection_candidates", "", 2],
+        ["selection_candidates", "", 2], ["format_layout_adaptation", "1024x1024", 2],
+        ["format_layout_adaptation", "", 2],
+        ["selection_candidates", "", 2], ["selection_candidates", "", 2],
+        ["selection_candidates", "", 2], ["format_layout_adaptation", "", 2],
+        ["format_layout_adaptation", "", 2], ["format_layout_adaptation", "", 2],
+        ["selection_candidates", "", 2], ["selection_candidates", "", 2],
+        ["selection_candidates", "", 2], ["selection_candidates", "", 2],
+        ["format_layout_adaptation", "", 2], ["format_layout_adaptation", "", 2],
+        ["format_layout_adaptation", "", 2], ["format_layout_adaptation", "", 2],
     ]
 
 

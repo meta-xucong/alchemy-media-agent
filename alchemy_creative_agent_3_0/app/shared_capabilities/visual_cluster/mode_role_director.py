@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from ...creative_core.rules import stable_id
-from ...general_canvas import canvas_for, ordered_canvases, prompt_canvas
+from ...general_canvas import batch_canvases, canvas_for, prompt_canvas
 from ...variation_modes import canonical_general_variation_mode
 from .contracts import (
     ModeDifferentiationReview,
@@ -208,7 +208,8 @@ class ModeAwareRoleDirector:
                 target = prompt_canvas(user_input) or canvas_for(selected_size)
                 bound = (target,) if target else ()
             else:
-                bound = ordered_canvases(user_input, count)
+                frames = batch_canvases(user_input, count, preferred=selected_size)
+                bound = (frames.shared,) * count if frames.shared else frames.ordered
             if bound:
                 # Match each explicit frame to its neutral role, including
                 # reordered or repeated orientations, before binding the digest.

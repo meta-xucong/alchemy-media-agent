@@ -9,7 +9,7 @@ from typing import Any, Literal
 
 from pydantic import ConfigDict, Field, StrictInt, field_serializer, field_validator, model_validator
 
-from ...general_canvas import canvas_for
+from ...general_canvas import ORIENTATION_RATIOS, canvas_for
 from ...schemas.models import V3BaseModel
 
 
@@ -245,17 +245,17 @@ VariationAxis = Literal[
 GENERAL_FORMAT_LAYOUT_AXIS_RENDER_SPECS: dict[str, dict[str, str | None]] = {
     "format_vertical": {
         "target": "vertical",
-        "aspect_ratio": "2:3",
+        "aspect_ratio": ORIENTATION_RATIOS["vertical"],
         "size": "1024x1536",
     },
     "format_square": {
         "target": "square",
-        "aspect_ratio": "1:1",
+        "aspect_ratio": ORIENTATION_RATIOS["square"],
         "size": "1024x1024",
     },
     "format_horizontal": {
         "target": "horizontal",
-        "aspect_ratio": "3:2",
+        "aspect_ratio": ORIENTATION_RATIOS["horizontal"],
         "size": "1536x1024",
     },
     "format_tight": {

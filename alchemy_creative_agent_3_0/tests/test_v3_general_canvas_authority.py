@@ -11,6 +11,14 @@ from alchemy_creative_agent_3_0.tests.ecommerce_test_support import EcommerceRem
 
 FORMAT = "format_layout_adaptation"
 
+LAKE_PAIR = (
+    "A coordinated pair of two distinct square landscape illustrations of the same quiet alpine lake, "
+    "in an understated gouache travel-poster style. First image, a small red lakeside cabin seen across "
+    "pale reeds at sunrise. Second image, the cabin seen from a pine forest trail at blue hour, warm light "
+    "in the window. Keep the snowy mountain and lake consistent. Each picture is an independent full-bleed "
+    "single scene. No typography, lettering, frames or collage."
+)
+
 
 @pytest.fixture(autouse=True)
 def _offline_provider(monkeypatch):
@@ -77,6 +85,105 @@ def test_manual_format_single_keeps_user_ratio_and_contract():
     rows, contract = _project("将这张图适配为 9:16 海报", 1, "1152x2048", mode=FORMAT, brain=("9:16", "1152x2048"))
     assert contract["mode"] == FORMAT
     assert rows == [("9:16", "1152x2048", "9:16", False)]
+
+
+@pytest.mark.parametrize(("text", "preset", "brain", "ratio", "pixels"), [
+    (LAKE_PAIR, "1:1", ("1:1", "1024x1024"), "1:1", False),
+    ("同一座湖的两张独立方形风景插画，一张是日出，另一张是蓝调时刻。", None,
+     ("2:3", "1024x1536"), "1:1", False),
+    ("Create two square illustrations: a portrait and a landscape.", "9:16",
+     ("3:2", "1536x1024"), "1:1", False),
+    ("Show a vertical poster on the wall. Keep both images square.", "16:9",
+     ("2:3", "1024x1536"), "1:1", False),
+    ("画面中挂一张竖版海报，两张图都要正方形。", "16:9",
+     ("2:3", "1024x1536"), "1:1", False),
+    ("Two square portraits of the same chef, with a landscape painting behind her.", None,
+     ("2:3", "1024x1536"), "1:1", False),
+    ("画两张方形风景插画，一幅日出、一幅暮色。背景有一块横版招牌。", "1:1",
+     ("3:2", "1536x1024"), "1:1", False),
+    ("参考横版照片，做两张竖版人像，全部保持同一画幅。", "9:16",
+     ("2:3", "1024x1536"), "9:16", False),
+    ("Two views of a town square. Both must use the same canvas.", "16:9",
+     ("1:1", "1024x1024"), "16:9", False),
+    ("做两张海报，标题写「横版、竖版」。每张输出 1080×1920 像素。", None,
+     ("1:1", "1024x1024"), "9:16", True),
+])
+def test_shared_frame_reaches_each_output_even_with_stale_format_hints(text, preset, brain, ratio, pixels):
+    from render_bridge_primary.canvas import Canvas
+    rows, contract = _project(text, 2, preset, brain=brain, legacy=True)
+    assert [(layout, Canvas.parse(size).ratio, wire, exact) for layout, size, wire, exact in rows] == [
+        (ratio, ratio, ratio, pixels)
+    ] * 2
+    assert contract["mode"] != FORMAT
+
+
+@pytest.mark.parametrize(("text", "size", "ratio", "exact"), [
+    ("Adapt both images to the same square format.", "3:2", "1:1", False),
+    ("两张分别优化布局，每张都用 1080×1920 像素。", "1:1", "9:16", True),
+])
+def test_uniform_canvas_binds_every_manual_format_slot(text, size, ratio, exact):
+    rows, contract = _project(text, 2, size, mode=FORMAT)
+    assert contract["mode"] == FORMAT
+    assert [(layout, wire, pixels) for layout, _, wire, pixels in rows] == [(ratio, ratio, exact)] * 2
+
+
+@pytest.mark.parametrize(("text", "ratios"), [
+    ("Create one landscape and one portrait version.", ["3:2", "2:3"]),
+    ("两张分别做横版和竖版。", ["3:2", "2:3"]),
+    ("第一张做竖版，第二张做横版。", ["2:3", "3:2"]),
+    ("First image landscape, second image square.", ["3:2", "1:1"]),
+    ("Create both square and landscape formats.", ["1:1", "3:2"]),
+    ("Using the 16:9 reference, create one square and one portrait version.", ["1:1", "2:3"]),
+    ("参考原图 4:3，分别输出 16:9 和 9:16。", ["16:9", "9:16"]),
+    ("Create square, landscape and portrait formats, in that order.", ["1:1", "3:2", "2:3"]),
+    ("分别输出横版、竖版、方图。", ["3:2", "2:3", "1:1"]),
+    ("每张单独出图，分别为 3:4、1:1、16:9。", ["3:4", "1:1", "16:9"]),
+])
+def test_named_format_order_wins_over_single_preset(text, ratios):
+    from render_bridge_primary.canvas import Canvas
+    rows, contract = _project(text, len(ratios), "1:1", brain=("1:1", "1024x1024"))
+    assert contract["mode"] == FORMAT
+    assert [(layout, Canvas.parse(size).ratio, wire) for layout, size, wire, _ in rows] == [
+        (r, r, r) for r in ratios
+    ]
+
+
+@pytest.mark.parametrize("text", [
+    "Draw horizontal and vertical lines on paper.",
+    "A portrait and a landscape painting on a wall.",
+    "展示横版和竖版的招牌，画面中间留白。",
+    "Create a landscape painting in a town square.",
+    "A square logo next to a portrait photo.",
+    "请参考横版、竖版示例，描绘两张照片中的人物。",
+    "Do not use portrait or landscape formats.",
+    "Do not generate different formats.",
+    "不要多画幅适配。",
+])
+def test_subject_or_exclusion_cannot_assign_roles_or_change_canvas(text):
+    from alchemy_creative_agent_3_0.app.general_canvas import prompt_canvas, wants_format_set
+    assert not wants_format_set(text, 2)
+    assert prompt_canvas(text, count=2, preferred="16:9") is None
+
+
+@pytest.mark.parametrize("text", [
+    "做不同尺寸的套图", "Adapt this design to different formats.",
+    "将方形海报做多尺寸适配。", "Adapt this square poster to multiple formats.",
+])
+def test_default_format_suite_without_a_list_still_varies_with_a_preset(text):
+    rows, contract = _project(text, 3, "1:1")
+    assert contract["mode"] == FORMAT
+    assert [wire for _, _, wire, _ in rows] == ["2:3", "1:1", "3:2"]
+
+
+def test_server_checks_both_directions_of_a_stale_browser_hint():
+    from alchemy_creative_agent_3_0.app.variation_modes import resolve_general_variation_mode
+    meta = {"variation_mode": "auto", "requested_image_count": 2, "requested_image_size": "1:1",
+            "inferred_variation_mode": "selection_candidates"}
+    assert resolve_general_variation_mode(meta, user_input=LAKE_PAIR)["effective_variation_mode"] != FORMAT
+    result = resolve_general_variation_mode(meta, user_input="参考横版照片\n一张方图和一张竖版")
+    assert result["effective_variation_mode"] == FORMAT
+    meta["variation_mode_override"] = "creative_exploration"
+    assert resolve_general_variation_mode(meta, user_input="竖版和横版")["effective_variation_mode"] == "creative_exploration"
 
 
 @pytest.mark.parametrize(("text", "ratios"), [

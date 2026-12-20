@@ -76,7 +76,8 @@ def infer_general_variation_mode(
             r"适配|改版|裁[切剪](?:成|为|到)|\b(?:adapt(?:ation|ing)?|crop\s+(?:to|into))\b", text
         )
     else:
-        format_request = wants_format_set(text, count)
+        # Keep line breaks separating references from output instructions.
+        format_request = wants_format_set(str(user_input or ""), count)
     if format_request:
         return "format_layout_adaptation"
     if re.search(
@@ -100,13 +101,7 @@ def infer_general_variation_mode(
         return "selection_candidates"
     if has_reference:
         return "selection_candidates"
-    # A single-output canvas selection is a transport/layout constraint, not
-    # a request for the General format-adaptation suite.  Only infer the
-    # format mode from a selected size when the caller is resolving a
-    # multi-output job; explicit format language above remains authoritative
-    # for either cardinality.
-    if str(selected_size or "").strip() and count != 1:
-        return "format_layout_adaptation"
+    # An omitted count and a browser preset do not request multiple formats.
     return default_mode
 
 
@@ -193,12 +188,14 @@ def resolve_general_variation_mode(
     size = selected_size if selected_size is not None else primary.get("requested_image_size")
     inferred = _first_mode(current, "inferred_variation_mode")
     inferred_mode = inferred[0] if inferred is not None else ""
-    if not inferred_mode or inferred_mode == "format_layout_adaptation":
-        # Re-evaluate old client hints before freezing any per-output roles.
-        # Keep count-based fallbacks below existing frozen contracts.
-        inferred_mode = infer_general_variation_mode(
-            user_input, requested_count=count, selected_size=size, default_mode="",
-        )
+    # Browser inference is advisory. An old false positive must not split a
+    # batch, and an old false negative must not suppress a real format list.
+    # Keep count-based fallbacks below existing frozen contracts.
+    current_inference = infer_general_variation_mode(
+        user_input, requested_count=count, selected_size=size, default_mode="",
+    )
+    if not inferred_mode or "format_layout_adaptation" in (inferred_mode, current_inference):
+        inferred_mode = current_inference
     if requested_mode != "auto":
         effective_mode = requested_mode
     else:

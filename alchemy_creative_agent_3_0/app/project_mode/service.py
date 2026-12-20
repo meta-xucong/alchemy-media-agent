@@ -9656,7 +9656,7 @@ class V3ProjectModeService:
         if requested_count is not None:
             parameters["requested_image_count"] = requested_count
         preset = request.metadata.get("requested_image_size")
-        canvas = prompt_canvas(request.user_input, preferred=preset)
+        canvas = prompt_canvas(request.user_input, count=requested_count or 1, preferred=preset)
         requested_size = canvas.api_size if canvas else _explicit_requested_image_size(preset)
         if requested_size:
             parameters["requested_image_size"] = requested_size

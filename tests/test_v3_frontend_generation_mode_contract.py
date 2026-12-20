@@ -55,8 +55,10 @@ def test_doc59_auto_detection_priority_and_ambiguous_multi_image_contract() -> N
     for wrapper in (desktop, mobile):
         assert "alchemyGeneralVariationMode" in wrapper
         assert all(key in wrapper for key in ("requestedCount", "hasReference", "selectedSize"))
-    source = _function_body(_read(DESKTOP_JS.parent / "task-submission.js"), "alchemyGeneralVariationMode")
-    assert re.search(r"尺寸.*画幅.*比例.*版式", source)
+    submission = _read(DESKTOP_JS.parent / "task-submission.js")
+    source = _function_body(submission, "alchemyGeneralVariationMode")
+    assert source.index("alchemyFormatSetRequested(text, count)") < source.index("creative_exploration")
+    assert re.search(r"尺寸.*画幅.*比例.*版式", _function_body(submission, "alchemyFormatSetRequested"))
     assert re.search(r"探索.*不同方向.*不同概念.*尝试新风格", source)
     assert re.search(r"沿这个方向做一组图|系列|套图", source)
     assert "count > 1" in source and "selection_candidates" in source

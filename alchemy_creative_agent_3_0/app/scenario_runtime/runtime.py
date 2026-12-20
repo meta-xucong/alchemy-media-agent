@@ -4598,7 +4598,11 @@ class ScenarioRuntime:
         if normalized_intent.template_id == "general_template" and normalized_intent.scenario_id == "general_creative":
             # The Brain can supply the resolution, but cannot turn an explicit
             # frame into a different one by echoing an unrelated web preset.
-            canvas = prompt_canvas(normalized_intent.protected_user_intent, preferred=raw_size)
+            count = normalized_intent.effective_image_count
+            preferred = normalized_intent.requested_image_size if count > 1 else None
+            canvas = prompt_canvas(
+                normalized_intent.protected_user_intent, count=count, preferred=preferred or raw_size,
+            )
             if canvas:
                 raw_size, raw_ratio = canvas.api_size, canvas.ratio
         if not raw_size and not raw_ratio:
@@ -5056,7 +5060,7 @@ class ScenarioRuntime:
             or ""
         ).strip() or None
         if general:
-            canvas = prompt_canvas(request.user_input, preferred=requested_size)
+            canvas = prompt_canvas(request.user_input, count=requested_count, preferred=requested_size)
             if canvas:
                 requested_size = canvas.api_size
         # A client-provided transcription is never a trusted observation of the upload.

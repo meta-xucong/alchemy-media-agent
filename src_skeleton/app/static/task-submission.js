@@ -1,30 +1,73 @@
 // A batch can be alternatives on one canvas. Only infer separate frames
 // when the user asks for them. The server validates the final output list.
 function alchemyGeneralVariationMode(prompt, {requestedCount, hasReference, selectedSize}) {
-  const text = String(prompt || "").toLowerCase().replace(/“[^”]*”|"[^"]*"|「[^」]*」|\x60[^\x60]*\x60/g, "");
+  const text = String(prompt || "").toLowerCase().replace(/“[^”]*”|"[^"]*"|「[^」]*」|\x60[^\x60]*\x60|‘[^’]*’|(?:^|\s)'[^'\n]+'/g, "");
   const count = Number.parseInt(requestedCount, 10);
-  const sizes = text.match(/\d+(?:\.\d+)?\s*[:：x×]\s*\d+(?:\.\d+)?/g) || [];
-  const orientations = [/竖版|竖图|竖屏|竖向|\b(?:vertical|portrait)\b/, /方图|方形|方版|\bsquare\b/,
-    /横版|横图|横屏|横向|\b(?:landscape|horizontal)\b/].filter(pattern => pattern.test(text));
-  const hasCanvas = sizes.length || (selectedSize && selectedSize !== "auto") ||
-    /横版|横向|方图|正方形|\b(?:square|landscape|horizontal)\b/.test(text);
   if (count === 1) {
+    const hasCanvas = (selectedSize && selectedSize !== "auto") ||
+      /\d\s*[:：x×]\s*\d|横版|横向|方图|正方形|\b(?:square|landscape|horizontal)\b/.test(text);
     if (!hasCanvas && /适配|改版|裁[切剪](?:成|为|到)|\b(?:adapt(?:ation|ing)?|crop\s+(?:to|into))\b/.test(text)) {
       return "format_layout_adaptation";
     }
-  } else {
-    const distinct = new Set(sizes.map(size => size.replace(/\s/g, "").replace("：", ":").replace("×", "x")));
-    const uniform = /每张|全部同|统一画幅|\b(?:each|all in|same format)\b/.test(text);
-    const adapt = /适配|(?:多(?:个|种)?|不同的?)(?:尺寸|画幅|比例|版式)|\b(?:adapt(?:ation|ations|ed|ing)?|(?:different|multiple|various)\s+(?:formats|sizes|ratios|layouts))\b/.test(text);
-    if ((sizes.length === count && distinct.size > 1) || (!sizes.length && (orientations.length > 1 || (!uniform && adapt)))) {
-      return "format_layout_adaptation";
-    }
+  } else if (alchemyFormatSetRequested(text, count)) {
+    return "format_layout_adaptation";
   }
   if (/探索|不同方向|不同概念|尝试新风格|不同风格|多种风格|explore|different directions|different concepts|try new styles|different styles|new concepts/.test(text)) return "creative_exploration";
   if (/沿.{0,12}方向.{0,12}(一组|系列|套图)|套图|一组|系列|组图|延展|扩展|\b(series|suite|set|extend|campaign)\b/.test(text)) return "delivery_suite";
   if (/相似|备选|多给|挑选|同一|同款|不同姿势|不同角度|similar|alternative|same person|same product|different pose|different angle/.test(text)) return "selection_candidates";
   if (count > 1 || hasReference) return "selection_candidates";
   return "delivery_suite";
+}
+
+// This only supplies a hint to both clients. V3 binds the actual frames on the server.
+function alchemyFormatSetRequested(text, count) {
+  const event = new RegExp([
+    /(?<reset>[,，。.;；!?\n]|\b(?:but|instead)\b|而是|改为)/,
+    /(?<output>\b(?:create|generate|output|render)\b|生成|输出|做成)/,
+    /(?<source>\b(?:reference|source|original|example)\b|参考|原图|示例)/,
+    /(?<negative>\b(?:not|no|never|avoid|without)\b|不要|不是|避免|不得)/,
+    /(?<multiple>(?:多(?:个|种)?|不同的?)(?:尺寸|画幅|比例|版式)|(?:尺寸|版式|画幅)适配|\b(?:format adaptations|(?:different|multiple|various)\s+(?:formats|sizes|ratios|layouts))\b)/,
+    /(?<uniform>(?:统一|同一)(?:种|的)?(?:画幅|尺寸|比例)|\b(?:same|uniform|single|consistent)\s+(?:aspect ratio|canvas|format|orientation|size)\b)/,
+    /(?<size>\d+(?:\.\d+)?\s*[:：x×]\s*\d+(?:\.\d+)?)/,
+    /(?<vertical>竖版|竖图|竖屏|竖向|\b(?:vertical|portrait)\b)/,
+    /(?<square>方图|正?方形|方版|\bsquare\b)/,
+    /横版|横图|横屏|横向|\b(?:landscape|horizontal)\b/,
+  ].map(pattern => pattern.source).join("|"), "g");
+  const join = /^\s*(?:formats?|versions?|layouts?|images?|posters?|covers?|banners?|版式|海报|封面|图片)?\s*(?:[,，、/;+；&\n]\s*(?:and\s+)?|\band\s+|和|与|及|以及|再来|再做)\s*(?:(?:one|a|another|the other|then|one in)\s+|(?:the )?(?:second|third|fourth|\d+)(?: image| version)?\s*[:：]?\s*|(?:另?一|第[一二三四五六七八九十\d]+)(?:张|幅|版)(?:做|用|为|是|[:：])?\s*)?$/;
+  const sizes = [], groups = [];
+  let end, source = false, negative = false, multiple = false, uniform = false;
+  for (const match of text.matchAll(event)) {
+    const token = match.groups;
+    if (token.reset) { source = negative = false; continue; }
+    if (token.source) { source = true; continue; }
+    if (token.negative) { negative = true; continue; }
+    if (token.output) { source = false; continue; }
+    const next = match.index + match[0].length;
+    if (source || negative || /^\s*(?:references?\b|sources?\b|examples?\b|参考|原图|示例)/.test(text.slice(next))) continue;
+    if (token.multiple) { multiple = true; continue; }
+    if (token.uniform) { uniform = true; continue; }
+    if (token.size) {
+      sizes.push(token.size.replace(/\s/g, "").replace("：", ":").replace("×", "x"));
+      continue;
+    }
+    if (end === undefined || !join.test(text.slice(end, match.index))) groups.push([]);
+    groups[groups.length - 1].push({word: match[0], start: match.index, end: next,
+      axis: token.vertical ? "vertical" : token.square ? "square" : "horizontal"});
+    end = next;
+  }
+  if (sizes.length) return sizes.length === count && new Set(sizes).size > 1;
+  if (uniform || /(?:统一|每张|全部|所有|张(?:图片?|海报|照片)?(?:都|均))(?:图片?|海报|照片)?(?:都|均)?(?:要|用|为|使用|保持|是|输出)?(?:横版|竖版|方图|正?方形)/.test(text) ||
+      /\b(?:both|all|each|every|same|uniform|consistent)\s+(?:(?:images?|outputs?|pictures?|posters?)\s+)?(?:(?:must|should|be|in|use|are|a|the)\s+)*(?:square|vertical|horizontal)\b(?!\s*(?:and\b|\/|&))/.test(text)) return false;
+  if (multiple) return true;
+  const lists = groups.filter(group => {
+    if (new Set(group.map(item => item.axis)).size < 2) return false;
+    const tail = text.slice(group[group.length - 1].end).trimStart();
+    if (/^(?:(?:formats?|versions?|canvases|canvas|orientations?|layouts?|modes?|frames?)\b|版式|画幅|画布|比例)/.test(tail)) return true;
+    if (group.every(item => /^(?:portrait|landscape)$/.test(item.word)) &&
+        !/(?:^|\b(?:one|first(?: image| version)?|formats?|versions?|orientations?|outputs?|create|make|generate))\s*[:=]?\s*$/.test(text.slice(0, group[0].start))) return false;
+    return /^(?:$|[,，。.!?;；]|各|两种|三种|(?:images?|pictures?|photos?|posters?|prints?|illustrations?|covers?|banners?|landscapes?|portraits?)\b|图|画|照片|海报|封面|风景|人像|插画|构图|壁纸)/.test(tail);
+  });
+  return lists.length === 1 && lists[0].length === count;
 }
 
 function alchemyTaskId() {
