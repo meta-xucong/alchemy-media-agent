@@ -484,16 +484,114 @@ def test_web_and_h5_keep_old_library_and_select_structured_case(browser, catalog
         context.close()
 
 
-def test_packaged_workbench_brings_structured_id_ratio_and_count_to_draft(browser, catalog, gallery):
-    references, gallery_paths = gallery
-    reference = next(row for row in references["cases"] if row["source_id"] == 532)
+@pytest.fixture(scope="module")
+def packaged_panel():
     response = subprocess.check_output([
         sys.executable, "-c",
         "import json; from alchemy_api_mcp.server import dispatch;"
         "print(json.dumps(dispatch({'id':1,'method':'resources/read','params':"
         "{'uri':'ui://alchemy/workbench.html'}})['result']['contents'][0]['text']))",
     ], env={**os.environ, "PYTHONPATH": str(BUNDLE)})
-    packaged_panel = json.loads(response)
+    return json.loads(response)
+
+
+@pytest.mark.parametrize("packaged", [True, False], ids=["mcp", "web"])
+@pytest.mark.parametrize("expanded", [False, True], ids=["default", "advanced"])
+def test_bilingual_workbench_geometry(browser, packaged_panel, packaged, expanded):
+    """Same controls, rows and card bounds before and after a live language switch."""
+    static = APP / "static"
+    responses = {
+        "/api/access/capabilities": {"surfaces": ["v1", "v2", "v3", "lab"]},
+        "/api/v2/templates/page": {"items": [
+            {**LEGACY, "case_id": f"case_{i}", "preview_url": "", "title": title}
+            for i, title in enumerate(["Studio", "A long title for the gallery " * 5, "Modern poster"])
+        ]},
+        "/api/v3/creative-agent/workbench-projects": {"projects": []},
+        "/api/lab/rare-style-explorer/styles": {"styles": [{"id": "test", "display_name": "Studio"}]},
+    }
+    host = """<style>body{margin:0}iframe{width:100%;height:100vh;display:block;border:0}</style>
+    <iframe src="/panel"></iframe><script>
+    const data = FIXTURES;
+    addEventListener("message", ({source, data:r}) => {
+      if (!r.id) return;
+      let result = {hostCapabilities:{message:{text:{}},experimental:{"openai/message":{}}}};
+      if (r.method !== "ui/initialize") {
+        if (r.params.name !== "alchemy_workbench_catalog") throw Error(r.method);
+        const row = data[r.params.arguments.path.split("?")[0]];
+        if (!row) throw Error(r.params.arguments.path);
+        result = {content:[{type:"text", text:JSON.stringify(row)}]};
+      }
+      source.postMessage({jsonrpc:"2.0", id:r.id, result}, "*");
+    });
+    </script>""".replace("FIXTURES", json.dumps(responses))
+    context = browser.new_context(service_workers="block", offline=True)
+    errors = []
+
+    def serve(route):
+        path = urlsplit(route.request.url).path
+        if path == "/":
+            route.fulfill(body=host if packaged else (static / "codex-workbench.html").read_text(encoding="utf-8"),
+                          content_type="text/html; charset=utf-8")
+        elif packaged and path == "/panel":
+            route.fulfill(body=packaged_panel, content_type="text/html; charset=utf-8")
+        elif not packaged and path.startswith("/static/"):
+            asset = static / path.removeprefix("/static/")
+            mime = "application/javascript" if asset.suffix in {".js", ".mjs"} else mimetypes.guess_type(path)[0]
+            route.fulfill(path=asset, content_type=mime)
+        elif not packaged and path == "/api/access/workbench/exchange":
+            route.fulfill(json={"access": "fixture", **responses["/api/access/capabilities"]})
+        elif not packaged and path in responses and route.request.method == "GET":
+            route.fulfill(json=responses[path])
+        else:
+            errors.append(path)
+            route.abort()
+
+    context.route("**/*", serve)
+    page = context.new_page()
+    page.set_default_timeout(5000)
+    page.on("pageerror", lambda e: errors.append(str(e)))
+    try:
+        page.goto(ORIGIN + "/#ticket=fixture")
+        frame = page.frame_locator("iframe") if packaged else page
+        picker = frame.locator("[data-alchemy-language]")
+        frame.locator("#workspace").wait_for()
+        for mode in ("v2", "v1", "v3", "lab"):
+            frame.locator(f'[data-product="{mode}"]').click()
+            if mode in ("v2", "lab"):
+                frame.locator("#catalog .card").first.wait_for()
+            if expanded and not frame.locator("#advanced").evaluate("node => node.open"):
+                frame.locator("#advanced-label").click()
+            for width in (916, 320, 360, 390, 430, 462, 475, 494, 535, 600, 768, 865, 904, 1024, 1280):
+                page.set_viewport_size({"width": width, "height": 840})
+                boxes = []
+                for lang in ("zh-CN", "en"):
+                    picker.select_option(lang)
+                    expect(frame.locator("html")).to_have_attribute("lang", lang)
+                    boxes.append(frame.locator("main").evaluate("""root => {
+                      const out = {};
+                      const nodes = root.querySelectorAll('header, h1, nav, header button, header select, .library, .draft, #search input, #search button, .sv2-tab, .card, .v2-gallery-select, #generation select, #generation input, #import, #v3-create, #v3-continue');
+                      nodes.forEach((e,i) => {
+                        if (!e.checkVisibility()) return;
+                        const {x,y,width:w,height:h} = e.getBoundingClientRect();
+                        if (!w) return;
+                        if (e.scrollWidth > e.clientWidth + 1) throw Error('overflow: '+e.outerHTML.slice(0,90));
+                        const bounds = e.tagName === 'H1' ? [x,y,h] : [x,y,w,h];
+                        out[i+':'+(e.id || e.className || e.tagName)] = bounds.map(Math.round);
+                      });
+                      const doc = root.ownerDocument.documentElement;
+                      if (doc.scrollWidth > doc.clientWidth) throw Error('page overflow');
+                      return out;
+                    }"""))
+                assert boxes[0] == boxes[1], (mode, width, {k: (v, boxes[1].get(k)) for k, v in boxes[0].items()
+                                                          if v != boxes[1].get(k)})
+        assert errors == []
+    finally:
+        context.close()
+
+
+def test_packaged_workbench_brings_structured_id_ratio_and_count_to_draft(browser, catalog, gallery, packaged_panel):
+    references, gallery_paths = gallery
+    reference = next(row for row in references["cases"] if row["source_id"] == 532)
     host = """<style>iframe {display:block; width:100%; height:710px; border:0}</style>
     <textarea id="composer"></textarea><iframe src="/panel" sandbox="allow-scripts allow-same-origin"></iframe><script>
       const catalog = CATALOG_FIXTURE;

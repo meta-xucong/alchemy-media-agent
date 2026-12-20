@@ -5104,6 +5104,7 @@ def mcp_install_guide(lang: str = Query(default="zh-CN")):
 def codex_workbench_page():
     response = _asset_versioned_shell_response(STATIC_DIR / "codex-workbench.html", extra_assets={
         "__CODEX_WORKBENCH_CSS_VERSION__": STATIC_DIR / "codex-workbench.css",
+        "__LOCALE_CSS_VERSION__": STATIC_DIR / "alchemy-locale.css",
         "__CODEX_WORKBENCH_JS_VERSION__": STATIC_DIR / "codex-workbench.mjs",
     })
     response.headers["Referrer-Policy"] = "no-referrer"

@@ -6,9 +6,9 @@ const modeButtons = [...document.querySelectorAll("[data-product]")];
 const settingFields = [...document.querySelectorAll("[data-setting]")];
 const v2TransformHints = {
   auto: "系统按 V2 场景自动选择：手选模板走原样保框架；智能增强、修图和批量走增强保约束；不会自动进入探索。",
-  stable: "弱介入：保留 Claude 输出的最终提示词，不额外包增强规则，适合做基准对比或看自然稳定效果。",
-  enhanced: "中介入：让 Claude 优化创意提示词，并在生成前加保真守护，适合文字、Logo、尺寸或素材用途必须稳住的任务。",
-  exploration: "强创意介入：让 Claude 主动换一种创意路径，例如角度、姿态、光影、背景层次或色彩氛围；适合找灵感和更大胆的备选方向。",
+  stable: "弱介入：保留 AI 输出的最终提示词，不额外包增强规则，适合做基准对比或看自然稳定效果。",
+  enhanced: "中介入：让 AI 优化创意提示词，并在生成前加保真守护，适合文字、Logo、尺寸或素材用途必须稳住的任务。",
+  exploration: "强创意介入：让 AI 主动换一种创意路径，例如角度、姿态、光影、背景层次或色彩氛围；适合找灵感和更大胆的备选方向。",
 };
 const themeButtons = [...document.querySelectorAll("[data-workbench-theme-choice]")];
 const systemTheme = matchMedia("(prefers-color-scheme: dark)");

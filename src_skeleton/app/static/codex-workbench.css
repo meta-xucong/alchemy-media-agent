@@ -93,7 +93,7 @@ body::before {
   --orbit-y: clamp(10rem, 37vh, 28rem);
 }
 
-main { max-width: 84rem; margin: auto; padding: clamp(.75rem, 2vw, 1.4rem); }
+main { container: workbench / inline-size; max-width: 84rem; margin: auto; padding: clamp(.75rem, 2vw, 1.4rem); }
 h1, h2, p { margin: 0; }
 h1 { min-width: 0; font-size: 1.3rem; line-height: 1.24; font-weight: 630; letter-spacing: -.02em; }
 h2 { font-size: .9375rem; line-height: 1.35; font-weight: 620; margin-bottom: .5rem; }
@@ -108,16 +108,20 @@ p, small { color: var(--muted); line-height: 1.4; }
   backdrop-filter: blur(20px) saturate(140%);
 }
 .intro {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 25rem 6.5rem 5.5rem;
+  grid-template-areas: "heading modes theme language";
   align-items: center;
-  justify-content: space-between;
-  gap: .6rem 1rem;
+  gap: .5rem;
   padding: .55rem .7rem;
   margin-bottom: .65rem;
 }
-.workbench-heading, .workbench-controls { display: flex; flex-wrap: wrap; align-items: center; gap: .55rem; min-width: 0; }
-.workbench-controls { gap: .45rem; }
+.workbench-heading { grid-area: heading; display: flex; align-items: center; gap: .55rem; min-width: 0; }
+.workbench-controls { display: contents; }
+.intro nav { grid-area: modes; }
+.intro .theme-switch { grid-area: theme; }
+.intro select.alchemy-language { grid-area: language; width: 100%; }
+.intro nav [aria-hidden] { display: none; }
 .workbench-heading .alchemy-brand-logo { display: block; flex: none; }
 .brand {
   padding-inline-end: .55rem;
@@ -153,9 +157,12 @@ textarea { padding: .5rem; resize: vertical; }
   border-radius: .7rem;
   background: linear-gradient(180deg, var(--sheen), transparent), var(--quiet);
 }
-.segmented button {
+.intro .segmented button {
+  flex: 1 1 0;
+  min-width: 0;
   min-height: 1.75rem;
-  padding: .18rem .5rem;
+  padding: .18rem .15rem;
+  font-size: .8125rem;
   border: 1px solid transparent;
   border-radius: .45rem;
   background: transparent;
@@ -168,7 +175,7 @@ textarea { padding: .5rem; resize: vertical; }
   color: var(--ink);
   box-shadow: 0 1px 4px var(--shadow), inset 0 -1px var(--accent);
 }
-.theme-switch button { font-size: .8125rem; }
+.intro nav button:is([data-product="v3"], [data-product="lab"]) { flex-grow: 1.25; }
 
 .workspace { display: grid; grid-template-columns: minmax(0, 1fr) minmax(12rem, 15rem); gap: .65rem; align-items: start; }
 .workspace[data-workbench-product="v1"], .workspace[data-workbench-product="v3"] {
@@ -176,9 +183,12 @@ textarea { padding: .5rem; resize: vertical; }
   justify-content: center;
 }
 .library, .draft, #connect { padding: .65rem; }
-.draft { position: sticky; top: .65rem; }
+.draft { container: settings / inline-size; position: sticky; top: .65rem; overflow-wrap: anywhere; }
 #search { display: flex; gap: .4rem; margin-bottom: .5rem; }
-#search button { flex: none; }
+#search button { flex: 0 0 6.5rem; padding-inline: .3rem; white-space: nowrap; }
+.workspace .sv2-tabs { display: grid; grid-template-columns: 2fr 3fr; width: min(100%, 18rem); }
+.workspace .sv2-tab { min-width: 0; padding-inline: .35rem; }
+.workspace .sv2-filters { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr); }
 #catalog-notice, #run-notice, #selected, #total { margin: .45rem 0; font-size: .875rem; }
 :is(#catalog-notice, #run-notice):empty { margin: 0; }
 .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 8rem), 1fr)); gap: .5rem; }
@@ -195,7 +205,19 @@ textarea { padding: .5rem; resize: vertical; }
   gap: 0;
   padding: .45rem .5rem 0;
 }
-.workspace .v2-gallery-card .v2-gallery-select { justify-self: end; }
+/* The site's English gallery expands titles. Keep a two-line caption and
+   the same action row in both workbench libraries, even in narrow panels. */
+#workspace .v2-gallery-title, .card strong {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  min-block-size: 2lh;
+  overflow-wrap: anywhere;
+}
+#workspace .v2-gallery-title { padding: 0; font-size: .825rem; text-wrap: wrap; }
+#workspace .v2-gallery-card .v2-gallery-select { justify-self: end; padding: 0; }
+#workspace .v2-gallery-choice-label { width: auto; }
 .card {
   display: flex;
   flex-direction: column;
@@ -226,11 +248,6 @@ textarea { padding: .5rem; resize: vertical; }
 }
 .card img.lab-sample { object-fit: contain; }
 .card strong {
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  overflow: hidden;
-  overflow-wrap: anywhere;
   font-size: .875rem;
   font-weight: 620;
   line-height: 1.25;
@@ -253,10 +270,26 @@ textarea { padding: .5rem; resize: vertical; }
 #lab-preview-dialog form { float: right; }
 #lab-preview-title { padding-right: 4rem; overflow-wrap: anywhere; }
 #lab-preview-image { width: 100%; max-height: 72vh; object-fit: contain; display: block; }
-.draft label { display: grid; gap: .3rem; font-size: .875rem; font-weight: 580; }
+.draft label { display: grid; grid-template-columns: minmax(0, 1fr); gap: .3rem; font-size: .875rem; line-height: 1.35; font-weight: 580; }
 .options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .55rem; margin: .6rem 0; }
 .workbench-field { margin: .6rem 0; }
-.setting-hint { display: block; margin: .35rem 0 .65rem; color: var(--muted); line-height: 1.45; font-size: .78rem; }
+.setting-hint { display: block; margin: .35rem 0 .65rem; color: var(--muted); line-height: 1.125rem; font-size: .78rem; }
+#selected, #v3-mode-hint { min-block-size: 2lh; }
+#v2-transform-hint { min-block-size: 4lh; }
+#selected, #total { line-height: 1.25rem; }
+#workspace[data-workbench-product="lab"] #total { min-block-size: 2lh; }
+#advanced summary, #project-notice { line-height: 1.4; }
+#project-notice:not(:empty) { display: block; }
+#v3-import-actions button { min-height: 2.6rem; }
+@container settings (max-width: 23rem) {
+  #advanced .options { grid-template-columns: minmax(0, 1fr); }
+}
+@container settings (min-width: 16rem) {
+  #v2-transform-hint { min-block-size: 3lh; }
+}
+@container settings (min-width: 22rem) {
+  #v2-transform-hint { min-block-size: 2lh; }
+}
 .draft .check-option { display: flex; align-items: center; margin: .4rem 0; }
 .check-option input { width: auto; min-height: 1rem; margin: 0 .25rem 0 0; }
 #project-field { margin-top: .6rem; }
@@ -285,15 +318,33 @@ textarea { padding: .5rem; resize: vertical; }
   .workspace { grid-template-columns: 1fr; }
   .draft { position: static; }
 }
-@media (max-width: 600px) {
-  .intro { display: grid; grid-template-columns: minmax(0, 1fr) auto; }
-  .workbench-controls { display: contents; }
-  .workbench-controls nav { grid-column: 1 / -1; grid-row: 2; flex-wrap: wrap; }
-  .workbench-controls nav button { flex: 1; }
-  .theme-switch { grid-column: 2; grid-row: 1; }
+/* The space available to the panel, not translated label widths, owns the rows. */
+@container workbench (max-width: 60rem) {
+  .workbench-heading .brand { display: none; }
+  .intro h1 { font-size: 1.125rem; }
 }
-@media (max-width: 370px) {
-  .workbench-controls nav button { min-width: calc(50% - .3rem); }
+@container workbench (max-width: 53rem) {
+  .intro {
+    grid-template-columns: minmax(0, 1fr) 6.5rem 5.5rem;
+    grid-template-areas: "heading theme language" "modes modes modes";
+  }
+}
+@container workbench (max-width: 28rem) {
+  .intro {
+    grid-template-columns: minmax(0, 1fr) 6.25rem;
+    grid-template-areas: "heading language" "modes theme";
+    padding: .5rem;
+    gap: .375rem;
+  }
+  .intro h1 { font-size: 1rem; }
+  .workbench-heading { gap: .3rem; }
+  .intro nav button span:first-child { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .intro nav [aria-hidden] { display: inline; }
+  .intro nav button:is([data-product="v3"], [data-product="lab"]) { flex-grow: 1; }
+  .workspace .sv2-filters { grid-template-columns: minmax(0, 1fr); }
+  #workspace .sv2-tab { font-size: .8125rem; }
+  #workspace .v2-gallery-caption { padding-inline: .25rem; }
+  #workspace .v2-gallery-choice-label { padding-inline: .2rem; }
 }
 @media (prefers-reduced-transparency: reduce) {
   body { background: var(--canvas); }

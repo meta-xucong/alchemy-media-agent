@@ -358,10 +358,6 @@ html[lang="en"] body.h5-simplified .account-center-nav-button {
   text-wrap: balance;
 }
 
-html[lang="en"] #workspace #v2-template-settings {
-  grid-template-columns: minmax(0, 1fr);
-}
-
 html[lang="en"] .v2-transform-row {
   flex-wrap: wrap;
 }

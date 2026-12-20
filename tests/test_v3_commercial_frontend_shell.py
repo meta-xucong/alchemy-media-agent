@@ -56,6 +56,8 @@ def test_codex_workbench_and_installer_point_at_current_assets():
     assert policy.get("script-src", policy["default-src"]) == ["'self'"]
     css_version = _shell_asset_version(app_main.STATIC_DIR / "codex-workbench.css")
     assert f"/static/codex-workbench.css?v={css_version}" in workbench.text
+    for asset in ("alchemy-locale.css", "alchemy-locale-en.js"):
+        assert f"/static/{asset}?v={_shell_asset_version(app_main.STATIC_DIR / asset)}" in workbench.text
     assert "/static/codex-workbench.mjs" in workbench.text
     quantity_version = _shell_asset_version(app_main.STATIC_DIR / "lab-quantity.js")
     quantity_url = f"/static/lab-quantity.js?v={quantity_version}"
@@ -127,7 +129,7 @@ def test_public_alchemy_download_starts_local_mcp_without_repo_checkout(tmp_path
     for name in ("alchemy-locale.css", "alchemy-locale-en.js", "alchemy-locale.js"):
         assert panel.count((assets / name).read_text(encoding="utf-8")) == 1
     version = responses[1]["result"]["serverInfo"]["version"]
-    assert version == "1.1.2"
+    assert version == "1.1.3"
     assert f"Alchemy API MCP {version}" in client.get("/mcp-download").text
     for text in (guide.text, english.text):
         assert re.findall(r"alchemy-api-mcp-v1\.zip[^)]*", text) == [f"alchemy-api-mcp-v1.zip?v={version}"] * 2

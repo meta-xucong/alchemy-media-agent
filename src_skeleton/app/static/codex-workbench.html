@@ -11,8 +11,8 @@
   <script src="/static/lab-quantity.js?v=__LAB_QUANTITY_JS_VERSION__" defer></script>
   <script src="/static/v2-structured-library.js?v=__V2_STRUCTURED_JS_VERSION__" defer></script>
   <script type="module" src="/static/codex-workbench.mjs?v=__CODEX_WORKBENCH_JS_VERSION__"></script>
-  <link rel="stylesheet" href="/static/alchemy-locale.css?v=5">
-  <script src="/static/alchemy-locale-en.js?v=5" defer></script>
+  <link rel="stylesheet" href="/static/alchemy-locale.css?v=__LOCALE_CSS_VERSION__">
+  <script src="/static/alchemy-locale-en.js?v=__LOCALE_CATALOG_VERSION__" defer></script>
   <script src="/static/alchemy-locale.js?v=4" defer></script>
 </head>
 <body>
@@ -25,10 +25,10 @@
       </div>
       <div class="workbench-controls">
         <nav class="segmented" aria-label="生成模式">
-          <button type="button" data-product="v1" aria-pressed="false" hidden>V1 基础版</button>
-          <button type="button" data-product="v2" aria-pressed="true">V2 Agent</button>
-          <button type="button" data-product="v3" aria-pressed="false" hidden>V3 创意 OS</button>
-          <button type="button" data-product="lab" aria-pressed="false">Alchemy Lab</button>
+          <button type="button" data-product="v1" aria-pressed="false" hidden><span>V1 基础版</span><span aria-hidden="true">V1</span></button>
+          <button type="button" data-product="v2" aria-pressed="true"><span>V2 Agent</span><span aria-hidden="true">V2</span></button>
+          <button type="button" data-product="v3" aria-pressed="false" hidden><span>V3 创意 OS</span><span aria-hidden="true">V3</span></button>
+          <button type="button" data-product="lab" aria-pressed="false"><span>Alchemy Lab</span><span aria-hidden="true">Lab</span></button>
         </nav>
         <div class="segmented theme-switch" role="group" aria-label="外观">
           <button type="button" data-workbench-theme-choice="light" aria-pressed="true">浅色</button>
@@ -107,7 +107,7 @@
               <label class="check-option"><input type="checkbox" data-setting="preserve_scene_consistency">保持原图场景</label>
               <div class="options">
                 <label>品牌或项目名 <input data-setting="brand_or_project_name" maxlength="80" placeholder="可选，例如：Mint Lab"></label>
-                <label>希望的感觉 <input data-setting="visual_tone" maxlength="120" placeholder="可选，例如：清爽、克制、明亮、有品质感"></label>
+                <label>希望的感觉 <input data-setting="visual_tone" maxlength="120" placeholder="可选，如清爽明亮"></label>
               </div>
             </div>
             <div class="options" id="lab-settings" hidden>
