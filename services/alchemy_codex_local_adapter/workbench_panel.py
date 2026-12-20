@@ -130,28 +130,25 @@ def workbench_panel_html() -> str:
         for name in ("codex-lab-chrome-v1.jpg", "codex-lab-copper-v1.jpg", "codex-lab-lacquer-v1.jpg")
     }
     loader = f"globalThis.alchemyWorkbenchPanel = connectWorkbenchPanel({json.dumps(samples)});"
+    # The website's cache keys change independently of the ZIP. Match the
+    # asset path only, and never rescan the inlined scripts for HTML tags.
+    inline = {
+        "codex-workbench.css": f"<style>{style}</style>",
+        "v2-structured-library.css": f"<style>{structured_style}</style>",
+        "alchemy-logo.js": f'<script type="module">globalThis.alchemyLogoSources = {json.dumps(logo_sources)};\n{logo_script}</script>',
+        "lab-quantity.js": "",
+        "v2-structured-library.js": "",
+        "codex-workbench.mjs": f'<script type="module">{quantity}\n{structured_library}\n{bridge}\n{loader}\n{state}\n{app}</script>',
+        "alchemy-locale.css": f"<style>{locale_style}</style>",
+        "alchemy-locale-en.js": "",
+        "alchemy-locale.js": f'<script type="module">{locale_catalog}\n{locale_script}</script>',
+    }
+    page = re.sub(
+        r"""<(?:link|script)\b[^>]*?\s(?:href|src)=["']/static/([^"'?#]+)(?:[?#][^"']*)?["'][^>]*>(?:\s*</script>)?""",
+        lambda match: inline[match[1]],
+        page,
+    )
     return (
-        page.replace(
-            '<link rel="stylesheet" href="/static/codex-workbench.css?v=__CODEX_WORKBENCH_CSS_VERSION__">',
-            f"<style>{style}</style>",
-        )
-        .replace(
-            '<script src="/static/alchemy-logo.js?v=__ALCHEMY_LOGO_JS_VERSION__" defer></script>',
-            f'<script type="module">globalThis.alchemyLogoSources = {json.dumps(logo_sources)};\n{logo_script}</script>',
-        )
-        .replace('<script src="/static/lab-quantity.js?v=__LAB_QUANTITY_JS_VERSION__" defer></script>', "")
-        .replace('<link rel="stylesheet" href="/static/v2-structured-library.css?v=__V2_STRUCTURED_CSS_VERSION__">', f"<style>{structured_style}</style>")
-        .replace('<script src="/static/v2-structured-library.js?v=__V2_STRUCTURED_JS_VERSION__" defer></script>', "")
-        .replace('<link rel="stylesheet" href="/static/alchemy-locale.css?v=4">', f"<style>{locale_style}</style>")
-        .replace('<script src="/static/alchemy-locale-en.js?v=4" defer></script>', "")
-        .replace(
-            '<script src="/static/alchemy-locale.js?v=4" defer></script>',
-            f'<script type="module">{locale_catalog}\n{locale_script}</script>',
-        )
-        .replace(
-            '<script type="module" src="/static/codex-workbench.mjs?v=__CODEX_WORKBENCH_JS_VERSION__"></script>',
-            f'<script type="module">{quantity}\n{structured_library}\n{bridge}\n{loader}\n{state}\n{app}</script>',
-        )
-        .replace('<a href="/" class="brand">Alchemy</a>', '<span class="brand">Alchemy</span>')
+        page.replace('<a href="/" class="brand">Alchemy</a>', '<span class="brand">Alchemy</span>')
         .replace("<body>", '<body class="mcp-workbench">', 1)
     )

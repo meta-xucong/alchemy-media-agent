@@ -100,10 +100,15 @@ def test_public_alchemy_download_starts_local_mcp_without_repo_checkout(tmp_path
                 assert term in text
         archive.extractall(install_dir)
 
+    # Web cache revisions may change independently of the desktop adapter.
+    assets = install_dir / "alchemy_api_mcp" / "workbench_assets"
+    template = assets / "codex-workbench.html"
+    template.write_text(re.sub(r'\?v=[^"]+', '?v=next-build', template.read_text(encoding="utf-8")), encoding="utf-8")
     messages = [
         {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-03-26"}},
         {"jsonrpc": "2.0", "method": "notifications/initialized"},
         {"jsonrpc": "2.0", "id": 2, "method": "tools/list"},
+        {"jsonrpc": "2.0", "id": 3, "method": "resources/read", "params": {"uri": "ui://alchemy/workbench.html"}},
     ]
     process = subprocess.run(
         [sys.executable, "-m", "alchemy_api_mcp.server"],
@@ -117,8 +122,12 @@ def test_public_alchemy_download_starts_local_mcp_without_repo_checkout(tmp_path
     )
     responses = {message["id"]: message for message in map(json.loads, process.stdout.splitlines())}
     assert responses[1]["result"]["serverInfo"]["name"]
+    panel = responses[3]["result"]["contents"][0]["text"]
+    assert not re.findall(r'<(?:script|link)\b[^>]*\b(?:src|href)=', panel)
+    for name in ("alchemy-locale.css", "alchemy-locale-en.js", "alchemy-locale.js"):
+        assert panel.count((assets / name).read_text(encoding="utf-8")) == 1
     version = responses[1]["result"]["serverInfo"]["version"]
-    assert version == "1.1.1"
+    assert version == "1.1.2"
     assert f"Alchemy API MCP {version}" in client.get("/mcp-download").text
     for text in (guide.text, english.text):
         assert re.findall(r"alchemy-api-mcp-v1\.zip[^)]*", text) == [f"alchemy-api-mcp-v1.zip?v={version}"] * 2

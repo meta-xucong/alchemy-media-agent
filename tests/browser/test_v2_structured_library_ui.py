@@ -561,6 +561,14 @@ def test_packaged_workbench_brings_structured_id_ratio_and_count_to_draft(browse
         page.goto(ORIGIN + "/desktop-fixture")
         panel = page.frame_locator("iframe")
         expect(panel.locator("#catalog")).to_contain_text(LEGACY["title"])
+        picker = panel.locator("[data-alchemy-language]")
+        for lang, heading in (("en", "Image Workbench"), ("zh-CN", "生图工作台")):
+            picker.select_option(lang)
+            expect(panel.locator("html")).to_have_attribute("lang", lang)
+            expect(panel.locator("h1")).to_have_text(heading)
+            expect(panel.locator("#ratio-label")).to_have_text("Aspect ratio" if lang == "en" else "画幅")
+        assert requests == [ORIGIN + "/desktop-fixture", ORIGIN + "/panel"]
+        expect(picker).to_have_css("border-radius", "999px")
         legacy_columns = {}
         for width in (360, 494, 920):
             page.set_viewport_size({"width": width, "height": 800})
