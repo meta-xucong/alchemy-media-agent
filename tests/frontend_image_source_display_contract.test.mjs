@@ -84,7 +84,7 @@ test("V1 image IDs stay collapsed until requested", () => {
     assert.match(source, /provider\.textContent = outputProviderResultText\(output, state\.currentJob\);/);
     assert.match(
       source,
-      /function renderHistory\(items\)[\s\S]*?diagnosticsSummary\.textContent = "图片 ID"[\s\S]*?diagnostics\.append\(diagnosticsSummary, id\)[\s\S]*?footer\.append\(diagnostics(?:, actions)?\)/,
+      /function renderHistory\(items\)[\s\S]*?const diagnostics = document\.createElement\("details"\)[\s\S]*?diagnosticsSummary\.textContent = "图片 ID"[\s\S]*?diagnostics\.append\(diagnosticsSummary, id\)[\s\S]*?meta\.append\(prompt, details, diagnostics\)/,
     );
   }
 });

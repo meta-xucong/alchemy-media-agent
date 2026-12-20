@@ -919,6 +919,7 @@ const els = {
   lightboxImage: document.querySelector("#lightboxImage"),
   lightboxTitle: document.querySelector("#lightboxTitle"),
   lightboxMeta: document.querySelector("#lightboxMeta"),
+  lightboxInfo: document.querySelector(".lightbox-info"),
   lightboxV2Review: document.querySelector("#lightboxV2Review"),
   lightboxV2ReviewStatus: document.querySelector("#lightboxV2ReviewStatus"),
   lightboxV2ReviewDetails: document.querySelector("#lightboxV2ReviewDetails"),
@@ -4720,7 +4721,7 @@ function renderV3History() {
         ? `<button class="v3-history-project-preview${stack ? " has-image-stack" : ""}" type="button" data-v3-history-project-group="${escapeHtml(group.projectId)}" aria-label="查看 ${escapeHtml(groupTitle)} 的图片">${stack}${cover}</button>`
         : `<div class="v3-history-project-preview">${cover}</div>`}
       <div class="v3-history-body">
-        <strong>${escapeHtml(v3ShortText(groupTitle, 32))}</strong>
+        <strong>${escapeHtml(groupTitle)}</strong>
         <div class="v3-history-meta">
           <span>${escapeHtml(v3TemplatePlainLabel(group.templateId || "general_template"))}</span>
           <span data-v3-home-image-count>${countLabel}</span>
@@ -13676,23 +13677,25 @@ function renderLabBoard(board) {
     const intentText = labIntentMetaText(card.intent);
     article.innerHTML = `
       ${imageHtml}
-      <div class="lab-card-meta">
-        <strong>${escapeHtml(styleName)}</strong>
-        <span>${escapeHtml(labCardStatusLabel(card.status))}</span>
+      <div class="lab-result-info" tabindex="0">
+        <div class="lab-card-meta">
+          <strong>${escapeHtml(styleName)}</strong>
+          <span>${escapeHtml(labCardStatusLabel(card.status))}</span>
+        </div>
+        ${intentText ? `<p class="lab-card-intent">${escapeHtml(intentText)}</p>` : ""}
+        ${referenceText ? `<p class="lab-card-reference">${escapeHtml(referenceText)}</p>` : ""}
+        ${qualityText ? `<p class="lab-card-quality">${escapeHtml(qualityText)}</p>` : ""}
+        ${qualityDetails ? `<small class="lab-card-quality-detail">${escapeHtml(qualityDetails)}</small>` : ""}
+        <details class="lab-prompt-detail">
+          <summary>查看本图使用的提示词</summary>
+          <pre>${escapeHtml(card.prompt || "")}</pre>
+        </details>
       </div>
-      ${intentText ? `<p class="lab-card-intent">${escapeHtml(intentText)}</p>` : ""}
-      ${referenceText ? `<p class="lab-card-reference">${escapeHtml(referenceText)}</p>` : ""}
-      ${qualityText ? `<p class="lab-card-quality">${escapeHtml(qualityText)}</p>` : ""}
-      ${qualityDetails ? `<small class="lab-card-quality-detail">${escapeHtml(qualityDetails)}</small>` : ""}
       <div class="lab-card-actions">
         <button class="lab-card-action" data-lab-copy-prompt="${escapeHtml(card.variant_id || "")}" data-lab-prompt="${escapeHtml(card.prompt || "")}" type="button">复制提示词</button>
         ${imageActions}
         <button class="lab-card-action lab-favorite-btn${card.is_favorite ? " active" : ""}" data-lab-favorite="${escapeHtml(card.variant_id)}" type="button" aria-pressed="${String(Boolean(card.is_favorite))}">收藏</button>
       </div>
-      <details class="lab-prompt-detail">
-        <summary>查看本图使用的提示词</summary>
-        <pre>${escapeHtml(card.prompt || "")}</pre>
-      </details>
     `;
     els.labComparisonGrid.appendChild(article);
     const labImage = article.querySelector("img");
@@ -17439,6 +17442,7 @@ function openV2HistoryLightbox(item, index = 0, card = null) {
   openImageLightbox({
     id: item.output_id,
     title: cardPrompt ? cardPrompt.slice(0, 34) : `2.0 历史图片 ${index + 1}`,
+    historyTitle: cardPrompt,
     url: v2HistoryImageUrl(item, { thumbnail: false }),
     downloadUrl: v2ExplicitDownloadUrl(item),
     thumbnailUrl: v2HistoryImageUrl(item),
@@ -18861,6 +18865,7 @@ function openAccountHistoryLightbox(item, index = 0) {
   openImageLightbox({
     id: item.id,
     title: title ? title.slice(0, 34) : `历史图片 ${index + 1}`,
+    historyTitle: title,
     url: accountHistoryImageUrl(item, { thumbnail: false }),
     downloadUrl: v1ExplicitDownloadUrl(item),
     thumbnailUrl: accountHistoryImageUrl(item),
@@ -20158,8 +20163,8 @@ function renderHistory(items) {
     actions.className = "history-card-actions";
     actions.append(link);
     if (deleteButton) actions.append(deleteButton);
-    footer.append(diagnostics, actions);
-    meta.append(prompt, details);
+    footer.append(actions);
+    meta.append(prompt, details, diagnostics);
     card.append(preview, favoriteButton, meta, footer);
     els.historyGallery.appendChild(card);
   });
@@ -20430,6 +20435,7 @@ function openActiveHeroHistorySlide() {
   openImageLightbox({
     id: item.id,
     title: item.title ? item.title.slice(0, 34) : "历史图片",
+    historyTitle: item.title,
     url: item.url,
     downloadUrl: normalizeOriginalDownloadUrl(item.downloadUrl || item.url),
     thumbnailUrl: item.thumbnailUrl || item.url,
@@ -20617,6 +20623,7 @@ function selectHistoryItem(item, card) {
   openImageLightbox({
     id: item.id,
     title: (item.original_prompt || item.prompt) ? (item.original_prompt || item.prompt).slice(0, 34) : "历史图片",
+    historyTitle: item.original_prompt || item.prompt,
     url: item.url,
     downloadUrl: v1ExplicitDownloadUrl(item),
     thumbnailUrl: item.thumbnail_url || item.url,
@@ -20643,11 +20650,11 @@ function selectHistoryItem(item, card) {
   showNotice("历史图片已选中，可以在“继续修改”里生成新版本。", "success");
 }
 
-function openImageLightbox({ id, title, url, downloadUrl, thumbnailUrl, previewUrl, v2Preview = false, v2Review, format, meta, promptText, catalogPreview = false, actions = [] }) {
+function openImageLightbox({ id, title, historyTitle, url, downloadUrl, thumbnailUrl, previewUrl, v2Preview = false, v2Review, format, meta, promptText, catalogPreview = false, actions = [] }) {
   const promptTitle = Boolean(title && !catalogPreview && promptText?.includes(title));
-  globalThis.AlchemyLocale?.preserve(els.lightboxTitle, promptTitle);
+  globalThis.AlchemyLocale?.preserve(els.lightboxTitle, Boolean(historyTitle) || promptTitle);
   globalThis.AlchemyLocale?.preserve(els.lightboxImage, promptTitle);
-  els.lightboxTitle.textContent = title || "图片预览";
+  els.lightboxTitle.textContent = historyTitle || title || "图片预览";
   els.lightboxImage.alt = title || "放大预览图";
   els.lightboxImage.dataset.fullUrl = url || "";
   const originalDownloadUrl = normalizeOriginalDownloadUrl(downloadUrl || url);
@@ -20699,6 +20706,8 @@ function openImageLightbox({ id, title, url, downloadUrl, thumbnailUrl, previewU
     }
   }
   document.body.classList.add("modal-open");
+  els.lightboxTitle.scrollTop = 0;
+  els.lightboxInfo.scrollTop = 0;
   els.closeImageLightboxBtn.focus();
 }
 
@@ -21051,13 +21060,17 @@ async function downloadImageFile(url, filename, link) {
 function toggleLightboxPrompt() {
   if (els.lightboxPromptBtn.disabled) return;
   els.lightboxPromptPanel.hidden = !els.lightboxPromptPanel.hidden;
+  els.lightboxPromptBtn.setAttribute("aria-expanded", String(!els.lightboxPromptPanel.hidden));
   if (!els.lightboxPromptPanel.hidden) {
+    els.lightboxPromptText.scrollTop = 0;
     els.lightboxPromptText.focus({ preventScroll: true });
   }
 }
 
 function closeLightboxPrompt() {
+  if (els.lightboxPromptPanel.contains(document.activeElement)) els.lightboxPromptBtn.focus({ preventScroll: true });
   els.lightboxPromptPanel.hidden = true;
+  els.lightboxPromptBtn.setAttribute("aria-expanded", "false");
 }
 
 async function copyLightboxPrompt() {

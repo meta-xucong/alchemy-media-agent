@@ -3571,7 +3571,9 @@ button.v2-live-preview:focus-visible {
   width: min(1120px, 100%);
   max-height: calc(100vh - 48px);
   display: grid;
-  grid-template-rows: auto minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  grid-template-rows: 76px minmax(0, 1fr) 80px 60px;
+  grid-template-areas: "head head" "photo photo" "info info" "links actions";
   overflow: hidden;
   border: 1px solid rgba(255, 255, 255, 0.36);
   border-radius: var(--radius);
@@ -3589,25 +3591,35 @@ button.v2-live-preview:focus-visible {
 }
 
 .lightbox-action-bar {
+  grid-area: actions;
+  min-width: 0;
   display: flex;
+  align-items: center;
   justify-content: flex-end;
   gap: 10px;
-  padding: 0 18px 16px;
+  padding: 0 18px 0 0;
 }
 
 .lightbox-action-bar[hidden] {
   display: none;
 }
 
-.lightbox-v2-review {
+.lightbox-info {
+  grid-area: info;
   min-width: 0;
-  margin: 0 18px 16px;
-  padding: 10px 12px;
-  border: 1px solid var(--line);
-  border-radius: 12px;
+  margin: 6px 18px 0;
+  overflow: hidden auto;
+  overflow-wrap: anywhere;
+  overscroll-behavior: contain;
   color: var(--muted);
   font-size: 12px;
   line-height: 1.5;
+}
+
+#lightboxMeta {
+  display: block;
+  font: inherit;
+  white-space: pre-line;
 }
 
 .lightbox-v2-review > p {
@@ -3619,8 +3631,25 @@ button.v2-live-preview:focus-visible {
   margin-top: 4px;
 }
 
+.lightbox-action-bar .button, .lightbox-foot > * {
+  min-width: 0;
+  min-height: 0;
+  height: 40px;
+  padding: 2px 10px;
+  line-height: 1.2;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: center;
+}
+
 .lightbox-action-bar .button {
-  min-width: 96px;
+  flex: 0 1 144px;
+}
+
+.lightbox-foot {
+  grid-area: links;
+  justify-content: start;
+  padding-block: 0;
 }
 
 .lightbox-danger-action {
@@ -3628,7 +3657,25 @@ button.v2-live-preview:focus-visible {
 }
 
 .lightbox-head {
-  padding-right: 68px;
+  grid-area: head;
+  padding: 0 68px 0 18px;
+}
+
+.lightbox-head > div {
+  min-width: 0;
+}
+
+.lightbox-head .eyebrow {
+  margin: 0 0 2px;
+}
+
+#lightboxTitle {
+  max-height: 2lh;
+  margin: 0;
+  overflow: hidden auto;
+  overflow-wrap: anywhere;
+  font-size: 18px;
+  line-height: 1.35;
 }
 
 .lightbox-close {
@@ -3649,40 +3696,15 @@ button.v2-live-preview:focus-visible {
   outline-offset: 2px;
 }
 
-.prompt-trigger {
-  min-width: 0;
-  display: grid;
-  gap: 2px;
-  padding: 0;
-  border: 0;
-  color: var(--ink);
-  background: transparent;
-  cursor: pointer;
-  text-align: left;
-}
-
-.prompt-trigger span {
-  color: var(--brass);
-  font-size: 12px;
-  font-weight: 750;
-}
-
-.prompt-trigger small {
-  max-width: min(720px, calc(100vw - 180px));
-  overflow: hidden;
-  color: var(--muted);
-  font-size: 12px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 .prompt-trigger:disabled {
   cursor: default;
   opacity: 0.56;
 }
 
 .lightbox-stage {
-  min-height: 240px;
+  grid-area: photo;
+  min-height: 0;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
   display: grid;
   place-items: center;
   overflow: auto;
@@ -3695,12 +3717,13 @@ button.v2-live-preview:focus-visible {
 }
 
 .lightbox-stage.zoomed {
-  place-items: start center;
+  place-items: start;
+  grid-template: auto / auto;
 }
 
 .lightbox-stage img {
   max-width: 100%;
-  max-height: calc(100vh - 188px);
+  max-height: 100%;
   display: block;
   cursor: zoom-in;
   object-fit: contain;
@@ -3715,9 +3738,11 @@ button.v2-live-preview:focus-visible {
 
 .lightbox-prompt-panel {
   position: absolute;
+  grid-area: photo;
+  max-height: 100%;
   left: 18px;
   right: 18px;
-  bottom: 124px;
+  bottom: 0;
   z-index: 3;
 }
 
@@ -6985,6 +7010,7 @@ button.lab-style-preview {
 
 .lightbox-panel {
   width: min(1180px, calc(100vw - 36px));
+  height: calc(100dvh - 36px);
   max-height: calc(100vh - 36px);
   background: var(--panel-strong);
 }
@@ -6994,9 +7020,17 @@ button.lab-style-preview {
 }
 
 .lightbox-prompt-panel {
-  left: 18px;
-  right: 18px;
-  bottom: 70px;
+  top: 0;
+  display: grid;
+  align-items: end;
+  grid-template-rows: minmax(0, 1fr);
+  pointer-events: none;
+}
+
+.lightbox-prompt-panel .prompt-card {
+  pointer-events: auto;
+  min-height: 0;
+  max-height: min(500px, 100%);
 }
 
 .prompt-card {
@@ -7138,6 +7172,7 @@ button.lab-style-preview {
 
   .lightbox-panel {
     width: calc(100vw - 24px);
+    height: calc(100dvh - 24px);
     max-height: calc(100vh - 24px);
   }
 }
@@ -11639,4 +11674,137 @@ button.v3-history-project-preview {
   .node-rewards-id-row {
     grid-template-columns: 1fr;
   }
+}
+
+/* Keep the media and action rows independent of caption length and disclosure state. */
+:is(.history-meta, .v2-history-meta, .v2-output-meta, .lab-result-info,
+    .account-history-meta, .favorite-picker-meta, .v3-history-body) {
+  min-width: 0;
+  min-height: 0;
+  height: var(--caption-height, 7.25rem);
+  align-content: start;
+  grid-auto-rows: max-content;
+  overflow: hidden auto;
+  overflow-wrap: anywhere;
+  scrollbar-width: thin;
+}
+
+.account-history-meta { --caption-height: 5rem; }
+.history-card > .output-meta { justify-content: flex-end; }
+.history-meta { --caption-height: 6.25rem; }
+.history-meta .history-detail { height: 1.4lh; overflow: hidden auto; }
+.favorite-picker-meta { --caption-height: 7.5rem; }
+.favorite-picker-meta > span { height: 1.5lh; overflow: hidden auto; }
+.v3-history-body { --caption-height: 5.25rem; }
+.lab-result-info {
+  --caption-height: 9rem;
+  display: grid;
+  gap: 8px;
+}
+
+.history-prompt, .v2-history-meta > strong, .favorite-picker-meta > strong, .v3-history-body > strong {
+  display: block;
+  min-height: 0;
+  height: 2lh;
+  overflow: hidden auto;
+  scrollbar-width: thin;
+  -webkit-line-clamp: unset;
+}
+
+.lab-history-meta.v2-history-meta span, .account-history-meta strong,
+.lab-result-info :is(strong, p, small, pre) {
+  display: block;
+  overflow: visible;
+  max-height: none;
+  white-space: normal;
+  -webkit-line-clamp: unset;
+}
+
+.lab-result-info pre { white-space: pre-wrap; }
+.lab-result-info .lab-card-meta { align-content: start; }
+.v2-output-meta > * { min-width: 0; }
+.lab-history-footer.v2-history-footer { min-height: 44px; }
+
+:is(.v2-output-card, .lab-result-card, .lab-history-card, .v3-history-project-card,
+    .account-history-card, .v3-project-history-image-card) {
+  min-width: 0;
+  align-content: start;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+:is(.v2-live-preview, .v2-mock-preview, .lab-image-button, .lab-error-tile,
+    .account-live-preview, .favorite-picker-preview, .v3-history-project-preview,
+    .v3-project-history-image, .history-card .output-preview) {
+  align-self: start;
+  contain: size;
+}
+
+.v3-project-history-image-meta :is(strong, span) {
+  height: 2lh;
+  overflow: hidden auto;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+.v3-project-output-tile > .v3-project-output-preview + div,
+.v3-project-output-tile > .v3-result-meta,
+.v3-result-card > .v3-card-head,
+.v3-result-card > p,
+.v3-review-output-tile > span:not(.v3-source-badge) {
+  min-width: 0;
+  height: 3.25rem;
+  overflow: hidden auto;
+  overflow-wrap: anywhere;
+  scrollbar-width: thin;
+  align-content: start;
+  align-items: start;
+}
+.v3-project-output-tile > div > p { margin: 4px 0 0; }
+.v3-result-card > .v3-card-head { height: 2.5rem; }
+.v3-result-card:not(:has(> p)) > .v3-card-head { margin-bottom: calc(3.25rem + 8px); }
+
+/* Desktop only. The case library stylesheet also ships with H5 and MCP. */
+body .v2-gallery-grid .v2-gallery-card {
+  grid-template-rows: auto 5.5rem;
+  overflow: hidden;
+}
+body .v2-gallery-grid:has(.v2-case-match) .v2-gallery-card { grid-template-rows: auto 5.5rem 3.5rem; }
+body .v2-gallery-grid .v2-gallery-card .v2-gallery-caption {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr) 2.75rem;
+  gap: 0;
+  padding-inline: .5rem;
+}
+html[lang] body .v2-gallery-grid .v2-gallery-card .v2-gallery-title {
+  display: block;
+  align-self: center;
+  max-height: 100%;
+  padding-block: .2rem;
+  overflow-y: auto;
+  font-size: .825rem;
+  white-space: normal;
+  -webkit-line-clamp: unset;
+}
+.v2-gallery-grid .v2-gallery-card .v2-case-match { overflow-y: auto; }
+
+@media (max-width: 720px) {
+  .lightbox-panel {
+    grid-template-rows: 72px minmax(0, 1fr) 72px 46px 48px;
+    grid-template-areas: "head head" "photo photo" "info info" "links links" "actions actions";
+  }
+  .lightbox-foot, .lightbox-action-bar { gap: 6px; padding: 0 10px; }
+  .lightbox-foot > *, .lightbox-action-bar .button {
+    flex: 1 1 0;
+    padding-inline: 3px;
+    font-size: 12px;
+  }
+}
+
+@media (max-height: 460px) {
+  .lightbox-head .eyebrow { display: none; }
+  .lightbox-panel { grid-template-rows: 56px minmax(0, 1fr) 54px 48px; }
+  .lightbox-prompt-panel { grid-area: head / head / info / info; }
+}
+@media (max-height: 460px) and (max-width: 720px) {
+  .lightbox-panel { grid-template-rows: 56px minmax(0, 1fr) 54px 44px 44px; }
 }

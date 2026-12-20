@@ -1360,7 +1360,7 @@ function bindControls() {
   els.closeSampleGuideBtn.addEventListener("click", closeSampleGuide);
   els.closeImageLightboxBtn.addEventListener("click", closeImageLightbox);
   els.lightboxImage.addEventListener("click", toggleLightboxZoom);
-  els.lightboxPromptBtn.addEventListener("click", toggleLightboxPrompt);
+  bindLightboxPromptButton(els.lightboxPromptBtn);
   els.copyPromptBtn.addEventListener("click", copyLightboxPrompt);
   els.closePromptPanelBtn.addEventListener("click", closeLightboxPrompt);
   if (els.closeFavoritePickerBtn) els.closeFavoritePickerBtn.addEventListener("click", closeFavoritePicker);
@@ -16248,6 +16248,32 @@ function showDownloadStartHint(link) {
     }, 1200);
   }
   showGlobalToast("已交给浏览器下载原图，大图可能需要几秒。");
+}
+
+function bindLightboxPromptButton(button) {
+  // Chromium can consume the compatibility click when a tap stops momentum
+  // scrolling. Complete a stationary single touch here and cancel only its
+  // synthetic click. Mouse, keyboard and assistive technology use native click.
+  let start = null;
+  const moved = (touch) => !touch || touch.identifier !== start.identifier ||
+    Math.hypot(touch.clientX - start.clientX, touch.clientY - start.clientY) > 10;
+  button.addEventListener("touchstart", (event) => {
+    start = event.touches.length === 1 && !button.disabled ? event.touches[0] : null;
+  }, { passive: true });
+  button.addEventListener("touchmove", (event) => {
+    if (start && (event.touches.length !== 1 || moved(event.touches[0]))) start = null;
+  }, { passive: true });
+  button.addEventListener("touchcancel", () => { start = null; });
+  button.addEventListener("touchend", (event) => {
+    const end = event.changedTouches[0];
+    const tap = start && !event.touches.length && !moved(end);
+    start = null;
+    if (!tap || !event.cancelable || event.defaultPrevented || button.disabled) return;
+    if (!button.contains(document.elementFromPoint(end.clientX, end.clientY))) return;
+    event.preventDefault();
+    button.click();
+  }, { passive: false });
+  button.addEventListener("click", toggleLightboxPrompt);
 }
 
 function toggleLightboxPrompt() {
