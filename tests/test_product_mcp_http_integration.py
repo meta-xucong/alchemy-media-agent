@@ -108,6 +108,23 @@ def test_old_generation_names_accept_explicit_keys_and_never_wake_on_lookup(nati
     assert len(native.pending) == 1
 
 
+def test_v3_upload_role_contract_matches_store_and_developer_errors(native):
+    from alchemy_creative_agent_3_0.app.product_api.assets import _ROLE_ALIASES
+    from alchemy_creative_agent_3_0.app.product_api.contracts import V3AssetUploadCreateRequest
+    from services.alchemy_codex_local_adapter.product_tools import PRODUCT_TOOL_SCHEMAS
+    tool = next(t for t in PRODUCT_TOOL_SCHEMAS if t["name"] == "alchemy_upload_asset")
+    roles = tool["inputSchema"]["properties"]["role"]["enum"]
+    assert set(roles) == set(_ROLE_ALIASES)
+    assert set(V3AssetUploadCreateRequest.model_json_schema()["properties"]["role"]["enum"]) == {*roles, None}
+    assert {"subject_reference", "portrait_identity", "nonhuman_subject_identity", "unknown_reference"} <= set(roles)
+    assert all(a.value in roles for a in _ROLE_ALIASES.values())
+    response = native.http.post(API + "/uploads", headers={"Authorization": "Bearer session-a"},
+        json={"filename": "source.png", "mime_type": "image/png", "size_bytes": 123, "role": "general"})
+    assert response.status_code == 400
+    assert response.json()["detail"]["code"] == "v3_upload_role_invalid"
+    assert not native.pending
+
+
 def test_native_upload_project_and_planning_roundtrip(native):
     path = native.tmp / "reference.png"
     Image.new("RGB", (32, 32), (80, 110, 140)).save(path)

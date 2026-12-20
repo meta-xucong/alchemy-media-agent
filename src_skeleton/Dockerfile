@@ -29,6 +29,7 @@ RUN python ./scripts/fetch_v3_identity_models.py --target /app/models/v3_identit
 COPY document_copy.py ./document_copy.py
 RUN python -c "import document_copy as dc; dc._engine()"
 COPY alchemy_settlement.py ./alchemy_settlement.py
+COPY alchemy_v3_wire.py ./alchemy_v3_wire.py
 COPY src_skeleton/app ./app
 COPY render_bridge_primary ./render_bridge_primary
 COPY alchemy_creative_agent_3_0/__init__.py ./alchemy_creative_agent_3_0/__init__.py

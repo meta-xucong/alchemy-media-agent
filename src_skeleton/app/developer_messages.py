@@ -52,6 +52,7 @@ MESSAGES = {
     "planning_unavailable": "V3 planning is temporarily unavailable. Check the original operation.",
     "session_not_found": "The current account cannot find this session.",
     "invalid_v3_request": "The request does not match the project or template requirements.",
+    "v3_upload_role_invalid": "Unsupported V3 upload role. Omit role for automatic handling or choose a value listed by the upload endpoint.",
     "template_case_unavailable": "Refresh the template list and check template_case_id.",
     "template_requires_creative_run": "Send template_case_id to POST /api/v2/creative/runs/async.",
     "asset_not_ready": "Finish uploading the asset and wait for ready status.",

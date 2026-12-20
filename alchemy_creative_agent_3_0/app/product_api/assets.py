@@ -13,6 +13,7 @@ import re
 import shutil
 from uuid import uuid4
 
+from alchemy_v3_wire import UPLOAD_ROLES
 from ..shared_capabilities import AssetRole, UploadedAssetInfo
 from .contracts import (
     V3AssetContentUploadRequest,
@@ -25,28 +26,11 @@ from .contracts import (
 ACCEPTED_V3_IMAGE_MIME_TYPES = {"image/png", "image/jpeg", "image/webp"}
 MAX_V3_UPLOADED_ASSET_BYTES = 16 * 1024 * 1024
 _ASSET_ID_PATTERN = re.compile(r"^v3_asset_[a-f0-9]{16}$")
-_ROLE_ALIASES = {
-    "subject_reference": AssetRole.PRODUCT_REFERENCE,
-    "product_reference": AssetRole.PRODUCT_REFERENCE,
-    "style_reference": AssetRole.STYLE_REFERENCE,
-    "style_material_reference": AssetRole.STYLE_REFERENCE,
-    "logo_reference": AssetRole.LOGO_REFERENCE,
-    "face_reference": AssetRole.FACE_REFERENCE,
-    "portrait_identity": AssetRole.FACE_REFERENCE,
-    "identity_reference": AssetRole.FACE_REFERENCE,
-    "character_reference": AssetRole.FACE_REFERENCE,
-    "body_proportion_reference": AssetRole.BODY_PROPORTION_REFERENCE,
-    "full_body_reference": AssetRole.BODY_PROPORTION_REFERENCE,
-    "body_reference": AssetRole.BODY_PROPORTION_REFERENCE,
-    "body_full_reference": AssetRole.BODY_PROPORTION_REFERENCE,
-    "nonhuman_identity_reference": AssetRole.NONHUMAN_IDENTITY_REFERENCE,
-    "nonhuman_subject_identity": AssetRole.NONHUMAN_IDENTITY_REFERENCE,
-    "background_reference": AssetRole.BACKGROUND_REFERENCE,
-    "composition_reference": AssetRole.COMPOSITION_REFERENCE,
-    "color_reference": AssetRole.COLOR_REFERENCE,
-    "negative_reference": AssetRole.NEGATIVE_REFERENCE,
-    "unknown_reference": AssetRole.UNKNOWN_REFERENCE,
-}
+_ROLE_ALIASES = {key: AssetRole(value) for key, value in UPLOAD_ROLES.items()}
+
+
+class InvalidUploadRole(ValueError):
+    code = "v3_upload_role_invalid"
 
 
 def _normalize_owner_user_id(value: object) -> int | None:
@@ -84,8 +68,8 @@ class V3UploadedAssetStore:
         self._validate_mime_type(mime_type)
         if create_request.size_bytes > MAX_V3_UPLOADED_ASSET_BYTES:
             raise ValueError(f"Uploaded image exceeds {MAX_V3_UPLOADED_ASSET_BYTES} bytes.")
-        if create_request.role and create_request.role not in _ROLE_ALIASES:
-            raise ValueError("Unsupported V3 asset role.")
+        if create_request.role is not None and create_request.role not in _ROLE_ALIASES:
+            raise InvalidUploadRole("Unsupported V3 upload role. Omit role for automatic handling or choose a supported value.")
 
         asset_id = f"v3_asset_{uuid4().hex[:16]}"
         now = _now_iso()

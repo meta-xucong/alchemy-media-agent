@@ -2290,6 +2290,30 @@
               }
             ],
             "default": null,
+            "description": "Omit for automatic reference handling.",
+            "enum": [
+              "subject_reference",
+              "product_reference",
+              "style_reference",
+              "style_material_reference",
+              "logo_reference",
+              "face_reference",
+              "portrait_identity",
+              "identity_reference",
+              "character_reference",
+              "body_proportion_reference",
+              "full_body_reference",
+              "body_reference",
+              "body_full_reference",
+              "nonhuman_identity_reference",
+              "nonhuman_subject_identity",
+              "background_reference",
+              "composition_reference",
+              "color_reference",
+              "negative_reference",
+              "unknown_reference",
+              null
+            ],
             "title": "Role"
           },
           "size_bytes": {
@@ -8720,6 +8744,10 @@
     "v3_resource_not_found": {
       "en": "The V3 resource is unavailable. Check the original project, operation and job IDs.",
       "zh-CN": "当前账户查不到该 V3 资源，请核对项目、操作和任务编号。"
+    },
+    "v3_upload_role_invalid": {
+      "en": "Unsupported V3 upload role. Omit role for automatic handling or choose a value listed by the upload endpoint.",
+      "zh-CN": "V3 不支持此素材角色。请省略 role 让系统自动识别，或使用上传接口列出的角色。"
     },
     "veyra_asset_forbidden": {
       "en": "The current account cannot use this asset.",

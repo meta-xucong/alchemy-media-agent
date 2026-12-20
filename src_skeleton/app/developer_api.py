@@ -76,6 +76,7 @@ _CODES = {
     "planning_unavailable": "V3 规划暂时不可用，请核对原操作状态。",
     "session_not_found": "当前账户查不到对应会话，请核对原 session_id。",
     "invalid_v3_request": "V3 请求与项目或模板的参数要求不符。",
+    "v3_upload_role_invalid": "V3 不支持此素材角色。请省略 role 让系统自动识别，或使用上传接口列出的角色。",
     "template_case_unavailable": "模板不可用，请重新读取模板列表并核对 template_case_id。",
     "template_requires_creative_run": "请用 POST /api/v2/creative/runs/async 提交 template_case_id。",
     "asset_not_ready": "素材还没有上传完成，请完成文件上传和确认并检查状态为 ready。",
@@ -253,6 +254,8 @@ def _http_error(data, status):
     fields = _fields(detail if isinstance(detail, list) else _obj(detail).get("fields"))
     if code == "invalid_submission_id":
         fields = [{"path": "header.Idempotency-Key", "type": "uuid4", "reason": _UUID_HINT}]
+    elif code == "v3_upload_role_invalid":
+        fields = [{"path": "body.role", "type": code, "reason": message}]
     if isinstance(detail, list):
         legacy = [{"type": f["type"], "loc": f["loc"], "msg": f["reason"]} for f in fields]
     elif isinstance(detail, str):

@@ -5,6 +5,8 @@ from __future__ import annotations
 from enum import StrEnum
 from typing import Any, Literal
 
+from alchemy_v3_wire import UPLOAD_ROLES
+
 from pydantic import (
     BaseModel,
     ConfigDict,
@@ -456,7 +458,8 @@ class V3AssetUploadCreateRequest(ProductApiBase):
     filename: str
     mime_type: str
     size_bytes: int = Field(ge=0)
-    role: str | None = None
+    role: str | None = Field(default=None, description="Omit for automatic reference handling.",
+                             json_schema_extra={"enum": [*UPLOAD_ROLES, None]})
     metadata: dict[str, Any] = Field(default_factory=dict)
 
     @field_validator("filename")

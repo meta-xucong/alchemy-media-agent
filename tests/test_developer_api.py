@@ -19,6 +19,19 @@ def test_only_product_operations_can_be_delegated(method, path):
     assert not key_allows(method, path, ["v1", "v2", "v3", "lab"])
 
 
+def test_v3_upload_role_diagnostics_for_legacy_clients(native):
+    key = create(native, "session-admin")["secret"]
+    for lang, hint in [("en", "omit"), ("zh", "省略")]:
+        response = native.client.post("/api/v3/creative-agent/uploads",
+            headers={**headers(key), "Accept-Language": lang},
+            json={"filename": "s.png", "mime_type": "image/png", "size_bytes": 123, "role": "secret-role"})
+        assert response.status_code == 400 and "secret-role" not in response.text
+        d = response.json()["diagnostic"]
+        assert d["code"] == "v3_upload_role_invalid" and d["action"] == "fix_request"
+        assert d["fields"][0]["path"] == "body.role"
+        assert hint in d["message"].lower()
+
+
 def test_admin_key_and_catalog_grant_are_account_limited(native, monkeypatch):
     key = create(native, "session-admin")["secret"]
     monkeypatch.setattr(native.main, "_v3_job_owner_id", lambda job:101)

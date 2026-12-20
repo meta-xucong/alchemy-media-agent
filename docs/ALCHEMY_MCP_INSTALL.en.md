@@ -67,6 +67,8 @@ Try telling Codex “Use image one as the menu. Keep every item paired with its 
 | V3 | `asset_ids` | The project tool still accepts `uploaded_asset_ids`. Keep the project ID for polling |
 | Lab | `lab_reference_assets` | Use `reference_assets` with `alchemy_lab_create_session`. Each item requires `asset_id` and can include `role`, `notes`, and `constraint_strength` |
 
+For V3, call `alchemy_upload_asset` with just `file_path` to let Alchemy determine the reference role. For an explicit role, choose a value in the tool's `role.enum`, such as `product_reference` or `style_reference`. Avoid `general` and `auto`. If you get `v3_upload_role_invalid`, fix the upload arguments. No asset or generation was created.
+
 For a new V2 composition or template fill, supply only the references. For an edit, pass the top-level `edit_source_asset_id` to `alchemy_generate_workbench` or `alchemy_v2_create_creative_run`. Use the ready original chosen by the user from this request's list. If the choice is unclear, ask. Never infer the original from list order or automatically resubmit after validation fails.
 
 Pass just one reference list per request. This V2 example shows only the asset arguments. Replace both IDs with the IDs from the upload step.

@@ -162,6 +162,24 @@ def test_http_errors_preserve_status_not_private_body_or_redirect(status):
     assert tools._NoRedirect().redirect_request(None, None, status, None, {}, "https://attacker.test") is None
 
 
+@pytest.mark.parametrize("role", ["general", "style", "secret-role", "", [], False, None])
+def test_invalid_v3_role_is_actionable_before_file_access_or_upload(tmp_path, role):
+    c, opener = client()
+    with pytest.raises(tools.ProductToolError) as caught:
+        c.call("alchemy_upload_asset", {"file_path": str(tmp_path / "private.png"), "role": role})
+    error = caught.value.as_dict()
+    assert error["code"] == "v3_upload_role_invalid" and error["field"] == "role"
+    assert "omit" in error["instruction"].lower() and "product_reference" in error["allowed_roles"]
+    assert not error["automatic_retry"] and not opener.calls
+    assert "private.png" not in str(error) and "secret-role" not in str(error)
+
+
+def test_omitted_v3_role_stays_omitted(tmp_path):
+    c, opener = client({"asset_id":"a", "status":"upload_requested"}, {"status":"stored"}, {"status":"ready"})
+    c.call("alchemy_upload_asset", {"file_path": str(image_file(tmp_path))})
+    assert "role" not in body(opener.calls[0])
+
+
 def test_upload_uses_original_three_step_flow_and_not_a_server_path(tmp_path):
     path = image_file(tmp_path)
     c, opener = client({"asset_id": "asset1", "status": "upload_requested"},
@@ -265,7 +283,9 @@ def test_product_adapter_has_no_business_backend_dependencies():
     import inspect
     tree = ast.parse(inspect.getsource(tools))
     imported = {n.module.split(".")[0] for n in ast.walk(tree) if isinstance(n, ast.ImportFrom) and n.module}
-    assert imported <= {"__future__", "http", "pathlib", "typing", "urllib", "alchemy_settlement"}
+    assert imported <= {"__future__", "http", "pathlib", "typing", "urllib", "alchemy_settlement", "alchemy_v3_wire"}
+    import alchemy_v3_wire
+    assert not any(isinstance(n, ast.ImportFrom) for n in ast.walk(ast.parse(inspect.getsource(alchemy_v3_wire))))
     # The shared wire contract must also be usable on its own in the public zip.
     import alchemy_settlement
     contract = ast.parse(inspect.getsource(alchemy_settlement))

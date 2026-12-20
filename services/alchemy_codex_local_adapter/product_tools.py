@@ -17,8 +17,10 @@ from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_ope
 
 if __package__ == "alchemy_api_mcp":
     from .alchemy_settlement import with_settlement
+    from .alchemy_v3_wire import UPLOAD_ROLES
 else:
     from alchemy_settlement import with_settlement
+    from alchemy_v3_wire import UPLOAD_ROLES
 
 API = "/api/v3/creative-agent"
 MAX_UPLOAD_BYTES = 16 * 1024 * 1024  # V3 asset limit shared with Render Bridge references.
@@ -40,7 +42,8 @@ PRODUCT_TOOL_SCHEMAS = [
     _tool("alchemy_create_project", "Create a project through the existing account/API. No image generation.",
           ["user_goal"], user_goal=_TEXT, title=_TEXT, primary_template_id=_ID, uploaded_asset_ids=_IDS, selection_id=_KEY),
     _tool("alchemy_upload_asset", "Upload ONLY a local image explicitly selected/authorized by the user. Sends file bytes, not a server path. No image generation.",
-          ["file_path"], file_path=_TEXT, role=_TEXT),
+          ["file_path"], file_path=_TEXT, role={"type": "string", "enum": list(UPLOAD_ROLES),
+              "description": "Omit for automatic V3 reference handling. Set only a known role."}),
     _tool("alchemy_create_generation", "May charge the account. Save a UUID v4 selection_id before submitting once. On timeout, call alchemy_get_generation with the same project_id and selection_id.",
           ["project_id", "user_input"], project_id=_ID, user_input=_TEXT, template_id=_ID, selection_id=_KEY,
           uploaded_asset_ids=_IDS, requested_image_count={"type": "integer", "minimum": 1, "maximum": 16},
@@ -74,6 +77,9 @@ class ProductToolError(ValueError):
                                      if "selection_id" in self.context else "Do not repeat the write. Check the existing project, operation or upload first.")
         elif self.http_status == 401 or self.code == "product_session_required":
             result["instruction"] = "Use a valid Alchemy API key from /api-access or a valid existing account session."
+        elif self.code == "v3_upload_role_invalid":
+            result.update(field="role", allowed_roles=list(UPLOAD_ROLES),
+                          instruction="Omit role for automatic handling or choose one of the allowed V3 roles.")
         return result
 
 
@@ -208,6 +214,10 @@ class ProductTools:
         schema = next((s["inputSchema"] for s in PRODUCT_TOOL_SCHEMAS if s["name"] == name), None)
         if schema is None:
             raise ProductToolError("product_tool_unknown")
+        if name == "alchemy_upload_asset" and isinstance(arguments, dict) and "role" in arguments:
+            role = arguments["role"]
+            if not isinstance(role, str) or role not in UPLOAD_ROLES:
+                raise ProductToolError("v3_upload_role_invalid")
         _validate(arguments, schema)
         args = dict(arguments)
         # Preserve native unkeyed behavior for old callers. Never mint another
