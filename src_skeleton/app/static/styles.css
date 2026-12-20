@@ -1668,6 +1668,7 @@ input[type="range"] {
 
 .output-preview {
   position: relative;
+  display: block;
   width: 100%;
   aspect-ratio: 4 / 5;
   border: 0;

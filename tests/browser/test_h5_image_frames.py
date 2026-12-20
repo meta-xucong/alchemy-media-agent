@@ -163,6 +163,29 @@ def test_prompt_touch_without_browser_click(phone):
     expect(panel).to_be_visible()
 
 
+def test_desktop_loading_thumbnail_does_not_move_actions(desktop):
+    desktop.evaluate("""()=>{
+      document.body.prepend(historyGallery);
+      historyDemandVisible=()=>true;
+      renderHistory(['first','second'].map(id=>({id,format:'png',prompt:'test'})));
+    }""")
+    cards = desktop.locator("#historyGallery .history-card")
+
+    def positions():
+        return cards.evaluate_all("""cards=>cards.map(card=>{
+          const rect=card.getBoundingClientRect();
+          return [rect.height,card.querySelector('.history-card-actions').getBoundingClientRect().y-rect.y];
+        })""")
+    before = positions()
+    cards.first.locator("img").evaluate("""async image=>{
+      image.loading='eager';
+      image.hidden=false;
+      image.src='/tall';
+      await image.decode();
+    }""")
+    assert positions() == before
+
+
 def scroll_to_end(node):
     assert node.evaluate("""el => {
       el.scrollTop = el.scrollHeight;
