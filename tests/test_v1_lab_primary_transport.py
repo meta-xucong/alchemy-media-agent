@@ -333,7 +333,8 @@ def test_v1_proven_nonadmission_uses_exact_api_request_once(runtime, reason):
 
 
 @pytest.mark.parametrize('product', ['v1', 'lab'])
-def test_proven_pre_tool_failure_resumes_frozen_unit_once(runtime, monkeypatch, product):
+@pytest.mark.parametrize('code', ['codex_workspace_routing_failed', 'codex_image_tool_arguments_rejected'])
+def test_proven_pre_tool_failure_resumes_frozen_unit_once(runtime, monkeypatch, product, code):
     bridge, api = runtime
     bridge.state = 'execution_unknown'
     if product == 'lab':
@@ -345,7 +346,7 @@ def test_proven_pre_tool_failure_resumes_frozen_unit_once(runtime, monkeypatch, 
     assert not api.calls
     original = bridge.by_origin
     bridge.state = 'failed'
-    bridge.attention_code = 'codex_workspace_routing_failed'
+    bridge.attention_code = code
     async def confirmed(origin):
         return {**await original(origin), 'delivery_ack': 'pending'}
     monkeypatch.setattr(bridge, 'by_origin', confirmed)
@@ -361,7 +362,8 @@ def test_proven_pre_tool_failure_resumes_frozen_unit_once(runtime, monkeypatch, 
         assert db.execute('SELECT state FROM units').fetchone()[0] == 'api_completed'
 
 
-def test_terminal_reconciliation_cannot_dispatch_api_on_late_pre_tool_failure(runtime, monkeypatch):
+@pytest.mark.parametrize('code', ['codex_workspace_routing_failed', 'codex_image_tool_arguments_rejected'])
+def test_terminal_reconciliation_cannot_dispatch_api_on_late_pre_tool_failure(runtime, monkeypatch, code):
     bridge, api = runtime
     bridge.state = 'execution_unknown'
     bridge.attention_code = 'execution_reconciliation_overdue'
@@ -369,7 +371,7 @@ def test_terminal_reconciliation_cannot_dispatch_api_on_late_pre_tool_failure(ru
     assert failed.status == JobStatus.failed
     original = bridge.by_origin
     bridge.state = 'failed'
-    bridge.attention_code = 'codex_workspace_routing_failed'
+    bridge.attention_code = code
     async def confirmed(origin):
         return {**await original(origin), 'delivery_ack': 'pending'}
     monkeypatch.setattr(bridge, 'by_origin', confirmed)

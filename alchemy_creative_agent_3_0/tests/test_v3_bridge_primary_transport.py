@@ -545,7 +545,8 @@ def test_high_resolution_bridge_wait_uses_outer_request_budget(rig, monkeypatch)
 
 
 @pytest.mark.parametrize("initial", [None, "execution_unknown"])
-def test_confirmed_workspace_failure_only_falls_back_once(rig, initial, monkeypatch):
+@pytest.mark.parametrize("code", ["codex_workspace_routing_failed", "codex_image_tool_arguments_rejected"])
+def test_confirmed_pre_tool_failure_only_falls_back_once(rig, initial, monkeypatch, code):
     if initial:
         rig.client.state = initial
         with pytest.raises(ProviderRuntimeError):
@@ -553,7 +554,7 @@ def test_confirmed_workspace_failure_only_falls_back_once(rig, initial, monkeypa
         assert not rig.api_calls
     checkpoint = rig.client.task_record
     rig.client.state = 'failed'
-    rig.client.action_required_code = 'codex_workspace_routing_failed'
+    rig.client.action_required_code = code
     monkeypatch.setattr(rig.client, "task_record", lambda: {**checkpoint(), "delivery_ack": "pending"})
     response = rig.provider.generate(rig.request)
     original = response.candidates[0].metadata["output_id"]
@@ -564,7 +565,7 @@ def test_confirmed_workspace_failure_only_falls_back_once(rig, initial, monkeypa
     transport = rig.transport_type(rig.cfg, client=rig.client)
     request = adapter.request_for(rig.api_calls[0], transport)
     current = transport.cached_result(request)
-    assert (current.route, current.state, current.reason) == ("api", "api_completed", "codex_workspace_routing_failed")
+    assert (current.route, current.state, current.reason) == ("api", "api_completed", code)
     assert current.task_id == 'task_1' and not transport.claim_api(request)
     # A delayed status response from the retired Bridge attempt cannot reset the API claim.
     transport._save(request, {**current.provenance, "route": "bridge", "state": "failed"})
@@ -576,6 +577,10 @@ def test_confirmed_workspace_failure_only_falls_back_once(rig, initial, monkeypa
     {"delivery_ack": "accepted"}, {"attempt_id": None}, {"action_required_detail": None},
     {"action_required_detail": {"code": "codex_turn_timed_out"}},
     {"action_required_detail": {"code": "codex_image_generation_failed"}},
+    {"action_required_detail": {"code": "codex_single_image_event_required"}},
+    {"action_required_detail": {"code": "codex_image_tool_arguments_rejected"}, "delivery_ack": "accepted"},
+    {"action_required_detail": {"code": "codex_image_tool_arguments_rejected"}, "state": "execution_unknown"},
+    {"action_required_detail": {"code": "codex_image_tool_arguments_rejected"}, "attempt_id": None},
 ])
 def test_ambiguous_or_unrelated_failure_cannot_release_to_api(rig, monkeypatch, overrides):
     record = rig.client.task_record

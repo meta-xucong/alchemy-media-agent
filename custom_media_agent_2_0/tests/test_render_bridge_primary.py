@@ -146,7 +146,7 @@ def test_pending_resumes_frozen_request_without_mock_or_api(isolated, monkeypatc
     assert isolated.calls[1].prompt == "A blue vase"
 
 
-def test_bridge_confirmed_tool_rejection_is_terminal_and_displays_reason(isolated, monkeypatch):
+def test_bridge_rejection_code_without_attempt_proof_is_terminal_and_displays_reason(isolated, monkeypatch):
     from app.services.queue_worker import _job_retry_directive
 
     code = "codex_image_tool_arguments_rejected"
@@ -154,7 +154,7 @@ def test_bridge_confirmed_tool_rejection_is_terminal_and_displays_reason(isolate
         return SimpleNamespace(route="bridge", reason="bridge_primary", state="failed",
                                image=None, provenance={"attention_code": code})
     async def forbidden(*args):
-        raise AssertionError("A confirmed Bridge failure must not start a new API request")
+        raise AssertionError("An error code alone must not start a new API request")
     monkeypatch.setattr(isolated, "resolve", failed)
     monkeypatch.setattr(generation, "get_v2_image_provider", forbidden)
     result = asyncio.run(generation.create_image_job(request(count=2), job_id="image-call-arguments-rejected"))
@@ -446,7 +446,8 @@ def test_batch_caches_first_unit_while_second_waits(isolated, monkeypatch):
     assert [unit.unit_id for unit in isolated.calls] == ["batch:0", "batch:1", "batch:1"]
 
 
-def test_v2_pre_tool_failure_uses_original_queue_unit_once(isolated, tmp_path, monkeypatch):
+@pytest.mark.parametrize("code", ["codex_workspace_routing_failed", "codex_image_tool_arguments_rejected"])
+def test_v2_pre_tool_failure_uses_original_queue_unit_once(isolated, tmp_path, monkeypatch, code):
     from render_bridge_primary import PrimarySettings, PrimaryTransport
     calls = []
     class Client:
@@ -459,7 +460,7 @@ def test_v2_pre_tool_failure_uses_original_queue_unit_once(isolated, tmp_path, m
             calls.append(("bridge", payload["origin_key"]))
             return {"remote_task_id": "existing", "attempt_id": "frozen", "origin_key": payload["origin_key"],
                     "request": payload, "state": "failed", "delivery_ack": "pending", "receipt_id": None,
-                    "action_required_detail": {"code": "codex_workspace_routing_failed"}}
+                    "action_required_detail": {"code": code}}
         async def close(self): pass
     class Provider:
         async def generate(self, req):
@@ -478,7 +479,7 @@ def test_v2_pre_tool_failure_uses_original_queue_unit_once(isolated, tmp_path, m
     decision = PrimaryTransport(cfg, Client()).cached_result(unit)
     assert calls == [("bridge", decision.origin_key), ("api", decision.execution_key)]
     assert decision.task_id == "existing" and decision.state == "api_completed"
-    assert decision.reason == "codex_workspace_routing_failed"
+    assert decision.reason == code
 
 
 def test_explicit_nonadmission_api_runs_once(isolated, monkeypatch):

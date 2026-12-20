@@ -199,14 +199,18 @@ class PrimaryResult:
     poll_failed: bool = False
 
 
-PRE_TOOL_FAILURE = "codex_workspace_routing_failed"
+# These are terminal, attempt-bound proofs from the node. Attention by itself
+# (including a missing image, a timeout or an expired lease) proves nothing.
+PRE_TOOL_FAILURES = frozenset({"codex_workspace_routing_failed", "codex_image_tool_arguments_rejected"})
 
 
 def confirmed_pre_tool_failure(result: PrimaryResult) -> bool:
     """A live owner may check this evidence for a handoff. Never an execution permit."""
     return (
-        result.route == "bridge" and result.state == "failed"
-        and result.provenance.get("attention_code") == PRE_TOOL_FAILURE
+        isinstance(result, PrimaryResult)
+        and result.route == "bridge" and result.state == "failed"
+        and isinstance(result.provenance.get("attention_code"), str)
+        and result.provenance.get("attention_code") in PRE_TOOL_FAILURES
         and not result.poll_failed and bool(result.task_id)
         and bool(result.provenance.get("attempt_id"))
         and result.receipt_id is None and result.image is None
@@ -580,10 +584,11 @@ class PrimaryTransport:
                     and data['origin_key'] == result.origin_key and data['execution_key'] == result.execution_key
                     and data.get('task_id') == result.task_id and data.get('attempt_id')
                     and data['attempt_id'] == result.provenance.get('attempt_id')
-                    and data.get('attention_code') == PRE_TOOL_FAILURE and data.get('profile') == 'codex-image'
+                    and data.get('attention_code') == result.provenance['attention_code']
+                    and data.get('profile') == 'codex-image'
                     and row['image'] is None and not any(data.get(k) for k in (
                         'cancel_requested', 'receipt_id', 'registration_ref', 'image', 'cache_retired'))):
-                data.update(route='api', state='api_ready', reason=PRE_TOOL_FAILURE)
+                data.update(route='api', state='api_ready', reason=data['attention_code'])
                 db.execute("UPDATE units SET state='api_ready',data=? WHERE key=? AND state='failed'",
                            (_json(data), self._key(request)))
         return self._result(self._read(request))
@@ -931,7 +936,7 @@ class PrimaryTransport:
         attention_code = attention.get('code') if isinstance(attention, dict) else None
         if not isinstance(attention_code, str) or not re.fullmatch(r'[a-z][a-z0-9_]{0,63}', attention_code):
             attention_code = None
-        if attention_code == PRE_TOOL_FAILURE and not (
+        if attention_code in PRE_TOOL_FAILURES and not (
                 task.get('state') == 'failed' and task.get('delivery_ack') == 'pending'
                 and 'receipt_id' in task and task['receipt_id'] is None
                 and all(isinstance(task.get(k), str) and task[k] for k in ('attempt_id', 'remote_task_id'))):

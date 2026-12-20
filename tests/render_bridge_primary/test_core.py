@@ -336,7 +336,8 @@ def test_semantics_cannot_change_same_unit(tmp_path):
 
 
 @pytest.mark.parametrize("product", ["v1", "lab", "v2", "v3"])
-def test_confirmed_pre_tool_failure_requires_one_live_handoff(tmp_path, product):
+@pytest.mark.parametrize("code", ["codex_workspace_routing_failed", "codex_image_tool_arguments_rejected"])
+def test_confirmed_pre_tool_failure_requires_one_live_handoff(tmp_path, product, code):
     from concurrent.futures import ThreadPoolExecutor
     client = Client()
     unit = replace(request(), product=product)
@@ -347,7 +348,7 @@ def test_confirmed_pre_tool_failure_requires_one_live_handoff(tmp_path, product)
     async def by_origin(origin):
         return {"remote_task_id": pending.task_id, "origin_key": origin, "request": client.payload,
                 "state": "failed", "delivery_ack": "pending", "attempt_id": "attempt_1", "receipt_id": None,
-                "action_required_detail": {"code": "codex_workspace_routing_failed"}}
+                "action_required_detail": {"code": code}}
     client.by_origin = by_origin
     failed = asyncio.run(first.resolve(unit, existing_only=True, expected_task_id=pending.task_id))
     assert failed.route == "bridge" and failed.state == "failed"
@@ -365,12 +366,13 @@ def test_confirmed_pre_tool_failure_requires_one_live_handoff(tmp_path, product)
     assert client.calls == 1
 
 
-@pytest.mark.parametrize("case", ["canceled", "wrong_attempt", "stale_read", "wrong_digest", "legacy"])
-def test_pre_tool_failure_never_transfers_without_current_proof(tmp_path, case):
+@pytest.mark.parametrize("code", ["codex_workspace_routing_failed", "codex_image_tool_arguments_rejected"])
+@pytest.mark.parametrize("case", ["canceled", "wrong_attempt", "stale_read", "wrong_digest", "legacy", "wrong_code"])
+def test_pre_tool_failure_never_transfers_without_current_proof(tmp_path, case, code):
     unit = request()
     client = Client()
     client.state = "failed"
-    client.action_required_detail = {"code": "codex_workspace_routing_failed"}
+    client.action_required_detail = {"code": code}
     create = client.create_task
     async def fail(payload):
         return {**await create(payload), "delivery_ack": "pending"}
@@ -384,6 +386,10 @@ def test_pre_tool_failure_never_transfers_without_current_proof(tmp_path, case):
         failed = replace(failed, poll_failed=True)
     if case == "wrong_attempt":
         failed = replace(failed, provenance={**failed.provenance, "attempt_id": "different"})
+    if case == "wrong_code":
+        other = ("codex_workspace_routing_failed" if code == "codex_image_tool_arguments_rejected"
+                 else "codex_image_tool_arguments_rejected")
+        failed = replace(failed, provenance={**failed.provenance, "attention_code": other})
     if case == "legacy":
         with owner._db() as db:
             db.execute("UPDATE units SET data=json_remove(data, '$.identity_version')")
