@@ -1,4 +1,5 @@
 """Use the public shells and real download files, without any production requests."""
+import hashlib
 from pathlib import Path
 import re
 import socket
@@ -14,6 +15,28 @@ from test_api_access_ui import browser, open_ui, EVIDENCE
 
 
 STATIC = Path(__file__).resolve().parents[1] / "src_skeleton/app/static"
+
+
+def mcp_download_url():
+    package = STATIC / "downloads/alchemy-api-mcp-v1.zip"
+    version = hashlib.sha256(package.read_bytes()).hexdigest()[:16]
+    return f"https://ui.test/static/downloads/{package.name}?v={version}"
+
+
+@pytest.mark.parametrize("path", ["/?desktop=1", "/h5", "/api-access", "/admin/api-access", "/mcp-download"])
+def test_install_instructions_share_package_revision(native, browser, path):
+    page, calls, errors = open_ui(native, browser, width=390 if path == "/h5" else 1280,
+                                  path=path, admin=path.startswith("/admin"))
+    try:
+        for lang in ("zh-CN", "en"):
+            page.locator("[data-alchemy-language]").select_option(lang)
+            instructions = page.evaluate("alchemyMcpInstallInstructions(location.origin)")
+            assert [word for word in instructions.split() if ".zip" in word] == [mcp_download_url()]
+            assert "alchemy_list_capabilities" in instructions
+        assert not any(url.endswith(".zip") for _, url in calls)
+        assert not errors
+    finally:
+        page.close()
 
 
 @pytest.fixture
@@ -151,7 +174,10 @@ def test_public_platform_sections_no_auth_or_generation(native, browser, width, 
             assert not re.search(r"[\u4e00-\u9fff]", page.locator("main").inner_text())
         page.locator("#copyMcpInstallInstructions").click()
         instructions = page.evaluate("window.__clipboardValue")
-        assert "alchemy-api-mcp-v1.zip" in instructions and "alchemy_list_capabilities" in instructions
+        download = page.locator("[data-section=mcp] a[download]").evaluate("el => el.href")
+        assert download == mcp_download_url()
+        assert [word for word in instructions.split() if ".zip" in word] == [download]
+        assert "alchemy_list_capabilities" in instructions
         page.locator(".platform-links [href='#api']").click()
         page.locator("#keySetup summary").click()
         expect(page.locator("#keyCommand")).to_have_text("read -rs ALCHEMY_API_KEY && export ALCHEMY_API_KEY")

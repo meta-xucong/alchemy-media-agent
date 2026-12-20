@@ -472,6 +472,7 @@ def _shell_versioned_assets() -> dict[str, Path]:
         "__V2_RESPONSE_MODE_VERSION__": STATIC_DIR / "v2-response-mode.js",
         "__ACCOUNT_ACCESS_VERSION__": STATIC_DIR / "account-access.js",
         "__MCP_SETUP_JS_VERSION__": STATIC_DIR / "mcp-setup.js",
+        "__MCP_BUNDLE_VERSION__": STATIC_DIR / "downloads" / "alchemy-api-mcp-v1.zip",
         "__PLATFORM_JS_VERSION__": STATIC_DIR / "open-platform.js",
         "__PLATFORM_CSS_VERSION__": STATIC_DIR / "open-platform.css",
         "__LOCALE_CATALOG_VERSION__": STATIC_DIR / "alchemy-locale-en.js",
@@ -5076,7 +5077,6 @@ def api_access_page():
 @app.get("/mcp-download", include_in_schema=False)
 def mcp_download_page():
     response = _asset_versioned_shell_response(STATIC_DIR / "mcp-download.html", extra_assets={
-        "__MCP_BUNDLE_VERSION__": STATIC_DIR / "downloads" / "alchemy-api-mcp-v1.zip",
         "__MCP_GUIDE_VERSION__": STATIC_DIR / "downloads" / "ALCHEMY_MCP_INSTALL.md",
         "__MCP_GUIDE_EN_VERSION__": STATIC_DIR / "downloads" / "ALCHEMY_MCP_INSTALL.en.md",
         "__DEVELOPER_GUIDE_VERSION__": STATIC_DIR / "downloads" / "ALCHEMY_DEVELOPER_API.md",
