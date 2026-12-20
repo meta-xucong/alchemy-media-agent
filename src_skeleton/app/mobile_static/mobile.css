@@ -532,8 +532,6 @@ body.h5-simplified .hero-gallery-lane .case-slide div strong {
 .panel-head,
 .mini-head,
 .prompt-card-head,
-.lightbox-head,
-.lightbox-foot,
 .v2-progress-head {
   display: flex;
   align-items: center;
@@ -549,8 +547,6 @@ body.h5-simplified .hero-gallery-lane .case-slide div strong {
 .hero-card-head span,
 .provider-title strong,
 .v2-template-head strong,
-.v2-history-meta strong,
-.history-meta,
 .output-id {
   min-width: 0;
   overflow: hidden;
@@ -1328,11 +1324,14 @@ button.account-template-preview {
 .account-history-meta strong,
 .account-template-meta strong,
 .account-usage-row strong {
-  display: -webkit-box;
-  overflow: hidden;
   color: var(--ink);
   font-size: 13px;
   line-height: 1.4;
+}
+
+.account-usage-row strong {
+  display: -webkit-box;
+  overflow: hidden;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
 }
@@ -1350,10 +1349,6 @@ button.account-template-preview {
 
 .account-template-meta p {
   margin: 0;
-  display: -webkit-box;
-  overflow: hidden;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
 }
 
 .account-usage-row {
@@ -2529,62 +2524,104 @@ body.h5-simplified .mobile-v2-home-results {
 .lightbox-panel {
   position: relative;
   display: grid;
-  gap: 12px;
-  padding: 14px;
+  height: 100%;
+  grid-template-columns: minmax(0, 1fr) 38px;
+  grid-template-rows: 3rem minmax(0, 1fr) 5rem 44px 46px;
+  grid-template-areas: "title close" "photo photo" "info info" "links links" "actions actions";
+  gap: 8px;
+  padding: 12px;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+
+#lightboxTitle {
+  grid-area: title;
+  align-self: center;
+  max-height: 100%;
+  overflow-y: auto;
+  margin: 0;
+  font-size: 1rem;
+  line-height: 1.4;
 }
 
 .lightbox-close {
-  position: sticky;
-  top: 0;
-  justify-self: end;
-  z-index: 3;
+  grid-area: close;
+  place-self: center end;
 }
 
 .lightbox-stage {
-  display: grid;
-  place-items: center;
-  min-height: 280px;
+  grid-area: photo;
+  min-height: 0;
   overflow: hidden;
   border: 1px solid var(--line);
-  border-radius: 18px;
+  border-radius: 14px;
   background: var(--paper-deep);
 }
 
-.lightbox-stage img,
 #lightboxImage {
+  display: block;
   width: 100%;
   height: 100%;
-  max-height: 72vh;
   object-fit: contain;
 }
 
-.lightbox-foot {
-  align-items: stretch;
+.lightbox-stage.zoomed {
+  overflow: auto;
 }
 
-.lightbox-action-bar {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(132px, 1fr));
-  gap: 8px;
-  padding-bottom: 2px;
+#lightboxImage.zoomed {
+  width: 200%;
+  max-width: none;
+  height: 200%;
 }
 
-.lightbox-action-bar[hidden] {
-  display: none;
-}
-
-.lightbox-panel:has(> .lightbox-v2-review:not([hidden])) {
-  grid-auto-rows: max-content;
-}
-
-.lightbox-v2-review {
-  min-width: 0;
-  padding: 10px 12px;
-  border: 1px solid var(--line);
-  border-radius: 12px;
+.lightbox-info {
+  grid-area: info;
+  overflow-y: auto;
   color: var(--muted);
   font-size: 12px;
   line-height: 1.5;
+}
+
+#lightboxMeta {
+  display: block;
+  white-space: pre-line;
+  font-size: inherit;
+}
+
+.lightbox-foot,
+.lightbox-action-bar {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: 6px;
+}
+
+.lightbox-foot {
+  grid-area: links;
+}
+
+.lightbox-action-bar {
+  grid-area: actions;
+}
+
+.lightbox-panel :is(.lightbox-foot, .lightbox-action-bar) > * {
+  min-height: 0;
+  padding: 2px 5px;
+  border-radius: 12px;
+  font-size: 12px;
+  line-height: 1.15;
+  white-space: normal;
+  text-align: center;
+}
+
+@media (orientation: landscape) and (max-height: 540px) {
+  .lightbox-panel {
+    width: min(100%, 920px);
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 38px;
+    grid-template-rows: 3rem minmax(0, 1fr) 44px 46px;
+    grid-template-areas: "photo title close" "photo info info" "photo links links" "photo actions actions";
+  }
 }
 
 .lightbox-v2-review > p {
@@ -2658,7 +2695,7 @@ body.h5-simplified .mobile-v2-home-results {
 
 .share-poster-card {
   position: relative;
-  max-height: min(86vh, 760px);
+  height: min(86vh, 760px);
   display: grid;
   grid-template-rows: auto minmax(0, 1fr) auto;
   gap: 12px;
@@ -2674,6 +2711,10 @@ body.h5-simplified .mobile-v2-home-results {
 
 .share-poster-copy {
   display: grid;
+  height: 6rem;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+  grid-auto-rows: max-content;
   gap: 5px;
 }
 
@@ -2686,23 +2727,16 @@ body.h5-simplified .mobile-v2-home-results {
 }
 
 .share-poster-copy strong {
-  overflow: hidden;
   color: var(--ink);
   font-size: 18px;
   line-height: 1.2;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .share-poster-copy p {
   margin: 0;
-  display: -webkit-box;
-  overflow: hidden;
   color: var(--quiet);
   font-size: 12px;
   line-height: 1.5;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
 }
 
 .share-poster-note {
@@ -2741,32 +2775,43 @@ body.h5-simplified .mobile-v2-home-results {
   padding-inline: 10px;
 }
 
-.prompt-trigger {
-  min-width: 0;
-  flex: 1;
-  display: grid;
-  justify-items: start;
-}
-
 .lightbox-prompt-panel {
-  max-height: 46vh;
-  overflow: auto;
+  grid-area: photo;
+  z-index: 1;
+  min-height: 0;
+  align-self: end;
+  height: min(100%, 40vh);
 }
 
 .prompt-card {
-  padding: 12px;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  height: 100%;
+  padding: 10px;
   border: 1px solid var(--line);
-  border-radius: 16px;
-  background: rgba(255, 253, 247, 0.7);
+  border-radius: 12px;
+  background: var(--paper);
 }
 
 .prompt-card-actions {
   display: flex;
+  flex: none;
   gap: 8px;
 }
 
+.prompt-card-actions .delete-link {
+  flex: none;
+  min-height: 36px;
+  padding-inline: 9px;
+  white-space: nowrap;
+}
+
+.prompt-card-head {
+  font-size: 14px;
+  gap: 6px;
+}
+
 .prompt-scroll-box {
-  max-height: 32vh;
   overflow: auto;
   margin: 10px 0 0;
   padding: 12px;
@@ -4042,26 +4087,17 @@ button.lab-style-preview {
 }
 
 .lab-history-meta strong {
-  min-height: 34px;
-  overflow: hidden;
-  display: -webkit-box;
   color: var(--ink);
   font-size: 12px;
   line-height: 1.32;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
 }
 
 .lab-history-meta span {
   margin: 0;
   overflow-wrap: anywhere;
-  overflow: hidden;
-  display: -webkit-box;
   color: var(--muted);
   font-size: 10px;
   line-height: 1.36;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 1;
 }
 
 .lab-history-footer.v2-history-footer {
@@ -4162,27 +4198,18 @@ button.lab-style-preview {
 }
 
 .lab-card-meta strong {
-  min-height: 36px;
-  overflow: hidden;
-  display: -webkit-box;
   color: var(--ink);
   font-size: 12px;
   line-height: 1.42;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
 }
 
 .lab-card-quality,
 .lab-card-quality-detail {
   margin: 0;
   padding: 0 9px;
-  overflow: hidden;
-  display: -webkit-box;
   color: var(--muted);
   font-size: 12px;
   line-height: 1.45;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
 }
 
 .lab-card-quality {
@@ -4193,13 +4220,9 @@ button.lab-style-preview {
 .lab-card-intent {
   margin: 0 9px;
   padding: 7px 9px;
-  overflow: hidden;
-  display: -webkit-box;
   color: var(--sage-deep);
   font-size: 12px;
   line-height: 1.45;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
 }
 
 .lab-card-actions {
@@ -4253,9 +4276,7 @@ button.lab-style-preview {
 }
 
 .lab-prompt-detail pre {
-  max-height: 160px;
   margin: 8px 0 0;
-  overflow: auto;
   color: var(--ink-soft);
   font-size: 11px;
   line-height: 1.55;
@@ -4298,28 +4319,7 @@ button.lab-style-preview {
   line-height: 1.05;
 }
 
-.lightbox-panel {
-  gap: 10px;
-  padding: 12px;
-}
-
-.lightbox-stage {
-  min-height: 250px;
-  border-radius: 14px;
-}
-
-.lightbox-stage img,
-#lightboxImage {
-  max-height: 70vh;
-}
-
-.prompt-card {
-  padding: 10px;
-  border-radius: 12px;
-}
-
 .prompt-scroll-box {
-  max-height: 30vh;
   margin-top: 8px;
   padding: 10px;
   font-size: 11px;
@@ -4685,24 +4685,18 @@ button.lab-style-preview {
 .favorite-picker-meta span,
 .favorite-picker-meta em {
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 
 .favorite-picker-meta strong {
   color: var(--ink);
   font-size: 13px;
   line-height: 1.35;
-  white-space: nowrap;
 }
 
 .favorite-picker-meta span {
-  display: -webkit-box;
   color: var(--muted);
   font-size: 11px;
   line-height: 1.45;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
 }
 
 .favorite-picker-action {
@@ -4786,25 +4780,16 @@ button.lab-style-preview {
 
 .history-prompt,
 .v2-history-meta strong {
-  min-height: 0;
-  overflow: hidden;
-  display: -webkit-box;
   color: var(--ink);
   font-size: 12px;
   line-height: 1.36;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
 }
 
 .history-detail,
 .v2-history-meta span {
-  overflow: hidden;
-  display: -webkit-box;
   color: var(--muted);
   font-size: 10.5px;
   line-height: 1.35;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 1;
 }
 
 .output-id {
@@ -4974,7 +4959,6 @@ button.lab-style-preview {
 
 .favorite-picker-meta span {
   font-size: 10.5px;
-  -webkit-line-clamp: 1;
 }
 
 .favorite-picker-action {
@@ -5549,12 +5533,15 @@ body.v3-mobile-loading-active {
   line-height: 1.28;
 }
 
-.v3-mobile-project-copy span,
-.v3-mobile-output-copy span {
+.v3-mobile-output-copy .v3-mobile-review-reason {
   display: -webkit-box;
   overflow: hidden;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
+}
+
+.v3-mobile-project-copy span,
+.v3-mobile-output-copy span {
   color: var(--ink-soft);
   font-size: 12px;
   line-height: 1.38;
@@ -6867,4 +6854,156 @@ body.v3-mobile-loading-active {
   .node-rewards-id-row {
     grid-template-columns: 1fr;
   }
+}
+
+/* H5 galleries: the column determines the image frame. Only the copy scrolls.
+   Let a swipe continue into the surrounding list at either end of a caption. */
+:is(.output-preview, .v2-live-preview, .v2-mock-preview, .lab-image-button,
+    .lab-error-tile, .v3-mobile-output-preview, .v3-mobile-gallery-image,
+    .v3-mobile-reference-thumb, .v3-mobile-process-tile, .v2-gallery-preview) {
+  min-height: 0;
+  align-self: start;
+  padding: 0;
+  contain: size;
+}
+
+:is(.history-meta, .output-card > .output-meta, .v2-history-meta, .v2-output-meta,
+    .lab-result-info, .lab-style-card, .account-history-meta, .account-template-meta,
+    .favorite-picker-meta, .revision-selected-copy, .v3-mobile-project-open,
+    .v3-mobile-output-copy, .v3-mobile-reference-copy) {
+  height: var(--caption-height, 7rem);
+  min-height: 0;
+  overflow: hidden auto;
+  overflow-wrap: anywhere;
+  white-space: normal;
+  align-content: start;
+  grid-auto-rows: max-content;
+  scrollbar-width: thin;
+}
+
+/* Single-line labels elsewhere keep their existing ellipsis. */
+.revision-selected-copy :is(strong, small),
+.v3-mobile-upload-row > div > strong {
+  overflow: visible;
+  white-space: normal;
+}
+
+/* Keep the next row (source, review, count or selection) at a stable baseline.
+   Expanded details can still scroll the containing caption. */
+.history-prompt,
+.v2-history-meta > strong,
+.favorite-picker-meta > strong,
+.lab-card-meta > strong,
+.v3-mobile-project-open > :is(strong, span),
+.v3-mobile-output-copy > span:not(.v3-mobile-review-reason) {
+  height: 2lh;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+
+.history-prompt, .lab-card-reference { margin: 0; }
+.history-detail, .v2-history-meta:not(.lab-history-meta) > span:not(.v2-review-badge) {
+  height: 1.25rem;
+  overflow-y: auto;
+}
+
+.favorite-picker-meta > span, .v3-mobile-project-open > strong {
+  height: 1lh;
+  overflow-y: auto;
+}
+
+.output-card > .output-meta, .v2-output-meta { --caption-height: 7.75rem; }
+.v2-output-meta > * { flex-shrink: 0; }
+.v2-output-meta .v2-route-badge { border-radius: 8px; }
+
+/* Both case libraries use the same caption and selection row in either language. */
+body .v2-gallery-grid .v2-gallery-card {
+  grid-template-rows: auto 5.5rem;
+  overflow: hidden;
+}
+
+body .v2-gallery-grid:has(.v2-case-match) .v2-gallery-card {
+  grid-template-rows: auto 5.5rem 3.5rem;
+}
+
+body .v2-gallery-grid .v2-gallery-card .v2-gallery-caption {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr) 2.75rem;
+  gap: 0;
+  padding-inline: .5rem;
+}
+
+html[lang] body .v2-gallery-grid .v2-gallery-card .v2-gallery-title {
+  display: block;
+  align-self: center;
+  max-height: 100%;
+  padding-block: .2rem;
+  overflow-y: auto;
+  font-size: .825rem;
+  white-space: normal;
+  -webkit-line-clamp: unset;
+}
+
+.v2-gallery-grid .v2-gallery-card .v2-case-match { overflow-y: auto; }
+.v2-gallery-grid .v2-gallery-choice-label { width: 100%; text-align: center; }
+
+/* Structured sample dialogs are independent of the output lightbox. */
+body .sv2-dialog[open] {
+  height: calc(100dvh - 1.5rem);
+  overflow-wrap: anywhere;
+}
+
+body .sv2-dialog-head h2,
+body .sv2-dialog-note,
+body .sv2-replaceable,
+body .sv2-preview-photo figcaption {
+  height: 3lh;
+  overflow-y: auto;
+}
+
+body .sv2-dialog-head h2 { height: 2lh; }
+body .sv2-preview-photo img { height: 48dvh; }
+
+.lab-result-info {
+  display: grid;
+  gap: 7px;
+  --caption-height: 8rem;
+}
+
+.lab-style-tile .lab-style-card { --caption-height: 9rem; }
+.lab-error-tile { overflow-y: auto; overflow-wrap: anywhere; align-items: safe center; }
+.lab-card-actions { grid-template-rows: repeat(3, 2.5rem); }
+.lab-card-actions .lab-favorite-btn { grid-row: 3; }
+.lab-history-footer .history-card-actions > .download-link {
+  flex: 1;
+  height: 2.5rem;
+  text-align: center;
+  line-height: 1.2;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.account-history-meta { --caption-height: 92px; }
+.account-template-meta { --caption-height: 110px; }
+.account-history-card, .account-template-card { grid-template-rows: minmax(0, 1fr); }
+.account-history-card > :first-child { height: 92px; }
+.account-template-card > :first-child { height: 110px; }
+.revision-selected-copy { --caption-height: 58px; }
+.favorite-picker-card { align-items: center; }
+.favorite-picker-card .favorite-picker-meta { --caption-height: 5.75rem; }
+.favorite-picker-meta .favorite-picker-action { white-space: normal; }
+
+.v3-mobile-project-open { --caption-height: 6.5rem; }
+.v3-mobile-output-copy { --caption-height: 11rem; }
+.v3-mobile-output-copy .v3-mobile-output-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.v3-mobile-reference-copy { --caption-height: 8rem; }
+.v3-mobile-process-item > small,
+.v3-mobile-character-card-thumb span,
+.v3-mobile-upload-row > div:nth-child(2) {
+  height: 3rem;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
 }

@@ -341,7 +341,7 @@ for (const [surface, file] of [
     let loadOptions;
     let download;
     const els = {
-      lightboxTitle: {}, lightboxImage: { dataset: {} }, lightboxMeta: {}, lightboxPromptText: {},
+      lightboxTitle: {}, lightboxImage: { dataset: {} }, lightboxMeta: {}, lightboxInfo: {}, lightboxPromptText: {},
       lightboxV2Review: {}, lightboxV2ReviewStatus: {}, lightboxV2ReviewDetails: {}, lightboxV2ReviewReason: {},
       lightboxPromptBtn: { classList: { toggle() {} } }, copyPromptBtn: {}, imageLightbox: {},
       closeImageLightboxBtn: { focus() {} },

@@ -576,6 +576,7 @@ const els = {
   lightboxImage: document.querySelector("#lightboxImage"),
   lightboxTitle: document.querySelector("#lightboxTitle"),
   lightboxMeta: document.querySelector("#lightboxMeta"),
+  lightboxInfo: document.querySelector(".lightbox-info"),
   lightboxV2Review: document.querySelector("#lightboxV2Review"),
   lightboxV2ReviewStatus: document.querySelector("#lightboxV2ReviewStatus"),
   lightboxV2ReviewDetails: document.querySelector("#lightboxV2ReviewDetails"),
@@ -2393,23 +2394,25 @@ function renderLabBoard(board) {
     const intentText = labIntentMetaText(card.intent);
     article.innerHTML = `
       ${imageHtml}
-      <div class="lab-card-meta">
-        <strong>${escapeHtml(styleName)}</strong>
-        <span>${escapeHtml(labCardStatusLabel(card.status))}</span>
+      <div class="lab-result-info" tabindex="0">
+        <div class="lab-card-meta">
+          <strong>${escapeHtml(styleName)}</strong>
+          <span>${escapeHtml(labCardStatusLabel(card.status))}</span>
+        </div>
+        ${intentText ? `<p class="lab-card-intent">${escapeHtml(intentText)}</p>` : ""}
+        ${referenceText ? `<p class="lab-card-reference">${escapeHtml(referenceText)}</p>` : ""}
+        ${qualityText ? `<p class="lab-card-quality">${escapeHtml(qualityText)}</p>` : ""}
+        ${qualityDetails ? `<small class="lab-card-quality-detail">${escapeHtml(qualityDetails)}</small>` : ""}
+        <details class="lab-prompt-detail">
+          <summary>查看本图使用的提示词</summary>
+          <pre>${escapeHtml(card.prompt || "")}</pre>
+        </details>
       </div>
-      ${intentText ? `<p class="lab-card-intent">${escapeHtml(intentText)}</p>` : ""}
-      ${referenceText ? `<p class="lab-card-reference">${escapeHtml(referenceText)}</p>` : ""}
-      ${qualityText ? `<p class="lab-card-quality">${escapeHtml(qualityText)}</p>` : ""}
-      ${qualityDetails ? `<small class="lab-card-quality-detail">${escapeHtml(qualityDetails)}</small>` : ""}
       <div class="lab-card-actions">
         <button class="lab-card-action" data-lab-copy-prompt="${escapeHtml(card.variant_id || "")}" data-lab-prompt="${escapeHtml(card.prompt || "")}" type="button">复制提示词</button>
         ${imageActions}
         <button class="lab-card-action lab-favorite-btn${card.is_favorite ? " active" : ""}" data-lab-favorite="${escapeHtml(card.variant_id)}" type="button" aria-pressed="${String(Boolean(card.is_favorite))}">收藏</button>
       </div>
-      <details class="lab-prompt-detail">
-        <summary>查看本图使用的提示词</summary>
-        <pre>${escapeHtml(card.prompt || "")}</pre>
-      </details>
     `;
     const labImage = article.querySelector("img");
     if (labImage) bindImageWithFallback(labImage, [card.thumbnail_url, card.preview_url].filter((url) => url !== card.image_url), { emptyAlt: styleName });
@@ -7911,7 +7914,7 @@ function renderMobileV3ReferenceBoard(project = mobileV3State.currentProject) {
         <div class="v3-mobile-reference-copy">
           <span class="v3-mobile-reference-origin">${isGeneratedReference ? "项目成片" : "用户原图"}</span>
           <strong>${escapeHtml(ref.label || (isGeneratedReference ? "已选成片方向" : "上传参考图"))}</strong>
-          <small>${escapeHtml(mobileV3ShortText(ref.user_note || ref.selection_reason || defaultNote, 68))}</small>
+          <small>${escapeHtml(ref.user_note || ref.selection_reason || defaultNote)}</small>
           <div class="v3-mobile-reference-actions">
             <button type="button" data-mobile-v3-reference-action="remove" data-mobile-v3-reference-id="${escapeHtml(referenceId)}" data-mobile-v3-output-id="${escapeHtml(outputId)}" data-mobile-v3-reference-source="${escapeHtml(isGeneratedReference ? "generated_selected" : "uploaded")}">${removalLabel}</button>
           </div>
@@ -12615,6 +12618,7 @@ function openV2HistoryLightbox(item, index = 0, card = null) {
   openImageLightbox({
     id: item.output_id,
     title: cardPrompt ? cardPrompt.slice(0, 34) : `2.0 历史图片 ${index + 1}`,
+    historyTitle: cardPrompt,
     url: v2HistoryImageUrl(item, { thumbnail: false }),
     downloadUrl: v2ExplicitDownloadUrl(item),
     thumbnailUrl: v2HistoryImageUrl(item),
@@ -13996,6 +14000,7 @@ function openAccountHistoryLightbox(item, index = 0) {
   openImageLightbox({
     id: item.id,
     title: title ? title.slice(0, 34) : `历史图片 ${index + 1}`,
+    historyTitle: title,
     url: accountHistoryImageUrl(item, { thumbnail: false }),
     downloadUrl: v1ExplicitDownloadUrl(item),
     thumbnailUrl: accountHistoryImageUrl(item),
@@ -15165,8 +15170,6 @@ function renderHistory(items) {
     const model = item.model || item.source;
     details.textContent = historyMetaText(item, model);
 
-    const footer = document.createElement("div");
-    footer.className = "output-meta";
     const diagnostics = document.createElement("details");
     diagnostics.className = "output-diagnostics";
     const diagnosticsSummary = document.createElement("summary");
@@ -15182,9 +15185,8 @@ function renderHistory(items) {
     });
 
     preview.addEventListener("click", () => selectHistoryItem(item, card));
-    footer.append(diagnostics);
-    meta.append(prompt, details);
-    card.append(preview, favoriteButton, meta, footer);
+    meta.append(prompt, details, diagnostics);
+    card.append(preview, favoriteButton, meta);
     els.historyGallery.appendChild(card);
   });
   renderHistoryWindowNavigation("v1", els.historyGallery, sortedItems.length, renderLimit);
@@ -15626,6 +15628,7 @@ function openActiveHeroHistorySlide() {
   openImageLightbox({
     id: item.id,
     title: item.title ? item.title.slice(0, 34) : "历史图片",
+    historyTitle: item.title,
     url: item.url,
     downloadUrl: normalizeOriginalDownloadUrl(item.downloadUrl || item.url),
     thumbnailUrl: item.thumbnailUrl || item.url,
@@ -15802,6 +15805,7 @@ function selectHistoryItem(item, card) {
   openImageLightbox({
     id: item.id,
     title: (item.original_prompt || item.prompt) ? (item.original_prompt || item.prompt).slice(0, 34) : "历史图片",
+    historyTitle: item.original_prompt || item.prompt,
     url: item.url,
     downloadUrl: v1ExplicitDownloadUrl(item),
     thumbnailUrl: item.thumbnail_url || item.url,
@@ -15827,11 +15831,12 @@ function selectHistoryItem(item, card) {
   showNotice("历史图片已选中，可以在“继续修改”里生成新版本。", "success");
 }
 
-function openImageLightbox({ id, title, url, downloadUrl, thumbnailUrl, loadedThumbnailUrl, previewUrl, v2Preview = false, v2Review, format, meta, promptText, catalogPreview = false, actions = [] }) {
+function openImageLightbox({ id, title, historyTitle, url, downloadUrl, thumbnailUrl, loadedThumbnailUrl, previewUrl, v2Preview = false, v2Review, format, meta, promptText, catalogPreview = false, actions = [] }) {
   const promptTitle = Boolean(title && !catalogPreview && promptText?.includes(title));
-  globalThis.AlchemyLocale?.preserve(els.lightboxTitle, promptTitle);
+  // The full history caption is private to the viewer. Keep share titles short.
+  globalThis.AlchemyLocale?.preserve(els.lightboxTitle, Boolean(historyTitle) || promptTitle);
   globalThis.AlchemyLocale?.preserve(els.lightboxImage, promptTitle);
-  els.lightboxTitle.textContent = title || "图片预览";
+  els.lightboxTitle.textContent = historyTitle || title || "图片预览";
   els.lightboxImage.alt = title || "放大预览图";
   els.lightboxImage.dataset.fullUrl = url || "";
   const originalDownloadUrl = normalizeOriginalDownloadUrl(downloadUrl || url);
@@ -15865,7 +15870,6 @@ function openImageLightbox({ id, title, url, downloadUrl, thumbnailUrl, loadedTh
   globalThis.AlchemyLocale?.preserve(els.lightboxPromptText, Boolean(fullPrompt) && !catalogPreview);
   els.lightboxPromptText.textContent = fullPrompt || "这张图片没有记录到提示词。";
   if (catalogPreview && fullPrompt) globalThis.AlchemyLocale?.markCaseSummary(els.lightboxPromptText, id);
-  els.lightboxPromptText.scrollTop = 0;
   els.lightboxPromptBtn.disabled = !fullPrompt;
   els.copyPromptBtn.disabled = !fullPrompt;
   setPromptCopyState("复制");
@@ -15876,6 +15880,9 @@ function openImageLightbox({ id, title, url, downloadUrl, thumbnailUrl, loadedTh
   renderLightboxActions([{ label: "分享", tone: "primary", run: shareCurrentLightboxImage }, ...actions]);
   els.imageLightbox.hidden = false;
   document.body.classList.add("modal-open");
+  // Hidden elements have no scroll box. Reset only once the new preview is visible.
+  els.lightboxTitle.scrollTop = 0;
+  els.lightboxInfo.scrollTop = 0;
   els.closeImageLightboxBtn.focus();
 }
 
@@ -16246,14 +16253,17 @@ function showDownloadStartHint(link) {
 function toggleLightboxPrompt() {
   if (els.lightboxPromptBtn.disabled) return;
   els.lightboxPromptPanel.hidden = !els.lightboxPromptPanel.hidden;
+  els.lightboxPromptBtn.setAttribute("aria-expanded", String(!els.lightboxPromptPanel.hidden));
   if (!els.lightboxPromptPanel.hidden) {
-    els.lightboxPromptPanel.scrollIntoView({ block: "nearest" });
+    els.lightboxPromptText.scrollTop = 0;
     els.lightboxPromptText.focus({ preventScroll: true });
   }
 }
 
 function closeLightboxPrompt() {
+  if (els.lightboxPromptPanel.contains(document.activeElement)) els.lightboxPromptBtn.focus({ preventScroll: true });
   els.lightboxPromptPanel.hidden = true;
+  els.lightboxPromptBtn.setAttribute("aria-expanded", "false");
 }
 
 async function copyLightboxPrompt() {

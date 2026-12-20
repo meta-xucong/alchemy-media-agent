@@ -1769,30 +1769,27 @@
       <div class="lightbox-backdrop" data-close-lightbox></div>
       <div class="lightbox-panel">
         <button id="closeImageLightboxBtn" class="modal-close lightbox-close" type="button" aria-label="关闭大图预览" title="关闭">×</button>
-        <div class="lightbox-head">
-          <div>
-            <p class="eyebrow">Preview</p>
-            <h3 id="lightboxTitle">图片预览</h3>
-          </div>
-        </div>
+        <h3 id="lightboxTitle" tabindex="0">图片预览</h3>
         <div class="lightbox-stage">
           <img id="lightboxImage" alt="放大预览图" />
         </div>
+        <div class="lightbox-info" tabindex="0">
+          <small id="lightboxMeta">-</small>
+          <div id="lightboxV2Review" class="lightbox-v2-review" hidden>
+            <p id="lightboxV2ReviewStatus"></p>
+            <details id="lightboxV2ReviewDetails" class="v2-review-details" hidden>
+              <summary>查看审核原因</summary>
+              <p id="lightboxV2ReviewReason"></p>
+            </details>
+          </div>
+        </div>
         <div class="lightbox-foot">
-          <button id="lightboxPromptBtn" class="prompt-trigger" type="button" disabled>
+          <button id="lightboxPromptBtn" class="prompt-trigger" type="button" aria-controls="lightboxPromptPanel" aria-expanded="false" disabled>
             <span>提示词</span>
-            <small id="lightboxMeta">-</small>
           </button>
           <a id="lightboxDownload" class="download-link" href="#">下载原图</a>
         </div>
         <div id="lightboxActionBar" class="lightbox-action-bar" hidden></div>
-        <div id="lightboxV2Review" class="lightbox-v2-review" hidden>
-          <p id="lightboxV2ReviewStatus"></p>
-          <details id="lightboxV2ReviewDetails" class="v2-review-details" hidden>
-            <summary>查看审核原因</summary>
-            <p id="lightboxV2ReviewReason"></p>
-          </details>
-        </div>
         <div id="lightboxPromptPanel" class="lightbox-prompt-panel" hidden>
           <div class="prompt-card">
             <div class="prompt-card-head">
