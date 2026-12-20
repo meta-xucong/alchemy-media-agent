@@ -48,7 +48,7 @@ def test_recover_selection_without_submitting(client, product, responses, expect
 def test_v3_recovered_run_poll_cannot_start_generation(client):
     client._request.side_effect = [{"operation_id": "op1", "job_id": "job1"}, {"job_id": "job1", "status": "planned"}]
     client.call("alchemy_get_workbench_run", {"product":"v3", "project_id":"p1", "run_id":"op1"})
-    client._request.assert_called_with("GET", "/api/v3/creative-agent/jobs/job1?read_only=true")
+    client._request.assert_called_with("GET", "/api/v3/creative-agent/jobs/job1?read_only=true&view=compact")
 
 
 def test_recover_existing_project_rejects_another_parent(client):

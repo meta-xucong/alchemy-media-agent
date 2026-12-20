@@ -5660,7 +5660,7 @@
     },
     "/api/v3/creative-agent/jobs/{job_id}": {
       "get": {
-        "description": "Keep the project and operation pair. A normal job or full project read can wake previously authorized generation. Do not call generate to poll. Use read_only=true for a passive snapshot.",
+        "description": "Poll the original job with read_only=true&view=compact. This passive view preserves output order, review and settlement state. Omit view for the full response. Keep the project and operation pair. A normal job or full project read can wake previously authorized generation. Do not call generate to poll. Use read_only=true for a passive snapshot.",
         "operationId": "v3_get_jobs_job_id",
         "parameters": [
           {
@@ -5671,6 +5671,16 @@
               "default": false,
               "title": "Read Only",
               "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "view",
+            "required": false,
+            "schema": {
+              "default": "full",
+              "title": "View",
+              "type": "string"
             }
           },
           {

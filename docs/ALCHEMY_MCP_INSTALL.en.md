@@ -69,6 +69,10 @@ Try telling Codex “Use image one as the menu. Keep every item paired with its 
 
 For V3, call `alchemy_upload_asset` with just `file_path` to let Alchemy determine the reference role. For an explicit role, choose a value in the tool's `role.enum`, such as `product_reference` or `style_reference`. Avoid `general` and `auto`. If you get `v3_upload_role_invalid`, fix the upload arguments. No asset or generation was created.
 
+The MCP requests a compact V3 status. After a transient disconnect, incomplete transfer or temporary gateway outage, it may repeat the same read-only lookup once. If it still fails, check `read_failure` and `read_attempts`. Use `alchemy_get_generation` with the original `job_id`, or `alchemy_get_workbench_run` with the original `project_id` and `run_id`. If you have only the submission receipt, recover it with the original `selection_id`. A failed lookup tells you nothing about generation success. Do not resubmit.
+
+For support, record `read_stage` and the `request_id` if present. If the transfer stopped during the body, compare `received_bytes` and `expected_bytes` when available. Wait for `retry_after_seconds` before another lookup when provided. Keep keys and image contents private.
+
 For a new V2 composition or template fill, supply only the references. For an edit, pass the top-level `edit_source_asset_id` to `alchemy_generate_workbench` or `alchemy_v2_create_creative_run`. Use the ready original chosen by the user from this request's list. If the choice is unclear, ask. Never infer the original from list order or automatically resubmit after validation fails.
 
 Pass just one reference list per request. This V2 example shows only the asset arguments. Replace both IDs with the IDs from the upload step.

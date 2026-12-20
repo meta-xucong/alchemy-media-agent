@@ -124,6 +124,8 @@ if (run.status === "completed") {
 
 ### V3 · Project workflow
 
+Poll an accepted job with `GET /api/v3/creative-agent/jobs/{job_id}?read_only=true&view=compact`. This preserves the job ID, output order, review and pending settlement state without starting or resuming generation. For full details, keep `read_only=true` and omit `view`. After a disconnect, respect `Retry-After` and repeat only the original lookup. Do not submit another generation.
+
 Omit `role` when uploading to let Alchemy determine how to use the image. To set a role explicitly, choose a value from the V3 upload schema in OpenAPI, such as `product_reference` or `style_reference`. Sending `general` or `auto` returns HTTP 400 with `v3_upload_role_invalid`. Fix `body.role` before uploading again. No asset or generation was created.
 
 To edit an existing design or adapt it to several formats, upload the original and include its ID in `uploaded_asset_ids` for this job, or explicitly select the original in your project. The code `source_image_required` means planning stopped before any image request was sent. Keep the receipt and do not resubmit automatically. Supply the original or ask for a new design from scratch, then confirm with the user before starting a new task with a new key. Multiple new images of the same subject need no upload.

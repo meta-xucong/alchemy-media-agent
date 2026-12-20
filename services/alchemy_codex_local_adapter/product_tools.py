@@ -1,26 +1,26 @@
 """Thin, authenticated calls to the existing V3 HTTP product endpoints.
 
-No service/store/provider imports, automatic retries or alternate billing path.
+No service/store/provider imports, write retries or alternate billing path.
 """
 from __future__ import annotations
 
 import base64
-from http.client import HTTPException as HTTPClientError
 import json
 import os
 from pathlib import Path
 import re
 from typing import Any
-from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode, urlsplit
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
+from .mcp_http import request_json
+
 if __package__ == "alchemy_api_mcp":
     from .alchemy_settlement import with_settlement
-    from .alchemy_v3_wire import UPLOAD_ROLES
+    from .alchemy_v3_wire import UPLOAD_ROLES, compact_product as _compact
 else:
     from alchemy_settlement import with_settlement
-    from alchemy_v3_wire import UPLOAD_ROLES
+    from alchemy_v3_wire import UPLOAD_ROLES, compact_product as _compact
 
 API = "/api/v3/creative-agent"
 MAX_UPLOAD_BYTES = 16 * 1024 * 1024  # V3 asset limit shared with Render Bridge references.
@@ -65,7 +65,7 @@ class ProductToolError(ValueError):
     def __init__(self, code: str, *, http_status: int | None = None, outcome_unknown: bool = False):
         super().__init__(code)
         self.code, self.http_status, self.outcome_unknown = code, http_status, outcome_unknown
-        self.context: dict[str, str] = {}
+        self.context: dict[str, Any] = {}
 
     def as_dict(self) -> dict:
         result = {"code": self.code, "automatic_retry": False, **self.context}
@@ -80,6 +80,11 @@ class ProductToolError(ValueError):
         elif self.code == "v3_upload_role_invalid":
             result.update(field="role", allowed_roles=list(UPLOAD_ROLES),
                           instruction="Omit role for automatic handling or choose one of the allowed V3 roles.")
+        elif "retry_after_seconds" in self.context:
+            result["instruction"] = "Wait retry_after_seconds, then use alchemy_get_generation with the same identifiers."
+        elif self.context.get("read_failure") and self.context["read_failure"] != "http_error":
+            result["instruction"] = ("The status read failed. Use alchemy_get_generation again with the same "
+                                     "identifiers. Do not submit a new generation.")
         return result
 
 
@@ -104,46 +109,6 @@ def _validate(value: Any, schema: dict) -> None:
         valid = schema.get("minimum", value) <= value <= schema.get("maximum", value)
     if not valid or ("enum" in schema and value not in schema["enum"]):
         raise ProductToolError("product_tool_invalid_arguments")
-
-
-# Copy existing product facts only. No new scores, decisions, IDs or state mapping.
-# In particular raw metadata, Brain prompts, provider receipts and local paths do not escape.
-_FIELDS = frozenset("""
-project project_id title primary_template_id job_ids job_id status state operation_id current_operation
-terminal pending created_at updated_at metadata candidates asset_series selected_result job_status
-asset_id filename mime_type size_bytes role content_sha256 output_id candidate_id selected
-selected_candidate_ids selected_asset_ids selected_output_ids selected_output_refs output_ref_id
-items review_items project_outputs project_output_counts project_review_counts total limit has_more next_cursor
-final_delivery final_delivery_status automatic_delivery_available manual_confirmation_required
-final_delivery_output_count delivery_gate_applies partial_delivery recommended_output_ids recommendation
-post_generation_review review_status verification_state certification_state public_delivery_state
-quality_assessment quality_failure evidence_state review_reason mode real_pixel_review_attempted
-real_pixel_review_certified review_evidence_receipt_status selection_status selection_held hold_reason
-continuation_available selected_template_id template_id generation_lifecycle_failure failure_family
-failure_category failure_code retry_allowed provider_request_started background_planning_started
-background_planning_pending next_actions id code error
-""".split())
-_LINKS = frozenset({"download_url", "preview_url", "thumbnail_url", "content_url", "upload_url"})
-_LINK_PATTERN = re.compile(r"^/api/v3/creative-agent/(outputs|uploads)/[A-Za-z0-9_-]+/(download|preview|thumbnail|content)$")
-
-
-def _compact(value: Any) -> Any:
-    if isinstance(value, list):
-        return [_compact(item) for item in value]
-    if not isinstance(value, dict):
-        return value
-    result = {}
-    for key, item in value.items():
-        if key in _LINKS:
-            if isinstance(item, str) and _LINK_PATTERN.fullmatch(item):
-                result[key] = item
-        elif key in {"project_output_counts", "project_review_counts"} and isinstance(item, dict):
-            result[key] = {k: v for k, v in item.items() if re.fullmatch(_ID["pattern"], k) and type(v) is int}
-        elif key == "error" and not isinstance(item, dict):
-            continue  # Never echo an unstructured exception containing paths/secrets.
-        elif key in _FIELDS:
-            result[key] = _compact(item)
-    return result
 
 
 class _NoRedirect(HTTPRedirectHandler):
@@ -183,32 +148,9 @@ class ProductTools:
         })
         if submission_id:
             request.add_header("Idempotency-Key", submission_id)
-        try:
-            with self._opener.open(request, timeout=30) as response:
-                raw = response.read(MAX_RESPONSE_BYTES + 1)
-            if len(raw) > MAX_RESPONSE_BYTES:
-                raise ValueError("response limit")
-            result = json.loads(raw.decode("utf-8"))
-            if not isinstance(result, dict):
-                raise ValueError("response shape")
-            return result
-        except HTTPError as exc:
-            code = "product_api_http_error"
-            try:
-                body = json.loads(exc.read(65536).decode("utf-8"))
-                detail = body.get("detail", body) if isinstance(body, dict) else {}
-                original_code = detail.get("code", detail.get("error_code")) if isinstance(detail, dict) else None
-                if isinstance(original_code, str) and re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{0,95}", original_code) and self._token not in original_code:
-                    code = original_code
-            except (ValueError, OSError):
-                pass
-            finally:
-                exc.close()
-            raise ProductToolError(code, http_status=exc.code,
-                                   outcome_unknown=method != "GET" and (exc.code >= 500 or exc.code == 408)) from None
-        except (URLError, OSError, ValueError, HTTPClientError) as exc:
-            code = "product_api_unavailable" if isinstance(exc, (URLError, OSError, HTTPClientError)) else "product_api_response_invalid"
-            raise ProductToolError(code, outcome_unknown=method != "GET") from None
+        return request_json(self._opener, request, timeout=30, limit=MAX_RESPONSE_BYTES,
+                            error_type=ProductToolError, token=self._token,
+                            invalid_code="product_api_response_invalid")
 
     def call(self, name: str, arguments: Any) -> dict:
         schema = next((s["inputSchema"] for s in PRODUCT_TOOL_SCHEMAS if s["name"] == name), None)
@@ -253,8 +195,9 @@ class ProductTools:
                     raise ProductToolError("product_tool_invalid_arguments")
                 else:
                     path = f"/jobs/{args['job_id']}" if "job_id" in args else f"/projects/{args['project_id']}"
-                    result = self._request("GET", path + "?read_only=true")
-                    if "job_id" in args and result.get("job_id") not in (None, args["job_id"]):
+                    query = "?read_only=true&view=compact" if "job_id" in args else "?read_only=true"
+                    result = self._request("GET", path + query)
+                    if "job_id" in args and result.get("job_id") != args["job_id"]:
                         raise ProductToolError("workbench_run_id_mismatch")
             elif name == "alchemy_list_outputs":
                 result = self._request("GET", "/project-outputs?" + urlencode({

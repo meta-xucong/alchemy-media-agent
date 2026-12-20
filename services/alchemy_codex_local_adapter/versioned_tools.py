@@ -20,6 +20,8 @@ from urllib.parse import urlencode, urlsplit
 from uuid import uuid4
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
+from .mcp_http import request_json
+
 if __package__ == "alchemy_api_mcp":
     from .alchemy_settlement import with_settlement
 else:
@@ -206,7 +208,7 @@ class VersionedToolError(ValueError):
         self.code = code
         self.http_status = http_status
         self.outcome_unknown = outcome_unknown
-        self.context: dict[str, str] = {}
+        self.context: dict[str, Any] = {}
 
     def as_dict(self) -> dict[str, Any]:
         result: dict[str, Any] = {"code": self.code, "automatic_retry": False, **self.context}
@@ -241,6 +243,11 @@ class VersionedToolError(ValueError):
                                      "output_id and rendition=original. Do not generate again.")
         elif self.http_status == 401:
             result["instruction"] = "Use a valid Alchemy API key or existing account session."
+        elif "retry_after_seconds" in self.context:
+            result["instruction"] = "Wait retry_after_seconds, then use alchemy_get_workbench_run with the same identifiers."
+        elif self.context.get("read_failure") and self.context["read_failure"] != "http_error":
+            result["instruction"] = ("Retry alchemy_get_workbench_run with the original project_id and run_id "
+                                     "or the original selection_id. Do not submit a new generation.")
         return result
 
 
@@ -350,30 +357,9 @@ class VersionedTools:
         request = Request(self.base_url + path, data=data, method=method, headers={"Accept": "application/json", "Content-Type": "application/json", "Authorization": "Bearer " + self._token})
         if submission_id is not None:
             request.add_header("Idempotency-Key", submission_id)
-        try:
-            with self._opener.open(request, timeout=timeout) as response:
-                raw = response.read(MAX_RESPONSE_BYTES + 1)
-            if len(raw) > MAX_RESPONSE_BYTES:
-                raise ValueError("response limit")
-            result = json.loads(raw.decode("utf-8"))
-            if not isinstance(result, dict):
-                raise ValueError("response shape")
-            return result
-        except HTTPError as exc:
-            code = "product_api_http_error"
-            try:
-                body = json.loads(exc.read(65536).decode("utf-8"))
-                detail = body.get("detail", body) if isinstance(body, dict) else {}
-                original = detail.get("code", detail.get("error_code")) if isinstance(detail, dict) else None
-                if isinstance(original, str) and re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{0,95}", original):
-                    code = original
-            except (ValueError, OSError):
-                pass
-            finally:
-                exc.close()
-            raise VersionedToolError(code, http_status=exc.code, outcome_unknown=method != "GET" and (exc.code >= 500 or exc.code == 408)) from None
-        except (URLError, OSError, ValueError, HTTPClientError):
-            raise VersionedToolError("product_api_unavailable", outcome_unknown=method != "GET") from None
+        return request_json(self._opener, request, timeout=timeout, limit=MAX_RESPONSE_BYTES,
+                            error_type=VersionedToolError, token=self._token,
+                            invalid_code="product_api_unavailable")
 
     def _read_workbench_image(self, args: dict[str, Any]) -> dict[str, Any]:
         if args.get("rendition") == "both":
@@ -863,7 +849,11 @@ class VersionedTools:
                 raise VersionedToolError("workbench_run_id_mismatch")
             return result
         self._receipt_id(job_id)
-        job = self._request("GET", f"{_V3_PATH}/jobs/{job_id}?read_only=true")
+        try:
+            job = self._request("GET", f"{_V3_PATH}/jobs/{job_id}?read_only=true&view=compact")
+        except VersionedToolError as exc:
+            exc.context.update(job_id=job_id)
+            raise
         self._check_v3_binding(job, project_id, run_id, job_id)
         if job.get("job_id") != job_id:
             raise VersionedToolError("workbench_run_id_mismatch")
@@ -1089,6 +1079,8 @@ class VersionedTools:
                 self._receipt_id(result.get("id"))
                 result = {**result, "selection_id": v1_key}
         except VersionedToolError as exc:
+            if name == "alchemy_get_workbench_run" and args["product"] == "v3":
+                exc.context.update(product="v3", **{k: args[k] for k in ("project_id", "selection_id") if k in args})
             if v1_key:
                 field = "session_selection_id" if name == "alchemy_v1_create_session" else "selection_id"
                 exc.context.update(product="v1", **{field:v1_key})

@@ -120,12 +120,12 @@ def test_creation_matches_web_auto_generate_and_preserves_user_text():
 @pytest.mark.parametrize("operation,args,url", [
     ("alchemy_create_project", {"user_goal": "goal"}, "/projects"),
     ("alchemy_get_generation", {"project_id": "p1"}, "/projects/p1?read_only=true"),
-    ("alchemy_get_generation", {"job_id": "job1"}, "/jobs/job1?read_only=true"),
+    ("alchemy_get_generation", {"job_id": "job1"}, "/jobs/job1?read_only=true&view=compact"),
     ("alchemy_list_outputs", {"project_id": "p1"}, "/project-outputs?project_id=p1&compact=true&limit=60"),
     ("alchemy_select_outputs", {"project_id": "p1", "job_id": "job1", "selected_output_ids": ["out1"]}, "/projects/p1/jobs/job1/select"),
 ])
 def test_each_tool_calls_only_its_existing_endpoint(operation, args, url):
-    c, opener = client({"status": "generated", "metadata": {"selection_held": True, "hold_reason": "output_unavailable"}})
+    c, opener = client({"job_id": "job1", "status": "generated", "metadata": {"selection_held": True, "hold_reason": "output_unavailable"}})
     result = c.call(operation, args)
     assert len(opener.calls) == 1
     assert opener.calls[0].full_url == "https://alchemy.example" + tools.API + url
@@ -283,7 +283,7 @@ def test_product_adapter_has_no_business_backend_dependencies():
     import inspect
     tree = ast.parse(inspect.getsource(tools))
     imported = {n.module.split(".")[0] for n in ast.walk(tree) if isinstance(n, ast.ImportFrom) and n.module}
-    assert imported <= {"__future__", "http", "pathlib", "typing", "urllib", "alchemy_settlement", "alchemy_v3_wire"}
+    assert imported <= {"__future__", "http", "pathlib", "typing", "urllib", "alchemy_settlement", "alchemy_v3_wire", "mcp_http"}
     import alchemy_v3_wire
     assert not any(isinstance(n, ast.ImportFrom) for n in ast.walk(ast.parse(inspect.getsource(alchemy_v3_wire))))
     # The shared wire contract must also be usable on its own in the public zip.

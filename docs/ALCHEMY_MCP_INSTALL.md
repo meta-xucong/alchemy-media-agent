@@ -67,6 +67,10 @@ Codex 使用 `alchemy_get_workbench_run` 查询同一任务。V3 要同时传回
 
 V3 上传用 `alchemy_upload_asset`。通常只传 `file_path`，省略 `role` 让系统判断用途。明确指定时，从工具的 `role.enum` 中选择，例如 `product_reference` 或 `style_reference`。`general` 和 `auto` 都不是角色。收到 `v3_upload_role_invalid` 时请修正上传参数，此时没有创建素材或提交生图。
 
+查询 V3 任务时，MCP 优先读取精简状态。遇到短暂断线、响应截断或网关暂时不可用时，最多再读取同一条只读地址一次。若仍失败，查看 `read_failure` 和 `read_attempts`，用原 `job_id` 调用 `alchemy_get_generation`，或用原 `project_id` 和 `run_id` 调用 `alchemy_get_workbench_run`。只有提交凭据时用原来的 `selection_id` 找回。查询失败无法证明生图失败，请勿重提交。
+
+排查时记录 `read_stage` 和可用的 `request_id`。若在接收正文时中断，可对比 `received_bytes` 和 `expected_bytes`。有 `retry_after_seconds` 时请等够指定秒数再查。无需分享密钥或图片内容。
+
 V2 新作或模板填充只需提供参考图。若用户要直接修改某张已有图片，请在 `alchemy_generate_workbench` 或 `alchemy_v2_create_creative_run` 的顶层传 `edit_source_asset_id`，指向本次素材列表里用户指定的就绪原图。不要按顺序猜测，选择不明时先询问。收到原图校验错误后停止，不自动重提。
 
 一次只用一种素材列表。V2 的两图示例只展示素材参数，请换成实际上传编号。

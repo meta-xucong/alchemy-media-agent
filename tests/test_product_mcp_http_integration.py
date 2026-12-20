@@ -108,6 +108,34 @@ def test_old_generation_names_accept_explicit_keys_and_never_wake_on_lookup(nati
     assert len(native.pending) == 1
 
 
+def test_v3_compact_view_is_passive_and_preserves_settlement_and_failures(native, monkeypatch):
+    from alchemy_settlement import with_settlement
+    import json
+    async def owner(*a):
+        return 101
+    monkeypatch.setattr(native.main, "_require_v3_job_read_visible", owner)
+    monkeypatch.setattr(native.handlers, "get_job", lambda *a: pytest.fail("active read"))
+    monkeypatch.setattr(native.main, "_recover_v3_planned_auto_generation", lambda *a: pytest.fail("activation"))
+    query = API + "/jobs/job_a"
+    data = {"job_id":"job_a", "status":"planned", "metadata":{
+        "project_id":"p", "operation_id":"op", "delivery_settling":True,
+        "image_billing":{"status":"pending", "resume_required":True, "private_balance":123},
+        "generation_lifecycle_failure":{"owner":"v3_product_api_runtime", "failure_code":"source_image_required",
+            "status":"blocked", "failure_family":"capability_activation","provider_request_started":False},
+        "post_generation_review":{"quality_assessment":"pass"}, "internal_plan":"z"*775827},
+        "asset_series":[{"asset_id":"a", "output_id":"o", "download_url":API + "/outputs/o/download"}]}
+    monkeypatch.setattr(native.handlers, "read_job_status", lambda j:data)
+    full = native.http.get(query+"?read_only=true").json()
+    assert full == data
+    for suffix in ("?read_only=true&view=compact", "?view=compact"):
+        view = native.http.get(query+suffix).json()
+        assert len(json.dumps(view)) < 2048 and "private_balance" not in str(view)
+        assert view["metadata"]["delivery_settling"] is True
+        assert view["metadata"]["generation_lifecycle_failure"]["owner"] == "v3_product_api_runtime"
+        assert with_settlement("v3", view, _compact(view)) == with_settlement("v3", full, _compact(full))
+    assert not native.pending
+
+
 def test_v3_upload_role_contract_matches_store_and_developer_errors(native):
     from alchemy_creative_agent_3_0.app.product_api.assets import _ROLE_ALIASES
     from alchemy_creative_agent_3_0.app.product_api.contracts import V3AssetUploadCreateRequest

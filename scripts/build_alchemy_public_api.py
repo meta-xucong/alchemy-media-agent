@@ -264,6 +264,8 @@ def operation(method, path, product, source, schemas):
         notes.append("Legacy V1 only. Send the exact original body idempotency_key as UTF-8, unpadded base64url in X-Alchemy-Image-Key. Do not trim or normalize.")
     if method == "GET" and product == "v3" and route == "projects/{project_id}":
         notes.append("Use read_only=true to inspect the project without starting an existing handoff.")
+    if method == "GET" and product == "v3" and route == "jobs/{job_id}":
+        notes.append("Poll the original job with read_only=true&view=compact. This passive view preserves output order, review and settlement state. Omit view for the full response.")
     if cost == "generation":
         notes.append("May incur charges. Do not repeat to recover a lost response.")
     if product == "v1" and route == "sessions/{session_id}/messages":

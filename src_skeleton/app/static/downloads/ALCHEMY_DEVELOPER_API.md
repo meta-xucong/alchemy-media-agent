@@ -124,6 +124,8 @@ if (run.status === "completed") {
 
 ### V3 · 项目式生图
 
+轮询已受理任务时，建议用 `GET /api/v3/creative-agent/jobs/{job_id}?read_only=true&view=compact`。它保留原任务编号、交付顺序、审核和待结算状态，不会启动或恢复生图。需要完整信息时只保留 `read_only=true`。连接中断请只重查原任务，遵守 `Retry-After`，不要再次提交生图。
+
 上传时通常省略 `role` 让系统自动判断用途。指定用途时，请从 OpenAPI 的 V3 上传请求 `role` 枚举中选择，例如 `product_reference` 或 `style_reference`。传入 `general` 或 `auto` 会返回 HTTP 400 和 `v3_upload_role_invalid`。检查 `body.role` 后再上传，此时尚未创建素材或生图任务。
 
 修改已有作品或把原稿适配成多个尺寸时，请上传原图并在本次任务的 `uploaded_asset_ids` 中传入素材编号，或明确选用项目里已有的原图。收到 `source_image_required` 表示规划已停止，尚未发送生图请求。请保留原回执，不要自动重提。补齐原图或明确改为从零创作后，由用户确认再用新键发起新任务。只需同一主题的多张新图时，无需上传原图。
