@@ -331,6 +331,79 @@ def _capture_entry(tmp_path, state, case, *, original=None):
     return state
 
 
+@pytest.mark.parametrize("case", ["general_multi", "general_single"])
+def test_suite_signed_prompts_reach_each_production_outlet(tmp_path, offline_transport, monkeypatch, case):
+    """Exercise the real handoff after planning, with network and generation forbidden."""
+    from alchemy_creative_agent_3_0.app.generation_router.providers import (
+        ProductionImageGenerationProvider, build_provider_generation_request,
+    )
+
+    state = _capture_entry(tmp_path, offline_transport, case)
+    plan = state.record.planning_result
+    provider = ProductionImageGenerationProvider(output_store=SimpleNamespace())
+    monkeypatch.setattr(provider, "_select_provider", lambda assets: "openai_gpt_image")
+    suite = case == "general_multi"
+    assert len(plan.generation_plans) == (3 if suite else 1)
+    for index, lane in enumerate(plan.generation_plans):
+        def one(items):
+            match, = [item for item in items if item.asset_id == lane.asset_id]
+            return match
+
+        request = build_provider_generation_request(
+            asset_spec=one(plan.series_plan.assets), layout_plan=one(plan.layout_plans),
+            prompt_compilation=one(plan.prompt_compilations), condition_plan=one(plan.condition_plans),
+            generation_plan=lane.model_copy(deep=True), job_id=state.record.job_id,
+        )
+        brain = request.metadata["llm_brain"]
+        rows = brain["canonical_provider_prompts"]
+        assert ("user_direction_integrity" not in rows[index]) == suite
+        for bridge in (False, True):
+            monkeypatch.setattr(provider, "_bridge_transport", bridge, raising=False)
+            output = provider.materialize_final_prompt(request, bridge_transport=bridge)
+            assert output.prompt_source == "remote_brain_canonical"
+            assert output.generation_prompt == rows[index]["prompt"]
+            if suite:
+                assert output.prompt_audit["user_direction_semantic_status"] == "source_bound"
+            app_request, _, _ = provider._build_app_request(request)
+            assert app_request.prompt_plan.variables["provider_prompt_source"] == "remote_brain_canonical"
+            assert app_request.prompt_plan.variables["generation_prompt"] == rows[index]["prompt"]
+        if not suite:
+            assert "suite_source_digest" not in brain["audit"]
+            rows[index].pop("user_direction_integrity")
+            assert provider._brain_signed_provider_prompt(request) == ""
+            return
+        assert brain["audit"]["suite_source_digest"] == rows[index]["source_projection_receipt"]["source_digest"]
+        legacy = request.model_copy(deep=True)
+        legacy.metadata["llm_brain"]["audit"].pop("suite_source_digest")
+        assert provider._brain_signed_provider_prompt(legacy) == rows[index]["prompt"]
+
+    for original in (request, legacy):
+        for key, value in (
+            ("variation_mode_binding", {"effective_mode": "creative_exploration"}),
+            ("variation_mode_binding", {"effective_mode": "delivery_suite", "contract_digest": "wrong"}),
+            ("template_id", "other_template"), ("requested_image_count", 2),
+        ):
+            bad = original.model_copy(deep=True)
+            bad.metadata[key] = value
+            assert provider._brain_signed_provider_prompt(bad) == ""
+
+    for change in (
+        lambda b: b.update(fallback_used=True),
+        lambda b: b["audit"].update(brain_source_projection_receipts=["valid", "valid", "invalid"]),
+        lambda b: b["audit"].update(suite_source_digest="0" * 64),
+        lambda b: b["canonical_provider_prompts"].pop(0),
+        lambda b: b["canonical_provider_prompts"].reverse(),
+        lambda b: b["canonical_provider_prompts"][0].update(output_index=True),
+        lambda b: b["canonical_provider_prompts"][-1].update(review_status="rejected"),
+        lambda b: b["canonical_provider_prompts"][-1].update(prompt="   "),
+        lambda b: b["canonical_provider_prompts"][-1].pop("source_projection_receipt"),
+        lambda b: b["canonical_provider_prompts"][-1]["source_projection_receipt"].update(output_index=1),
+    ):
+        bad = request.model_copy(deep=True)
+        change(bad.metadata["llm_brain"])
+        assert provider._brain_signed_provider_prompt(bad) == ""
+
+
 def test_doc290_normal_entry_dispatch_baseline(captured_entry):
     state = captured_entry
     for capture in state.captures:

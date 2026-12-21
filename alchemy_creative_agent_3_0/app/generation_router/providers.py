@@ -67,9 +67,11 @@ from ..visual_assets.body_proportion_evidence_profile import (
     require_current_body_refresh_analysis_context,
 )
 from ..llm_brain.prompt_policy import (
+    V3_BRAIN_SOURCE_PROJECTION_CONTRACT_REV,
     V3_UNIFIED_PROMPT_COMPRESSION_POLICY_REV,
     V3_UNIFIED_PROMPT_TRANSPORT_REQUIRED_SAFE_UTF8_BYTES,
     V3_UNIFIED_PROMPT_TRANSPORT_REQUIRED_HARD_LIMIT_CHARS,
+    validate_brain_source_projection_receipt,
     validate_unified_prompt_record,
 )
 from ..scenario_packs.ecommerce.reference_projection import (
@@ -6583,13 +6585,23 @@ class ProductionImageGenerationProvider(GenerationProvider):
             request,
             llm_brain=llm_brain,
         )
+        audit = llm_brain.get("audit") or {}
+        if not isinstance(audit, dict):
+            return None
+        if "suite_source_digest" in audit or (
+            integrity_required and audit.get("variation_execution_contract_required") is True
+            and audit.get("variation_execution_receipts_signed") is False
+        ):
+            return ProductionImageGenerationProvider._suite_source_record(
+                request, llm_brain, audit, records, output_index,
+            )
         matches = [
             item
             for item in records
             if isinstance(item, dict)
             and type(item.get("output_index")) is int
             and item.get("output_index") == output_index
-            and isinstance(item.get("prompt"), str)
+            and isinstance(item.get("prompt"), str) and item["prompt"].strip()
             and item.get("review_status") == "approved"
             and (
                 not integrity_required
@@ -6601,6 +6613,57 @@ class ProductionImageGenerationProvider(GenerationProvider):
         if len(matches) != 1:
             return None
         return matches[0]
+
+    @staticmethod
+    def _suite_source_record(
+        request: GenerationRequest, brain: dict[str, Any], audit: dict[str, Any],
+        records: list[Any], output_index: int,
+    ) -> dict[str, Any] | None:
+        """Use the same frozen source and lane order accepted by the suite finalizer."""
+        metadata = ProductionImageGenerationProvider._generation_request_metadata(request)
+        count = metadata.get("requested_image_count")
+        if (
+            metadata.get("scenario_id") != "general_creative" or metadata.get("template_id") != "general_template"
+            or type(count) is not int or count != len(records) or not 1 <= output_index <= count
+            or brain.get("llm_used") is not True or brain.get("fallback_used") is not False
+            or audit.get("remote_canonical_provider_prompts_received") is not True
+            or audit.get("brain_source_projection_required") is not True
+            or audit.get("brain_source_projection_contract_version") != V3_BRAIN_SOURCE_PROJECTION_CONTRACT_REV
+            or audit.get("brain_source_projection_receipts") != ["valid"] * count
+        ):
+            return None
+        binding = metadata.get("variation_mode_binding")
+        if count > 1 or binding:
+            if (
+                not isinstance(binding, dict) or binding.get("effective_mode") != "delivery_suite"
+                or not binding.get("contract_digest")
+                or binding["contract_digest"] != audit.get("variation_execution_contract_digest")
+                or audit.get("variation_execution_contract_required") is not True
+                or audit.get("variation_execution_receipts_signed") is not False
+            ):
+                return None
+        digest = audit.get("suite_source_digest")
+        if "suite_source_digest" not in audit:
+            # Earlier frozen suites stored per-row validity plus a mode binding,
+            # but no separate copy of the common source digest in the audit.
+            if count < 2:
+                return None
+            first = records[0].get("source_projection_receipt") if isinstance(records[0], dict) else None
+            digest = first.get("source_digest") if isinstance(first, dict) else None
+        for position, row in enumerate(records, 1):
+            if (
+                not isinstance(row, dict) or type(row.get("output_index")) is not int
+                or row["output_index"] != position or row.get("review_status") != "approved"
+                or not isinstance(row.get("prompt"), str) or not row["prompt"].strip()
+            ):
+                return None
+            valid, _ = validate_brain_source_projection_receipt(
+                row, required=True, expected_digest=digest,
+                expected_output_index=position, expected_requested_image_count=count,
+            )
+            if not valid or not validate_unified_prompt_record(row, required=True)[0]:
+                return None
+        return records[output_index - 1]
 
     @staticmethod
     def _valid_user_direction_integrity(value: Any) -> dict[str, Any] | None:
@@ -6643,6 +6706,13 @@ class ProductionImageGenerationProvider(GenerationProvider):
     @staticmethod
     def _brain_user_direction_integrity(request: GenerationRequest) -> dict[str, Any]:
         record = ProductionImageGenerationProvider._brain_canonical_provider_record(request)
+        if (
+            record and record.get("source_projection_receipt") and not record.get("user_direction_integrity")
+            and ProductionImageGenerationProvider._brain_user_direction_integrity_required(
+                request, llm_brain=request.metadata["llm_brain"],
+            )
+        ):
+            return {"status": "source_bound"}
         integrity = ProductionImageGenerationProvider._valid_user_direction_integrity(
             record.get("user_direction_integrity") if isinstance(record, dict) else None
         )

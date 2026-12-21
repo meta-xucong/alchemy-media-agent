@@ -1357,6 +1357,9 @@ class V3LLMBrainAdapter:
                     else None
                 ),
                 "brain_source_projection_receipts": brain_source_projection_receipts,
+                # Carry the source verified above to the provider. The suite
+                # schema intentionally omits a second user-direction receipt.
+                **({"suite_source_digest": expected_source_digest} if suite and brain_source_projection_required else {}),
                 "canonical_provider_prompt_provider": self.provider.provider,
                 "canonical_provider_prompt_model": self.provider.model,
                 "variation_execution_contract_required": variation_execution_contract is not None,
