@@ -1,4 +1,5 @@
 """General suite continuation: plans are not observations."""
+import json
 from types import SimpleNamespace as NS
 
 import pytest
@@ -214,8 +215,8 @@ def test_real_finalizer_routes_locks_and_unused_directions(brief, axis, changes)
                           template_id="general_template", requested_image_count=2, metadata={
         "canonical_prompt_context": {"delivery_suite_continuation": True, "delivery_suite_generated_anchor": True,
                                      "retained_variation_history": past, "variation_execution_contract": contract}})
-    assert "first_continuation_shot" in build_remote_payload(req)
-    assert "first_continuation_shot" in build_anthropic_structured_output(req)[1]["schema"]["required"]
+    assert "first_continuation_shot" not in build_anthropic_structured_output(req)[1]["schema"]["required"]
+    assert "actual prior frames" in json.loads(build_remote_payload(req))["remote_response_contract"]
     adapter = V3LLMBrainAdapter(provider=NS(provider="test", model="offline"))
     rows = [{"output_index": i, "review_status": "approved", "prompt": f"Use {value}. {brief}",
              "retained_variation_elements": [{"axis": axis, "value": value}] if axis else [],
@@ -231,6 +232,53 @@ def test_real_finalizer_routes_locks_and_unused_directions(brief, axis, changes)
         rows[0]["retained_variation_elements"][0]["value"] = past["used"][axis][0]
     else:
         data["first_continuation_shot"]["baseline"] = "invented lock"
+    # A stale shot label cannot invalidate a usable prompt or become pixel evidence.
+    signed, _ = adapter._validate_finalizer_response(req, data, {}, 1)
+    assert [p.prompt for p in signed] == [row["prompt"] for row in rows]
+
+
+def test_locked_first_batch_needs_prompts_not_duplicated_creative_checklists():
+    brief = "Keep the sign in front, the panel at 25-30%, and the same upper-thigh crop in both images."
+    history = {"mode": MODE, "used": {}}
+    plan = {"variation_mode": MODE, "metadata": {"retained_variation_history": history}}
+    contract = bind_suite(plan, brief).metadata["variation_execution_contract"]
+    context = {"variation_execution_contract": contract, "retained_variation_history": history,
+               "variation_execution_semantic_evidence_required": True}
+    req = BrainRunRequest(user_input=brief, stage="provider_prompt_finalize", scenario_id="general_creative",
+                          template_id="general_template", requested_image_count=2, metadata={
+        "require_lossless_user_direction": True, "canonical_prompt_context": context})
+    adapter = V3LLMBrainAdapter(provider=NS(provider="test", model="offline"))
+    rows = [{"output_index": i, "review_status": "approved", "prompt": f"{brief} {action}.",
+             "variation_execution_receipt": {"contract_version": contract["contract_version"],
+                "contract_digest": contract["contract_digest"], "output_index": i,
+                "status": "approved", "owner": "remote_v3_llm_brain"}}
+            for i, action in enumerate(("Smiling", "Waving"), 1)]
+    data = {"canonical_provider_prompts": rows}
+    signed, audit = adapter._validate_finalizer_response(req, data, {}, 1)
+    assert not audit["variation_execution_semantic_evidence_required"]
+    assert all(brief in p.prompt for p in signed)
+    rows[0]["retained_variation_elements"] = "malformed"
+    rows[1]["variation_execution_receipt"]["semantic_variation_axes"] = ["pose", "detail"]
+    adapter._validate_finalizer_response(req, data, {}, 1)
+    payload = json.loads(build_remote_payload(req))
+    schema = payload["return_schema"]["canonical_provider_prompts"][0]
+    assert "user_direction_integrity" not in schema and "retained_variation_elements" not in schema
+    assert "semantic_variation_axes" not in schema["variation_execution_receipt"]
+    assert "explicit" in payload["remote_response_contract"]
+    short = "  月光下的海面，前景一艘白帆船。  "
+    rows[0].update(prompt=short, prompt_status="complete", semantic_coverage="complete")
+    signed, _ = adapter._validate_finalizer_response(req, data, {}, 1)
+    assert signed[0].prompt == short
+    for bad in (rows[:1], rows[::-1], [rows[0], dict(rows[1], prompt="")]):
+        with pytest.raises(BrainPromptContractInvalid) as caught:
+            adapter._validate_finalizer_response(req, {"canonical_provider_prompts": bad}, {}, 1)
+        assert caught.value.validation_issue in {"output_count", "output_index", "prompt"}
+    recovery = req.model_copy(deep=True)
+    recovery.metadata["canonical_prompt_signoff_recovery"] = {
+        "validation_issue": "prompt", "output_index": 2, "attempt": 1, "same_frozen_context": True,
+    }
+    assert "Correct prompt for output 2" in json.loads(build_remote_payload(recovery))["remote_response_contract"]
+    rows[0]["variation_execution_receipt"]["contract_digest"] = "0" * 64
     with pytest.raises(BrainPromptContractInvalid):
         adapter._validate_finalizer_response(req, data, {}, 1)
 

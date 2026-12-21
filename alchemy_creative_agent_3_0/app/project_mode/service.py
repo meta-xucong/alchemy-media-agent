@@ -14365,6 +14365,8 @@ class V3ProjectModeService:
         )
         if certified:
             certification_state = "certified"
+        elif public_delivery_state == "ready" and canonical_final_output_ids and output_id in canonical_final_output_ids:
+            certification_state = "advisory"
         elif review_status == "manual_review" or public_delivery_state == "withheld_manual_confirmation":
             certification_state = "manual_confirmation_required"
         elif review_mode or public_delivery_state not in {"", "not_evaluated"}:

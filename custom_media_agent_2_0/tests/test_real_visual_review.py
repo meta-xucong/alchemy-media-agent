@@ -34,6 +34,33 @@ def job(tmp_path, monkeypatch):
                     created_at=now, updated_at=now)
 
 
+@pytest.mark.parametrize("stage", ["baseline", "vision"])
+def test_optional_review_outage_preserves_published_job(job, monkeypatch, stage):
+    from app.services import generation
+    pending = review_image_job(job)
+    saved = []
+    monkeypatch.setattr(generation.repository, "get_image_job", lambda key: pending)
+    monkeypatch.setattr(generation.repository, "save_image_job", lambda value: saved.append(value) or value)
+    monkeypatch.setattr(generation, "persist_image_job_history", lambda value: None)
+    monkeypatch.setattr(generation.task_queue, "persist_claimed_operation", lambda op, **kwargs: op())
+    def fail(*args):
+        raise RuntimeError("offline reviewer unavailable")
+    if stage == "baseline":
+        monkeypatch.setattr(generation, "review_image_job", fail)
+        result = generation._save_job_unfenced(job)
+    else:
+        async def fail_vision(*args):
+            fail()
+        monkeypatch.setattr(vision, "review_generated_job", fail_vision)
+        result = asyncio.run(generation.finish_image_review(pending))
+    assert saved == [result] and result.status == "completed"
+    assert result.outputs[0].output_id == job.outputs[0].output_id
+    assert result.outputs[0].review.analysis_mode == "vision_unavailable"
+    assert result.outputs[0].review.decision != "pass"
+    assert asyncio.run(generation.finish_image_review(result)) is result
+    assert len(saved) == 1
+
+
 def install_response(monkeypatch, handler):
     original = httpx.AsyncClient
     monkeypatch.setattr(vision, '_http_client', lambda timeout: original(transport=httpx.MockTransport(handler), timeout=timeout))

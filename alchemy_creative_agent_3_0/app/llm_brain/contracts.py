@@ -441,7 +441,7 @@ class BrainCanonicalProviderPrompt(V3BaseModel):
         # text.  Exact whitespace belongs to the Brain receipt and must reach
         # the Provider unchanged.
         text = str(value or "")
-        if len(" ".join(text.split())) < 24:
+        if not text.strip():
             raise ValueError("canonical provider prompt is required")
         return text
 

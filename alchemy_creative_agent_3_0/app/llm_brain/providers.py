@@ -145,6 +145,11 @@ class BrainTransportTimeoutError(BrainProviderError):
 class BrainPromptContractInvalid(BrainProviderError):
     """The remote Brain returned a malformed canonical provider-prompt contract."""
 
+    def __init__(self, message: str, *, issue: str = "canonical_provider_prompts", index: int | None = None):
+        super().__init__(message)
+        self.validation_issue = issue
+        self.output_index = index
+
 
 class BrainCreativeExplorationSignoffInvalid(BrainPromptContractInvalid):
     def __init__(self, reason: str, *, output_index: int | None = None) -> None:

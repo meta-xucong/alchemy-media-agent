@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from datetime import datetime, timezone
 
 from app.config import settings
@@ -13,7 +14,7 @@ from app.providers.images import (
 from app.repositories import repository
 
 from app.repositories.memory import utc_now
-from app.schemas import CreateImageJobRequest, ImageJob, ImageOutput, normalize_run_output
+from app.schemas import CreateImageJobRequest, ImageJob, ImageOutput, ImageReviewDecision, normalize_run_output
 from app.services.ids import new_id
 from app.services.image_history import persist_image_job_history
 from app.services.intent_integrity import preflight_prompt_integrity
@@ -370,6 +371,26 @@ async def create_image_job(
         raise
 
 
+def _review_unavailable(job: ImageJob, error: Exception) -> ImageJob:
+    """Close only missing or pending annotations. Never change pixels or retry generation."""
+    logging.getLogger(__name__).warning("Optional review unavailable job=%s type=%s", job.job_id, type(error).__name__)
+    outputs = []
+    for output in job.outputs:
+        review = output.review
+        if review and review.analysis_mode != "vision_pending":
+            outputs.append(output)
+            continue
+        if review is None:
+            review = ImageReviewDecision(review_id=new_id("review"), output_id=output.output_id,
+                                         decision="needs_review", created_at=utc_now())
+        unavailable = review.model_copy(update={
+            "analysis_mode": "vision_unavailable", "score": None, "failure_code": "review_unavailable",
+            "decision": "needs_review" if review.decision == "pass" else review.decision,
+        })
+        outputs.append(output.model_copy(update={"review": unavailable}))
+    return job.model_copy(update={"outputs": outputs})
+
+
 async def finish_image_review(job: ImageJob) -> ImageJob:
     """Review already published pixels outside the claim-fenced write lock."""
     if job.status != "completed" or not any(output.review and output.review.analysis_mode == "vision_pending" for output in job.outputs):
@@ -377,7 +398,13 @@ async def finish_image_review(job: ImageJob) -> ImageJob:
     from app.services.visual_review_agent import review_generated_job
 
     task_queue.ensure_current_claim()
-    reviewed = await review_generated_job(job)
+    try:
+        reviewed = await review_generated_job(job)
+    except task_queue.StaleTaskClaim:
+        raise
+    except Exception as exc:
+        task_queue.ensure_current_claim()
+        reviewed = _review_unavailable(job, exc)
 
     def persist_review():
         current = repository.get_image_job(job.job_id)
@@ -653,7 +680,14 @@ def _save_job_unfenced(job: ImageJob) -> ImageJob:
     current = repository.get_image_job(job.job_id)
     if current is not None and current.status == "cancelled":
         return current
-    reviewed = review_image_job(job)
+    try:
+        reviewed = review_image_job(job)
+    except task_queue.StaleTaskClaim:
+        raise
+    except Exception as exc:
+        if job.status != "completed" or not job.outputs:
+            raise
+        reviewed = _review_unavailable(job, exc)
     saved = repository.save_image_job(reviewed)
     persist_image_job_history(saved)
     return saved

@@ -191,6 +191,8 @@ def test_doc136_one_shot_malformed_finalizer_uses_same_frozen_context_recovery(m
         "contract_version": "v3_canonical_prompt_signoff_recovery_v1",
         "attempt": 1,
         "same_frozen_context": True,
+        "validation_issue": "output_count",
+        "output_index": None,
     }
     audit = result.metadata["llm_brain"]["audit"]
     assert audit["canonical_prompt_signoff_recovery_attempted"] is True

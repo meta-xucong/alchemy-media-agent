@@ -78,12 +78,8 @@ GATE_A_BASELINE = {
     },
     "general_multi": {
         "plan": (21480, 14997, 40889, "ecdbd662d76ec05779756a33d5cc9828b5b60b441c37234eb76178d07742bd74"),
-        # DOC323 remeasured the current per-output variation receipt schema.
-        # Later source-projection and variation-contract closures changed the
-        # deterministic schema shape; keep the current digest as the Gate A
-        # comparison point while the semantic axes/purpose remain asserted
-        # below.
-        "provider_prompt_finalize": (5359, 65281, 88469, "b6f511dfdca41066785c33d8fdc45b2bfd93eb7fc4af362d12189ce3804568d2"),
+        # General suites bind the frozen plan once through the source receipt.
+        "provider_prompt_finalize": (5359, 65281, 88469, "b3b3454fafa7343de06e987b6fa85b6f4c552235eb9761ffba0c223d042912a4"),
     },
     "professional_ecommerce": {
         # E37 extends the selection role description for two-source compositions.
@@ -247,6 +243,10 @@ def offline_transport(monkeypatch, tmp_path):
         # Reuse the legal response fixture, but never replace provider.run or
         # adapter validation with that double. The response crosses real SSE.
         response = state.reply_fixture.run(state.active_request)
+        if state.case == "general_multi" and user["stage"] == "provider_prompt_finalize":
+            for row in response["canonical_provider_prompts"]:
+                for field in ("variation_execution_receipt", "user_direction_integrity", "retained_variation_elements"):
+                    row.pop(field, None)
         if state.response_script:
             response = state.response_script.pop(0)(response)
         budget = brain_providers._ACTIVE_EXECUTION_BUDGET.get()
@@ -386,14 +386,10 @@ def test_doc290_normal_entry_dispatch_baseline(captured_entry):
         # General Job may only use explicit current uploads or a validated
         # continuity anchor.
         assert state.source_calls == {}
-        receipt_schema = finalizer["return_schema"]["canonical_provider_prompts"][0]["variation_execution_receipt"]
-        assert set(receipt_schema) == {
-            "contract_digest", "contract_version", "output_index", "owner",
-            "semantic_output_purpose", "semantic_variation_axes", "status",
-        }
-        assert receipt_schema["contract_digest"] == context["variation_execution_contract"]["contract_digest"]
-        assert receipt_schema["owner"] == "remote_v3_llm_brain"
-        assert receipt_schema["contract_version"] == "v3_general_variation_execution_v1"
+        schema = finalizer["return_schema"]["canonical_provider_prompts"][0]
+        assert "source_projection_receipt" in schema
+        assert not {"user_direction_integrity", "variation_execution_receipt", "retained_variation_elements"} & schema.keys()
+        assert context["variation_execution_semantic_evidence_required"] is False
 
 
 def test_doc290_original_user_input_is_lossless_at_dispatch(captured_entry):
@@ -419,11 +415,12 @@ def test_doc290_bound_contracts_survive_both_stages(captured_entry):
     for prompt in prompts:
         assert set(schema) <= set(prompt)
         assert prompt["review_status"] == "approved"
-        assert prompt["user_direction_integrity"] == {
-            "contract_version": "v3_user_direction_integrity_v1",
-            "owner": "remote_v3_llm_brain",
-            "status": "preserved",
-        }
+        if state.case != "general_multi":
+            assert prompt["user_direction_integrity"] == {
+                "contract_version": "v3_user_direction_integrity_v1",
+                "owner": "remote_v3_llm_brain",
+                "status": "preserved",
+            }
         for key in (
             "human_naturalness_decision", "reference_channel_ownership_decision",
             "human_developmental_age_decision", "human_developmental_presence_decision",
@@ -445,16 +442,8 @@ def test_doc290_bound_contracts_survive_both_stages(captured_entry):
         assert plan["variation_execution_contract"] == context["variation_execution_contract"]
         assert context["variation_execution_contract_required"] is True
         for prompt in prompts:
-            output = contract.outputs[prompt["output_index"] - 1]
-            assert prompt["variation_execution_receipt"] == {
-                "contract_version": contract.contract_version,
-                "contract_digest": contract.contract_digest,
-                "output_index": prompt["output_index"],
-                "status": "approved",
-                "owner": "remote_v3_llm_brain",
-                "semantic_output_purpose": output.output_purpose,
-                "semantic_variation_axes": list(output.variation_axes),
-            }
+            assert "variation_execution_receipt" not in prompt
+            assert prompt["source_projection_receipt"]["output_index"] == prompt["output_index"]
         assert "doc270_general_source_activation_receipts" not in metadata
         assert "doc270_general_original_source_projection" not in metadata
         assert "doc270_general_command_identity" not in metadata

@@ -3030,6 +3030,10 @@ class ScenarioRuntime:
                                 "attempt": 1,
                                 "same_frozen_context": True,
                                 **(
+                                    {"validation_issue": first_exc.validation_issue, "output_index": first_exc.output_index}
+                                    if isinstance(first_exc, BrainPromptContractInvalid) else {}
+                                ),
+                                **(
                                     {"missing_output_receipt": "human_developmental_presence_decision"}
                                     if missing_presence_receipt
                                     else {}
@@ -3651,7 +3655,9 @@ class ScenarioRuntime:
             "active_shared_capability_ids": list(plan.dependency_order),
             "active_semantic_capability_contracts": semantic_contracts,
             "variation_execution_contract_required": variation_execution_contract_required,
-            "variation_execution_semantic_evidence_required": bool(variation_execution_contract),
+            "variation_execution_semantic_evidence_required": bool(
+                variation_execution_contract and variation_execution_contract.get("mode") != "delivery_suite"
+            ),
             "variation_execution_suite_direction_authoritative": variation_execution_contract_required,
             "final_prompt_semantic_preflight": {
                 "required": bool(semantic_contracts),
@@ -3685,7 +3691,6 @@ class ScenarioRuntime:
             # translates it into complete prompts; local code does not append
             # role or recipe language.
             context["variation_execution_contract"] = variation_execution_contract
-            context["variation_execution_semantic_evidence_required"] = True
             if variation_execution_contract.get("mode") == "delivery_suite":
                 role_plan = request.metadata.get("variation_execution_role_plan") or {}
                 role_metadata = role_plan.get("metadata") or {}
@@ -4922,7 +4927,7 @@ class ScenarioRuntime:
                     contract_version=contract.contract_version,
                     contract_digest=contract.contract_digest,
                 ),
-                "variation_execution_semantic_evidence_required": True,
+                "variation_execution_semantic_evidence_required": contract.mode != "delivery_suite",
             }
         )
         if role_plan_for_binding is not None and hasattr(role_plan_for_binding, "model_dump"):
@@ -6983,7 +6988,7 @@ class ScenarioRuntime:
             projection["variation_execution_requested_image_count"] = (
                 variation_contract.requested_image_count
             )
-            projection["variation_execution_semantic_evidence_required"] = True
+            projection["variation_execution_semantic_evidence_required"] = variation_contract.mode != "delivery_suite"
             raw_mode_binding = raw_cluster.get("variation_mode_binding")
             if not isinstance(raw_mode_binding, dict):
                 raise CapabilityActivationError("general_variation_mode_binding_missing")
@@ -8375,7 +8380,7 @@ class ScenarioRuntime:
             base_metadata["effective_variation_mode"] = variation_contract.mode
             base_metadata["variation_mode"] = variation_contract.mode
             base_metadata["continuation_mode"] = variation_contract.mode
-            base_metadata["variation_execution_semantic_evidence_required"] = True
+            base_metadata["variation_execution_semantic_evidence_required"] = variation_contract.mode != "delivery_suite"
             mode_binding = request.metadata.get("variation_mode_binding")
             if isinstance(mode_binding, dict):
                 base_metadata["variation_mode_binding"] = dict(mode_binding)

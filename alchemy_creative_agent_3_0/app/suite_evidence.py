@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import base64
 import json
+from collections.abc import Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
 from io import BytesIO
@@ -17,6 +18,33 @@ from .variation_history import element_key
 MAX_COMPARISONS = 6
 _AXES = ("viewpoint", "camera_angle", "framing", "pose", "gesture", "context")
 _active: ContextVar[tuple[str, ...]] = ContextVar("suite_images", default=())
+
+
+def project_delivery_suite(request, context, contract) -> bool:
+    """Only the General project suite uses pixel history in place of signed shot labels."""
+    history = context.get("retained_variation_history") if isinstance(context, Mapping) else None
+    if request.scenario_id != "general_creative" or request.template_id != "general_template":
+        return False
+    if contract is not None and contract.mode != "delivery_suite":
+        return False
+    # A fresh signed project can have no history at all. Standalone legacy
+    # calls without a frozen source still need their own binding checks.
+    if contract is not None and request.metadata.get("brain_source_projection_required") is True:
+        return True
+    if not isinstance(history, Mapping) or history.get("mode") != "delivery_suite":
+        return False
+    return contract is not None or bool(history.get("delivered_shots")) or not history.get("used")
+
+
+SUITE_INTENT = (
+    "Read the current user's explicit requirements first. Apply requested edits to any quoted source. "
+    "Preserve the resulting subject, literal copy, proportions, placement, crop, negatives and all fixed "
+    "traits in each full prompt. Treat automatic role and axis suggestions as options, never permission "
+    "to undo a user choice. Decide which visual differences serve the brief, even outside those suggestions. "
+    "Keep the same identity, wardrobe, setting and style unless asked otherwise. Compare siblings including "
+    "the first output. If everything is fixed, honor that instead of manufacturing differences. "
+    "Express the resolved direction in the actual prompts, without reporting a variation checklist."
+)
 
 DIRECTION = (
     "Continue the delivered set. Look at the actual prior frames together before choosing each new shot. "

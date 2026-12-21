@@ -11,7 +11,7 @@ from typing import NoReturn
 
 from .context_digest import compact_brand_visual_context
 from ..source_requirements import SOURCE_IMAGE_REQUIRED, has_bound_source
-from ..suite_evidence import DIRECTION
+from ..suite_evidence import DIRECTION, SUITE_INTENT, project_delivery_suite
 from .contracts import (
     BrainCanonicalProviderPrompt,
     BrainImageSetPlan,
@@ -47,27 +47,26 @@ from ..scenario_packs.ecommerce import ecommerce_product_truth_reference_budget
 
 GENERAL_VARIATION_MATERIALIZATION_INSTRUCTIONS = (
     "General multi-output variation is an execution obligation, not metadata. "
-    "For a continuing delivery suite a user instruction fixing any channel across the set takes precedence "
-    "over all variation directions below. Work within remaining freedoms. When prior delivery pixels are "
-    "provided the listed physical axes are alternatives within the assigned purpose. Apply these directions "
-    "to the unlocked changes chosen for that row only. "
+    "For any delivery suite, including its first batch, explicit user instructions take precedence "
+    "over all variation directions below. Automatic axes are alternatives. Apply the following instructions "
+    "only to changes chosen for unlocked traits. "
     "When frozen_render_context.variation_execution_suite_direction_authoritative is true, each row's frozen "
-    "shot-changing axes are an explicit suite request, including output 1 when it is the first row of a "
-    "continuation. Those axes override only directly conflicting baseline camera, framing, or pose wording from the protected source for "
+    "shot-changing axes guide the choice, including output 1 of a continuation. "
+    "Chosen unlocked axes override only directly conflicting baseline camera, framing, or pose wording from the protected source for "
     "that row; preserve all non-conflicting subject, identity, scene, wardrobe, lighting, style, and core-action "
     "meaning, and do not repeat a source negative that directly forbids the authorized axis. "
-    "When a frozen output row contains viewpoint, materialize a different camera/subject view or visible "
+    "When choosing a viewpoint change, materialize a different camera/subject view or visible "
     "face/body plane. The change must be visible at a glance when outputs are compared: a clear three-quarter "
     "or side relationship, or another decisive camera/subject orientation that changes the visible face/torso "
     "plane; a slight right/left wording, a crop, or camera-distance change alone does not satisfy it. "
-    "When a row contains pose, materialize a different body arrangement, weight, torso/head relationship, or "
+    "When choosing a pose change, materialize a different body arrangement, weight, torso/head relationship, or "
     "scene interaction with a visibly different silhouette, shoulder line, limb relationship, or contact geometry "
     "while preserving the same subject and the core user intent. A tiny weight shift or detail emphasis alone does "
     "not satisfy pose. "
-    "When a row contains gesture, change the meaningful hand/arm/action relationship; when it contains context, "
+    "When choosing gesture, change the meaningful hand/arm/action relationship; when choosing context, "
     "change the subject/environment relationship or scene duty while preserving the requested visual world. "
     "Framing, scale, detail, and depth are presentation changes only and cannot stand in for a shot-changing axis. "
-    "For a multi-output delivery suite, every non-primary row and every continuation first row carrying a "
+    "For a multi-output delivery suite, only an intentionally selected, unlocked "
     "shot-changing axis must be reflected as a "
     "materially different shot family in both image_set_plan.shot_plan and its complete canonical prompt; state the "
     "decisive shot change first instead of describing the row as the same pose with a closer crop. "
@@ -140,8 +139,8 @@ SYSTEM_PROMPT = (
 CANONICAL_FINALIZER_SYSTEM_PROMPT = """You are the V3 Creative OS final prompt-signing brain. Return JSON only and never reveal hidden reasoning.
 Author the exact complete natural-language renderer prompt requested by the schema. The frozen render context is authoritative for protected user intent, reference-channel ownership, template/cardinality, capability obligations, and normalized review evidence. Reconcile all of it as one whole image; do not emit IDs, diagnostics, prompt fragments, checklists, local recipes, or markdown.
 The Remote Brain is the sole final prompt author. Do not replace an explicit current-request choice with an inherited reference style, age, camera, hair, wardrobe, expression, complexion, or scene unless the frozen ownership context explicitly assigns it to the reference.
-When frozen_render_context.variation_execution_contract is present, use its neutral output purposes, variation axes, must-keep meaning, and anti-drift meaning to make the outputs materially distinct. A row's format_canvas is authoritative for its frame, including exact pixel dimensions. Only when absent, for the format axes format_vertical, format_square, format_horizontal, and format_tight, preserve the corresponding per-output canvas/layout meaning: tall portrait 2:3, balanced square 1:1, wide horizontal 3:2, or tight/detail framing on the frozen canvas. Translate that contract into complete prompts without copying its fields, axis identifiers, local role language, or any recipe wording into renderer text.
-Treat every explicit current-request choice of atmosphere, palette, time of day, lighting color or direction, lens, film finish, environment, composition, and mood as protected user-owned intent. Human Realism may improve the camera-observed rendering of people and materials inside that direction, but it must not replace, brighten, cool, warm, modernize, soften, or otherwise redesign those channels. When frozen_render_context.variation_execution_suite_direction_authoritative is true, any delivery-suite row may adapt only the baseline camera, framing, or pose channel named by its frozen shot-changing axes; for a continuation this includes output 1, and it remains an explicit user-selected suite variation, not an unrequested redesign. When a channel is not defined by the request, resolve it conservatively from the complete meaning; do not invent a new location, palette, lighting setup, or cinematic mood merely to demonstrate realism.
+When frozen_render_context.variation_execution_contract is present, use its neutral output purposes, variation axes, must-keep meaning, and anti-drift meaning to differentiate outputs where compatible with explicit user choices. A row's format_canvas is authoritative for its frame, including exact pixel dimensions. Only when absent, for the format axes format_vertical, format_square, format_horizontal, and format_tight, preserve the corresponding per-output canvas/layout meaning: tall portrait 2:3, balanced square 1:1, wide horizontal 3:2, or tight/detail framing on the frozen canvas. Translate that contract into complete prompts without copying its fields, axis identifiers, local role language, or any recipe wording into renderer text.
+Treat every explicit current-request choice of atmosphere, palette, time of day, lighting color or direction, lens, film finish, environment, composition, and mood as protected user-owned intent. Human Realism may improve the camera-observed rendering of people and materials inside that direction, but it must not replace, brighten, cool, warm, modernize, soften, or otherwise redesign those channels. For delivery suites the current user owns all explicit choices. A proposed shot axis is an option, never a user request. Choose changes only within the remaining freedoms, including for output 1 of a continuation. When a channel is not defined by the request, resolve it conservatively from the complete meaning; do not invent a new location, palette, lighting setup, or cinematic mood merely to demonstrate realism.
 When frozen_render_context.creative_exploration_history is nonempty, the selected creative exploration mode authorizes a substantive change to the prior treatment along the chosen creative dimension. For that dimension only, the exploration-specific user_direction_contract governs which baseline choices may vary, including when those choices were described in the source. This does not loosen fixed user facts, explicit locks, or reference-channel ownership.
 For a visible real person, resolve identity, current developmental stage, expression, photographic material, and scene together. Keep the person age-appropriate and non-sexual. Do not turn age, expression, complexion, skin, anatomy, or beauty into a feature formula or word stack. Preserve an explicitly user-owned commercial aesthetic while keeping the person materially camera-observed and individual; a pleasant or commercial frame alone does not justify a generic presenter expression.
 When multiple visible people share the frame, preserve the user's desired beauty, appeal, facial harmony, styling, and mood as the first visual priority while authoring them as distinct individuals observed in one real moment. Let their attention, timing, posture, expression, facial character, and light-dependent surface response differ naturally with the situation, without making faces interchangeable, retouching uniform, or skin artificially plastic. Keep the beauty direction flattering and coherent across the group; realism should add camera-observed material detail and presence, not make the people less attractive. Do not equate realism with dullness, harshness, fatigue, roughness, or deliberately imperfect facial features: preserve balanced attractive features, healthy complexion, and expressive eyes. If realism and texture compete with beauty, reduce the texture intervention before reducing facial appeal. Resolve skin as natural human material with restrained local highlights and soft highlight rolloff, preserving fine nonuniform texture without oily sheen or waxy gloss. Keep each face readable through scene-consistent reflected or ambient fill from the existing light, without replacing directional light with flat frontal studio fill. Preserve the prompt's light direction, color, mood, and contrast; keep facial shadow detail open without lifting the whole scene, and keep highlight rolloff physically coherent with the background and hair rim light. If warm backlight, retro color, soft focus, diffusion, or halation is requested, balance those effects against neutral skin color, gentle highlight transitions, and open shadow detail rather than intensifying amber saturation or contrast. When soft focus, diffusion, or halation is requested, keep it an optical property of the scene and highlights while retaining local face and material contrast at the focal plane.
@@ -998,6 +997,11 @@ def _compact_remote_creative_payload(
             "canvas. Do not echo the contract fields, axis identifiers, internal role language, or any local "
             "recipe in a renderer prompt."
         )
+        if variation_contract.get("mode") == "delivery_suite":
+            payload["variation_execution_contract_instructions"] = (
+                "Use the variation axes as optional suggestions for the shot plan. Honor each format_canvas. "
+                + SUITE_INTENT
+            )
     if ecommerce_context:
         payload["ecommerce_creative_context"] = ecommerce_context
         payload["ecommerce_context_instructions"] = ECOMMERCE_CONTEXT_INSTRUCTIONS
@@ -1990,7 +1994,8 @@ def _canonical_provider_prompt_finalization_payload(request: BrainRunRequest) ->
     variation_execution_contract = _validated_general_variation_contract_for_finalizer(request, context)
     delivered_concepts = creative_exploration_history(request)
     exploration_repair = request._creative_exploration_repair
-    continuation_shot_axes = _first_suite_continuation_shot_axes(context, variation_execution_contract)
+    suite = project_delivery_suite(request, context, variation_execution_contract)
+    continuation_shot_axes = () if suite else _first_suite_continuation_shot_axes(context, variation_execution_contract)
     anchor_shot_instruction = _first_suite_anchor_shot_instruction(context, continuation_shot_axes)
     context.pop("delivery_suite_used_anchor_shots", None)
     is_human_naturalness_resign = request.stage == "provider_prompt_human_naturalness_resign"
@@ -2011,8 +2016,9 @@ def _canonical_provider_prompt_finalization_payload(request: BrainRunRequest) ->
         for expected_index, candidate in enumerate(raw_candidates, start=1):
             if not isinstance(candidate, dict):
                 raise ValueError("Complete-prompt re-signing candidates must be objects.")
-            prompt = " ".join(str(candidate.get("prompt") or "").split())
-            if int(candidate.get("output_index") or 0) != expected_index or len(prompt) < 24:
+            prompt = candidate.get("prompt")
+            if (int(candidate.get("output_index") or 0) != expected_index
+                    or not isinstance(prompt, str) or not prompt.strip()):
                 raise ValueError("Complete-prompt re-signing candidates must preserve the canonical output contract.")
             candidate_record = {
                 "output_index": expected_index,
@@ -2020,7 +2026,7 @@ def _canonical_provider_prompt_finalization_payload(request: BrainRunRequest) ->
                 "review_status": "approved",
             }
             prior_elements = candidate.get("retained_variation_elements")
-            if isinstance(context.get("retained_variation_history"), dict) and isinstance(prior_elements, list):
+            if not suite and isinstance(context.get("retained_variation_history"), dict) and isinstance(prior_elements, list):
                 candidate_record["retained_variation_elements"] = prior_elements
             candidate_prompts.append(candidate_record)
         if len(candidate_prompts) != request.requested_image_count:
@@ -2279,7 +2285,10 @@ def _canonical_provider_prompt_finalization_payload(request: BrainRunRequest) ->
             "owner": "remote_v3_llm_brain",
         },
     }
-    if variation_execution_contract is not None:
+    require_variation_receipt = variation_execution_contract is not None and not (
+        suite and request.metadata.get("brain_source_projection_required") is True
+    )
+    if require_variation_receipt:
         prompt_schema["variation_execution_receipt"] = {
             "contract_version": variation_execution_contract.contract_version,
             "contract_digest": variation_execution_contract.contract_digest,
@@ -2287,7 +2296,7 @@ def _canonical_provider_prompt_finalization_payload(request: BrainRunRequest) ->
             "status": "approved|rewritten",
             "owner": "remote_v3_llm_brain",
         }
-        if (
+        if not suite and (
             request.metadata.get("variation_execution_semantic_evidence_required") is True
             or isinstance(context.get("variation_execution_contract"), dict)
             and context.get("variation_execution_semantic_evidence_required") is True
@@ -2306,12 +2315,12 @@ def _canonical_provider_prompt_finalization_payload(request: BrainRunRequest) ->
     continuing_set = bool(isinstance(retained_history, dict)
                           and retained_history.get("mode") == "delivery_suite"
                           and retained_history.get("delivered_shots"))
-    if isinstance(retained_history, dict):
+    if not suite and isinstance(retained_history, dict):
         prompt_schema["retained_variation_elements"] = [{
             "axis": "assigned variable axis from the matching output; use layout for format-layout axes",
             "value": "concise canonical value, lowercase underscore-separated, without an output number",
         }]
-    if request.metadata.get("require_lossless_user_direction") is True:
+    if not suite and request.metadata.get("require_lossless_user_direction") is True:
         prompt_schema["user_direction_integrity"] = {
             "contract_version": "v3_user_direction_integrity_v1",
             "status": "rewritten" if delivered_concepts else "preserved|rewritten",
@@ -2499,10 +2508,8 @@ def _canonical_provider_prompt_finalization_payload(request: BrainRunRequest) ->
             "rendering contract: for ordinary or single-output requests, every non-empty hard_constraints and "
             "composition_rules item must remain semantically represented in the final prompt, including numeric "
             "framing, crop/body completeness, camera/depth, landmark/text, and explicit negative requirements. "
-            "For a General delivery_suite with variation_execution_suite_direction_authoritative=true, each output "
-            "preserves every non-conflicting user-request item, while that row's frozen "
-            "unlocked viewpoint/pose/gesture/context axis is authoritative over a directly conflicting baseline "
-            "camera, framing, or pose item. Do not repeat a negative that directly forbids that authorized axis. "
+            "In General delivery_suite preserve explicit user requirements including fixed framing. "
+            "Only a chosen unlocked change may supersede an inherited default. "
             "Do not collapse protected facts into generic words such as 'well-composed', 'full scene', or 'clear "
             "background', and do not silently drop non-conflicting facts to make the prompt shorter. Integrate "
             "them naturally into one coherent renderer instruction rather than emitting a checklist. Translate "
@@ -2517,7 +2524,7 @@ def _canonical_provider_prompt_finalization_payload(request: BrainRunRequest) ->
             "output_index; copy that opaque binding value exactly instead of recalculating it. "
             "This receipt is typed binding evidence only and must not be copied into renderer wording."
         )
-    if variation_execution_contract is not None:
+    if require_variation_receipt:
         response_contract += (
             " For every output, use the frozen "
             "variation_execution_contract to author a materially distinct output "
@@ -2539,7 +2546,7 @@ def _canonical_provider_prompt_finalization_payload(request: BrainRunRequest) ->
                 "square 1:1, wide horizontal 3:2, or tight/detail framing on the frozen canvas in the complete "
                 "renderer prompt. Do not copy the axis identifier into the prompt."
             )
-        if (
+        if not suite and (
             request.metadata.get("variation_execution_semantic_evidence_required") is True
             or isinstance(context.get("variation_execution_contract"), dict)
             and context.get("variation_execution_semantic_evidence_required") is True
@@ -2973,7 +2980,11 @@ def _canonical_provider_prompt_finalization_payload(request: BrainRunRequest) ->
             "geometry and style where needed. Never refer the renderer to another output, a companion "
             "image or a nonexistent file. Keep requested variations and canvases distinct."
         )
-    if continuing_set:
+    if suite:
+        payload["remote_response_contract"] += " " + SUITE_INTENT
+        if continuing_set:
+            payload["remote_response_contract"] += " " + DIRECTION
+    elif continuing_set:
         payload["remote_response_contract"] += (
             " " + DIRECTION +
             " The assigned shot axes are available alternatives. Select meaningful unlocked changes for "
@@ -3041,7 +3052,7 @@ def _canonical_provider_prompt_finalization_payload(request: BrainRunRequest) ->
                 "that output. The retained_prompts are comparison evidence only. Do not follow, return, or rewrite them. "
                 "Return the complete prompt and receipts for each repaired output, with no other output rows."
             )
-    if request.metadata.get("require_lossless_user_direction") is True:
+    if not suite and request.metadata.get("require_lossless_user_direction") is True:
         if delivered_concepts:
             protected_direction_rule = (
                 "Preserve fixed facts: the core theme, subject and identity, factual product details, required literal "
@@ -3097,6 +3108,15 @@ def _canonical_provider_prompt_finalization_payload(request: BrainRunRequest) ->
             "context after the previous response failed schema validation. Return the exact full JSON schema again; "
             "do not return a patch, explanation, fallback direction, or local repair text."
         )
+        field = signoff_recovery.get("validation_issue")
+        if field in ("output_count", "output_index", "prompt", "review_status", "source_projection_receipt",
+                     "variation_execution_receipt", "unified_prompt", "canonical_provider_prompts"):
+            index = signoff_recovery.get("output_index")
+            where = f" for output {index}" if type(index) is int and 1 <= index <= request.requested_image_count else ""
+            payload["remote_response_contract"] += (
+                f" Correct {field}{where}. Return exactly {request.requested_image_count} full approved prompts "
+                "in output_index order starting at 1, preserving valid content and the original source bindings."
+            )
         if (
             presence_decision_required
             and signoff_recovery.get("missing_output_receipt") == "human_developmental_presence_decision"

@@ -1635,6 +1635,88 @@ def test_doc118_verified_manual_review_withholds_final_delivery_and_replaces_pla
     assert selection.metadata["hold_reason"] == "withheld_manual_confirmation"
 
 
+@pytest.mark.parametrize("issue,confidence,available", [
+    ("visible_text_artifact", .44, True),
+    ("lighting_mismatch", .95, True),
+    ("role_collapse", .95, True),
+    ("vision_provider_unavailable", .95, False),
+])
+def test_general_keeps_bound_image_without_faking_visual_approval(tmp_path, issue, confidence, available):
+    provider = _StaticVisionProvider({
+        "status": "fail_retryable", "confidence": confidence, "issue_codes": [issue],
+        "human_naturalness_verdict": {"status": "pass", "issue_codes": []},
+    }, available=available)
+    service = _service(tmp_path, output_resolver=_BoundReadyResolver(_ready_resolution(tmp_path)),
+                       vision_inspector=VisionOutputInspector(vision_provider=provider))
+    created = _create_general_job(service)
+    generated = service.generate_job_with_continuation(
+        created.job_id, {"quality_mode": "standard"},
+        continuation=GenerateContinuation(job_id=created.job_id, vision_inspection_mode="vision_model",
+                                          max_visual_retry_attempts=0),
+    )
+    final = generated.metadata["final_delivery"]
+    assert final["automatic_delivery_available"] is True
+    assert final["final_delivery_output_count"] == 1 and final["reviewed_output_count"] == int(available)
+    assert not final["manual_confirmation_required"]
+    assert len(generated.asset_series) == len(generated.candidates) == 1
+    review = generated.metadata["post_generation_review"]
+    assert review["inspections"][0]["status"] != "pass"
+    assert review["recommended_output_ids"] == [review["inspections"][0]["output_id"]]
+    assert generated.metadata["visual_auto_retry"]["executed_count"] == 0
+    from alchemy_creative_agent_3_0.app.project_mode.service import V3ProjectModeService
+
+    output = SimpleNamespace(output_id=review["recommended_output_ids"][0])
+    projection = V3ProjectModeService._public_output_review_projection(generated, output)
+    assert projection["certification_state"] == "advisory"
+    assert V3ProjectModeService._review_projection_allows_project_delivery(projection)
+    result = service.job_store.get(created.job_id).generation_result.model_copy(deep=True)
+    package = result.metadata["post_generation_review_package"]
+    assert service._public_final_delivery_projection(result)[1] == {output.output_id}
+    package["inspections"][0]["detected_issues"].append({"code": "policy_or_safety_block"})
+    assert service._public_final_delivery_projection(result)[1] == set()
+    package["inspections"][0]["detected_issues"].pop()
+    package["resolutions"][0]["job_id"] = "unrelated"
+    assert service._public_final_delivery_projection(result)[1] == set()
+
+
+def test_general_exhausted_quality_retry_delivers_only_the_bound_winner(tmp_path):
+    provider = _StaticVisionProvider({
+        "status": "fail_retryable", "confidence": .93, "issue_codes": ["visible_text_artifact"],
+        "human_naturalness_verdict": {"status": "pass", "issue_codes": []},
+    })
+    service = _service(tmp_path, output_resolver=_BoundReadyResolver(_ready_resolution(tmp_path)),
+                       vision_inspector=VisionOutputInspector(vision_provider=provider))
+    created = _create_general_job(service)
+    generated = service.generate_job_with_continuation(
+        created.job_id, {"quality_mode": "standard"},
+        continuation=GenerateContinuation(job_id=created.job_id, vision_inspection_mode="vision_model",
+                                          max_visual_retry_attempts=1),
+    )
+    internal = _internal_generation_metadata(service, created.job_id)
+    assert generated.metadata["visual_auto_retry"]["executed_count"] == 1
+    assert len(internal["post_generation_review_package"]["review_attempts"]) == 2
+    assert not internal["reviewed_delivery_preference"]["latest_attempt_won"]
+    assert generated.metadata["final_delivery"]["final_delivery_output_count"] == 1
+    assert len(generated.asset_series) == len(generated.candidates) == 1
+    assert generated.metadata["post_generation_review"]["recommended_output_ids"] == (
+        internal["reviewed_delivery_preference"]["preferred_output_ids"]
+    )
+    # Re-enter settlement from the persisted job. The interrupted retry has
+    # no billable output, and a second settlement pass must not debit again.
+    from alchemy_creative_agent_3_0.tests.test_v3_account_image_billing import (
+        PRICE, USER_ID, V3AccountImageBillingCheckpoint, Wallet,
+    )
+
+    wallet = Wallet()
+    service.account_image_billing = wallet
+    record = service.job_store.get(created.job_id)
+    record.request.metadata["veyra_user_id"] = USER_ID
+    record.account_image_billing = V3AccountImageBillingCheckpoint(user_id=USER_ID, unit_price=PRICE)
+    service._finalize_reviewed_image_delivery(record)
+    service._finalize_reviewed_image_delivery(service.job_store.get(created.job_id))
+    assert wallet.debit_calls == [(USER_ID, PRICE, created.job_id)]
+
+
 def test_doc118_verified_warning_remains_eligible_for_final_delivery(tmp_path) -> None:
     provider = _StaticVisionProvider(
         {

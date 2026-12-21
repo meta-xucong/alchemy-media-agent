@@ -9936,8 +9936,8 @@ class V3ProductApiService:
             valid = True
             output_indices: list[int] = []
             for item in prompts:
-                prompt_text = " ".join(str(item.get("prompt") or "").split()) if isinstance(item, dict) else ""
-                if not isinstance(item, dict) or len(prompt_text) < 24:
+                prompt_text = item.get("prompt") if isinstance(item, dict) else None
+                if not isinstance(prompt_text, str) or not prompt_text.strip():
                     valid = False
                     break
                 output_index = item.get("output_index")
@@ -12375,6 +12375,70 @@ class V3ProductApiService:
         return result.model_copy(update={"asset_pack": asset_pack, "metadata": {**metadata, "visual_auto_retry": summary}})
 
     def _apply_reviewed_delivery_preference(self, result: PlanningResult) -> PlanningResult:
+        result = self._select_reviewed_winners(result)
+        package = result.metadata.get("post_generation_review_package")
+        if result.metadata.get("scenario_id") != "general_creative" or not isinstance(package, dict):
+            return result
+        # Freeze the decision after bounded retry and winner selection. Never
+        # reinterpret an old withheld job (or its settlement) on a status read.
+        advisory = self._general_quality_advisories(result, package)
+        if not advisory:
+            return result
+        return result.model_copy(update={"metadata": {
+            **result.metadata, "post_generation_review_package": {
+                **package, "quality_advisory_output_ids": sorted(advisory),
+            },
+        }})
+
+    def _general_quality_advisories(self, result: PlanningResult, package: dict[str, Any]) -> set[str]:
+        """Allow a bound General winner through without certifying the review as passed."""
+        if (result.metadata.get("scenario_id") != "general_creative"
+                or result.metadata.get("template_id") not in {None, "", "general_template", "general_creative"}
+                or package.get("review_evidence_receipt_status") != "complete"
+                or package.get("review_evidence_receipt_errors")
+                or not isinstance(package.get("inspections"), list)
+                or not any(isinstance(row, dict) and row.get("status") in ("manual_review", "fail_retryable")
+                           for row in package["inspections"])):
+            return set()
+        job_id = result.creative_job.job_id
+        bound = {
+            (asset.asset_id, (asset.metadata.get("candidate_metadata") or {}).get("output_id")
+             or asset.metadata.get("output_id")) for asset in result.asset_pack.assets
+        }
+        attempt = {**package, "output_ids": [output_id for _, output_id in bound]}
+        advisory = set()
+        for row in package["inspections"]:
+            if not isinstance(row, dict):
+                continue
+            output_id = row.get("output_id")
+            if (row.get("job_id") != job_id or (row.get("asset_id"), output_id) not in bound
+                    or row.get("status") not in {"manual_review", "fail_retryable"}
+                    or row.get("mode") not in {"vision_model", "hybrid"}):
+                continue
+            if (row.get("evidence") or {}).get("provider_status") == "fail_final":
+                continue
+            codes = self._review_issue_codes(row)
+            if self._is_verified_real_pixel_inspection(row):
+                # An out-of-scope complaint (e.g. duplicate role on a single
+                # image) may leave no applicable issue after capability filtering.
+                if not codes and row["evidence"].get("provider_status") != "fail_retryable":
+                    continue
+                if not all(advisory_review_issue(code, "warning") or code in {
+                    "low_confidence_review", "visible_text_artifact", "human_naturalness_unverified",
+                    "role_collapse", "suite_comparison_unverified", "review_evidence_lighting_unverified",
+                } for code in codes):
+                    continue
+            elif not codes or not codes <= {"vision_provider_unavailable", "provider_timeout"}:
+                continue
+            evidence = self._reviewed_attempt_output_evidence(attempt, row, job_id=job_id)
+            if not evidence or evidence["doc276_required"]:
+                continue
+            if not self._doc276_face_integrity_delivery_certified(row, required=False):
+                continue
+            advisory.add(output_id)
+        return advisory
+
+    def _select_reviewed_winners(self, result: PlanningResult) -> PlanningResult:
         package = result.metadata.get("post_generation_review_package")
         if not isinstance(package, dict):
             return result
@@ -12426,7 +12490,10 @@ class V3ProductApiService:
                     "issue_codes": self._dedupe_strings(attempt.get("issue_codes")),
                 }
             )
-        if len(ranked) < 2:
+        # The history may contain a retry with no materialized output. Its
+        # empty review must not replace the only bound attempt. The selected
+        # attempt still needs its own complete receipt and output evidence.
+        if not ranked or (len(ranked) == 1 and result.metadata.get("scenario_id") != "general_creative"):
             return result
 
         ranked_outputs: list[dict[str, Any]] = []
@@ -12567,7 +12634,10 @@ class V3ProductApiService:
 
         preferred_output_ids = self._dedupe_strings(item["output_id"] for item in winners)
         winner_attempts = sorted({item["attempt_index"] for item in winners})
-        latest_attempt = max(item["attempt_index"] for item in ranked)
+        latest_attempt = max(
+            self._safe_int(item.get("attempt_index"), default=0) or 0
+            for item in attempts if isinstance(item, dict)
+        )
         preferred_score = sum(item["score"] for item in winners) / max(1, len(winners))
         preference = {
             "policy": "doc95_reviewed_best_attempt",
@@ -14618,7 +14688,15 @@ class V3ProductApiService:
             if self._is_verified_real_pixel_inspection(item)
             and str(item.get("output_id") or "").strip() not in ambiguous_output_ids
         ]
-        if not real_inspections:
+        advisory_ids = set(self._dedupe_strings(package.get("quality_advisory_output_ids"))) if package else set()
+        if advisory_ids:
+            advisory_ids.intersection_update(self._general_quality_advisories(result, package))
+        advisory_rows = [
+            item for item in inspections
+            if item.get("output_id") in advisory_ids and item.get("output_id") not in ambiguous_output_ids
+            and item.get("status") in {"manual_review", "fail_retryable"}
+        ]
+        if not real_inspections and not advisory_rows:
             manual_confirmation_required = any(
                 str(item.get("status") or "").strip().lower() in {"manual_review", "fail_retryable"}
                 for item in inspections
@@ -14688,6 +14766,10 @@ class V3ProductApiService:
             and str(item.get("asset_id") or "").strip()
             and str(item.get("output_id") or "").strip() in eligible_output_ids
         }
+        for item in advisory_rows:
+            if item["output_id"] not in doc276_uncertified and item.get("asset_id"):
+                eligible_output_ids.add(item["output_id"])
+                eligible_asset_ids.add(item["asset_id"])
         # DOC321: an independently certified output survives a held sibling.
         # Scenario-owned atomic batch contracts are enforced by their owner.
         if eligible_output_ids:
@@ -18059,10 +18141,10 @@ class V3ProductApiService:
         summary = [
             "Generated pixels were checked through " + ", ".join(modes) + "."
             if modes
-            else "Generated pixels were checked through a real visual review."
+            else "No verified visual review is available."
         ]
         if status == "ready":
-            summary.append("The reviewed output is available as final delivery.")
+            summary.append("The output is available as final delivery.")
         elif status == "withheld_manual_confirmation":
             summary.append("The reviewed output needs manual confirmation before final delivery.")
         else:

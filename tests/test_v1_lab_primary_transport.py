@@ -125,6 +125,27 @@ async def submit(count=1, **kwargs):
     return await images.run_submitted_image_job(prepared.job.id, prepared.request)
 
 
+@pytest.mark.parametrize("entry", ["v1", "lab"])
+@pytest.mark.parametrize("stage", ["score_image_output", "review_image_output"])
+def test_optional_review_fault_never_replays_stored_output(runtime, monkeypatch, entry, stage):
+    bridge, api = runtime
+    calls = []
+    def broken(*args):
+        calls.append(stage)
+        raise RuntimeError("offline reviewer unavailable")
+    monkeypatch.setattr(images, stage, broken)
+    if entry == "lab":
+        session = make_lab_session()
+        for _ in range(2):
+            result = asyncio.run(lab.run_exploration_session(session.id))
+            assert result.status == "completed" and result.variants[0].status == "succeeded"
+    else:
+        job = asyncio.run(submit())
+        assert job.status == JobStatus.ready and len(job.outputs) == 1
+    assert calls == [stage]
+    assert bridge.creates == len(bridge.acks) == 1 and api.calls == 0
+
+
 def test_v1_real_entry_original_bytes_and_concurrent_resume(runtime, monkeypatch):
     bridge, api = runtime
     def forbidden(*args): raise AssertionError('Original Bridge bytes must not be postprocessed')

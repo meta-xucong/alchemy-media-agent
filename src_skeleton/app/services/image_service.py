@@ -1030,7 +1030,6 @@ def _store_outputs(job: GenerationJob, provider_outputs: list[dict], *, request:
                 format=output_format,
                 width=width,
                 height=height,
-                score=score_image_output(job.prompt_plan, output_format, width, height) if job.prompt_plan else None,
                 version_parent_id=job.version_parent_id,
                 metadata={
                     **{key: value for key, value in item.items() if key not in {"b64_json"}},
@@ -1043,12 +1042,21 @@ def _store_outputs(job: GenerationJob, provider_outputs: list[dict], *, request:
                 },
             )
         )
+        output = stored[-1]
+        if job.prompt_plan:
+            try:
+                output.score = score_image_output(job.prompt_plan, output_format, width, height)
+            except Exception as exc:
+                logger.warning("Optional scoring unavailable output=%s type=%s", output_id, type(exc).__name__)
         if not bridge_receipt:
-            _apply_advanced_postprocess(job, stored[-1])
-        review = review_image_output(job, stored[-1])
-        if review:
-            stored[-1].visual_review = review
-            stored[-1].metadata["visual_review"] = review.model_dump()
+            _apply_advanced_postprocess(job, output)
+        try:
+            review = review_image_output(job, output)
+            if review:
+                output.metadata["visual_review"] = review.model_dump()
+                output.visual_review = review
+        except Exception as exc:
+            logger.warning("Optional review unavailable output=%s type=%s", output_id, type(exc).__name__)
     return stored
 
 
