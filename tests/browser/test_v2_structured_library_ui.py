@@ -267,10 +267,66 @@ def assert_image_first_card(card):
     assert choice.locator(".v2-gallery-choice-label").bounding_box()["height"] < 28
 
 
-@pytest.mark.parametrize(("path", "width"), [("/?module=v2", 1280), ("/h5?module=v2", 390)])
-def test_web_and_h5_keep_old_library_and_select_structured_case(browser, catalog, gallery, path, width):
+def check_multirow_selection(page, mobile, rows, reads, old, new):
+    grid = page.locator("#v2TemplateGrid")
+    cards = grid.locator(".v2-gallery-card")
+    size = len(rows) // 2
+
+    def choose(card, case_id):
+        button = card.locator(".v2-gallery-select")
+        button.scroll_into_view_if_needed()
+        assert card.evaluate("""card => {
+            const rect = selector => card.querySelector(selector).getBoundingClientRect();
+            const preview = rect('.v2-gallery-preview'), choice = rect('.v2-gallery-select');
+            return preview.bottom <= choice.top + 1 && choice.bottom <= card.getBoundingClientRect().bottom + 1;
+        }"""), "The preview must not cover the selection button or push it outside the card"
+        button.tap() if mobile else button.click()
+        expect(button).to_have_attribute("aria-pressed", "true")
+        page.wait_for_function("id => v2State.selectedTemplateDetail?.case_id === id", arg=case_id)
+        assert page.evaluate("v2State.selectedTemplateId") == case_id
+        assert f"/api/v2/prompt-cases/{case_id}" in reads
+
+    expect(cards).to_have_count(size)
+    choose(cards.first, rows[0]["case_id"])
+    if not mobile:
+        assert grid.evaluate("el => el.scrollHeight > el.clientHeight")
+    more = grid.locator(".v2-template-load-more button")
+    more.tap() if mobile else more.click()
+    expect(cards).to_have_count(len(rows))
+    choose(cards.last, rows[-1]["case_id"])
+    page.locator("#v2TemplateSearch").fill("poster")
+    page.locator("#v2TemplateSearchBtn").click()
+    expect(cards).to_have_count(size)
+    expect(cards.first.locator(".v2-case-match")).to_be_visible()
+    choose(cards.last, rows[size - 1]["case_id"])
+    new.click()
+    page.get_by_role("button", name="重新加载").click()
+    structured = page.locator(".sv2-card")
+    expect(structured).to_have_count(24)
+    for card in (structured.first, structured.last):
+        case_id = card.locator("[data-structured-case-id]").get_attribute("data-structured-case-id")
+        choose(card, case_id)
+    old.click()
+    choose(cards.first, rows[0]["case_id"])
+
+
+@pytest.mark.parametrize(("width", "height", "multirow"), [
+    (1280, 850, False), (390, 850, False),
+    (1366, 768, True), (1920, 1080, True), (390, 844, True), (320, 640, True),
+])
+def test_web_and_h5_keep_old_library_and_select_structured_case(browser, catalog, gallery, width, height, multirow):
+    mobile = width <= 390
+    path = "/h5?module=v2" if mobile else "/?module=v2"
+    size = 10 if mobile else 16
+    rows = [LEGACY] + [
+        dict(LEGACY, case_id=f"case_test_{i}", title=f"Poster {i} " + "long title " * (i % 7))
+        for i in range(1, 2 * size)
+    ] if multirow else [LEGACY]
+    details = {row["case_id"]: row for row in rows}
+    details.update({row["case_id"]: {**row, "prompt_atoms": {}, "is_active": True}
+                    for group in catalog["groups"] for row in group["cases"]})
     context = browser.new_context(
-        viewport={"width": width, "height": 850}, is_mobile=width == 390, has_touch=width == 390,
+        viewport={"width": width, "height": height}, is_mobile=mobile, has_touch=mobile,
         service_workers="block",
     )
     context.add_init_script(f"localStorage.setItem('alchemy_veyra_access_token', {json.dumps(KEY)});")
@@ -291,6 +347,10 @@ def test_web_and_h5_keep_old_library_and_select_structured_case(browser, catalog
         if request.method == "POST" and url.path == "/api/v2/veyra/session-cookie":
             route.fulfill(json={"ok": True})
             return
+        if multirow and request.method == "POST" and url.path == "/api/v2/prompt-cases/search":
+            route.fulfill(json={"cases": [dict(row, why_selected="Matched poster. " * 12) for row in rows[:size]],
+                                "total": size, "facets": []})
+            return
         if request.method not in {"GET", "HEAD"}:
             writes.append(url.path)
             route.fulfill(status=405)
@@ -310,9 +370,12 @@ def test_web_and_h5_keep_old_library_and_select_structured_case(browser, catalog
                 return
         reads.append(url.path)
         if url.path == "/api/v2/templates/page":
-            route.fulfill(json={"items": [LEGACY], "total": 1, "index_version": "legacy-fixture"})
+            offset = int(parse_qs(url.query).get("cursor", ["0"])[0])
+            more = offset + size < len(rows)
+            route.fulfill(json={"items": rows[offset:offset + size], "total": len(rows), "has_more": more,
+                                "next_cursor": str(offset + size) if more else None, "index_version": "legacy-fixture"})
         elif url.path == "/api/v2/templates/index":
-            route.fulfill(json={"total": 1, "facets": [], "index_version": "legacy-fixture"})
+            route.fulfill(json={"total": len(rows), "facets": [], "index_version": "legacy-fixture"})
         elif url.path == CATALOG:
             assert request.headers.get("authorization") == f"Bearer {KEY}"
             # A transient failure leaves the separate legacy catalog usable.
@@ -332,11 +395,8 @@ def test_web_and_h5_keep_old_library_and_select_structured_case(browser, catalog
                 return
             image_file = gallery_paths[url.path]
             route.fulfill(path=image_file, content_type=mimetypes.guess_type(image_file)[0] or "image/webp")
-        elif url.path.endswith("/" + LEGACY["case_id"]):
-            route.fulfill(json=LEGACY)
-        elif url.path.endswith(("/" + selection["case_id"], "/" + new_case["case_id"])):
-            case = selection if url.path.endswith("/" + selection["case_id"]) else new_case
-            route.fulfill(json={**case, "prompt_atoms": {}, "is_active": True})
+        elif url.path.startswith("/api/v2/prompt-cases/") and url.path.split("/")[-1] in details:
+            route.fulfill(json=details[url.path.split("/")[-1]])
         elif "/history" in url.path:
             route.fulfill(json={"items": [], "total": 0})
         else:
@@ -350,7 +410,7 @@ def test_web_and_h5_keep_old_library_and_select_structured_case(browser, catalog
         page.wait_for_function("v2State.loaded && !v2State.loading")
         notice = page.locator("#v2NoticeBar")
         expect(notice).to_be_hidden()
-        if width == 390:
+        if mobile:
             panel = page.locator("#v2Tab .v2-agent-area")
             prompt = panel.locator("#v2PromptInput")
             generate = panel.locator("#v2RunBtn")
@@ -370,6 +430,10 @@ def test_web_and_h5_keep_old_library_and_select_structured_case(browser, catalog
         new = page.get_by_role("tab", name="结构化模板")
         expect(old).to_have_attribute("aria-selected", "true")
         expect(page.locator("#v2TemplateGrid")).to_contain_text(LEGACY["title"])
+        if multirow:
+            check_multirow_selection(page, mobile, rows, reads, old, new)
+            assert not writes and not errors
+            return
         legacy_card = page.locator("#v2TemplateGrid .v2-gallery-card")
         assert_image_first_card(legacy_card)
         expect(legacy_card.locator("img")).to_have_css("object-fit", "contain")
