@@ -13,6 +13,7 @@ from alchemy_creative_agent_3_0.app.llm_brain.prompts import (
 from alchemy_creative_agent_3_0.app.llm_brain.providers import BrainPromptContractInvalid
 from alchemy_creative_agent_3_0.app.scenario_runtime.contracts import ScenarioRuntimeRequest
 from alchemy_creative_agent_3_0.app.scenario_runtime.runtime import ScenarioRuntime
+from alchemy_creative_agent_3_0.app.shared_capabilities.visual_cluster.mode_role_director import ModeAwareRoleDirector
 from alchemy_creative_agent_3_0.app.shared_capabilities.visual_cluster.contracts import GeneratedOutputResolution
 from alchemy_creative_agent_3_0.app.shared_capabilities.visual_cluster.vision_inspector import VisionOutputInspector
 from alchemy_creative_agent_3_0.app.shared_capabilities.visual_cluster.quality_review import OutputQualityReviewMerger
@@ -28,12 +29,12 @@ KEYS = {"project_id": "project", "veyra_user_id": 7, "effective_variation_mode":
         "template_id": "general_template"}
 
 
-def history(records, inspections):
+def history(records, inspections, *, final_ids=None, return_plan=False, count=2):
     svc = V3ProjectModeService.__new__(V3ProjectModeService)
     ids = [r.output_id for r in records]
     status = NS(status="generated", metadata={
         "final_delivery": {"delivery_gate_applies": True, "automatic_delivery_available": True},
-        "post_generation_review": {"recommended_output_ids": ids},
+        "post_generation_review": {"recommended_output_ids": ids if final_ids is None else final_ids},
     })
     result = NS(metadata={"post_generation_review_package": {"inspections": inspections}})
     svc.product_service = NS(
@@ -41,11 +42,81 @@ def history(records, inspections):
         get_job_read_snapshot=lambda j: (status, NS(generation_result=result)),
     )
     plan = svc._project_general_suite_role_plan(
-        project=NS(project_id="project", job_ids=["j"], selected_output_refs=[], selected_output_states=[]),
+        project=NS(project_id="project", metadata={"veyra_user_id": 7}, job_ids=["j"],
+                   selected_output_refs=[], selected_output_states=[]),
         template_id="general_template", continuation_instruction="Same subject",
-        metadata={"variation_mode": MODE, "requested_image_count": 2}, include_creative_history=True,
+        metadata={"variation_mode": MODE, "variation_mode_source": "manual", "requested_image_count": count},
+        include_creative_history=True,
     )
-    return plan["metadata"]["retained_variation_history"]
+    return plan if return_plan else plan["metadata"]["retained_variation_history"]
+
+
+@pytest.mark.parametrize("source_mode,brief", [
+    ("selection_candidates", "保持单眼入画和原来的近景构图，目光看向镜头。"),
+    ("creative_exploration", "Keep the same package design and backdrop, with the label readable."),
+    ("format_layout_adaptation", "固定机位和地平线，继续拍摄同一片海岸。"),
+])
+def test_general_suite_resumes_visible_deliveries_across_modes(tmp_path, source_mode, brief):
+    def frame(name, slot, created, **extra):
+        md = {**KEYS, "effective_variation_mode": source_mode, "output_index": created,
+              "mode_role_recipe": {"index": slot, "role_key": "other_role", "metadata": {"mode": source_mode}},
+              **extra}
+        path = tmp_path / (name + ".png")
+        Image.new("RGB", (6, 6), (30 * created, 5, 20)).save(path)
+        return NS(output_id=name, job_id="j", created_at=str(created), preview_url="/images/" + name,
+                  thumbnail_path=str(path), metadata=md)
+
+    # The retry that won slot one was written last. Neither the rejected
+    # original nor another template's result is a frame of this suite.
+    records = [frame("loser", 1, 1), frame("second", 2, 2), frame("winner", 1, 3),
+               frame("foreign", 3, 4, template_id="ecommerce_template"),
+               frame("owner", 4, 5, veyra_user_id=8), frame("project", 5, 6, project_id="other"),
+               frame("unknown", 6, 7, effective_variation_mode="unrelated")]
+    plan = history(records, [], final_ids=[r.output_id for r in records[1:]], return_plan=True)
+    assert plan["metadata"]["completed_role_keys"] == []
+    past = plan["metadata"]["retained_variation_history"]
+    assert [r["output_id"] for r in past["delivered_shots"]] == ["winner", "second"]
+    md = bind_suite(plan, brief).metadata
+    assert md["variation_execution_contract"]["outputs"][0]["output_purpose"] != "primary_presentation"
+    store = NS(get_output={r.output_id: r for r in records}.get)
+    with suite_scope(store, md):
+        for stage in ("plan", "provider_prompt_finalize"):
+            req = NS(stage=stage, scenario_id="general_creative", template_id="general_template")
+            parts = brain_content(req, "{}", "responses")
+            assert len(parts) == 3
+            assert "prior deliveries" in json.loads(parts[0]["text"])["suite_comparison_only"]
+            if stage == "plan":
+                assert "Output 1 is the next unused shot" in parts[0]["text"]
+    assert not comparison_images(store, dict(md, veyra_user_id=8))
+
+
+def test_single_addition_has_no_cover_instruction_in_project_brief():
+    prior = NS(output_id="old", job_id="j", created_at="1", preview_url="/images/old", metadata=KEYS)
+    fresh = history([], [], count=1, return_plan=True)
+    assert fresh["roles"][0]["label"] == "cover_hero"
+    plan = history([prior], [], count=1, return_plan=True)
+    assert plan["roles"][0]["label"] != "cover_hero"
+    assert "cover" not in plan["prompt_additions"][0].lower()
+    assert bind_suite(plan, count=1).metadata["effective_variation_mode"] == MODE
+
+
+@pytest.mark.parametrize("subject", ["generic", "character", "product"])
+def test_repeated_expansion_does_not_reissue_opener_when_catalog_wraps(subject):
+    director = ModeAwareRoleDirector()
+    args = dict(project_id="p", job_id="j", user_input="Continue", mode=MODE,
+                scenario_id="general_creative", template_id="general_template", subject_type=subject)
+    opening = director.build(**args, requested_image_count=2).role_recipes[0].role_key
+    done = []
+    for count in (3, 2, 4, 6, 16):
+        plan = director.build(**args, requested_image_count=count, compare_deliveries=True,
+                              completed_role_keys=done)
+        keys = [row.role_key for row in plan.role_recipes]
+        assert len(keys) == count and not set(keys).intersection(done)
+        assert all(key.split("_variant_")[0] != opening for key in keys)
+        contract = director.build_variation_execution_contract(
+            role_plan=plan, scenario_id="general_creative", template_id="general_template")
+        assert contract is not None and len(contract.outputs) == count
+        done.extend(keys)
 
 
 def test_previous_plan_does_not_certify_a_view_that_was_not_delivered():
@@ -68,8 +139,12 @@ def test_previous_plan_does_not_certify_a_view_that_was_not_delivered():
 def test_recent_comparisons_retain_an_older_selected_anchor_only_if_delivered():
     rows = [{"output_id": str(i)} for i in range(12)]
     assert comparison_window(rows, "0") == [rows[0], *rows[-5:]]
-    assert comparison_window(rows, "removed") == rows[-6:]
-    assert comparison_window(rows, "11") == rows[-6:]
+    assert comparison_window(rows, "removed") == [rows[0], *rows[-5:]]
+    assert comparison_window(rows, "11") == [rows[0], *rows[-5:]]
+    assert comparison_window(rows, "2") == [rows[0], rows[2], *rows[-4:]]
+    for i, row in enumerate(rows):
+        row["job_id"] = "latest" if i >= 4 else "first"
+    assert comparison_window(rows, "2") == [rows[0], rows[2], rows[4], *rows[-3:]]
 
 
 @pytest.mark.parametrize("wire", ["chat", "responses", "anthropic"])
@@ -216,7 +291,8 @@ def test_real_finalizer_routes_locks_and_unused_directions(brief, axis, changes)
         "canonical_prompt_context": {"delivery_suite_continuation": True, "delivery_suite_generated_anchor": True,
                                      "retained_variation_history": past, "variation_execution_contract": contract}})
     assert "first_continuation_shot" not in build_anthropic_structured_output(req)[1]["schema"]["required"]
-    assert "actual prior frames" in json.loads(build_remote_payload(req))["remote_response_contract"]
+    instruction = json.loads(build_remote_payload(req))["remote_response_contract"]
+    assert "actual prior frames" in instruction and "Output 1 is the next unused shot" in instruction
     adapter = V3LLMBrainAdapter(provider=NS(provider="test", model="offline"))
     rows = [{"output_index": i, "review_status": "approved", "prompt": f"Use {value}. {brief}",
              "retained_variation_elements": [{"axis": axis, "value": value}] if axis else [],

@@ -14,6 +14,7 @@ from io import BytesIO
 from pathlib import Path
 
 from .variation_history import element_key
+from .variation_modes import canonical_general_variation_mode
 
 MAX_COMPARISONS = 6
 _AXES = ("viewpoint", "camera_angle", "framing", "pose", "gesture", "context")
@@ -42,12 +43,14 @@ SUITE_INTENT = (
     "traits in each full prompt. Treat automatic role and axis suggestions as options, never permission "
     "to undo a user choice. Decide which visual differences serve the brief, even outside those suggestions. "
     "Keep the same identity, wardrobe, setting and style unless asked otherwise. Compare siblings including "
-    "the first output. If everything is fixed, honor that instead of manufacturing differences. "
+    "the first output. Give each a visibly distinct moment within the remaining freedoms. "
     "Express the resolved direction in the actual prompts, without reporting a variation checklist."
 )
 
 DIRECTION = (
-    "Continue the delivered set. Look at the actual prior frames together before choosing each new shot. "
+    "Continue the delivered set. Look at the actual prior frames together. The opener is already delivered. "
+    "Output 1 is the next unused shot, even after a mode switch or the same brief is submitted again. "
+    "Never restart with the cover or recreate a previous frame. "
     "Preserve the same subject identity, wardrobe, product facts, setting, light, style and required action "
     "unless the current user changes them. Resolve explicit locks first: instructions to hold a camera, pose, "
     "action or framing fixed across images win over every variation rule. A repeated starting description "
@@ -55,11 +58,13 @@ DIRECTION = (
     "Treat the allowed shot axes as alternatives. For each output choose unused, compatible camera geometry "
     "and action or spatial arrangement "
     "within the assigned freedoms. Vary both when possible. For a fixed action change the unlocked view or "
-    "phase, for a fixed view change the unlocked interaction. If all are fixed honor that constraint. "
+    "phase, for a fixed view change the unlocked interaction. If a suggested role is exhausted, replace it "
+    "with a different visible moment inside the required framing. "
     "Check against every prior frame and sibling, including the first image. For each proposed shot find "
     "its closest predecessor, not just the selected anchor. Mentally align scale and horizon. If the same "
     "surfaces, overlaps and action would still be visible, rethink the unlocked staging before signing. "
-    "A slight tilt, crop, zoom, mirror or renamed direction does not count. Lead with the changed visual "
+    "A slight tilt, crop, zoom, mirror, texture change or renamed direction does not count. "
+    "Start each shot plan and its final prompt with the changed visual "
     "fact that must appear in the frame, not a camera label. Specify new visible surfaces, overlaps, foreground/background "
     "relationships and contact or weight changes as appropriate. Keep only the resolved blocking throughout "
     "each standalone renderer prompt. Remove conflicting inherited directions. Never refer the renderer to "
@@ -103,15 +108,30 @@ def verified_shots(record, job_id):
     return shots
 
 
+def general_shot_source(md, mode=None):
+    """General deliveries can be seen across modes, but do not transfer role credit."""
+    return (md.get("template_id") in (None, "general_template")
+            and md.get("scenario_id") in (None, "general_creative")
+            and all(not value or canonical_general_variation_mode(value)
+                    for value in (md.get("effective_variation_mode"), mode)))
+
+
 def comparison_window(rows, anchor_output_id):
-    # A long-running project can keep using its first frame for continuity.
-    # Keep that delivered anchor visible alongside the most recent frames.
-    recent = rows[-MAX_COMPARISONS:]
-    if anchor_output_id and len(rows) > MAX_COMPARISONS:
-        anchor = next((r for r in rows[:-MAX_COMPARISONS] if r["output_id"] == anchor_output_id), None)
-        if anchor:
-            return [anchor, *recent[1:]]
-    return recent
+    if len(rows) <= MAX_COMPARISONS:
+        return rows[:]
+    # Preserve both opening frames even when the selected anchor changes.
+    latest_job = rows[-1].get("job_id")
+    keep = {0, next(i for i, row in enumerate(rows) if row.get("job_id") == latest_job)}
+    if anchor_output_id:
+        for i, row in enumerate(rows):
+            if row["output_id"] == anchor_output_id:
+                keep.add(i)
+                break
+    for i in reversed(range(len(rows))):
+        if len(keep) >= MAX_COMPARISONS:
+            break
+        keep.add(i)
+    return [rows[i] for i in sorted(keep)]
 
 
 def is_suite(md):
@@ -145,8 +165,7 @@ def comparison_images(store, md):
         try:
             out = store.get_output(row["output_id"])
             if (not out or out.output_id != row["output_id"] or out.job_id != row.get("job_id")
-                    or out.metadata.get("template_id") not in (None, "general_template")
-                    or out.metadata.get("effective_variation_mode") not in (None, "delivery_suite")
+                    or not general_shot_source(out.metadata)
                     or any(str(out.metadata.get(k)) != str(md[k]) for k in ("project_id", "veyra_user_id"))):
                 continue
             with Image.open(Path(out.thumbnail_path)) as image:

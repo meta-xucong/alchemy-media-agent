@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from alchemy_creative_agent_3_0.app.variation_history import element_key, retained_elements_from_output
-from alchemy_creative_agent_3_0.app.suite_evidence import comparison_window, verified_shots
+from alchemy_creative_agent_3_0.app.suite_evidence import comparison_window, general_shot_source, verified_shots
 
 from .continuity_anchor import ContinuityAnchorBindingService, NAMESPACE as CONTINUITY_NAMESPACE
 from ..reference_input_plan import PLAN_KEY, plan_from_metadata
@@ -11986,7 +11986,9 @@ class V3ProjectModeService:
             retained_elements=retained_elements if include_creative_history else None,
         )
         has_generated_reference_anchor = bool(project.selected_output_refs)
-        roles = self._suite_roles_for_mode(mode, requested_count, has_anchor=bool(project.selected_output_refs))
+        roles = self._suite_roles_for_mode(
+            mode, requested_count, has_anchor=has_generated_reference_anchor, continuing=bool(delivered_shots),
+        )
         return {
             "plan_id": stable_id(
                 "general_suite_role_plan",
@@ -12044,6 +12046,7 @@ class V3ProjectModeService:
         creative_history: dict[str, str] = {}
         seen_outputs: set[str] = set()
         seen_roles: set[str] = set()
+        owner_id = self._positive_owner_id((getattr(project, "metadata", None) or {}).get("veyra_user_id"))
         removed = {
             item.output_id for item in getattr(project, "selected_output_states", ())
             if (item.metadata or {}).get("removed_from_project_results") is True
@@ -12090,6 +12093,7 @@ class V3ProjectModeService:
                 or job_metadata.get("variation_mode")
                 or ""
             ).strip()
+            batch_shots = []
             for record in sorted(records, key=lambda item: item.created_at or ""):
                 output_id = self._output_record_identity(record)
                 if (
@@ -12117,20 +12121,27 @@ class V3ProjectModeService:
                     or job_mode
                 ).strip()
                 role_key = str(role_recipe.get("role_key") or "").strip()
-                if recipe_mode != mode:
-                    continue
                 # Do not promote a planned direction to a shot actually taken.
                 # A legacy delivery without observations can still be seen.
                 comparing = delivered_shots is not None
                 if comparing:
+                    if (getattr(record, "job_id", job_id) != job_id
+                            or not self._project_output_record_visible_to_owner(project, record, owner_id)
+                            or not general_shot_source(record_metadata, recipe_mode)):
+                        continue
                     observed, missed_role = observations.get(output_id, ({}, False))
-                    delivered_shots.append({"job_id": job_id, "output_id": output_id, "observed": observed})
+                    # A replacement for the first shot can be written after all its siblings.
+                    slot = role_recipe.get("index") or record_metadata.get("output_index")
+                    order = slot if isinstance(slot, int) and slot > 0 else float("inf")
+                    batch_shots.append((order, {"job_id": job_id, "output_id": output_id, "observed": observed}))
                     if retained_elements is not None:
                         for axis, value in observed.items():
                             retained_elements.setdefault(axis, set()).add(value)
                     if missed_role:
                         continue
-                elif retained_elements is not None:
+                if recipe_mode != mode:
+                    continue
+                if not comparing and retained_elements is not None:
                     known_shot = (
                         delivered_anchor_shot_key(record_metadata.get("final_provider_prompt"))
                         if mode == "delivery_suite" else None
@@ -12158,6 +12169,8 @@ class V3ProjectModeService:
                         anchor_refs = context.get("selected_output_assets") or []
                         if [ref.get("output_id") for ref in anchor_refs] == [anchor_output_id]:
                             used_anchor_shots.append(shot_key)
+            if delivered_shots is not None:
+                delivered_shots.extend(row for _, row in sorted(batch_shots, key=lambda pair: pair[0]))
         return completed, used_anchor_shots, creative_history
 
     def _project_batch_identity_diversity_review(
@@ -12204,7 +12217,9 @@ class V3ProjectModeService:
             return ["product identity drift", "wrong label", "extra unrelated product", "distorted material"]
         return ["style drift", "unrelated object drift", "cluttered composition"]
 
-    def _suite_roles_for_mode(self, mode: str, requested_count: int, *, has_anchor: bool) -> list[dict[str, Any]]:
+    def _suite_roles_for_mode(
+        self, mode: str, requested_count: int, *, has_anchor: bool, continuing: bool = False,
+    ) -> list[dict[str, Any]]:
         keep = "same recognizable subject/person" if has_anchor else "same subject direction"
         role_sets = {
             "selection_candidates": [
@@ -12232,6 +12247,12 @@ class V3ProjectModeService:
                 ("wide_scene_or_context", "Scene context", "wider scene or atmosphere frame"),
             ],
         }
+        if continuing and mode == "delivery_suite":
+            # Single additions use this brief directly, before any multi-output binding.
+            role_sets[mode][0] = (
+                "next_shot", "Continue the set",
+                "Choose a new visible moment beyond the delivered frames within the user's constraints.",
+            )
         roles = role_sets.get(mode, role_sets["delivery_suite"])[:requested_count]
         return [
             {

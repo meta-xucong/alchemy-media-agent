@@ -4814,6 +4814,8 @@ class ScenarioRuntime:
                 raise CapabilityActivationError("general_variation_execution_director_missing")
             director = module.mode_role_director
             role_binding = self._resolved_general_variation_role_binding(request)
+            history = (project_suite_metadata.get("retained_variation_history")
+                       if isinstance(project_suite_metadata, dict) else None)
             role_plan = director.build(
                 project_id=str(metadata.get("project_id") or "") or None,
                 job_id=self._runtime_job_id(request, resolution),
@@ -4827,10 +4829,10 @@ class ScenarioRuntime:
                 has_generated_reference_anchor=has_generated_reference_anchor,
                 completed_role_keys=completed_role_keys,
                 selected_size=metadata.get("requested_image_size"),
+                compare_deliveries=bool(
+                    isinstance(history, dict) and history.get("mode") == resolved_mode and history.get("delivered_shots")
+                ),
             )
-            if (resolved_mode == "delivery_suite" and isinstance(project_suite_metadata, dict)
-                    and (project_suite_metadata.get("retained_variation_history") or {}).get("delivered_shots")):
-                role_plan = role_plan.model_copy(update={"metadata": {**role_plan.metadata, "compare_deliveries": True}})
             role_plan_for_binding = role_plan
             contract = director.build_variation_execution_contract(
                 role_plan=role_plan,

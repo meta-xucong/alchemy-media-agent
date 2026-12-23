@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from math import ceil
 from typing import Any
 
 from ...creative_core.rules import stable_id
@@ -167,34 +168,40 @@ class ModeAwareRoleDirector:
         completed_role_keys: list[str] | None = None,
         selected_size: str | None = None,
         frozen_contract: VariationExecutionContract | None = None,
+        compare_deliveries: bool = False,
     ) -> RoleSpecificGenerationPlan:
         normalized_mode = normalize_mode(mode)
         normalized_subject = _normalize_subject_type(subject_type)
         count = max(1, min(GENERAL_VARIATION_MAX_OUTPUTS, int(requested_image_count or 1)))
         policy = self._policy(normalized_mode, has_identity_anchor=has_identity_anchor)
         completed_keys = list(dict.fromkeys(str(key).strip() for key in completed_role_keys or [] if str(key).strip()))
+        continuing = (compare_deliveries and normalized_mode == "delivery_suite" and frozen_contract is None
+                      and scenario_id == "general_creative" and template_id == "general_template")
+        catalog = self._recipe_dicts(mode=normalized_mode, subject_type=normalized_subject, scenario_id=scenario_id)
         candidate_count = count + len(completed_keys)
+        if continuing:
+            # Preserve historical variant numbering. Each cycle has one opening
+            # role that is no longer available, even under a different subject type.
+            candidate_count += ceil(candidate_count / (len(catalog) - 1))
         for key in completed_keys:
             suffix = key.rsplit("_variant_", 1)
             if len(suffix) == 2 and suffix[1].isdigit():
                 candidate_count = max(candidate_count, int(suffix[1]) + count)
         raw_recipes = _expanded_recipe_dicts(
-            self._recipe_dicts(
-                mode=normalized_mode,
-                subject_type=normalized_subject,
-                scenario_id=scenario_id,
-            ),
+            catalog,
             candidate_count,
             preferred_axes=(
                 _CREATIVE_EXPLORATION_EXTENSION_AXES if normalized_mode == "creative_exploration"
                 else ()
             ),
         )
-        if completed_keys:
-            completed_key_set = set(completed_keys)
-            raw_recipes = [recipe for recipe in raw_recipes if str(recipe.get("role_key") or "") not in completed_key_set][:count]
-        else:
-            raw_recipes = raw_recipes[:count]
+        completed_key_set = set(completed_keys)
+        raw_recipes = [recipe for recipe in raw_recipes if recipe.get("role_key") not in completed_key_set]
+        if continuing:
+            opener = catalog[0]["role_key"]
+            raw_recipes = [r for r in raw_recipes if r["role_key"] != opener
+                           and (r.get("metadata") or {}).get("variation_base_role_key") != opener]
+        raw_recipes = raw_recipes[:count]
         bound = ()
         if normalized_mode == "format_layout_adaptation" and scenario_id == "general_creative" and template_id == "general_template":
             if frozen_contract is not None:
@@ -237,7 +244,7 @@ class ModeAwareRoleDirector:
             )
             for index, recipe in enumerate(raw_recipes, 1)
         ]
-        has_route_continuation = bool(completed_keys or has_generated_reference_anchor)
+        has_route_continuation = bool(continuing or completed_keys or has_generated_reference_anchor)
         if normalized_mode == "delivery_suite" and has_route_continuation and recipes:
             first = recipes[0]
             axes = list(first.variation_axes)
@@ -287,6 +294,7 @@ class ModeAwareRoleDirector:
                 "has_generated_reference_anchor": has_generated_reference_anchor,
                 "completed_role_keys": completed_keys,
                 "mode_role_director": True,
+                **({"compare_deliveries": True} if continuing else {}),
                 **({"format_canvases": [item.target for item in bound]} if bound else {}),
             },
         )
@@ -349,6 +357,7 @@ class ModeAwareRoleDirector:
             is_continuation=bool(
                 role_plan.metadata.get("completed_role_keys")
                 or role_plan.metadata.get("has_generated_reference_anchor")
+                or role_plan.metadata.get("compare_deliveries")
             ),
         )
         if outputs is None:
