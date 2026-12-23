@@ -2124,6 +2124,8 @@ input[type="range"] {
   height: clamp(460px, 64vh, 720px);
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  /* The fixed-height list scrolls. Never shrink a row under its 4:5 preview and controls. */
+  grid-auto-rows: max-content;
   align-content: start;
   gap: 12px;
   overflow-y: auto;
@@ -11771,10 +11773,6 @@ button.v3-history-project-preview {
 .v3-result-card:not(:has(> p)) > .v3-card-head { margin-bottom: calc(3.25rem + 8px); }
 
 /* Desktop only. The case library stylesheet also ships with H5 and MCP. */
-.v2-template-grid.v2-gallery-grid {
-  /* Scroll the list instead of shrinking clipped cards under their 4:5 previews. */
-  grid-auto-rows: max-content;
-}
 body .v2-gallery-grid .v2-gallery-card {
   grid-template-rows: auto 5.5rem;
   overflow: hidden;
