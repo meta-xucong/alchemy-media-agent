@@ -11390,6 +11390,24 @@ class V3ProjectModeService:
                 value = context_generation_metadata.get(key)
                 if value is not None:
                     metadata[key] = value
+        general_suite_role_plan = self._project_general_suite_role_plan(
+            project=project,
+            template_id=effective_template_id,
+            continuation_instruction=continuation_instruction,
+            metadata=context_generation_metadata,
+            include_creative_history=generation_scope,
+            anchor_output_id=(
+                selected_refs_for_context[0].output_id
+                if generation_scope and len(selected_refs_for_context) == 1
+                else None
+            ),
+        )
+        reference_mode = self._reference_project_mode(original_project, effective_template_id)
+        history = general_suite_role_plan.get("metadata", {}).get("retained_variation_history", {})
+        suite_continuation = bool(
+            reference_mode == "standard" and history.get("mode") == "delivery_suite"
+            and history.get("delivered_shots") and selected_refs_for_context
+        )
         selected_visual_references = self._selected_visual_references(
             project,
             effective_template_id,
@@ -11425,12 +11443,22 @@ class V3ProjectModeService:
             ),
             metadata=project.metadata,
         )
+        # A continuity image supplies appearance, not a default camera lock.
+        # Leave explicit camera ownership and direct upload bindings intact.
+        free_camera = suite_continuation and not self._reference_channel_owner_is_locked(
+            reference_policy_package.effective_channel_owners, "camera_composition"
+        )
+        if free_camera:
+            for ref in (*selected_visual_references, *strong_reference_bindings):
+                if ref.get("source_type") == "selected_output" and ref.get("role") == "style_reference":
+                    ref["lock_targets"] = [k for k in ref["lock_targets"] if k != "composition"]
         identity_lock_profiles = self._project_identity_lock_profiles(
             project=project,
             template_policy=template_policy,
             strong_reference_bindings=strong_reference_bindings,
             visual_snapshot=visual_snapshot,
             reference_policy_package=reference_policy_package.model_dump(mode="json"),
+            free_camera=free_camera,
         )
         project_identity_anchors = self._project_identity_anchors(
             project=project,
@@ -11445,18 +11473,6 @@ class V3ProjectModeService:
             anchors=project_identity_anchors,
             strong_reference_bindings=strong_reference_bindings,
             reference_policy_package=reference_policy_package.model_dump(mode="json"),
-        )
-        general_suite_role_plan = self._project_general_suite_role_plan(
-            project=project,
-            template_id=effective_template_id,
-            continuation_instruction=continuation_instruction,
-            metadata=context_generation_metadata,
-            include_creative_history=generation_scope,
-            anchor_output_id=(
-                selected_refs_for_context[0].output_id
-                if generation_scope and len(selected_refs_for_context) == 1
-                else None
-            ),
         )
         batch_identity_diversity_review = self._project_batch_identity_diversity_review(
             project=project,
@@ -11478,7 +11494,6 @@ class V3ProjectModeService:
         metadata["continuity_anchor"] = ContinuityAnchorBindingService.public(continuity_snapshot)
         if generation_scope:
             metadata["reference_scope"] = "generation_job_strict"
-        reference_mode = self._reference_project_mode(original_project, effective_template_id)
         metadata["current_job_reference_mode"] = {"standard":"standard_direct_reference",
             "professional":"professional_asset_binding", "ecommerce":"ecommerce_product_truth"}[reference_mode]
         metadata["current_job_reference_summary"] = {
@@ -11721,6 +11736,7 @@ class V3ProjectModeService:
         strong_reference_bindings: list[dict[str, Any]],
         visual_snapshot: dict[str, Any],
         reference_policy_package: dict[str, Any] | None = None,
+        free_camera: bool = False,
     ) -> list[dict[str, Any]]:
         if not strong_reference_bindings:
             return []
@@ -11769,7 +11785,8 @@ class V3ProjectModeService:
             avoid_rules = ["product identity drift", "unrelated object", "distorted label or logo"]
         else:
             keep_rules = [
-                "keep selected style, composition, palette, and lighting",
+                "keep selected style, palette, and lighting; derive framing from the current brief and shot"
+                if free_camera else "keep selected style, composition, palette, and lighting",
                 "allow new content only when it follows the project direction",
             ]
             avoid_rules = ["style drift", "unrelated prop", "cluttered composition"]
@@ -11795,7 +11812,7 @@ class V3ProjectModeService:
                     *avoid_rules,
                     *[str(item) for item in visual_snapshot.get("negative_directions", [])[:4]],
                 ],
-                "user_visible_summary": self._identity_lock_user_summary(subject_type),
+                "user_visible_summary": self._identity_lock_user_summary(subject_type, free_camera=free_camera),
                 "metadata": {
                     "template_policy": template_policy,
                     "structured_appearance_lock": structured_appearance,
@@ -12287,11 +12304,13 @@ class V3ProjectModeService:
             return "Use selected image to keep brand assets consistent"
         return "Use selected image to keep the visual direction consistent"
 
-    def _identity_lock_user_summary(self, subject_type: str) -> list[str]:
+    def _identity_lock_user_summary(self, subject_type: str, *, free_camera: bool = False) -> list[str]:
         if subject_type == "character":
             return ["Keeps the same person's recognizable face; styling and scene follow the current request"]
         if subject_type == "product":
             return ["Keeps product shape, material, color, proportions, and label position"]
+        if free_camera:
+            return ["Keeps the selected style, palette, and lighting while following the requested framing"]
         return ["Keeps the selected style, composition, palette, and lighting"]
 
     def _reference_channel_owner_is_locked(self, owners: dict[str, Any], channel: str) -> bool:

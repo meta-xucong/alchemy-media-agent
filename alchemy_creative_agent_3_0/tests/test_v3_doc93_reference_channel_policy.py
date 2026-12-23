@@ -489,7 +489,8 @@ def test_doc93_real_review_receives_compressed_reference_evidence(tmp_path) -> N
     assert len(data_urls) == 1
     assert data_urls[0].startswith("data:image/jpeg;base64,")
     assert len(base64.b64decode(data_urls[0].split(",", 1)[1])) < reference_path.stat().st_size
-    assert "Following images are reference truth/context images" in prompt
+    assert f"The next {len(data_urls)} images are reference truth/context images" in prompt
+    assert "compare only the channels assigned by the reference policy" in prompt
     assert "Resolved reference policy" in prompt
 
 

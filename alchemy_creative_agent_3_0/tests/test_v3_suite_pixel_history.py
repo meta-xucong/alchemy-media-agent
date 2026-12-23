@@ -29,6 +29,55 @@ KEYS = {"project_id": "project", "veyra_user_id": 7, "effective_variation_mode":
         "template_id": "general_template"}
 
 
+@pytest.mark.parametrize("brief", [
+    "只露右半张脸，直视镜头，保持极近特写和原服装。",
+    "Keep the product label legible, original packaging and same studio.",
+    "固定海岸线和画幅，继续拍同一场风暴。",
+])
+def test_bound_suite_separates_continuity_from_inherited_composition(tmp_path, brief, monkeypatch):
+    from alchemy_creative_agent_3_0.tests.test_v3_doc322_project_workflow import _general_project, create_source
+
+    handlers, project, _, _ = _general_project(tmp_path)
+    first, original = create_source(handlers, project)
+    service = handlers.project_service
+    pid = project["project_id"]
+    service._maybe_claim_continuity_anchor(pid, first.job_id)
+
+    def create(mode):
+        created = handlers.post_project_job(pid, {
+            "user_input": brief, "metadata": {"variation_mode": mode, "variation_mode_override": mode,
+                                               "variation_mode_source": "manual", "requested_image_count": 2},
+        })
+        return handlers.service.get_job_record(created["job_id"]).request
+
+    req = create(MODE)
+    assert req.user_input == brief
+    plan = req.metadata["reference_input_plan"]
+    assert plan["continuity_anchor"]["output_id"] == original.output_id
+    assert plan["physical_provider_reference_count"] == 1
+    ctx = req.metadata["project_context_snapshot"]
+    assert ctx["general_suite_role_plan"]["metadata"]["retained_variation_history"]["delivered_shots"]
+    for ref in [*ctx["selected_visual_references"], *ctx["strong_reference_bindings"],
+                ctx["strong_reference_continuation_plan"]]:
+        assert "style" in ref["lock_targets"] and "composition" not in ref["lock_targets"]
+    for item in [*ctx["identity_lock_profiles"], *ctx["project_identity_anchors"],
+                 ctx["strong_reference_continuation_plan"]]:
+        assert "style, composition, palette" not in json.dumps(item)
+    other = create("selection_candidates").metadata["project_context_snapshot"]
+    assert "composition" in other["selected_visual_references"][0]["lock_targets"]
+
+    resolve = service.reference_channel_policy_module.resolve
+
+    def locked_camera(**kwargs):
+        policy = resolve(**kwargs)
+        policy.effective_channel_owners["camera_composition"] = f"reference:{original.output_id}:hard"
+        return policy
+
+    monkeypatch.setattr(service.reference_channel_policy_module, "resolve", locked_camera)
+    fixed = create(MODE).metadata["project_context_snapshot"]
+    assert "composition" in fixed["strong_reference_continuation_plan"]["lock_targets"]
+
+
 def history(records, inspections, *, final_ids=None, return_plan=False, count=2):
     svc = V3ProjectModeService.__new__(V3ProjectModeService)
     ids = [r.output_id for r in records]
@@ -145,6 +194,25 @@ def test_recent_comparisons_retain_an_older_selected_anchor_only_if_delivered():
     for i, row in enumerate(rows):
         row["job_id"] = "latest" if i >= 4 else "first"
     assert comparison_window(rows, "2") == [rows[0], rows[2], rows[4], *rows[-3:]]
+
+
+@pytest.mark.parametrize("wire", ["chat", "responses", "anthropic"])
+def test_plan_identifies_the_bound_frame_after_unavailable_images_are_skipped(tmp_path, wire):
+    Image.new("RGB", (8, 8)).save(tmp_path / "thumb.png")
+    store = NS(get_output=lambda key: NS(output_id=key, job_id="job", metadata=KEYS,
+                                         thumbnail_path=str(tmp_path / ("missing" if key == "lost" else "thumb.png"))))
+    shots = [{"output_id": key, "job_id": "job"} for key in ("past", "lost", "private-anchor")]
+    history = {"mode": MODE, "delivered_shots": shots}
+    md = {**KEYS, "reference_input_plan": {"continuity_anchor": {"output_id": "private-anchor"}},
+          "project_context_snapshot": {"general_suite_role_plan": {"metadata": {"retained_variation_history": history}}}}
+    with suite_scope(store, md):
+        for stage in ("plan", "provider_prompt_finalize"):
+            req = NS(stage=stage, scenario_id="general_creative", template_id="general_template")
+            parts = brain_content(req, "{}", wire)
+            assert len(parts) == 3
+            assert "Frame 2" in parts[0]["text"] and "private-anchor" not in parts[0]["text"]
+    with suite_scope(store, {**md, "reference_input_plan": {}}):
+        assert "Frame 2" not in brain_content(req, "{}", wire)[0]["text"]
 
 
 @pytest.mark.parametrize("wire", ["chat", "responses", "anthropic"])
@@ -293,6 +361,12 @@ def test_real_finalizer_routes_locks_and_unused_directions(brief, axis, changes)
     assert "first_continuation_shot" not in build_anthropic_structured_output(req)[1]["schema"]["required"]
     instruction = json.loads(build_remote_payload(req))["remote_response_contract"]
     assert "actual prior frames" in instruction and "Output 1 is the next unused shot" in instruction
+    assert "new capture" in instruction and "in-place edit" in instruction
+    assert "primary subject" in instruction and "incidental" in instruction
+    no_anchor = req.model_copy(deep=True)
+    no_anchor.metadata["canonical_prompt_context"].pop("delivery_suite_generated_anchor")
+    unbound = json.loads(build_remote_payload(no_anchor))["remote_response_contract"]
+    assert "Output 1 is the next unused shot" in unbound and "in-place edit" not in unbound
     adapter = V3LLMBrainAdapter(provider=NS(provider="test", model="offline"))
     rows = [{"output_index": i, "review_status": "approved", "prompt": f"Use {value}. {brief}",
              "retained_variation_elements": [{"axis": axis, "value": value}] if axis else [],

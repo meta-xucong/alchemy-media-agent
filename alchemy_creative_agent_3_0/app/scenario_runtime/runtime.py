@@ -3686,6 +3686,11 @@ class ScenarioRuntime:
                 and history.get("mode") == request.metadata.get("effective_variation_mode")
             ):
                 context["retained_variation_history"] = history
+                # Single additions have no multi-output role contract. The frozen
+                # input plan still tells us whether the renderer gets an anchor.
+                if (history.get("mode") == "delivery_suite" and history.get("delivered_shots")
+                        and (request.metadata.get(PLAN_KEY) or {}).get("continuity_anchor")):
+                    context["delivery_suite_generated_anchor"] = True
         if variation_execution_contract:
             # This is the neutral General variation bridge. The final Brain
             # translates it into complete prompts; local code does not append
