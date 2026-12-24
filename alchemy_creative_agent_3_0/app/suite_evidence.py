@@ -15,14 +15,15 @@ from math import ceil, sqrt
 from pathlib import Path
 from typing import NamedTuple
 
-from .reference_input_plan import PLAN_KEY
+from .reference_input_plan import PLAN_KEY, SUITE_CAMERA_POLICY
 from .variation_history import element_key
 from .variation_modes import canonical_general_variation_mode
 
 MAX_COMPARISONS = 6
-# Keep the same number of model attachments. One can hold up to 4x4
-# additional comparison thumbnails, never sent to the image renderer.
-PLANNING_WINDOW = MAX_COMPARISONS - 1 + 16
+# Keep the six attachment slots and the existing 768px overview budget.
+OVERVIEW_EDGE = 768
+MIN_TILE = 128
+PLANNING_WINDOW = MAX_COMPARISONS - 1 + (OVERVIEW_EDGE // MIN_TILE) ** 2
 _AXES = ("viewpoint", "camera_angle", "framing", "pose", "gesture", "context")
 
 
@@ -31,9 +32,33 @@ class _Frame(NamedTuple):
     anchor: bool
     comparison_only: bool
     tiles: int = 1
+    local_source: bool = False
 
 
 _active: ContextVar[tuple[_Frame, ...]] = ContextVar("suite_images", default=())
+
+
+def planning_local_source(request):
+    return (request.stage == "plan" and request.scenario_id == "general_creative"
+            and request.template_id == "general_template" and any(f.local_source for f in _active.get()))
+
+
+def local_regions(value):
+    """Only bounded local windows on the already bound source. Never a path or a target layout."""
+    if not isinstance(value, list) or not 2 <= len(value) <= 4:
+        return []
+    selected = []
+    for box in value:
+        if (not isinstance(box, list) or len(box) != 4
+                or not all(type(n) is int and 0 <= n <= 1000 for n in box)):
+            return []
+        left, top, right, bottom = box
+        w, h = right - left, bottom - top
+        if not (0 < w < 1000 and 0 < h < 1000) or w * h > 500_000:
+            return []
+        if box not in selected:
+            selected.append(box)
+    return selected if len(selected) >= 2 else []
 
 
 def has_shots(history):
@@ -57,8 +82,8 @@ def project_delivery_suite(request, context, contract) -> bool:
 
 
 CONTINUATION_BRIEF = (
-    "Direct a distinct view or action of the main subject beyond prior frames and siblings. "
-    "Choose the camera and staging within the user's fixed requirements."
+    "Choose a new moment and a camera position that reveals it within the user's fixed requirements. "
+    "Describe how the main subject occupies depth and interacts with the setting."
 )
 
 SUITE_INTENT = (
@@ -66,9 +91,10 @@ SUITE_INTENT = (
     "Preserve the requested subject, literal copy, proportions, negatives and explicitly specified placement, "
     "crop and other fixed traits in each full prompt. Treat automatic role and axis suggestions as options, never permission "
     "to undo a user choice. Decide which visual differences serve the brief, even outside those suggestions. "
-    "Keep the same identity, wardrobe, setting and style unless asked otherwise. Compare siblings including "
-    "the first output. Give each a visibly distinct moment within the remaining freedoms. "
-    "Express the resolved direction in the actual prompts, without reporting a variation checklist."
+    "Keep the same identity, wardrobe, setting and style unless asked otherwise. Plan the set together. "
+    "For each shot choose a distinct moment and a feasible vantage from which its defining action or "
+    "spatial relationship is visible inside the requested crop. Preserve a fixed pose or viewpoint "
+    "exactly. Express each resolved setup in its own standalone prompt without a variation checklist."
 )
 
 DIRECTION = (
@@ -77,28 +103,31 @@ DIRECTION = (
     "Resolve explicit constraints first. Honor a local edit, exact layout, fixed camera, pose, action, "
     "placement or crop to the extent requested. Never infer additional locks from the reference pixels. "
     "Keep identity, product details, wardrobe, setting, lighting and style unless asked to change them. "
-    "Plan the batch together. A permutation of earlier actions is a repeat. Choose a fresh visual "
-    "idea for the primary subject first. Decide how a change in camera position, viewing direction or "
-    "action would reveal it. Make the new perspective visible in the main subject's relative scale, "
-    "overlap or visible planes. An unchanged viewpoint with only a peripheral adjustment is still a repeat. "
-    "A tight crop constrains what fits, not the perspective inside it. With a fixed view change the main "
-    "action or spatial arrangement; with fixed action move the viewpoint if allowed. "
-    "Compare each proposal to its closest prior frame and siblings at thumbnail size. Ignore color, texture, "
-    "mirroring, zoom and incidental motion. If the main silhouette, visible planes and overlaps still align, "
-    "choose a different unlocked relationship even if it replaces a suggested role. If fully locked, honor "
-    "the user's choices, including requests to reproduce a frame. Lead each shot plan and standalone "
-    "prompt with the resulting visible geometry. Revise a repetitive draft before signing it. "
+    "Read the prior images as a record of what was actually visible. Group together views that align "
+    "after translation or scaling. A permutation of earlier actions is a repeat. Ignore color, texture, "
+    "mirroring, zoom and incidental motion. An unchanged viewpoint with only a peripheral adjustment "
+    "is still a repeat. Find an untried relationship between the primary subject and its surroundings. "
+    "Design the physical action and camera placement together. Decide where the lens sits relative to the "
+    "subject, what is closest, and which visible planes, overlaps or contact points change as a result. "
+    "In a tight crop, work inside its visible area. Preserve every specified edge and sightline. "
+    "If turning a subject would break those constraints, use another freedom. With a fixed view change "
+    "the action or arrangement if allowed. With fixed action move the camera if allowed. When fully locked "
+    "or asked to reproduce a frame, honor the user's choices even if shots match. "
+    "Lead each shot plan and standalone prompt with the chosen setup in absolute terms. Describe the "
+    "visible result of perspective and occlusion. The renderer cannot interpret 'slightly different' or "
+    "'opposite to the previous shot'. If the proposed silhouette, depth order and contact still match "
+    "a prior frame or sibling, choose another feasible setup within the available freedoms. "
     "Remove conflicting inherited staging throughout. Never refer the renderer to history or attach comparison images."
 )
 
 ANCHOR_DIRECTION = (
-    " A continuity source may be presented as overlapping views of ONE subject. Tell the renderer to "
-    "make a single coherent image, do not reproduce the evidence layout, divide the canvas, or "
-    "duplicate the subject unless the user requests it. In EACH final prompt explicitly direct a new capture "
-    "of the same subject rather than an in-place edit, unless the user requested such an edit. Tell the "
-    "renderer what must match the reference and what must be re-staged. Reconstruct the primary subject "
-    "from the chosen viewpoint, including perspective, occlusion and contact shadows. Preserve its intrinsic "
-    "geometry, not the projected coordinates of its features. Keep any user-locked relationships exact."
+    " The continuity source may be supplied as separate local details of ONE source. Tell the renderer "
+    "to make one coherent image. Do not reproduce the evidence layout or duplicate the subject unless "
+    "the user explicitly requests it. "
+    "In EACH independent prompt specify which intrinsic features belong to the same subject and describe "
+    "their projection from the chosen camera, including foreshortening, occlusion and contact shadows. "
+    "Direct a new capture without inheriting the source's framing, positions or pose. For an in-place edit "
+    "or an explicit instruction to match any of those relationships, instead keep them exact."
 )
 
 
@@ -217,8 +246,8 @@ def _jpeg(image):
 def _overview(images):
     from PIL import Image
 
-    tile = 192
     columns = ceil(sqrt(len(images)))
+    tile = min(192, OVERVIEW_EDGE // columns)
     grid = Image.new("RGB", (columns * tile, ceil(len(images) / columns) * tile), (128, 128, 128))
     for i, image in enumerate(images):
         image.thumbnail((tile - 4, tile - 4))
@@ -262,7 +291,9 @@ def _comparison_frames(store, md, *, planning=False):
     for row in primary:
         oid = row["output_id"]
         negative = row.get("comparison_only") is True
-        images.append(_Frame(_jpeg(thumbnails[oid]), not negative and oid == anchor_id, negative))
+        bound = not negative and oid == anchor_id
+        images.append(_Frame(_jpeg(thumbnails[oid]), bound, negative, local_source=bool(
+            planning and bound and plan.get("selection_policy") == SUITE_CAMERA_POLICY)))
     remaining = [thumbnails[r["output_id"]] for r in visible if r not in primary]
     if remaining:
         images.append(_overview(remaining))
@@ -303,6 +334,15 @@ def brain_content(request, text, wire):
         + (f"Frame {anchor} shows the independently bound continuity reference. Use its authorized "
            "appearance cues, not its staging unless explicitly required. Do not quote frame numbers. "
            if anchor else "")
+        + (f"For continuity_regions use only frame {anchor}. Select the smallest set of complementary "
+           "local windows needed for the reference-owned traits. Include the subject's identifying shape "
+           "and a separate diagnostic detail. Keep feature relationships intact, including features at the "
+           "edge. Exclude surrounding staging, pose and background unless explicitly assigned. "
+           "Use 2 to 4 distinct [left, top, right, bottom] integer rectangles relative to this single "
+           "image, from 0 at top left to 1000 at bottom right. Each must be smaller than the frame in both "
+           "dimensions and cover at most half its area. Return [] if the reference controls framing or "
+           "localization is uncertain. These coordinates describe the source only. "
+           if planning_local_source(request) else "")
         + (DIRECTION + " For reference channel ownership, a local edit, matching the source framing or "
            "keeping its viewpoint assigns camera_composition to the reference. If the user specifies a "
            "new framing or leaves you to direct the shot, assign it to the current request. Preserve "

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from ..reference_input_plan import PLAN_KEY, SCHEMA as NO_IMAGE_SHA_REFERENCE_PLAN_SCHEMA, plan_from_metadata, digest as reference_plan_digest
-from .suite_reference import VIEWS, appearance_views, use_appearance_views
+from .suite_reference import appearance_views, planned_regions, representation, use_appearance_views
 
 import asyncio
 from dataclasses import dataclass, field
@@ -3861,8 +3861,10 @@ class ProductionImageGenerationProvider(GenerationProvider):
         # Validate the unchanged ordered inputs above, before constructing any
         # transport evidence. Never accept a caller-provided alternate file.
         inline = None
-        if use_appearance_views(logical, getattr(getattr(request, "generation_plan", None), "metadata", None)):
-            views = appearance_views(logical, read_only=read_only)
+        generation_md = getattr(getattr(request, "generation_plan", None), "metadata", None)
+        if use_appearance_views(logical, generation_md):
+            kind = representation(logical)
+            views = appearance_views(logical, regions=planned_regions(generation_md), read_only=read_only)
             if views is not None:
                 item, = physical
                 record, = records
@@ -3872,13 +3874,13 @@ class ProductionImageGenerationProvider(GenerationProvider):
                 else:
                     item.update(storage_path=str(views), filename=views.name, provider_reference_bytes=views.stat().st_size)
                 item.update(mime_type="image/png", provider_reference_derivative=True,
-                            derivative_kind=VIEWS, selected_representation=VIEWS)
-                record.update(selected_representation=VIEWS, derived=True)
+                            derivative_kind=kind, selected_representation=kind)
+                record.update(selected_representation=kind, derived=True)
                 if not bridge_transport:
                     record["content_sha256"] = (hashlib.sha256(inline).hexdigest() if inline is not None
                                                 else self._reference_content_fingerprint(views))
                 layer, = asset_plan["provider_input_plan"]["reference_truth_layers"]
-                layer.update(provider_reference_derivative=True, derivative_kind=VIEWS)
+                layer.update(provider_reference_derivative=True, derivative_kind=kind)
         receipt={"schema_version":"v3_reference_materialization_receipt_v1","job_id":logical["job_id"],
             "project_id":logical["project_id"],"plan_digest":logical["plan_digest"],**plan.facts(),
             "physical_count_state":"verified","physical_provider_reference_count":len(records),

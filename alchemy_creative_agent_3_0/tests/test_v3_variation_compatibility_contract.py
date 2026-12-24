@@ -501,7 +501,7 @@ def test_brain_payload_defines_shot_axis_materialization_without_local_recipe_le
         "override only directly conflicting baseline camera",
         "camera/subject view",
         "visible at a glance",
-        "clear three-quarter or side relationship",
+        "camera position and show its consequence in depth, occlusion or relative surfaces",
         "different body arrangement, weight, torso/head relationship",
         "visibly different silhouette",
         "A tiny weight shift or detail emphasis alone does not satisfy pose",

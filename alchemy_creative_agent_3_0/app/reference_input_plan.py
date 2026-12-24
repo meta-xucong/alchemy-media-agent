@@ -17,7 +17,8 @@ from .creative_core.doc281_output_plan_binding import (
 )
 
 PLAN_KEY = "reference_input_plan"
-SUITE_CAMERA_POLICY = "suite_camera_ownership_v1"
+LEGACY_SUITE_CAMERA_POLICY = "suite_camera_ownership_v1"
+SUITE_CAMERA_POLICY = "suite_camera_ownership_v2"
 SCHEMA = "v3_reference_input_plan_v4"
 LEGACY_SCHEMA = "v3_reference_input_plan_v3"
 MODES = {"standard": "standard_direct_reference", "professional": "professional_asset_binding", "ecommerce": "ecommerce_product_truth"}
@@ -246,7 +247,7 @@ class ReferenceInputPlan:
             raise ValueError("reference_input_plan_count_invalid")
         if payload.get("derived_evidence") != []:
             raise ValueError("reference_input_plan_unapproved_representation")
-        if payload.get("selection_policy") == SUITE_CAMERA_POLICY and (
+        if payload.get("selection_policy") in (SUITE_CAMERA_POLICY, LEGACY_SUITE_CAMERA_POLICY) and (
                 mode != "standard" or not anchor or anchor.get("binding_mode") != "auto_first_formal"
                 or direct or same_batch):
             raise ValueError("reference_input_plan_unapproved_representation")

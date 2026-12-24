@@ -114,6 +114,16 @@ class BrainImageSetPlan(V3BaseModel):
     evidence_dimensions_by_output: list[BrainOutputEvidenceContract] = Field(default_factory=list)
     composition_rules: list[str] = Field(default_factory=list)
     quality_bar: list[str] = Field(default_factory=list)
+    # Optional transport hints on the existing plan call. Omit for all other
+    # modes and old checkpoints; a missing hint never invalidates a shot.
+    continuity_regions: list[list[int]] = Field(default_factory=list, exclude_if=lambda v: not v)
+
+    @field_validator("continuity_regions", mode="before")
+    @classmethod
+    def _local_windows(cls, value):
+        from ..suite_evidence import local_regions
+
+        return local_regions(value)
 
 
 class BrainPromptGuidance(V3BaseModel):

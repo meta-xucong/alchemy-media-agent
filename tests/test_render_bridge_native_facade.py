@@ -105,8 +105,10 @@ def target_fixture(monkeypatch, tmp_path):
     return SimpleNamespace(facade=facade, state=state, target=target, references=references, tmp_path=tmp_path)
 
 
-def test_suite_native_reads_match_web_even_before_cache_without_writes(target_fixture, monkeypatch):
+@pytest.mark.parametrize("regions", [[], [[50, 50, 640, 670], [150, 180, 420, 300]]])
+def test_suite_native_reads_match_web_even_before_cache_without_writes(target_fixture, monkeypatch, regions):
     from app.config import settings
+    from alchemy_creative_agent_3_0.app.generation_router.suite_reference import appearance_views
 
     f = target_fixture
     monkeypatch.setattr(settings, "media_storage_root", f.tmp_path / "isolated")
@@ -130,6 +132,8 @@ def test_suite_native_reads_match_web_even_before_cache_without_writes(target_fi
     lane.metadata["llm_brain"]["visual_task_profile"] = {"reference_channel_ownership_intent": {
         "applicability": "applicable", "decision_owner": "remote_brain",
         "reference_owned_channels": ["identity_geometry"], "current_request_owned_channels": ["camera_composition"]}}
+    if regions:
+        lane.metadata["llm_brain"]["image_set_plan"] = {"continuity_regions": regions}
 
     files = set(f.tmp_path.rglob("*"))
     frozen = f.facade.freeze(7, f.target)
@@ -137,6 +141,9 @@ def test_suite_native_reads_match_web_even_before_cache_without_writes(target_fi
         7, f.target, frozen_request_id=frozen["frozen_request_id"], reference_id="reference_0")
     assert set(f.tmp_path.rglob("*")) == files
     assert mime == "image/png" and content != Path(source["file_path"]).read_bytes()
+    assert content == appearance_views(logical, regions=regions, read_only=True)
+    if regions:
+        assert content != appearance_views(logical, read_only=True)
     request = build_provider_generation_request(
         asset_spec=plan.series_plan.assets[0], layout_plan=plan.layout_plans[0],
         prompt_compilation=plan.prompt_compilations[0], condition_plan=plan.condition_plans[0],

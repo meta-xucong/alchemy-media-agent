@@ -250,6 +250,9 @@ def build_brain_source_projection(
     """Build the complete, scenario-neutral source package for finalization."""
 
     plan = dict(image_set_plan)
+    # Source crop coordinates belong to physical evidence only, never to the
+    # composition of a new shot. The complete planning_result digest binds them.
+    plan.pop("continuity_regions", None)
     guidance = dict(prompt_guidance)
     capability_guidance = dict(capability_guidance or {})
     protected_constraint_projection = build_brain_protected_constraint_projection(

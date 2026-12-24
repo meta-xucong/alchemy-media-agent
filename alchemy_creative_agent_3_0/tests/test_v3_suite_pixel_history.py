@@ -53,7 +53,7 @@ def test_bound_suite_separates_continuity_from_inherited_composition(tmp_path, b
     req = create(MODE)
     assert req.user_input == brief
     plan = req.metadata["reference_input_plan"]
-    assert plan["selection_policy"] == "suite_camera_ownership_v1"
+    assert plan["selection_policy"] == "suite_camera_ownership_v2"
     assert plan["continuity_anchor"]["output_id"] == original.output_id
     assert plan["physical_provider_reference_count"] == 1
     ctx = req.metadata["project_context_snapshot"]
@@ -202,13 +202,55 @@ def test_recent_rejected_attempts_and_previous_openers_share_the_bounded_window(
     assert {"0-0", "1-1", "3-0", "4-0", "4-1"}.issubset({r["output_id"] for r in chosen})
 
 
+def test_planner_can_only_localize_the_admitted_automatic_anchor(tmp_path):
+    from alchemy_creative_agent_3_0.app.llm_brain.contracts import BrainImageSetPlan
+    from alchemy_creative_agent_3_0.app.llm_brain.prompt_policy import build_brain_source_projection
+    from alchemy_creative_agent_3_0.app.reference_input_plan import SUITE_CAMERA_POLICY
+
+    img = tmp_path / "thumb.png"
+    Image.new("RGB", (100, 150)).save(img)
+    store = NS(get_output=lambda key: NS(output_id=key, job_id="j", metadata=KEYS, thumbnail_path=str(img)))
+    anchor = {"job_id": "j", "output_id": "authorized"}
+    history = {"mode": MODE, "comparison_shots": [
+        {"job_id": "j", "output_id": "rejected", "comparison_only": True}, anchor]}
+    md = {**KEYS, "reference_input_plan": {"continuity_anchor": anchor, "selection_policy": SUITE_CAMERA_POLICY},
+          "project_context_snapshot": {"general_suite_role_plan": {"metadata": {"retained_variation_history": history}}}}
+    req = BrainRunRequest(user_input="Keep the face and outfit, change the viewpoint.", stage="plan",
+                          template_id="general_template", scenario_id="general_creative",
+                          metadata={"require_real_images": True})
+    with suite_scope(store, md):
+        content = build_remote_payload(req)
+        assert "continuity_regions" in json.loads(content)["return_schema"]["image_set_plan"]
+        schema = build_anthropic_structured_output(req)[1]["schema"]["properties"]["image_set_plan"]
+        assert schema["properties"]["continuity_regions"]["items"]["items"]["type"] == "integer"
+        assert "continuity_regions" not in schema["required"]
+        for wire in ("anthropic", "chat", "responses"):
+            msg = brain_content(req, content, wire)[0]["text"]
+            assert "use only frame 2" in msg and "not approvals" in msg
+        assert "continuity_regions" not in build_remote_payload(req.model_copy(update={"template_id":"ecommerce_template"}))
+    assert "continuity_regions" not in build_remote_payload(req)
+    for target in (dict(anchor, output_id="rejected"), dict(anchor, output_id="missing")):
+        md["reference_input_plan"]["continuity_anchor"] = target
+        with suite_scope(store, md):
+            assert "continuity_regions" not in build_remote_payload(req)
+
+    coords = [[0, 150, 520, 720], [40, 250, 420, 410]]
+    result = BrainImageSetPlan(set_goal="continue", continuity_regions=coords, shot_plan=["first", "second"])
+    raw = result.model_dump(mode="json")
+    assert raw["continuity_regions"] == coords
+    assert "continuity_regions" not in json.dumps(V3ProjectModeService._public_safe_projection(raw))
+    projection = build_brain_source_projection(prompt_guidance={}, image_set_plan=raw, requested_image_count=2)
+    assert "continuity_regions" not in json.dumps(projection)
+    assert raw["continuity_regions"] == coords
+
+
 def test_long_project_protects_opener_active_anchor_and_recent_shots_within_budget(tmp_path):
     from alchemy_creative_agent_3_0.app.suite_evidence import PLANNING_WINDOW
 
     rows = [{"output_id": f"{j}-{i}", "job_id": str(j), "comparison_only": i == 2 or j % 3 == 1,
              "alternate": i == 2} for j in range(40) for i in range(3)]
     chosen = comparison_window(rows, "11-1", limit=PLANNING_WINDOW)
-    assert len(chosen) == 21
+    assert len(chosen) == PLANNING_WINDOW >= 24
     assert {"0-0", "11-1", "38-0", "39-0", "39-1"}.issubset({r["output_id"] for r in chosen})
     path = tmp_path / "preview.png"
     Image.new("RGB", (48, 80)).save(path)
@@ -220,18 +262,19 @@ def test_long_project_protects_opener_active_anchor_and_recent_shots_within_budg
     with suite_scope(store, md):
         req = NS(stage="provider_prompt_finalize", scenario_id="general_creative", template_id="general_template")
         parts = brain_content(req, "{}", "responses")
-    assert len(parts) == 7 and "16 separate" in parts[0]["text"] and "Frame 2 shows" in parts[0]["text"]
+    assert len(parts) == 7 and f"{PLANNING_WINDOW-5} separate" in parts[0]["text"] and "Frame 2 shows" in parts[0]["text"]
 
 
-def test_overflow_compares_review_attempts_without_adding_renderer_inputs(tmp_path):
+@pytest.mark.parametrize("count", [15, 24])
+def test_overflow_compares_review_attempts_without_adding_renderer_inputs(tmp_path, count):
     import base64
     from io import BytesIO
 
     records = {}
-    for i in range(15):
+    for i in range(count):
         key = f"private-attempt-{i:02d}"
         path = tmp_path / (key + ".png")
-        Image.new("RGB", (64, 100), (10 + 15 * i,) * 3).save(path)
+        Image.new("RGB", (64, 100), (5 + 10 * i,) * 3).save(path)
         records[key] = NS(output_id=key, job_id="j", created_at=key, preview_url="/images/" + key,
                           thumbnail_path=str(path), metadata={**KEYS, "output_index": i + 1,
                                                               "delivery_preferred_output": i < 12})
@@ -239,7 +282,7 @@ def test_overflow_compares_review_attempts_without_adding_renderer_inputs(tmp_pa
     plan = history(list(records.values()), [], final_ids=[opener], return_plan=True)
     store = NS(get_output=records.get)
     raw = plan["metadata"]["retained_variation_history"]
-    assert len(raw["comparison_shots"]) == 15
+    assert len(raw["comparison_shots"]) == count
     assert len(raw["delivered_shots"]) == 1
     md = {**KEYS, "reference_input_plan": {"continuity_anchor": {"output_id": opener}},
           "project_context_snapshot": {"general_suite_role_plan": plan}}
@@ -249,18 +292,18 @@ def test_overflow_compares_review_attempts_without_adding_renderer_inputs(tmp_pa
         parts = brain_content(request, "{}", "responses")
     assert len(parts) == 7
     guidance = parts[0]["text"]
-    assert "Frame 1" in guidance and "10 separate" in guidance and "private-attempt" not in guidance
+    assert "Frame 1" in guidance and f"{count - 5} separate" in guidance and "private-attempt" not in guidance
     # Each source has a unique grey value. Check the actual transmitted pixels.
     colors = set()
     for part in parts[1:]:
         with Image.open(BytesIO(base64.b64decode(part["image_url"].split(",", 1)[1]))) as image:
             assert max(image.size) <= 768
             colors.update(c for c, n in enumerate(image.convert("L").histogram()) if n >= 256)
-    assert all(any(abs(c - (10 + 15*i)) <= 2 for c in colors) for i in range(15))
-    records["private-attempt-14"].metadata["veyra_user_id"] = 9
+    assert all(any(abs(c - (5 + 10 * i)) <= 2 for c in colors) for i in range(count))
+    records[f"private-attempt-{count - 1}"].metadata["veyra_user_id"] = 9
     with suite_scope(store, md):
         remaining = brain_content(request, "{}", "responses")
-    assert "9 separate" in remaining[0]["text"]
+    assert f"{count - 6} separate" in remaining[0]["text"]
     assert all(r["output_id"] == opener for r in raw["delivered_shots"])
 
 
@@ -493,7 +536,10 @@ def test_real_finalizer_routes_locks_and_unused_directions(brief, axis, changes)
     assert "new capture" in instruction and "in-place edit" in instruction
     assert "primary subject" in instruction and "incidental" in instruction
     assert "permutation" in instruction and "unchanged viewpoint" in instruction
-    assert "overlapping views" in instruction and "do not reproduce" in instruction
+    assert "local details" in instruction
+    assert "do not reproduce the evidence layout or duplicate the subject unless the user explicitly requests it" in instruction.lower()
+    assert "camera placement" in instruction and "occlusion" in instruction
+    assert "translation" in instruction and "absolute" in instruction
     no_anchor = req.model_copy(deep=True)
     no_anchor.metadata["canonical_prompt_context"].pop("delivery_suite_generated_anchor")
     unbound = json.loads(build_remote_payload(no_anchor))["remote_response_contract"]

@@ -16593,6 +16593,7 @@ class V3ProjectModeService:
             "canonical_output_binding", "v3_owned_output", "retry_patch", "retry_patches",
             "prompt_additions", "negative_additions", "reasoning", "provider_payload", "provider_request",
             "delivery_suite_used_anchor_shots", "creative_exploration_history", "delivered_shots", "comparison_shots",
+            "continuity_regions",
         }
         if isinstance(value, dict):
             return {

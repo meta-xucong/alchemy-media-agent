@@ -11,7 +11,9 @@ from typing import NoReturn
 
 from .context_digest import compact_brand_visual_context
 from ..source_requirements import SOURCE_IMAGE_REQUIRED, has_bound_source
-from ..suite_evidence import ANCHOR_DIRECTION, DIRECTION, SUITE_INTENT, has_shots, project_delivery_suite
+from ..suite_evidence import (
+    ANCHOR_DIRECTION, DIRECTION, SUITE_INTENT, has_shots, planning_local_source, project_delivery_suite,
+)
 from .contracts import (
     BrainCanonicalProviderPrompt,
     BrainImageSetPlan,
@@ -56,9 +58,9 @@ GENERAL_VARIATION_MATERIALIZATION_INSTRUCTIONS = (
     "that row; preserve all non-conflicting subject, identity, scene, wardrobe, lighting, style, and core-action "
     "meaning, and do not repeat a source negative that directly forbids the authorized axis. "
     "When choosing a viewpoint change, materialize a different camera/subject view or visible "
-    "face/body plane. The change must be visible at a glance when outputs are compared: a clear three-quarter "
-    "or side relationship, or another decisive camera/subject orientation that changes the visible face/torso "
-    "plane; a slight right/left wording, a crop, or camera-distance change alone does not satisfy it. "
+    "subject plane. The change must be visible at a glance when outputs are compared. Choose a feasible "
+    "camera position and show its consequence in depth, occlusion or relative surfaces. A slight right/left "
+    "wording, a crop, or camera-distance change alone does not satisfy it. "
     "When choosing a pose change, materialize a different body arrangement, weight, torso/head relationship, or "
     "scene interaction with a visibly different silhouette, shoulder line, limb relationship, or contact geometry "
     "while preserving the same subject and the core user intent. A tiny weight shift or detail emphasis alone does "
@@ -66,10 +68,9 @@ GENERAL_VARIATION_MATERIALIZATION_INSTRUCTIONS = (
     "When choosing gesture, change the meaningful hand/arm/action relationship; when choosing context, "
     "change the subject/environment relationship or scene duty while preserving the requested visual world. "
     "Framing, scale, detail, and depth are presentation changes only and cannot stand in for a shot-changing axis. "
-    "For a multi-output delivery suite, only an intentionally selected, unlocked "
-    "shot-changing axis must be reflected as a "
-    "materially different shot family in both image_set_plan.shot_plan and its complete canonical prompt; state the "
-    "decisive shot change first instead of describing the row as the same pose with a closer crop. "
+    "For a multi-output delivery suite choose the combination of unlocked changes that creates a "
+    "materially different shot family. Start both image_set_plan.shot_plan and each canonical prompt "
+    "with the physical setup that makes that specific image recognizable. "
     "Use a controlled action-compatible variation when the user fixes a core action; do not erase protected user "
     "meaning. Do not copy axis names, role metadata, or local recipe wording into renderer text."
 )
@@ -1076,6 +1077,8 @@ def build_remote_payload(request: BrainRunRequest) -> str:
         professional_ecommerce_pose_contract = _professional_ecommerce_pose_contract(ecommerce_context)
         requires_professional_body_proportion_receipt = _requires_professional_body_proportion_receipt(request)
         compact_schema = _compact_required_remote_creative_schema()
+        if planning_local_source(request):
+            compact_schema["image_set_plan"]["continuity_regions"] = [["source coordinate in thousandths"]]
         if (
             requires_product_truth_selection
             or professional_ecommerce_pose_contract
@@ -1766,6 +1769,8 @@ def _remove_anthropic_null_alternative(schema: dict[str, object]) -> dict[str, o
 
 
 def _anthropic_output_field_is_conditional(path: tuple[str, ...], field_name: str) -> bool:
+    if path == ("image_set_plan",) and field_name == "continuity_regions":
+        return True
     return field_name in _ANTHROPIC_CONDITIONAL_OUTPUT_FIELDS and path == (
         "canonical_provider_prompts",
         "[]",
