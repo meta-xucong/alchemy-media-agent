@@ -7,7 +7,7 @@ import math
 import re
 import unicodedata
 from collections import Counter, defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import lru_cache
 from threading import Lock
 
@@ -20,18 +20,14 @@ from app.services.case_intelligence import _case_has_facet, _case_summary, _excl
 from app.services.evolink_search_terms import (
     GRID_LAYOUTS, SUBTYPES, english_title_words, evidence_terms, fields_text, normalize, term_label, terms,
 )
-from app.services.structured_templates import (
-    DATA_DIR, get_structured_case, structured_case_references, structured_template_catalog,
-)
+from app.services.structured_templates import get_structured_case, structured_case_references, structured_template_catalog
 
 _CURSOR = re.compile(r"([a-f0-9]{20})\.([a-f0-9]{16})\.([1-9][0-9]{0,8})")
 _QUERY_FILLER = re.compile(r"帮我(?:找|搜)|我想(?:找|做)|想找|找一下|适合|適合|一张|一張|一个|一個|类似|類似|风格|風格|设计|設計|的|关于|關於|模板|排版$|多一点|多一點")
 _SECTION_LAYOUTS = {"layout.two columns", "layout.three columns"}
 
 
-@lru_cache(maxsize=1)
-def _translations() -> dict[str, str]:
-    return json.loads((DATA_DIR / "search_titles_en.json").read_text(encoding="utf-8"))
+_translations = case_discovery.translations
 
 
 class CaseSearchCursorError(ValueError):
@@ -131,12 +127,13 @@ def _one_edit(left: str, right: str) -> bool:
 class EvolinkCaseIndex:
     def __init__(self, cases: list[PromptCase], revision: str, *, indexed: tuple[_CaseFields, ...] = ()):
         self.catalog_revision = revision
-        self.cases = {
+        self.raw_cases = {
             case.case_id: _index_fields(case)
             for case in cases
             if case.is_active and case.provider_id == EVOLINKAI_PROVIDER_ID and not case.case_id.startswith("case_structured_")
         }
-        self.cases.update((item.case.case_id, item) for item in indexed)
+        self.raw_cases.update((item.case.case_id, item) for item in indexed)
+        self.cases = self.raw_cases.copy()
         self.sample_stamp = case_discovery.index_stamp()
         self.discovery = case_discovery.Discovery(self.cases, self.sample_stamp)
         self.revision = hashlib.sha256((revision + self.discovery.version).encode()).hexdigest()[:20]
@@ -145,11 +142,14 @@ class EvolinkCaseIndex:
         self.titles: dict[str, set[str]] = defaultdict(set)
         self.case_ids = {key.casefold(): key for key in self.cases}
         self.title_words: dict[str, str] = {}
-        for key, item in self.cases.items():
+        for key, item in self.raw_cases.items():
+            weights = self.discovery.validated_weights(key, item.weights)
+            if weights != item.weights:
+                self.cases[key] = replace(item, weights=weights)
             for title in sorted(item.titles):
                 self.titles[title].add(key)
                 self.title_words.update(english_title_words(title))
-            for term in item.weights:
+            for term in weights:
                 self.postings[term].add(key)
 
     def _query_terms(self, query: str) -> set[str]:
@@ -223,6 +223,9 @@ class EvolinkCaseIndex:
             present = query_terms.intersection(item.weights)
             coverage = sum(item.weights[t] >= 6 for t in present)
             score = sum(item.weights[term] * importance[term] for term in sorted(present))
+            sample = self.discovery.assets.get(key)
+            if sample and present:
+                score += sum(importance[t] for t in sorted(sample.subjects & present))
             ranked.append((exact, coverage, score, item, present))
 
         ranked.sort(key=lambda row: (-row[0], -row[1], -row[2], -row[3].case.quality_score, row[3].case.case_id))
@@ -235,7 +238,7 @@ class EvolinkCaseIndex:
 
         total = len(ranked)
         end = offset + request.limit
-        max_score = max(1.0, 8 * sum(importance.values()))
+        max_score = max(1.0, sum((9 if t.startswith("subject.") else 8) * w for t, w in importance.items()))
         suggestions = []
         if (request.related_limit and not offset and query and not is_case_id and not exact_titles
                 and total < request.limit):
@@ -310,7 +313,7 @@ def _structured_snapshot(stamp) -> EvolinkCaseIndex:
 def _combined_index(ordinary: EvolinkCaseIndex) -> EvolinkCaseIndex:
     structured = _structured_index()
     revision = hashlib.sha256((ordinary.revision + structured.revision).encode()).hexdigest()[:20]
-    combined = EvolinkCaseIndex([], revision, indexed=(*ordinary.cases.values(), *structured.cases.values()))
+    combined = EvolinkCaseIndex([], revision, indexed=(*ordinary.raw_cases.values(), *structured.raw_cases.values()))
     combined.index_version = revision
     return combined
 

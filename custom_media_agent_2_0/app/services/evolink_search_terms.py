@@ -181,9 +181,18 @@ def terms(text: str) -> set[str]:
 
 
 GRID_LAYOUTS = {"layout.four panel", "layout.six panel", "layout.nine panel", "layout.sixteen panel"}
+GRID_DIRECTIONS = {"layout.2x3", "layout.3x2"}
+SUBJECT_LABELS = {"subject." + aliases[1]: aliases[1] for aliases in _CONCEPTS["subject"]}
+# A requested artifact controls which design can be reused when the exact
+# combination is missing. Keep these distinct from its topic and decoration.
+OUTPUT_FORMS = {
+    "subject.menu", "subject.map", "subject.album", "layout.infographic", "layout.storyboard",
+    "purpose.invitation", "purpose.manual", "purpose.packaging", "purpose.interface",
+}
 SUBTYPES = {
     "subject.tea": {"subject.matcha", "subject.tea drink"},
     "subject.skincare": {"subject.face cream", "subject.serum"},
+    "subject.beverage": {"subject.tea drink", "subject.latte"},
 }
 
 
@@ -193,7 +202,7 @@ def evidence_terms(text: str) -> set[str]:
     for parent, children in SUBTYPES.items():
         if result & children:
             result.add(parent)
-    if result & {"layout.2x3", "layout.3x2"}:
+    if result & GRID_DIRECTIONS:
         result.add("layout.six panel")
     if result & GRID_LAYOUTS:
         result.update({"layout.grid", "layout.multi panel"})

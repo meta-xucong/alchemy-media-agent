@@ -7,7 +7,7 @@ import logging
 import os
 import re
 import zipfile
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import lru_cache
 from pathlib import Path
 from tempfile import NamedTemporaryFile
@@ -15,14 +15,16 @@ from tempfile import NamedTemporaryFile
 import numpy as np
 
 from app.config import settings
-from app.services import case_vectors as vectors
+from app.services import case_sample_evidence as evidence, case_vectors as vectors
 from app.services.case_preview_urls import case_preview_asset_path
-from app.services.evolink_search_terms import GRID_LAYOUTS, SUBTYPES, term_label
+from app.services.evolink_search_terms import (
+    GRID_DIRECTIONS, GRID_LAYOUTS, OUTPUT_FORMS, SUBTYPES, evidence_terms, term_label,
+)
 from app.services.structured_templates import DATA_DIR
 
 logger = logging.getLogger(__name__)
-INDEX = "case_search_v1.npz"
-FORMAT = "clip-minilm-appearance-v1"
+INDEX = "case_search_v2.npz"
+FORMAT = "clip-minilm-appearance-v2"
 
 # Independent zero-shot decisions on the actual sample. Opposing prompts are
 # scored in pairs, so scene type cannot force the font, composition or light.
@@ -69,9 +71,15 @@ _ATTRIBUTES = {
 }
 
 
+@lru_cache(maxsize=1)
+def translations():
+    return json.loads((DATA_DIR / "search_titles_en.json").read_text(encoding="utf-8"))
+
+
 def fingerprint(case):
     facts = [FORMAT, case.case_id, case.title, case.summary, case_preview_asset_path(case.preview_url),
-             case.category, case.style_tags, case.use_case_tags, case.raw_prompt, case.prompt_atoms]
+             case.category, case.style_tags, case.use_case_tags, case.raw_prompt, case.prompt_atoms,
+             translations().get(case.title, "")]
     return hashlib.sha256(json.dumps(facts, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
 
 
@@ -83,21 +91,34 @@ class Sample:
     vision: np.ndarray
     text: np.ndarray
     appearance: np.ndarray
+    grid: str = ""
+    clear_grid: bool = False
+    subjects: frozenset[str] = frozenset()
+    title_fit: float = 0.
+
+
+class _LegacyIndex(ValueError):
+    """The previous binary schema has no spatial or caption checks."""
 
 
 def read_samples(path):
     with np.load(path, allow_pickle=False) as arrays:
+        if str(arrays["version"]) == "clip-minilm-appearance-v1":
+            raise _LegacyIndex("Rebuild the legacy search index")
         if str(arrays["version"]) != FORMAT:
             raise ValueError("Wrong discovery format")
         keys = arrays["keys"]
-        columns = [arrays[k] for k in ("signatures", "digests", "tags")]
+        columns = [arrays[k] for k in ("signatures", "digests", "tags", "grids", "clear_grids", "subjects", "title_fit")]
+        if not np.isfinite(columns[-1]).all() or len(set(keys)) != len(keys):
+            raise ValueError("Invalid sample evidence")
         # Quantized rows lose unit length in the persisted float16 snapshot.
         features = [vectors.unit(arrays[k].astype(np.float32)) for k in ("vision", "text", "appearance")]
         for values, width in zip(features, (512, 384, 144)):
             if values.shape != (len(keys), width) or not np.isfinite(values).all():
                 raise ValueError("Bad search vector")
-        return {str(key): Sample(str(sig), str(digest), frozenset(str(tags).split()), v, t, a)
-                for key, sig, digest, tags, v, t, a in zip(keys, *columns, *features, strict=True)}
+        return {str(key): Sample(str(sig), str(digest), frozenset(str(tags).split()), v, t, a,
+                                 str(grid), bool(clear), frozenset(str(subjects).split("|")) - {""}, float(fit))
+                for key, sig, digest, tags, grid, clear, subjects, fit, v, t, a in zip(keys, *columns, *features, strict=True)}
 
 
 def published_index():
@@ -118,8 +139,16 @@ def index_stamp():
 
 @lru_cache(maxsize=1)
 def samples(path, stamp):
+    if not stamp:
+        return {}
     try:
-        return read_samples(path) if stamp else {}
+        try:
+            return read_samples(path)
+        except _LegacyIndex:
+            # A pinned pre-upgrade V2_SEARCH_INDEX must never make the new
+            # evidence disappear. Discovery checks every catalog signature.
+            logger.warning("Legacy search index, using matching bundled samples until rebuilt")
+            return read_samples(DATA_DIR / INDEX)
     except (OSError, ValueError, KeyError, EOFError, zipfile.BadZipFile):
         logger.warning("V2 visual index unavailable, retaining text search")
         return {}
@@ -139,17 +168,21 @@ def build_index(cases, read_photo, output, *, require_models=True, progress=None
     """Offline only. Do not publish a partial catalog if any required sample fails."""
     rows = {}
     baseline = output if output.is_file() else DATA_DIR / INDEX
-    previous = read_samples(baseline) if baseline.is_file() and (require_models or baseline == output) else {}
+    try:
+        previous = read_samples(baseline) if baseline.is_file() and (require_models or baseline == output) else {}
+    except _LegacyIndex:
+        previous = {}
     seen = {}
     pending = []
     labels = vectors.encode_text([text for pair in PROBES.values() for text in pair], labels=True)
     if require_models and labels is None:
         raise RuntimeError("Install the local search encoders before building the index")
-    translations = json.loads((DATA_DIR / "search_titles_en.json").read_text(encoding="utf-8"))
+    captions = []
     for case in sorted(cases, key=lambda c: c.case_id):
         if not case.is_active:
             continue
         key = case.case_id
+        captions.append(translations().get(case.title) or case.title)
         data = read_photo(case)
         sig, digest = fingerprint(case), hashlib.sha256(data).hexdigest()
         old = previous.get(key)
@@ -160,17 +193,20 @@ def build_index(cases, read_photo, output, *, require_models=True, progress=None
         if digest in seen:
             visual = seen[digest]
             tags, clip, appearance = visual.tags, visual.vision, visual.appearance
+            grid, clear = visual.grid, visual.clear_grid
         else:
             image = vectors.decode_image(data, sample=True)
             appearance, tags = vectors.appearance(image)
+            grid, clear = evidence.grid_geometry(image)
             clip = vectors.encode_vision(image)
             if clip is None:
                 if require_models:
                     raise RuntimeError("Missing image encoder")
                 clip = np.zeros(512, dtype=np.float32)
             tags.update(_classify(clip, labels))
-        seen[digest] = rows[key] = Sample(sig, digest, frozenset(tags), clip, np.zeros(384, np.float32), appearance)
-        terms = [case.title, translations.get(case.title, ""), *(VISUAL[t] for t in sorted(tags)), case.summary[:220]]
+        seen[digest] = rows[key] = Sample(sig, digest, frozenset(tags), clip, np.zeros(384, np.float32),
+                                          appearance, grid, clear)
+        terms = [case.title, translations().get(case.title, ""), *(VISUAL[t] for t in sorted(tags)), case.summary[:220]]
         pending.append((key, " ".join(terms)))
         if progress and len(pending) % 100 == 0:
             progress(len(pending))
@@ -185,8 +221,20 @@ def build_index(cases, read_photo, output, *, require_models=True, progress=None
             rows[key].text[:] = vector
     if not rows:
         raise ValueError("Empty case index")
-    if not pending and baseline == output and rows.keys() == previous.keys():
+    changed = bool(pending) or rows.keys() != previous.keys()
+    if not changed and baseline == output:
         return len(rows), 0
+    # Scores depend on the comparison population, including removed cases.
+    # Never recalibrate an unchanged bundle on export. For a mixed refresh,
+    # use the same precision for fresh and cached samples.
+    if changed and labels is not None:
+        stored = np.asarray([row.vision for row in rows.values()], dtype=np.float16)
+        facts = evidence.calibrate(vectors.unit(stored.astype(np.float32)), captions)
+        if facts is None and require_models:
+            raise RuntimeError("Missing sample label encoder")
+        if facts is not None:
+            rows = {key: replace(row, subjects=subjects, title_fit=fit)
+                    for (key, row), (subjects, fit) in zip(rows.items(), facts, strict=True)}
     output.parent.mkdir(parents=True, exist_ok=True)
     with NamedTemporaryFile(dir=output.parent, delete=False) as file:
         temporary = Path(file.name)
@@ -194,6 +242,10 @@ def build_index(cases, read_photo, output, *, require_models=True, progress=None
         with temporary.open("wb") as file:
             np.savez_compressed(file, version=FORMAT, keys=list(rows), signatures=[r.signature for r in rows.values()],
                                 digests=[r.digest for r in rows.values()], tags=[" ".join(sorted(r.tags)) for r in rows.values()],
+                                grids=[r.grid for r in rows.values()],
+                                clear_grids=[r.clear_grid for r in rows.values()],
+                                subjects=["|".join(sorted(r.subjects)) for r in rows.values()],
+                                title_fit=[r.title_fit for r in rows.values()],
                                 **{k: np.asarray([getattr(r, k) for r in rows.values()], dtype=np.float16)
                                    for k in ("vision", "text", "appearance")})
         read_samples(temporary)
@@ -226,14 +278,58 @@ class Discovery:
         self.assets = {key: source[key] for key, item in cases.items()
                        if key in source and source[key].signature == fingerprint(item.case)}
         self.ids = list(self.assets)
-        self.version = hashlib.sha256("".join(
-            r.signature + r.digest + ",".join(sorted(r.tags)) for _, r in sorted(self.assets.items())
-        ).encode()).hexdigest()
+        self.version = hashlib.sha256(json.dumps([
+            (r.signature, r.digest, sorted(r.tags), r.grid, r.clear_grid, sorted(r.subjects), r.title_fit)
+            for _, r in sorted(self.assets.items())
+        ]).encode()).hexdigest()
+        # A shared preview alone is legitimate. Only discount an unsupported
+        # caption when an alternative for these exact pixels is substantially
+        # better grounded. A low score in isolation is inconclusive.
+        best_caption = {}
+        for key, row in self.assets.items():
+            if row.digest not in best_caption or row.title_fit > self.assets[best_caption[row.digest]].title_fit:
+                best_caption[row.digest] = key
+        self.conflicts = set()
+        for key, row in self.assets.items():
+            other = best_caption[row.digest]
+            if row.title_fit >= 2 or self.assets[other].title_fit < max(2.5, row.title_fit + 2):
+                continue
+            if not any(min(cases[x].weights.get(t, 0) for x in (key, other)) >= 4 for t in row.subjects):
+                self.conflicts.add(key)
         self.positions = {key: i for i, key in enumerate(self.ids)}
         if self.ids:
             self.text = np.stack([row.text for row in self.assets.values()])
             self.vision = np.stack([row.vision for row in self.assets.values()])
             self.spatial = np.stack([row.appearance for row in self.assets.values()])
+
+    def validated_weights(self, key, raw):
+        """Apply evidence only to discovery. IDs and full titles remain addressable."""
+        sample = self.assets.get(key)
+        if not sample:
+            return raw
+        if key in self.conflicts:
+            return {}
+        # A summary, slot or tag can describe a prop or an example. It
+        # needs corroboration, unlike the authored title and primary subject.
+        supported = set(sample.subjects)
+        for parent, subtypes in SUBTYPES.items():
+            if parent in sample.subjects and raw.get(parent, 0) >= 4:
+                supported.update(subtypes.intersection(raw))
+        weights = {term: weight for term, weight in raw.items()
+                   if weight >= 4 or not term.startswith("subject.") or term in supported}
+        counts = GRID_LAYOUTS.intersection(raw)
+        named_grid = max(raw.get("layout.grid", 0), raw.get("layout.storyboard", 0)) >= 6
+        if counts or (named_grid and sample.clear_grid):
+            # Only accept a counted layout where there is both textual
+            # intent and physical support. The pixels decide orientation.
+            if counts:
+                for term in GRID_LAYOUTS | GRID_DIRECTIONS | {"layout.grid", "layout.multi panel"}:
+                    weights.pop(term, None)
+            verified = evidence_terms(sample.grid)
+            if verified and (not counts or counts.intersection(verified)):
+                for term in verified:
+                    weights[term] = max(6, raw.get(term, 0))
+        return weights
 
     def allowed(self, key, filters):
         return not filters or (key in self.assets and self.assets[key].tags.issuperset(filters))
@@ -256,7 +352,7 @@ class Discovery:
         seen = {self.assets[k].digest for k in omitted if k in self.assets}
         kept = [self.positions[k] for k in omitted if k in self.positions]
         output = []
-        for _, key, reason in sorted(ranked, key=lambda row: (-row[0], row[1])):
+        for key, reason in ranked:
             digest = self.assets[key].digest if key in self.assets else key
             if digest not in seen:
                 if key in self.positions:
@@ -292,9 +388,10 @@ class Discovery:
             # complete frame to minor differences in the model's center crop.
             scores = np.where(self._same_design(scores, content), 1 + scores,
                               .72 * content + .28 * scores)
-        ranked = [(float(scores[i]), key, "相似设计") for i, key in enumerate(self.ids)
-                  if key != anchor and eligible(key)]
-        return self._distinct(ranked, {anchor}, request.related_limit or min(request.limit, 24))
+        ranked = sorted((key for key in self.ids if key != anchor and eligible(key)),
+                        key=lambda k: (-scores[self.positions[k]], k in self.conflicts, k))
+        return self._distinct(((key, "相似设计") for key in ranked), {anchor},
+                              request.related_limit or min(request.limit, 24))
 
     def suggest(self, query, terms, importance, excluded, limit, eligible):
         if not terms:
@@ -308,18 +405,27 @@ class Discovery:
         ranked = []
         subjects = {t for t in terms if t.startswith("subject.")}
         family = {parent for parent, children in SUBTYPES.items() if subjects & children}
-        layouts = terms & (GRID_LAYOUTS | {"layout.2x3", "layout.3x2"})
+        layouts = terms & (GRID_LAYOUTS | GRID_DIRECTIONS)
+        forms = terms & OUTPUT_FORMS
         visuals = {k for k, pattern in _ATTRIBUTES.items() if pattern.search(query)}
         best = {}
         for key, item in self.cases.items():
-            if key in excluded or not eligible(key):
+            if key in excluded or key in self.conflicts or not eligible(key):
                 continue
             i = self.positions.get(key)
             similarity = float(similarities[i]) if i is not None and similarities is not None else 0.
             matched = terms.intersection(item.weights)
             strong = subjects & matched
-            visual_hits = visuals & self.assets[key].tags if key in self.assets else set()
-            if subjects and not strong and not family.intersection(item.weights):
+            form_hits = forms & matched
+            sample = self.assets.get(key)
+            visual_hits = visuals & sample.tags if sample else set()
+            # A visually verified subject may have a different name in
+            # the catalog. Only offer that *reference* when the complete
+            # requested grid and the card's own subject are also supported.
+            visually_related = bool(subjects and layouts and layouts <= matched and sample
+                                    and subjects <= sample.subjects
+                                    and any(item.weights.get(t, 0) >= 4 for t in sample.subjects))
+            if subjects and not (strong or form_hits or visually_related or family.intersection(item.weights)):
                 continue
             if layouts and not layouts.intersection(item.weights) and (
                     not strong or GRID_LAYOUTS.intersection(item.weights)):
@@ -329,16 +435,20 @@ class Discovery:
             overlap = sum(importance[t] * (.55 + .45 * item.weights[t] / 8) for t in sorted(matched)) / total
             score = .48 * overlap + .52 * similarity + .18 * bool(strong)
             score += .38 * len(visual_hits) / max(1, len(visuals))
-            labels = sorted(matched, key=lambda t: (t not in strong, -item.weights[t], t))
+            if sample:
+                supported = subjects if visually_related else strong
+                score += .18 * len(supported & sample.subjects) / max(1, len(subjects))
+            labels = sorted(matched, key=lambda t: (t not in form_hits, t not in strong, -item.weights[t], t))
             hints = list(map(term_label, labels[:3])) + [VISUAL[t].split()[0] for t in sorted(visual_hits)]
             reason = "相关参考" if not hints else "部分匹配 " + " · ".join(list(dict.fromkeys(hints))[:3])
-            ranked.append((score, key, reason))
+            # An explicitly requested document or grid is more reusable than
+            # an unrelated format depicting the same topic. Similarity and
+            # diversity only break ties within a given structural match.
+            priority = len(form_hits) + len(layouts & matched)
+            ranked.append((priority, score, key, reason))
             for anchor in strong:
-                if anchor not in best or score > best[anchor][0]:
-                    best[anchor] = (score, key)
-        if len(best) > 1:
-            # A missing combination should offer at least one example per
-            # subject before repeating the most common direction.
-            first = {key for _, key in best.values()}
-            ranked = [(score + 2 * (key in first), key, reason) for score, key, reason in ranked]
-        return self._distinct(ranked, excluded, limit)
+                if anchor not in best or (priority, score) > best[anchor][:2]:
+                    best[anchor] = (priority, score, key)
+        first = {key for _, _, key in best.values()} if len(best) > 1 else set()
+        ranked.sort(key=lambda r: (-r[0], r[2] not in first, -r[1], r[2]))
+        return self._distinct(((key, why) for _, _, key, why in ranked), excluded, limit)
