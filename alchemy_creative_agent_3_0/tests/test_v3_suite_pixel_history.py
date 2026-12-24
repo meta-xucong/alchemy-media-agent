@@ -202,6 +202,68 @@ def test_recent_rejected_attempts_and_previous_openers_share_the_bounded_window(
     assert {"0-0", "1-1", "3-0", "4-0", "4-1"}.issubset({r["output_id"] for r in chosen})
 
 
+def test_long_project_protects_opener_active_anchor_and_recent_shots_within_budget(tmp_path):
+    from alchemy_creative_agent_3_0.app.suite_evidence import PLANNING_WINDOW
+
+    rows = [{"output_id": f"{j}-{i}", "job_id": str(j), "comparison_only": i == 2 or j % 3 == 1,
+             "alternate": i == 2} for j in range(40) for i in range(3)]
+    chosen = comparison_window(rows, "11-1", limit=PLANNING_WINDOW)
+    assert len(chosen) == 21
+    assert {"0-0", "11-1", "38-0", "39-0", "39-1"}.issubset({r["output_id"] for r in chosen})
+    path = tmp_path / "preview.png"
+    Image.new("RGB", (48, 80)).save(path)
+    store = NS(get_output=lambda key: NS(output_id=key, job_id=key.split("-")[0],
+                                         metadata=KEYS, thumbnail_path=str(path)))
+    plan = {"metadata": {"retained_variation_history": {"mode": MODE, "comparison_shots": chosen}}}
+    md = {**KEYS, "reference_input_plan": {"continuity_anchor": {"output_id": "11-1"}},
+          "project_context_snapshot": {"general_suite_role_plan": plan}}
+    with suite_scope(store, md):
+        req = NS(stage="provider_prompt_finalize", scenario_id="general_creative", template_id="general_template")
+        parts = brain_content(req, "{}", "responses")
+    assert len(parts) == 7 and "16 separate" in parts[0]["text"] and "Frame 2 shows" in parts[0]["text"]
+
+
+def test_overflow_compares_review_attempts_without_adding_renderer_inputs(tmp_path):
+    import base64
+    from io import BytesIO
+
+    records = {}
+    for i in range(15):
+        key = f"private-attempt-{i:02d}"
+        path = tmp_path / (key + ".png")
+        Image.new("RGB", (64, 100), (10 + 15 * i,) * 3).save(path)
+        records[key] = NS(output_id=key, job_id="j", created_at=key, preview_url="/images/" + key,
+                          thumbnail_path=str(path), metadata={**KEYS, "output_index": i + 1,
+                                                              "delivery_preferred_output": i < 12})
+    opener = next(iter(records))
+    plan = history(list(records.values()), [], final_ids=[opener], return_plan=True)
+    store = NS(get_output=records.get)
+    raw = plan["metadata"]["retained_variation_history"]
+    assert len(raw["comparison_shots"]) == 15
+    assert len(raw["delivered_shots"]) == 1
+    md = {**KEYS, "reference_input_plan": {"continuity_anchor": {"output_id": opener}},
+          "project_context_snapshot": {"general_suite_role_plan": plan}}
+    assert len(comparison_images(store, md)) == 1
+    request = NS(stage="plan", scenario_id="general_creative", template_id="general_template")
+    with suite_scope(store, md):
+        parts = brain_content(request, "{}", "responses")
+    assert len(parts) == 7
+    guidance = parts[0]["text"]
+    assert "Frame 1" in guidance and "10 separate" in guidance and "private-attempt" not in guidance
+    # Each source has a unique grey value. Check the actual transmitted pixels.
+    colors = set()
+    for part in parts[1:]:
+        with Image.open(BytesIO(base64.b64decode(part["image_url"].split(",", 1)[1]))) as image:
+            assert max(image.size) <= 768
+            colors.update(c for c, n in enumerate(image.convert("L").histogram()) if n >= 256)
+    assert all(any(abs(c - (10 + 15*i)) <= 2 for c in colors) for i in range(15))
+    records["private-attempt-14"].metadata["veyra_user_id"] = 9
+    with suite_scope(store, md):
+        remaining = brain_content(request, "{}", "responses")
+    assert "9 separate" in remaining[0]["text"]
+    assert all(r["output_id"] == opener for r in raw["delivered_shots"])
+
+
 def test_single_addition_has_no_cover_instruction_in_project_brief():
     prior = NS(output_id="old", job_id="j", created_at="1", preview_url="/images/old", metadata=KEYS)
     fresh = history([], [], count=1, return_plan=True)

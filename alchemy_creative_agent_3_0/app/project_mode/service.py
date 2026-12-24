@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 from alchemy_creative_agent_3_0.app.variation_history import element_key, retained_elements_from_output
-from alchemy_creative_agent_3_0.app.suite_evidence import CONTINUATION_BRIEF, comparison_window, general_shot_source, has_shots, inspected_ids, verified_shots
+from alchemy_creative_agent_3_0.app.suite_evidence import (
+    CONTINUATION_BRIEF, MAX_COMPARISONS, PLANNING_WINDOW, comparison_window,
+    general_shot_source, has_shots, inspected_ids, verified_shots,
+)
 
 from .continuity_anchor import ContinuityAnchorBindingService, NAMESPACE as CONTINUITY_NAMESPACE
 from ..reference_input_plan import PLAN_KEY, plan_from_metadata
@@ -12038,8 +12041,8 @@ class V3ProjectModeService:
                 **({"retained_variation_history": {
                     "mode": mode, "used": {axis: sorted(values) for axis, values in sorted(retained_elements.items())},
                     **({"delivered_shots": comparison_window(delivered_shots, anchor_output_id)} if delivered_shots else {}),
-                    **({"comparison_shots": comparison_window(shots, anchor_output_id)}
-                       if shots and len(shots) != len(delivered_shots) else {}),
+                    **({"comparison_shots": comparison_window(shots, anchor_output_id, limit=PLANNING_WINDOW)}
+                       if shots and (len(shots) != len(delivered_shots) or len(shots) > MAX_COMPARISONS) else {}),
                 }} if include_creative_history else {}),
                 **({"delivery_suite_used_anchor_shots": used_anchor_shots} if used_anchor_shots else {}),
                 **({"creative_exploration_history": creative_history} if creative_history else {}),
