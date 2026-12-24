@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from ..reference_input_plan import PLAN_KEY, SCHEMA as NO_IMAGE_SHA_REFERENCE_PLAN_SCHEMA, plan_from_metadata, digest as reference_plan_digest
+from .suite_reference import VIEWS, appearance_views, use_appearance_views
 
 import asyncio
 from dataclasses import dataclass, field
@@ -2679,7 +2680,7 @@ class ProductionImageGenerationProvider(GenerationProvider):
         )
 
     def materialize_final_prompt(
-        self, request: GenerationRequest, *, bridge_transport: bool = False
+        self, request: GenerationRequest, *, bridge_transport: bool = False, read_only: bool = False
     ) -> ProviderPromptMaterialization:
         """Build the canonical final renderer prompt without selecting or calling a Provider.
 
@@ -2705,7 +2706,8 @@ class ProductionImageGenerationProvider(GenerationProvider):
         )
         asset_plan = self._asset_plan(request, admitted_reference_assets)
         asset_plan = self._provider_materialization_asset_plan(request, asset_plan)
-        self._bind_reference_materialization_receipt(request, asset_plan, bridge_transport=bridge_transport)
+        inline = self._bind_reference_materialization_receipt(
+            request, asset_plan, bridge_transport=bridge_transport, read_only=read_only)
         self._assert_professional_view_evidence_ready(request, asset_plan)
         # ``asset_plan`` is the single provider-input authority.  The Web
         # adapter reads its ``storage_path`` entries, so this materializer and
@@ -2713,6 +2715,10 @@ class ProductionImageGenerationProvider(GenerationProvider):
         # accidentally handing a renderer the earlier, full-frame admission
         # list.  This is transport parity, not a second reference policy.
         reference_assets = self._materialized_provider_reference_assets(asset_plan)
+        if inline is not None:
+            # Only the read-only facade accepts an in-memory view. Keep its
+            # bytes out of all receipts, frozen plans and persistent metadata.
+            reference_assets[0].update(file_path=None, inline_content=inline)
         asset_plan["provider_reference_resolution_audit"] = dict(
             request.metadata.get("provider_reference_resolution_audit") or {}
         )
@@ -3805,7 +3811,8 @@ class ProductionImageGenerationProvider(GenerationProvider):
                 "reference_truth_layers":[{"asset_id":a["asset_id"],"source_asset_id":a["source_asset_id"],
                     "truth_layer":a["reference_truth_layer"],"truth_layers":a["truth_layers"],"provider_reference_derivative":False} for a in assets]}}
 
-    def _bind_reference_materialization_receipt(self, request, asset_plan: dict, *, bridge_transport=False) -> None:
+    def _bind_reference_materialization_receipt(self, request, asset_plan: dict, *, bridge_transport=False,
+                                                read_only=False) -> bytes | None:
         plan=plan_from_metadata(self._generation_request_metadata(request), job_id=str(request.metadata.get("job_id") or "") or None)
         if plan is None:
             return
@@ -3851,6 +3858,27 @@ class ProductionImageGenerationProvider(GenerationProvider):
         anchor=logical.get("continuity_anchor")
         if anchor and anchor["reference"]["asset_id"] not in {r["source_asset_id"] for r in records}:
             raise ValueError("reference_input_plan_anchor_missing")
+        # Validate the unchanged ordered inputs above, before constructing any
+        # transport evidence. Never accept a caller-provided alternate file.
+        inline = None
+        if use_appearance_views(logical, getattr(getattr(request, "generation_plan", None), "metadata", None)):
+            views = appearance_views(logical, read_only=read_only)
+            if views is not None:
+                item, = physical
+                record, = records
+                if isinstance(views, bytes):
+                    inline = views
+                    item["provider_reference_bytes"] = len(views)
+                else:
+                    item.update(storage_path=str(views), filename=views.name, provider_reference_bytes=views.stat().st_size)
+                item.update(mime_type="image/png", provider_reference_derivative=True,
+                            derivative_kind=VIEWS, selected_representation=VIEWS)
+                record.update(selected_representation=VIEWS, derived=True)
+                if not bridge_transport:
+                    record["content_sha256"] = (hashlib.sha256(inline).hexdigest() if inline is not None
+                                                else self._reference_content_fingerprint(views))
+                layer, = asset_plan["provider_input_plan"]["reference_truth_layers"]
+                layer.update(provider_reference_derivative=True, derivative_kind=VIEWS)
         receipt={"schema_version":"v3_reference_materialization_receipt_v1","job_id":logical["job_id"],
             "project_id":logical["project_id"],"plan_digest":logical["plan_digest"],**plan.facts(),
             "physical_count_state":"verified","physical_provider_reference_count":len(records),
@@ -3860,6 +3888,7 @@ class ProductionImageGenerationProvider(GenerationProvider):
         receipt["receipt_digest"]=reference_plan_digest(receipt)
         asset_plan["reference_input_plan_receipt"]=receipt
         request.metadata["reference_input_plan_receipt"]=receipt
+        return inline
 
     def _asset_plan(self, request: GenerationRequest, reference_assets: list[dict[str, Any]]) -> dict[str, Any]:
         scoped_plan = plan_from_metadata(self._generation_request_metadata(request))

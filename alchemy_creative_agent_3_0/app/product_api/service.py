@@ -127,7 +127,7 @@ from ..shared_capabilities.visual_cluster.human_photorealism import (
 )
 from ..shared_capabilities.visual_cluster.review_evidence import ExactReviewEvidenceResolver, review_plan_digest
 from ..shared_capabilities.visual_cluster.vision_inspector import advisory_review_issue
-from ..suite_evidence import comparison_images, comparison_rows, is_suite, suite_scope
+from ..suite_evidence import comparison_images, comparison_rows, has_shots, is_suite, suite_history, suite_scope
 from ..shared_capabilities.visual_cluster.review_scope import (
     aggregate_review_outcomes,
     classify_review_outcome,
@@ -18518,6 +18518,7 @@ class V3ProductApiService:
         plan = ReferenceInputPlan.freeze(job_id=self._planned_job_id_for_request(request),
             project_id=str(metadata.get("project_id") or ""), mode=mode, inputs=refs,
             anchor_snapshot=continuity_snapshot, professional_binding=professional, ecommerce_contract=commerce,
+            suite_continuation=(template == "general_template" and has_shots(suite_history(metadata))),
             no_image_sha=metadata.get("render_bridge_primary_no_image_sha") is True)
         request.metadata = {**metadata, PLAN_KEY:plan.as_dict(), "reference_input_summary":plan.facts()}
 

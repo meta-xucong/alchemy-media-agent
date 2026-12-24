@@ -53,6 +53,7 @@ def test_bound_suite_separates_continuity_from_inherited_composition(tmp_path, b
     req = create(MODE)
     assert req.user_input == brief
     plan = req.metadata["reference_input_plan"]
+    assert plan["selection_policy"] == "suite_camera_ownership_v1"
     assert plan["continuity_anchor"]["output_id"] == original.output_id
     assert plan["physical_provider_reference_count"] == 1
     ctx = req.metadata["project_context_snapshot"]
@@ -224,6 +225,10 @@ def test_repeated_expansion_does_not_reissue_opener_when_catalog_wraps(subject):
         keys = [row.role_key for row in plan.role_recipes]
         assert len(keys) == count and not set(keys).intersection(done)
         assert all(key.split("_variant_")[0] != opening for key in keys)
+        for row in plan.role_recipes:
+            assert not (row.shot_family or row.camera_distance or row.angle_rule or row.crop_rule or row.scene_rule)
+            assert not any(key.endswith("_lane") for key in row.metadata)
+            assert "user" in row.prompt_pressure and not row.negative_pressure
         contract = director.build_variation_execution_contract(
             role_plan=plan, scenario_id="general_creative", template_id="general_template")
         assert contract is not None and len(contract.outputs) == count
@@ -425,6 +430,8 @@ def test_real_finalizer_routes_locks_and_unused_directions(brief, axis, changes)
     assert "actual prior frames" in instruction and "Output 1 is the next unused shot" in instruction
     assert "new capture" in instruction and "in-place edit" in instruction
     assert "primary subject" in instruction and "incidental" in instruction
+    assert "permutation" in instruction and "unchanged viewpoint" in instruction
+    assert "overlapping views" in instruction and "do not reproduce" in instruction
     no_anchor = req.model_copy(deep=True)
     no_anchor.metadata["canonical_prompt_context"].pop("delivery_suite_generated_anchor")
     unbound = json.loads(build_remote_payload(no_anchor))["remote_response_contract"]

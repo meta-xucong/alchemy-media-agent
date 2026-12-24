@@ -17,6 +17,7 @@ from .creative_core.doc281_output_plan_binding import (
 )
 
 PLAN_KEY = "reference_input_plan"
+SUITE_CAMERA_POLICY = "suite_camera_ownership_v1"
 SCHEMA = "v3_reference_input_plan_v4"
 LEGACY_SCHEMA = "v3_reference_input_plan_v3"
 MODES = {"standard": "standard_direct_reference", "professional": "professional_asset_binding", "ecommerce": "ecommerce_product_truth"}
@@ -69,7 +70,8 @@ class ReferenceInputPlan:
     @classmethod
     def freeze(cls, *, job_id: str, project_id: str, mode: str, inputs: list,
                anchor_snapshot: dict | None = None, professional_binding: dict | None = None,
-               ecommerce_contract: dict | None = None, no_image_sha: bool = False) -> "ReferenceInputPlan":
+               ecommerce_contract: dict | None = None, no_image_sha: bool = False,
+               suite_continuation: bool = False) -> "ReferenceInputPlan":
         if mode not in MODES or not job_id:
             raise ValueError("reference_input_mode_invalid")
         state = dict(anchor_snapshot or {"state":"none", "version":0, "auto_enabled":True})
@@ -118,6 +120,11 @@ class ReferenceInputPlan:
             "logical_continuity_reference_count":int(anchor is not None), "logical_mode_input_count":len(sources),
             "physical_provider_reference_count":len({r["asset_id"] for r in refs}) if no_image_sha and mode == "standard" else (len({r["content_sha256"] for r in refs}) if mode == "standard" else None),
             "physical_count_state":"frozen" if mode == "standard" else "pending_specialized_materialization"}
+        # Freeze permission, never a caller-supplied crop or path. Existing jobs,
+        # manual anchors and uploads retain the original representation policy.
+        if (suite_continuation and mode == "standard" and anchor
+                and anchor.get("binding_mode") == "auto_first_formal" and not sources):
+            payload["selection_policy"] = SUITE_CAMERA_POLICY
         payload["plan_digest"] = digest(payload)
         return cls.from_dict(payload)
 
@@ -238,6 +245,10 @@ class ReferenceInputPlan:
         if type(payload.get("logical_continuity_reference_count")) is not int or payload["logical_continuity_reference_count"] != int(anchor is not None) or type(payload.get("logical_mode_input_count")) is not int or payload["logical_mode_input_count"] != len(sources):
             raise ValueError("reference_input_plan_count_invalid")
         if payload.get("derived_evidence") != []:
+            raise ValueError("reference_input_plan_unapproved_representation")
+        if payload.get("selection_policy") == SUITE_CAMERA_POLICY and (
+                mode != "standard" or not anchor or anchor.get("binding_mode") != "auto_first_formal"
+                or direct or same_batch):
             raise ValueError("reference_input_plan_unapproved_representation")
         if mode == "standard":
             count_key = "content_sha256" if schema == LEGACY_SCHEMA else "asset_id"

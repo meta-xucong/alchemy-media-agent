@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from alchemy_creative_agent_3_0.app.variation_history import element_key, retained_elements_from_output
-from alchemy_creative_agent_3_0.app.suite_evidence import comparison_window, general_shot_source, has_shots, inspected_ids, verified_shots
+from alchemy_creative_agent_3_0.app.suite_evidence import CONTINUATION_BRIEF, comparison_window, general_shot_source, has_shots, inspected_ids, verified_shots
 
 from .continuity_anchor import ContinuityAnchorBindingService, NAMESPACE as CONTINUITY_NAMESPACE
 from ..reference_input_plan import PLAN_KEY, plan_from_metadata
@@ -12290,10 +12290,10 @@ class V3ProjectModeService:
         }
         if continuing and mode == "delivery_suite":
             # Single additions use this brief directly, before any multi-output binding.
-            role_sets[mode][0] = (
-                "next_shot", "Continue the set",
-                "Choose a new visible moment beyond the delivered frames within the user's constraints.",
-            )
+            role_sets[mode] = [
+                (f"next_shot_{index}", "Continue the set", CONTINUATION_BRIEF)
+                for index in range(1, requested_count + 1)
+            ]
         roles = role_sets.get(mode, role_sets["delivery_suite"])[:requested_count]
         return [
             {
@@ -12303,7 +12303,9 @@ class V3ProjectModeService:
                 "shot_instruction": shot,
                 "variation_axes": ["pose", "angle", "crop", "scene"] if mode != "selection_candidates" else ["expression", "pose", "crop"],
                 "keep_rules": [keep, "coherent lighting and palette"],
-                "avoid_rules": ["collage", "visible text", "exact duplicate still"],
+                "avoid_rules": (["unrequested collage", "repeating an earlier still unless explicitly requested"]
+                                if continuing and mode == "delivery_suite"
+                                else ["collage", "visible text", "exact duplicate still"]),
             }
             for index, (label, purpose, shot) in enumerate(roles, 1)
         ]

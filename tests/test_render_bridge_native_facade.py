@@ -105,6 +105,49 @@ def target_fixture(monkeypatch, tmp_path):
     return SimpleNamespace(facade=facade, state=state, target=target, references=references, tmp_path=tmp_path)
 
 
+def test_suite_native_reads_match_web_even_before_cache_without_writes(target_fixture, monkeypatch):
+    from app.config import settings
+
+    f = target_fixture
+    monkeypatch.setattr(settings, "media_storage_root", f.tmp_path / "isolated")
+    record = f.state["record"]
+    plan = record.planning_result
+    lane = plan.generation_plans[0]
+    source = dict(f.references[0], source_type="continuity_anchor", role="continuity_reference", output_id="prev")
+    anchor = dict(binding_id="bound", binding_mode="auto_first_formal", output_id="prev", reference=source)
+    logical = ReferenceInputPlan.freeze(
+        job_id=f.target.job_id, project_id=f.target.project_id, mode="standard", inputs=[],
+        anchor_snapshot=dict(state="active", version=1, active_continuity_anchor=anchor),
+        no_image_sha=True, suite_continuation=True,
+    ).as_dict()
+    record.request.metadata[PLAN_KEY] = logical
+    lane.metadata.update({
+        PLAN_KEY: logical, "template_id": "general_template", "scenario_id": "general_creative",
+        "variation_mode_binding": {"effective_mode": "delivery_suite"},
+        "visual_cluster": {"resolved_reference_policy_package": {
+            "applies": True, "effective_channel_owners": {"camera_composition": "current_prompt"}}},
+    })
+    lane.metadata["llm_brain"]["visual_task_profile"] = {"reference_channel_ownership_intent": {
+        "applicability": "applicable", "decision_owner": "remote_brain",
+        "reference_owned_channels": ["identity_geometry"], "current_request_owned_channels": ["camera_composition"]}}
+
+    files = set(f.tmp_path.rglob("*"))
+    frozen = f.facade.freeze(7, f.target)
+    content, mime = f.facade.read_reference(
+        7, f.target, frozen_request_id=frozen["frozen_request_id"], reference_id="reference_0")
+    assert set(f.tmp_path.rglob("*")) == files
+    assert mime == "image/png" and content != Path(source["file_path"]).read_bytes()
+    request = build_provider_generation_request(
+        asset_spec=plan.series_plan.assets[0], layout_plan=plan.layout_plans[0],
+        prompt_compilation=plan.prompt_compilations[0], condition_plan=plan.condition_plans[0],
+        generation_plan=lane.model_copy(deep=True), job_id=f.target.job_id)
+    web = ProductionImageGenerationProvider(output_store=object()).materialize_final_prompt(
+        request, bridge_transport=True)
+    assert web.generation_prompt == frozen["prompt"]
+    assert len(web.reference_assets) == 1 and Path(web.reference_assets[0]["file_path"]).read_bytes() == content
+    assert frozen == f.facade.freeze(7, f.target)
+
+
 def test_disabled_facade_does_not_even_read_target():
     def forbidden(_):
         pytest.fail("disabled facade invoked a lookup")

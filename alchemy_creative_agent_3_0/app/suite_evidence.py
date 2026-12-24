@@ -42,6 +42,11 @@ def project_delivery_suite(request, context, contract) -> bool:
     return contract is not None or has_shots(history) or not history.get("used")
 
 
+CONTINUATION_BRIEF = (
+    "Direct a distinct view or action of the main subject beyond prior frames and siblings. "
+    "Choose the camera and staging within the user's fixed requirements."
+)
+
 SUITE_INTENT = (
     "Read the current user's explicit requirements first. Apply requested edits to any quoted source. "
     "Preserve the requested subject, literal copy, proportions, negatives and explicitly specified placement, "
@@ -53,25 +58,29 @@ SUITE_INTENT = (
 )
 
 DIRECTION = (
-    "Continue the delivered set. Look at the actual prior frames together. The opener is already delivered. "
+    "Continue the set. Look at the actual prior frames together. The opening shot was already tried. "
     "Output 1 is the next unused shot, even after a mode switch or the same brief is submitted again. "
     "Resolve explicit constraints first. Honor a local edit, exact layout, fixed camera, pose, action, "
     "placement or crop to the extent requested. Never infer additional locks from the reference pixels. "
     "Keep identity, product details, wardrobe, setting, lighting and style unless asked to change them. "
-    "For each new capture, decide the spatial relationship of camera, primary subject and surroundings "
-    "before describing details. Change both the unlocked viewpoint and action when possible. Specify "
-    "which main surfaces turn into view, which recede or overlap, and where the subject makes contact. "
+    "Plan the batch together. A permutation of earlier actions is a repeat. Choose a fresh visual "
+    "idea for the primary subject first. Decide how a change in camera position, viewing direction or "
+    "action would reveal it. Make the new perspective visible in the main subject's relative scale, "
+    "overlap or visible planes. An unchanged viewpoint with only a peripheral adjustment is still a repeat. "
     "A tight crop constrains what fits, not the perspective inside it. With a fixed view change the main "
     "action or spatial arrangement; with fixed action move the viewpoint if allowed. "
     "Compare each proposal to its closest prior frame and siblings at thumbnail size. Ignore color, texture, "
     "mirroring, zoom and incidental motion. If the main silhouette, visible planes and overlaps still align, "
     "choose a different unlocked relationship even if it replaces a suggested role. If fully locked, honor "
-    "the user's choices. Lead each shot plan and standalone prompt with the resulting visible geometry. "
+    "the user's choices, including requests to reproduce a frame. Lead each shot plan and standalone "
+    "prompt with the resulting visible geometry. Revise a repetitive draft before signing it. "
     "Remove conflicting inherited staging throughout. Never refer the renderer to history or attach comparison images."
 )
 
 ANCHOR_DIRECTION = (
-    " The renderer receives a full continuity image. In EACH final prompt explicitly direct a new capture "
+    " A continuity source may be presented as overlapping views of ONE subject. Tell the renderer to "
+    "make a single coherent image, do not reproduce the evidence layout, divide the canvas, or "
+    "duplicate the subject unless the user requests it. In EACH final prompt explicitly direct a new capture "
     "of the same subject rather than an in-place edit, unless the user requested such an edit. Tell the "
     "renderer what must match the reference and what must be re-staged. Reconstruct the primary subject "
     "from the chosen viewpoint, including perspective, occlusion and contact shadows. Preserve its intrinsic "
@@ -164,16 +173,23 @@ def is_suite(md):
     return md.get("template_id") == "general_template" and md.get("effective_variation_mode") == "delivery_suite"
 
 
-def comparison_rows(md, *, planning=False):
-    if not is_suite(md):
-        return []
+def suite_history(md):
     history = md
     for key in ("project_context_snapshot", "general_suite_role_plan", "metadata", "retained_variation_history"):
         history = history.get(key)
         if not isinstance(history, dict):
-            return []
+            return {}
+        if key == "general_suite_role_plan" and history.get("variation_mode", "delivery_suite") != "delivery_suite":
+            return {}
+    return history if history.get("mode") == "delivery_suite" else {}
+
+
+def comparison_rows(md, *, planning=False):
+    if not is_suite(md):
+        return []
+    history = suite_history(md)
     rows = (history.get("comparison_shots") if planning else None) or history.get("delivered_shots")
-    if history.get("mode") != "delivery_suite" or not isinstance(rows, list):
+    if not isinstance(rows, list):
         return []
     return rows[-MAX_COMPARISONS:]
 
@@ -242,7 +258,10 @@ def brain_content(request, text, wire):
         + (f"Frame {anchor} shows the independently bound continuity reference. Use its authorized "
            "appearance cues, not its staging unless explicitly required. Do not quote frame numbers. "
            if anchor else "")
-        + (DIRECTION if request.stage == "plan" else "")
+        + (DIRECTION + " For reference channel ownership, a local edit, matching the source framing or "
+           "keeping its viewpoint assigns camera_composition to the reference. If the user specifies a "
+           "new framing or leaves you to direct the shot, assign it to the current request. Preserve "
+           "every specified constraint in either case." if request.stage == "plan" else "")
     )
     text = json.dumps(payload, ensure_ascii=False)
     parts = [{"type": "input_text" if wire == "responses" else "text", "text": text}]

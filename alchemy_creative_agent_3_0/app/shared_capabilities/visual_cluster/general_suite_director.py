@@ -67,7 +67,8 @@ class GeneralSuiteDirector:
             for recipe in role_plan.role_recipes
         ]
         prompt_additions = [
-            f"Image {index}: {role.label} - {role.shot_instruction}"
+            (f"Image {index}: {role.shot_instruction}" if role_plan.metadata.get("compare_deliveries") else
+             f"Image {index}: {role.label} - {role.shot_instruction}")
             for index, role in enumerate(role_models, 1)
         ]
         return GeneralSuiteRolePlan(

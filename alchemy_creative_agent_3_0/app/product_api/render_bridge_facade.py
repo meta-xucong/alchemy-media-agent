@@ -156,7 +156,7 @@ class RenderBridgeNativeFacade:
         target: NativeFreezeTarget,
         *,
         expected_revision: str | None = None,
-    ) -> tuple[dict[str, Any], tuple[Path, ...]]:
+    ) -> tuple[dict[str, Any], tuple[Path | bytes, ...]]:
         record, _project, revision = self._target(actor_user_id, target)
         if expected_revision is not None and expected_revision != revision:
             raise BridgeNativeFacadeError("render_bridge_target_revision_changed")
@@ -188,7 +188,7 @@ class RenderBridgeNativeFacade:
             raise BridgeNativeFacadeError("render_bridge_frozen_reference_plan_missing") from None
         if logical.as_dict() != request_logical.as_dict():
             raise BridgeNativeFacadeError("render_bridge_frozen_reference_plan_mismatch")
-        # Standard's existing direct path explicitly does not create crops.
+        # Standard direct sources and in-memory suite views never write files.
         # Professional/legacy derivative construction is not a read-only seam.
         if logical.as_dict()["project_mode"] != "standard":
             raise BridgeNativeFacadeError("render_bridge_readonly_mode_unsupported")
@@ -212,19 +212,20 @@ class RenderBridgeNativeFacade:
         )
         materializer = ProductionImageGenerationProvider(output_store=object())
         try:
-            materialization = materializer.materialize_final_prompt(request, bridge_transport=True)
+            materialization = materializer.materialize_final_prompt(request, bridge_transport=True, read_only=True)
         except Exception:
             raise BridgeNativeFacadeError("render_bridge_canonical_materialization_blocked") from None
         if materialization.prompt_source != "remote_brain_canonical":
             raise BridgeNativeFacadeError("render_bridge_brain_approval_required")
         if hashlib.sha256(materialization.generation_prompt.encode("utf-8")).hexdigest() != materialization.prompt_sha256:
             raise BridgeNativeFacadeError("render_bridge_prompt_integrity_mismatch")
-        paths: list[Path] = []
+        sources: list[Path | bytes] = []
         references: list[dict[str, Any]] = []
         for index, item in enumerate(materialization.reference_assets):
-            path = Path(item["file_path"])
-            content = self._read_reference_bytes(path)
-            paths.append(path)
+            inline = item.get("inline_content")
+            source = inline if isinstance(inline, bytes) else Path(item["file_path"])
+            content = self._read_reference_bytes(source)
+            sources.append(source)
             references.append(
                 {
                     "reference_id": f"reference_{index}",
@@ -280,9 +281,13 @@ class RenderBridgeNativeFacade:
                 "native_registration_unavailable",
                 "bridge_v1_rendering_options_not_negotiated",
             ],
-        }, tuple(paths)
+        }, tuple(sources)
 
-    def _read_reference_bytes(self, path: Path) -> bytes:
+    def _read_reference_bytes(self, path: Path | bytes) -> bytes:
+        if isinstance(path, bytes):
+            if not path or len(path) > self._max_reference_bytes:
+                raise BridgeNativeFacadeError("render_bridge_reference_unavailable")
+            return path
         try:
             if not path.is_file() or path.stat().st_size > self._max_reference_bytes:
                 raise BridgeNativeFacadeError("render_bridge_reference_unavailable")

@@ -7,6 +7,7 @@ from typing import Any
 
 from ...creative_core.rules import stable_id
 from ...general_canvas import batch_canvases, canvas_for, prompt_canvas
+from ...suite_evidence import CONTINUATION_BRIEF
 from ...variation_modes import canonical_general_variation_mode
 from .contracts import (
     ModeDifferentiationReview,
@@ -202,6 +203,25 @@ class ModeAwareRoleDirector:
             raw_recipes = [r for r in raw_recipes if r["role_key"] != opener
                            and (r.get("metadata") or {}).get("variation_base_role_key") != opener]
         raw_recipes = raw_recipes[:count]
+        if continuing:
+            # Keep the catalog's stable progress keys and contract signatures.
+            # Its stock camera, pose and subject instructions must not compete
+            # with the Brain's reading of the actual frames and the user's locks.
+            raw_recipes = [
+                {
+                    "role_key": row["role_key"],
+                    "label": f"Continuation {index}",
+                    "purpose": "Continue the set",
+                    "prompt_pressure": CONTINUATION_BRIEF,
+                    "variation_axes": row["variation_axes"],
+                    "must_keep_rules": row["must_keep_rules"],
+                    "must_not_rules": ["do not duplicate the exact same still"],
+                    "review_checks": ["preserve the user request and vary only unlocked features"],
+                    "metadata": {k: v for k, v in (row.get("metadata") or {}).items()
+                                 if k == "variation_base_role_key"},
+                }
+                for index, row in enumerate(raw_recipes, 1)
+            ]
         bound = ()
         if normalized_mode == "format_layout_adaptation" and scenario_id == "general_creative" and template_id == "general_template":
             if frozen_contract is not None:
@@ -255,7 +275,8 @@ class ModeAwareRoleDirector:
             if _DELIVERY_SUITE_MINIMUM_DIVERSITY_AXES.intersection(axes):
                 recipes[0] = first.model_copy(update={"variation_axes": axes})
         prompt_additions = [
-            f"Output {recipe.index} must serve the role '{recipe.label}': {recipe.prompt_pressure}"
+            (f"Output {recipe.index}: {recipe.prompt_pressure}" if continuing else
+             f"Output {recipe.index} must serve the role '{recipe.label}': {recipe.prompt_pressure}")
             for recipe in recipes
         ]
         negative_additions = _dedupe(
