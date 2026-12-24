@@ -2,9 +2,12 @@ from __future__ import annotations
 
 import argparse
 import logging
+import os
+import subprocess
+import sys
 import time
 
-from app.config import ensure_runtime_dirs, settings
+from app.config import PROJECT_ROOT, ensure_runtime_dirs, settings
 from app.providers.evolinkai import EVOLINKAI_PROVIDER_ID
 from app.services.bootstrap import bootstrap_v2_repository
 from app.services.case_thumbnail_prewarm import prewarm_case_thumbnails
@@ -12,6 +15,28 @@ from app.services.resource_sync import describe_sync_error, sync_resource_provid
 
 
 logger = logging.getLogger(__name__)
+
+
+def refresh_case_discovery(result) -> str:
+    """Only the sync worker builds indexes. Never fetch weights on a user request."""
+    if result.status != "completed" or result.stats.get("adapter") != "github_archive":
+        return "unchanged"
+    if os.getenv("V2_SEARCH_INDEX"):
+        return "managed"
+    from app.services.case_vectors import WEIGHTS, model_root
+
+    root = model_root()
+    if not all((root / folder / name).is_file() for folder, name, _ in WEIGHTS.values()):
+        return "builder_unavailable"
+    # Release the encoder memory when the build exits. A failed enhancement
+    # must never mark an otherwise valid published catalog as failed.
+    try:
+        subprocess.run([sys.executable, str(PROJECT_ROOT / "scripts" / "build_case_search.py")],
+                       check=True, timeout=3600)
+    except (OSError, subprocess.SubprocessError):
+        logger.exception("V2 discovery refresh failed, keeping the previous visual index")
+        return "retained"
+    return "updated"
 
 
 def main() -> None:
@@ -40,6 +65,7 @@ def main() -> None:
                 continue
 
             result = sync_resource_provider(args.provider_id, mode=args.mode)  # type: ignore[arg-type]
+            discovery = refresh_case_discovery(result)
             prewarm_payload = None
             if result.status == "completed" and settings.case_thumbnail_prewarm_enabled and not args.skip_prewarm:
                 prewarm = prewarm_case_thumbnails(variant=args.prewarm_variant, limit=max(0, args.prewarm_limit))
@@ -51,6 +77,7 @@ def main() -> None:
                     "status": result.status,
                     "source_version": result.source_version,
                     "stats": result.stats,
+                    "case_discovery": discovery,
                     "thumbnail_prewarm": prewarm_payload,
                 },
                 flush=True,

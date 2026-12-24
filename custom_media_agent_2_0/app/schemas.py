@@ -316,6 +316,8 @@ class EvolinkCaseSearchResponse(SearchPromptCasesResponse):
     has_more: bool
     facets: list[CaseSearchFacet]
     related_cases: list[PromptCaseSummary] = Field(default_factory=list, description="Design references outside the exact count. Similarity results also appear here.")
+    first_match_variants: list[PromptCaseSummary] = Field(
+        default_factory=list, description="Image search only. Other selectable templates sharing the first result's sample design.")
 
 
 class SafetyDecision(BaseModel):

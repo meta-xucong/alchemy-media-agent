@@ -91,7 +91,8 @@ def read_samples(path):
             raise ValueError("Wrong discovery format")
         keys = arrays["keys"]
         columns = [arrays[k] for k in ("signatures", "digests", "tags")]
-        features = [arrays[k].astype(np.float32) for k in ("vision", "text", "appearance")]
+        # Quantized rows lose unit length in the persisted float16 snapshot.
+        features = [vectors.unit(arrays[k].astype(np.float32)) for k in ("vision", "text", "appearance")]
         for values, width in zip(features, (512, 384, 144)):
             if values.shape != (len(keys), width) or not np.isfinite(values).all():
                 raise ValueError("Bad search vector")
@@ -134,10 +135,11 @@ def _classify(clip, axes):
     return hits
 
 
-def build_index(cases, read_photo, output, *, require_models=True, progress=None):
+def build_index(cases, read_photo, output, *, require_models=True, progress=None, before_publish=None):
     """Offline only. Do not publish a partial catalog if any required sample fails."""
     rows = {}
-    previous = read_samples(output) if output.exists() else {}
+    baseline = output if output.is_file() else DATA_DIR / INDEX
+    previous = read_samples(baseline) if baseline.is_file() and (require_models or baseline == output) else {}
     seen = {}
     pending = []
     labels = vectors.encode_text([text for pair in PROBES.values() for text in pair], labels=True)
@@ -183,6 +185,8 @@ def build_index(cases, read_photo, output, *, require_models=True, progress=None
             rows[key].text[:] = vector
     if not rows:
         raise ValueError("Empty case index")
+    if not pending and baseline == output and rows.keys() == previous.keys():
+        return len(rows), 0
     output.parent.mkdir(parents=True, exist_ok=True)
     with NamedTemporaryFile(dir=output.parent, delete=False) as file:
         temporary = Path(file.name)
@@ -193,6 +197,8 @@ def build_index(cases, read_photo, output, *, require_models=True, progress=None
                                 **{k: np.asarray([getattr(r, k) for r in rows.values()], dtype=np.float16)
                                    for k in ("vision", "text", "appearance")})
         read_samples(temporary)
+        if before_publish:
+            before_publish()
         temporary.replace(output)
     finally:
         temporary.unlink(missing_ok=True)
@@ -232,12 +238,33 @@ class Discovery:
     def allowed(self, key, filters):
         return not filters or (key in self.assets and self.assets[key].tags.issuperset(filters))
 
+    @staticmethod
+    def _same_design(spatial, content):
+        # Near-identical whole-frame palette AND edge layout, corroborated
+        # by CLIP. A similar subject alone is not a duplicate.
+        return (spatial >= .999) & (content >= .95)
+
+    def variants(self, first, eligible):
+        """Keep the alternative template IDs for the leading image without duplicating cards."""
+        i = self.positions[first]
+        near = self._same_design(self.spatial @ self.spatial[i], self.vision @ self.vision[i])
+        digest = self.assets[first].digest
+        return sorted(k for j, k in enumerate(self.ids) if k != first
+                      and (near[j] or self.assets[k].digest == digest) and eligible(k))
+
     def _distinct(self, ranked, omitted, limit):
         seen = {self.assets[k].digest for k in omitted if k in self.assets}
+        kept = [self.positions[k] for k in omitted if k in self.positions]
         output = []
         for _, key, reason in sorted(ranked, key=lambda row: (-row[0], row[1])):
             digest = self.assets[key].digest if key in self.assets else key
             if digest not in seen:
+                if key in self.positions:
+                    i = self.positions[key]
+                    if kept and self._same_design(self.spatial[kept] @ self.spatial[i],
+                                                  self.vision[kept] @ self.vision[i]).any():
+                        continue
+                    kept.append(i)
                 output.append((key, reason))
                 seen.add(digest)
                 if len(output) >= limit:
@@ -260,7 +287,11 @@ class Discovery:
             return []
         scores = self.spatial @ spatial
         if visual is not None and visual.any():
-            scores = .72 * (self.vision @ visual) + .28 * scores
+            content = self.vision @ visual
+            # When retrieving a resized original, prefer fidelity of the
+            # complete frame to minor differences in the model's center crop.
+            scores = np.where(self._same_design(scores, content), 1 + scores,
+                              .72 * content + .28 * scores)
         ranked = [(float(scores[i]), key, "相似设计") for i, key in enumerate(self.ids)
                   if key != anchor and eligible(key)]
         return self._distinct(ranked, {anchor}, request.related_limit or min(request.limit, 24))

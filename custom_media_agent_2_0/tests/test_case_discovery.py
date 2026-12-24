@@ -62,10 +62,13 @@ def test_similarity_uses_original_image_and_preserves_filters(index):
     assert not page.cases and page.total == 0
     assert ids(page.related_cases)[0] in {"case_green", "case_twin"}
     assert len(set(ids(page.related_cases)) & {"case_green", "case_twin"}) == 1
+    assert {page.related_cases[0].case_id, *ids(page.first_match_variants)} == {"case_green", "case_twin"}
+    assert not index.search(Request(image_base64=data, visual_filters=["red"])).first_match_variants
     assert "case_other" not in ids(page.related_cases)
     assert not index.search(Request(similar_case_id="case_other")).related_cases
     result = index.search(Request(similar_case_id="case_green", facet="poster"))
     assert ids(result.related_cases) == ["case_drink"]
+    assert not result.first_match_variants
     assert [c.case_id for c in index.search(Request(image_base64=data, category_filters=["flower"])).related_cases] == ["case_red"]
     assert index.search(Request(image_base64=data, visual_filters=["red"])).related_cases[0].case_id == "case_red"
     assert set(ids(index.search(Request(visual_filters=["green"])).cases)) == {"case_green", "case_twin"}
@@ -118,3 +121,90 @@ def test_partial_results_cover_distinct_intents_and_respect_grid_direction():
     index = search.EvolinkCaseIndex(cards, "1"*20)
     assert "case_food" in ids(index.search(Request(query_text="咖啡菜单", related_limit=2)).related_cases)
     assert "case_bad" not in ids(index.search(Request(query_text="咖啡六宫格", related_limit=6)).related_cases)
+
+
+def test_different_encodings_of_one_sample_are_not_new_designs():
+    # Two independently published templates use different sizes of the same picture.
+    index = search._structured_index()
+    peers = ["case_structured_287", "case_structured_146"]
+    rows = [index.discovery.assets[k] for k in peers]
+    assert rows[0].digest != rows[1].digest
+    for key in peers:
+        page = index.search(Request(library="structured", similar_case_id=key))
+        assert set(peers).isdisjoint(ids(page.related_cases))
+        assert ids(index.search(Request(library="structured", query_text=key)).cases) == [key]
+        assert index.discovery.variants(key, lambda k: True) == [next(k for k in peers if k != key)]
+        assert not index.discovery.variants(key, lambda k: False)
+
+
+def test_cross_library_scope_filters_results_not_the_reference(monkeypatch, index):
+    # Model files are optional. Give the isolated catalogs real sample rows.
+    from app.services.structured_templates import DATA_DIR
+    monkeypatch.setenv("V2_SEARCH_INDEX", str(DATA_DIR / discovery.INDEX))
+    structured = search._structured_index()
+    monkeypatch.setattr(search, "_current_index", lambda: index)
+    source = {**structured.discovery.assets, "case_drink": index.discovery.assets["case_drink"]}
+    monkeypatch.setattr(discovery, "samples", lambda *args: source)
+    results = search.search_evolink_cases(Request(library="structured", similar_case_id="case_drink"))
+    assert results.related_cases and all(k.startswith("case_structured_") for k in ids(results.related_cases))
+    results = search.search_evolink_cases(Request(library="evolink", similar_case_id="case_structured_144"))
+    assert ids(results.related_cases) == ["case_drink"]
+
+
+def test_incremental_index_only_replaces_complete_changed_snapshots(monkeypatch, tmp_path):
+    monkeypatch.setenv("V2_SEARCH_MODELS", str(tmp_path))
+    rows = [case("case_a", "Bottle"), case("case_b", "Advertisement")]
+    data = {"case_a": photo("red"), "case_b": photo("blue")}
+    output = tmp_path / "current.npz"
+    def build():
+        return discovery.build_index(rows, lambda c: data[c.case_id], output, require_models=False)
+
+    assert build() == (2, 2)
+    before = output.stat().st_mtime_ns
+    assert build() == (2, 0)
+    assert output.stat().st_mtime_ns == before
+    data["case_b"] = photo("green")
+    assert build() == (2, 1)
+    assert "green" in discovery.read_samples(output)["case_b"].tags
+    previous = output.read_bytes()
+    data["case_b"] = photo("yellow")
+    def replaced():
+        raise RuntimeError("changed")
+
+    with pytest.raises(RuntimeError, match="changed"):
+        discovery.build_index(rows, lambda c: data[c.case_id], output, require_models=False, before_publish=replaced)
+    assert output.read_bytes() == previous
+    data["case_b"] = b"broken"
+    with pytest.raises(case_vectors.InvalidSearchImage):
+        build()
+    assert output.read_bytes() == previous
+    rows.pop()
+    assert build() == (1, 0)
+    assert list(discovery.read_samples(output)) == ["case_a"]
+
+
+def test_sync_refresh_isolated_from_requests_and_old_catalog_survives_failure(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from app.workers import resource_sync_worker as worker
+    import subprocess
+
+    monkeypatch.delenv("V2_SEARCH_INDEX", raising=False)
+    monkeypatch.setenv("V2_SEARCH_MODELS", str(tmp_path))
+    calls = []
+    def run(args, **kwargs):
+        calls.append(args)
+        raise subprocess.CalledProcessError(1, args)
+    monkeypatch.setattr(subprocess, "run", run)
+    result = SimpleNamespace(status="completed", stats={"adapter": "github_archive"})
+    assert worker.refresh_case_discovery(result) == "builder_unavailable"
+    for folder, file, _ in case_vectors.WEIGHTS.values():
+        (tmp_path / folder).mkdir(exist_ok=True)
+        (tmp_path / folder / file).touch()
+    result.stats["adapter"] = "github_commit_check"
+    assert worker.refresh_case_discovery(result) == "unchanged"
+    result.stats["adapter"] = "github_archive"
+    assert worker.refresh_case_discovery(result) == "retained"
+    assert len(calls) == 1 and str(calls[0][1]).endswith("build_case_search.py")
+    monkeypatch.setenv("V2_SEARCH_INDEX", str(tmp_path / "managed.npz"))
+    assert worker.refresh_case_discovery(result) == "managed"
+    assert len(calls) == 1

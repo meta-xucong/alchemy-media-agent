@@ -14,6 +14,8 @@
 
 ## 准备模型与索引
 
+以图搜索时按画面去重。若多个模板共用首项样图，`first_match_variants` 返回通过相同过滤条件的其他可选模板，不占相似结果名额。客户端可以直接按原 `case_id` 选用。按案例找相似时，`library` 只限定结果范围，允许用另一个库的样图作为起点。
+
 运行目录为 `custom_media_agent_2_0`，使用 V2 的 Python 环境。在联网的准备机运行 `python scripts/prepare_case_search_models.py`，将目录带到目标机并用 `--check` 仅校验。默认路径为 `V2_DATA_DIR/case_search_models`，可指定 `V2_SEARCH_MODELS`。首次发布前准备一次即可。部署机不需要标签编码器。权重下载独立于服务启动及用户检索。版本和校验值见 `case_vectors.py`。使用 Xenova 的 ONNX 版本 CLIP ViT-B/32 及多语言 MiniLM-L12-v2。缺少权重时保留严格搜索、预计算案例向量、已提取特征与色彩布局检索，实时查询不再进行对应的模型推理。
 
 随版本提供 `provider_data/case_search_v1.npz`，记录目录匹配签名、样图摘要、标签与向量，不附原图。初版对应 950 个普通案例和 453 个结构化模板。更新目录后在准备机执行以下命令，增量重建同一输出文件并保留旧文件直到完整校验成功。
@@ -24,6 +26,8 @@ python scripts/build_case_search.py --catalog /path/case_index.json --snapshots 
 ```
 
 准备时仅从本地已发布快照和结构化图库的原样图读取图片。图库清单版本不同可指定 `--gallery-version`，仍按原始 Git blob 逐条核对。运行时优先使用 `V2_SEARCH_INDEX`，其次为数据目录同名文件，最后使用随版本的文件。失效条目不借用旧向量，尚未重建的新增案例仍可按标题和关键词找到。
+
+独立资源同步进程在成功发布新 GitHub 快照后，若本地已备齐 `--builder` 的离线模型且未指定外管索引 `V2_SEARCH_INDEX`，会在独立子进程中自动增量构建。上游版本未变时跳过。首次优先复用随版本的向量，样图或案例变化时才重新编码。若缺少原图、校验失败或目录中途被替换，保留上一份，补齐依赖后执行上面的构建命令即可。仅 API 服务不需要构建权重。
 
 ## 现状与纠正
 

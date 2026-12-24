@@ -179,9 +179,15 @@ class EvolinkCaseIndex:
                     if eligible(key) and in_facet(self.cases[key])]
 
         if request.similar_case_id or request.image_base64:
-            rows = self.discovery.neighbors(request, lambda key: eligible(key) and in_facet(self.cases[key]))
+            def visible(key):
+                library = "structured" if self.cases[key].group else "evolink"
+                return request.library in ("all", library) and eligible(key) and in_facet(self.cases[key])
+
+            rows = self.discovery.neighbors(request, visible)
+            variants = self.discovery.variants(rows[0][0], visible) if rows and request.image_base64 else []
             return EvolinkCaseSearchResponse(
                 cases=[], total=0, next_cursor=None, has_more=False, facets=[], index_version=self.index_version,
+                first_match_variants=related([(key, "同款样图") for key in variants]),
                 related_cases=related(rows), ranking_explanation="Visual references only. No exact matches requested.",
             )
         query = normalize(request.query_text)
@@ -330,6 +336,11 @@ def prewarm_evolink_search_index() -> int:
 
 
 def search_evolink_cases(request: EvolinkCaseSearchRequest) -> EvolinkCaseSearchResponse:
+    if request.similar_case_id:
+        # The chosen library limits results, not the case used as a visual reference.
+        source = "structured" if request.similar_case_id.startswith("case_structured_") else "evolink"
+        if source != request.library:
+            return _combined_index(_current_index()).search(request)
     if request.library == "structured":
         return _structured_index().search(request)
     index = _current_index()
