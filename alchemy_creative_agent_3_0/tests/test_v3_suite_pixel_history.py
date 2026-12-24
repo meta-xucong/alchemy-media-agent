@@ -202,6 +202,90 @@ def test_recent_rejected_attempts_and_previous_openers_share_the_bounded_window(
     assert {"0-0", "1-1", "3-0", "4-0", "4-1"}.issubset({r["output_id"] for r in chosen})
 
 
+def test_recent_batches_keep_siblings_and_attempt_positions_on_all_planning_wires(tmp_path):
+    import base64
+    from io import BytesIO
+
+    # Two successive pairs share the same physical setup. The older opener
+    # and an unselected first attempt must not displace the penultimate pair.
+    records, rows = {}, []
+    for i, (batch, slot) in enumerate([(1, 1), (1, 2), (2, 1), (2, 2), (3, 1),
+                                       (4, 1), (4, 1), (4, 2), (5, 1), (5, 2)]):
+        key = f"private-image-{i}"
+        path = tmp_path / (key + ".png")
+        Image.new("L", (42, 76), 12 + i * 23).save(path)
+        job = f"private-job-{batch}"
+        meta = {**KEYS, "mode_role_recipe": {"index": slot, "role_key": "private-role"},
+                "final_provider_prompt": "private-plan"}
+        if i == 7:
+            meta.pop("mode_role_recipe")
+            meta["output_index"] = slot
+        if i == 1:
+            meta["asset_metadata"] = {"mode_role_recipe": meta.pop("mode_role_recipe")}
+            meta["output_index"] = 3  # Storage order after a replacement, not the original slot.
+        records[key] = NS(output_id=key, job_id=job, metadata=meta, thumbnail_path=str(path))
+        rows.append({"job_id": job, "output_id": key, "observed": {**OBSERVED, "note": "private-note"},
+                     "comparison_only": i == 6, "alternate": i == 6})
+    plan = {"metadata": {"retained_variation_history": {"mode": MODE, "comparison_shots": rows}}}
+    md = {**KEYS, "reference_input_plan": {"continuity_anchor": {"output_id": rows[0]["output_id"]}},
+          "project_context_snapshot": {"general_suite_role_plan": plan}}
+    with suite_scope(NS(get_output=records.get), md):
+        for stage in ("plan", "provider_prompt_finalize"):
+            req = NS(stage=stage, scenario_id="general_creative", template_id="general_template")
+            for wire in ("responses", "chat", "anthropic"):
+                parts = brain_content(req, "{}", wire)
+                body = json.loads(parts[0]["text"])
+                groups = body["suite_batches"]
+                assert len(parts) == 7 and len(groups) == 5 and "private-" not in parts[0]["text"]
+                assert [[item["slot"] for item in group] for group in groups] == [
+                    [1, 2], [1, 2], [1], [1, 1, 2], [1, 2]]
+                assert [s["frame"] for group in groups[-2:] for s in group] == [2, 6, 3, 4, 5]
+                assert groups[-2][1] == {"frame": 6, "tile": 5, "slot": 1, "undelivered": True}
+                assert groups[0][1] == {"frame": 6, "tile": 1, "slot": 2, "observed": OBSERVED}
+                assert groups[-2][0]["observed"] == groups[-1][0]["observed"] == OBSERVED
+                assert "Frame 1 shows" in body["suite_comparison_only"]
+                # Check frame numbers against the actual payload, not the input order.
+                for frame, index in enumerate((0, 5, 7, 8, 9), 1):
+                    part = parts[frame]
+                    data = (part["source"]["data"] if wire == "anthropic" else
+                            (part["image_url"] if wire == "responses" else part["image_url"]["url"]).split(",")[1])
+                    with Image.open(BytesIO(base64.b64decode(data))) as im:
+                        assert abs(im.convert("L").getpixel((0, 0)) - (12 + index * 23)) <= 2
+        req.stage = "provider_prompt_human_naturalness_resign"
+        assert "suite_batches" not in brain_content(req, "{}", "responses")[0]["text"]
+    assert brain_content(req, "{}", "responses") == "{}"
+
+
+@pytest.mark.parametrize("brief", [
+    "右半张脸极近特写，只露一只眼，保持直视与同一造型。",
+    "Keep the camera fixed, the same vessel, its logo and the studio.",
+    "同一海岸，锁定地平线、视角和画幅，继续记录风暴。",
+    "Repeat this exact view and pose. Edit only the date.",
+])
+def test_plan_resolves_remaining_freedom_from_visible_history_without_new_response_fields(tmp_path, brief):
+    path = tmp_path / "image.png"
+    Image.new("RGB", (64, 96)).save(path)
+    row = {"job_id": "private-job", "output_id": "private-output"}
+    store = NS(get_output=lambda k: NS(**row, metadata=KEYS, thumbnail_path=str(path)))
+    history = {"mode": MODE, "delivered_shots": [row]}
+    plan = {"metadata": {"retained_variation_history": history}}
+    md = {**KEYS, "project_context_snapshot": {"general_suite_role_plan": plan}}
+    req = BrainRunRequest(user_input=brief, stage="plan", scenario_id="general_creative",
+                          template_id="general_template", requested_image_count=1, metadata={"require_real_images": True})
+    schema = json.loads(build_remote_payload(req))["return_schema"]
+    with suite_scope(store, md):
+        data = json.loads(brain_content(req, build_remote_payload(req), "responses")[0]["text"])
+        assert data["user_input"] == brief and data["return_schema"] == schema
+        assert data["suite_batches"] == [[{"frame": 1}]]  # No guessed slot or pose on legacy images.
+        instruction = data["suite_comparison_only"]
+        assert "camera height" in instruction and "primary subject" in instruction
+        assert "same sequence" in instruction and "fixed crop" in instruction
+        assert "fully locked" in instruction and "composition_rules" in instruction
+        assert "private-" not in json.dumps(data)
+        req.template_id = "ecommerce_template"
+        assert brain_content(req, "{}", "responses") == "{}"
+
+
 def test_planner_can_only_localize_the_admitted_automatic_anchor(tmp_path):
     from alchemy_creative_agent_3_0.app.llm_brain.contracts import BrainImageSetPlan
     from alchemy_creative_agent_3_0.app.llm_brain.prompt_policy import build_brain_source_projection
@@ -249,9 +333,9 @@ def test_long_project_protects_opener_active_anchor_and_recent_shots_within_budg
 
     rows = [{"output_id": f"{j}-{i}", "job_id": str(j), "comparison_only": i == 2 or j % 3 == 1,
              "alternate": i == 2} for j in range(40) for i in range(3)]
-    chosen = comparison_window(rows, "11-1", limit=PLANNING_WINDOW)
+    chosen = comparison_window(rows, "11-1", limit=PLANNING_WINDOW, planning=True)
     assert len(chosen) == PLANNING_WINDOW >= 24
-    assert {"0-0", "11-1", "38-0", "39-0", "39-1"}.issubset({r["output_id"] for r in chosen})
+    assert {"0-0", "11-1", "38-0", "38-1", "39-0", "39-1"}.issubset({r["output_id"] for r in chosen})
     path = tmp_path / "preview.png"
     Image.new("RGB", (48, 80)).save(path)
     store = NS(get_output=lambda key: NS(output_id=key, job_id=key.split("-")[0],
@@ -383,6 +467,7 @@ def test_plan_identifies_the_bound_frame_after_unavailable_images_are_skipped(tm
             parts = brain_content(req, "{}", wire)
             assert len(parts) == 3
             assert "Frame 2" in parts[0]["text"] and "private-anchor" not in parts[0]["text"]
+            assert json.loads(parts[0]["text"])["suite_batches"] == [[{"frame": 1}, {"frame": 2}]]
     with suite_scope(store, {**md, "reference_input_plan": {}}):
         assert "Frame 2" not in brain_content(req, "{}", wire)[0]["text"]
 
@@ -540,6 +625,7 @@ def test_real_finalizer_routes_locks_and_unused_directions(brief, axis, changes)
     assert "do not reproduce the evidence layout or duplicate the subject unless the user explicitly requests it" in instruction.lower()
     assert "camera placement" in instruction and "occlusion" in instruction
     assert "translation" in instruction and "absolute" in instruction
+    assert "brain_draft_directions" in instruction and "same output index" in instruction
     no_anchor = req.model_copy(deep=True)
     no_anchor.metadata["canonical_prompt_context"].pop("delivery_suite_generated_anchor")
     unbound = json.loads(build_remote_payload(no_anchor))["remote_response_contract"]

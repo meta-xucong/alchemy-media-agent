@@ -12,7 +12,8 @@ from typing import NoReturn
 from .context_digest import compact_brand_visual_context
 from ..source_requirements import SOURCE_IMAGE_REQUIRED, has_bound_source
 from ..suite_evidence import (
-    ANCHOR_DIRECTION, DIRECTION, SUITE_INTENT, has_shots, planning_local_source, project_delivery_suite,
+    ANCHOR_DIRECTION, CONTINUATION_HANDOFF, DIRECTION, SUITE_INTENT, has_shots, planning_local_source,
+    project_delivery_suite,
 )
 from .contracts import (
     BrainCanonicalProviderPrompt,
@@ -2993,7 +2994,9 @@ def _canonical_provider_prompt_finalization_payload(request: BrainRunRequest) ->
     if suite:
         payload["remote_response_contract"] += " " + SUITE_INTENT
         if continuing_set:
-            payload["remote_response_contract"] += " " + DIRECTION
+            direction = (CONTINUATION_HANDOFF.format(directions=f"frozen_render_context.{draft_direction_field}")
+                         if request.stage == "provider_prompt_finalize" else DIRECTION)
+            payload["remote_response_contract"] += " " + direction
             if context.get("delivery_suite_generated_anchor") is True:
                 payload["remote_response_contract"] += ANCHOR_DIRECTION
     elif continuing_set:
