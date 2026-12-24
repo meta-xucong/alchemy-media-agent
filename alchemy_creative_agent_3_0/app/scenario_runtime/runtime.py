@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from ..reference_input_plan import PLAN_KEY, plan_from_metadata
+from ..suite_evidence import has_shots
 from ..source_requirements import (
     SOURCE_IMAGE_REQUIRED, defers_to_missing_source, has_bound_source, requests_existing_source,
 )
@@ -3688,7 +3689,7 @@ class ScenarioRuntime:
                 context["retained_variation_history"] = history
                 # Single additions have no multi-output role contract. The frozen
                 # input plan still tells us whether the renderer gets an anchor.
-                if (history.get("mode") == "delivery_suite" and history.get("delivered_shots")
+                if (history.get("mode") == "delivery_suite" and has_shots(history)
                         and (request.metadata.get(PLAN_KEY) or {}).get("continuity_anchor")):
                     context["delivery_suite_generated_anchor"] = True
         if variation_execution_contract:
@@ -4835,7 +4836,7 @@ class ScenarioRuntime:
                 completed_role_keys=completed_role_keys,
                 selected_size=metadata.get("requested_image_size"),
                 compare_deliveries=bool(
-                    isinstance(history, dict) and history.get("mode") == resolved_mode and history.get("delivered_shots")
+                    has_shots(history) and history.get("mode") == resolved_mode
                 ),
             )
             role_plan_for_binding = role_plan

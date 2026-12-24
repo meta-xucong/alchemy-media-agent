@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from alchemy_creative_agent_3_0.app.variation_history import element_key, retained_elements_from_output
-from alchemy_creative_agent_3_0.app.suite_evidence import comparison_window, general_shot_source, verified_shots
+from alchemy_creative_agent_3_0.app.suite_evidence import comparison_window, general_shot_source, has_shots, inspected_ids, verified_shots
 
 from .continuity_anchor import ContinuityAnchorBindingService, NAMESPACE as CONTINUITY_NAMESPACE
 from ..reference_input_plan import PLAN_KEY, plan_from_metadata
@@ -11406,7 +11406,7 @@ class V3ProjectModeService:
         history = general_suite_role_plan.get("metadata", {}).get("retained_variation_history", {})
         suite_continuation = bool(
             reference_mode == "standard" and history.get("mode") == "delivery_suite"
-            and history.get("delivered_shots") and selected_refs_for_context
+            and has_shots(history) and selected_refs_for_context
         )
         selected_visual_references = self._selected_visual_references(
             project,
@@ -11994,17 +11994,18 @@ class V3ProjectModeService:
             or "delivery_suite"
         )
         retained_elements: dict[str, set[str]] = {}
-        delivered_shots = [] if include_creative_history and mode == "delivery_suite" else None
+        shots = [] if include_creative_history and mode == "delivery_suite" else None
         completed_role_keys, used_anchor_shots, creative_history = self._project_general_suite_delivery_history(
             project=project, mode=mode,
-            delivered_shots=delivered_shots,
+            delivered_shots=shots,
             anchor_output_id=anchor_output_id if mode == "delivery_suite" else None,
             include_creative_history=include_creative_history,
             retained_elements=retained_elements if include_creative_history else None,
         )
+        delivered_shots = [s for s in shots or () if not s.get("comparison_only")]
         has_generated_reference_anchor = bool(project.selected_output_refs)
         roles = self._suite_roles_for_mode(
-            mode, requested_count, has_anchor=has_generated_reference_anchor, continuing=bool(delivered_shots),
+            mode, requested_count, has_anchor=has_generated_reference_anchor, continuing=bool(shots),
         )
         return {
             "plan_id": stable_id(
@@ -12037,6 +12038,8 @@ class V3ProjectModeService:
                 **({"retained_variation_history": {
                     "mode": mode, "used": {axis: sorted(values) for axis, values in sorted(retained_elements.items())},
                     **({"delivered_shots": comparison_window(delivered_shots, anchor_output_id)} if delivered_shots else {}),
+                    **({"comparison_shots": comparison_window(shots, anchor_output_id)}
+                       if shots and len(shots) != len(delivered_shots) else {}),
                 }} if include_creative_history else {}),
                 **({"delivery_suite_used_anchor_shots": used_anchor_shots} if used_anchor_shots else {}),
                 **({"creative_exploration_history": creative_history} if creative_history else {}),
@@ -12053,7 +12056,7 @@ class V3ProjectModeService:
         retained_elements: dict[str, set[str]] | None = None,
         delivered_shots: list[dict[str, Any]] | None = None,
     ) -> tuple[list[str], list[str], dict[str, str]]:
-        """Read General continuation facts from formally delivered project outputs."""
+        """Only deliveries earn role credit. Reviewed attempts can rule out a composition."""
 
         output_store = getattr(self.product_service, "output_store", None)
         if output_store is None:
@@ -12087,6 +12090,7 @@ class V3ProjectModeService:
             if final_output_ids is None:
                 continue
             observations = verified_shots(source_job, job_id)
+            inspected = inspected_ids(source_job, job_id) if delivered_shots is not None else set()
             try:
                 records = list(output_store.list_by_job(job_id))
             except Exception:
@@ -12117,8 +12121,11 @@ class V3ProjectModeService:
                     not output_id
                     or output_id in seen_outputs
                     or output_id in removed
-                    or delivery.get(output_id, {}).get("delivery_state") != "final_delivery"
+                    or output_id not in delivery
                 ):
+                    continue
+                comparison_only = delivery[output_id]["delivery_state"] != "final_delivery"
+                if comparison_only and delivered_shots is None:
                     continue
                 seen_outputs.add(output_id)
                 record_metadata = dict(getattr(record, "metadata", None) or {})
@@ -12150,6 +12157,21 @@ class V3ProjectModeService:
                     # A replacement for the first shot can be written after all its siblings.
                     slot = role_recipe.get("index") or record_metadata.get("output_index")
                     order = slot if isinstance(slot, int) and slot > 0 else float("inf")
+                    if comparison_only:
+                        # Never use another tenant's images, an unfinished candidate,
+                        # a removed result or an unreviewed extra as a prior shot.
+                        if (job_status.status not in {"generated", "selected"}
+                                or not owner_id or record_metadata.get("project_id") != project_id
+                                or str(record_metadata.get("veyra_user_id")) != str(owner_id)
+                                or not getattr(record, "thumbnail_path", None)
+                                or not (self._output_record_is_review_rejected(record)
+                                        or isinstance(record_metadata.get("delivery_preferred_output"), bool)
+                                        or output_id in inspected)):
+                            continue
+                        batch_shots.append((order, {"job_id": job_id, "output_id": output_id,
+                                                    "alternate": record_metadata.get("delivery_preferred_output") is False,
+                                                    "comparison_only": True}))
+                        continue
                     batch_shots.append((order, {"job_id": job_id, "output_id": output_id, "observed": observed}))
                     if retained_elements is not None:
                         for axis, value in observed.items():
@@ -12187,7 +12209,9 @@ class V3ProjectModeService:
                         if [ref.get("output_id") for ref in anchor_refs] == [anchor_output_id]:
                             used_anchor_shots.append(shot_key)
             if delivered_shots is not None:
-                delivered_shots.extend(row for _, row in sorted(batch_shots, key=lambda pair: pair[0]))
+                delivered_shots.extend(row for _, row in sorted(
+                    batch_shots, key=lambda pair: (pair[0], bool(pair[1].get("alternate")))
+                ))
         return completed, used_anchor_shots, creative_history
 
     def _project_batch_identity_diversity_review(
@@ -16563,7 +16587,7 @@ class V3ProjectModeService:
             "provider_negative_rules", "llm_brain", "file_path", "source_integrity_id",
             "canonical_output_binding", "v3_owned_output", "retry_patch", "retry_patches",
             "prompt_additions", "negative_additions", "reasoning", "provider_payload", "provider_request",
-            "delivery_suite_used_anchor_shots", "creative_exploration_history", "delivered_shots",
+            "delivery_suite_used_anchor_shots", "creative_exploration_history", "delivered_shots", "comparison_shots",
         }
         if isinstance(value, dict):
             return {

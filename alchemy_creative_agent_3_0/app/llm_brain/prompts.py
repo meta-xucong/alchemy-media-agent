@@ -11,7 +11,7 @@ from typing import NoReturn
 
 from .context_digest import compact_brand_visual_context
 from ..source_requirements import SOURCE_IMAGE_REQUIRED, has_bound_source
-from ..suite_evidence import ANCHOR_DIRECTION, DIRECTION, SUITE_INTENT, project_delivery_suite
+from ..suite_evidence import ANCHOR_DIRECTION, DIRECTION, SUITE_INTENT, has_shots, project_delivery_suite
 from .contracts import (
     BrainCanonicalProviderPrompt,
     BrainImageSetPlan,
@@ -1925,7 +1925,7 @@ def _first_suite_anchor_shot_instruction(context: object, axes: tuple[str, ...])
         return ""
     used = set(context.get("delivery_suite_used_anchor_shots") or [])
     history = context.get("retained_variation_history") or {}
-    if history.get("delivered_shots"):
+    if has_shots(history):
         # A camera side cannot be prescribed before looking at the actual set
         # and resolving user locks. Use the Brain-authored first shot below.
         return ""
@@ -2314,7 +2314,12 @@ def _canonical_provider_prompt_finalization_payload(request: BrainRunRequest) ->
     retained_history = context.get("retained_variation_history")
     continuing_set = bool(isinstance(retained_history, dict)
                           and retained_history.get("mode") == "delivery_suite"
-                          and retained_history.get("delivered_shots"))
+                          and has_shots(retained_history))
+    if suite and continuing_set:
+        # Only server-side image resolution needs storage and job identifiers.
+        context["retained_variation_history"] = {
+            k: v for k, v in retained_history.items() if k not in {"comparison_shots", "delivered_shots"}
+        }
     if not suite and isinstance(retained_history, dict):
         prompt_schema["retained_variation_elements"] = [{
             "axis": "assigned variable axis from the matching output; use layout for format-layout axes",

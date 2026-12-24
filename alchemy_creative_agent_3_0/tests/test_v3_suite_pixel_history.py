@@ -139,6 +139,68 @@ def test_general_suite_resumes_visible_deliveries_across_modes(tmp_path, source_
     assert not comparison_images(store, dict(md, veyra_user_id=8))
 
 
+@pytest.mark.parametrize("mode", ["manual_review", "failed_after_retry", "retry_recommended"])
+def test_review_only_batch_is_seen_without_giving_delivery_credit(tmp_path, mode):
+    def frame(key, index, **extra):
+        path = tmp_path / (key + ".png")
+        Image.new("RGB", (8, 8), (index, 0, 0)).save(path)
+        return NS(output_id=key, job_id="j", created_at=str(index), preview_url="/images/" + key,
+                  thumbnail_path=str(path), metadata={**KEYS, "review_status": mode, "mode_role_recipe": {
+                      "role_key": "alternate_angle", "index": index}, **extra})
+
+    records = [frame("first", 1), frame("second", 2), frame("foreign", 3, veyra_user_id=8),
+               frame("unrelated", 4, template_id="ecommerce_template"), frame("other", 5, project_id="other")]
+    plan = history(records, [], final_ids=[], return_plan=True)
+    meta = plan["metadata"]
+    past = meta["retained_variation_history"]
+    assert plan["roles"][0]["label"] != "cover_hero"
+    assert not past.get("delivered_shots") and not past["used"] and not meta["completed_role_keys"]
+    assert [s["output_id"] for s in past["comparison_shots"]] == ["first", "second"]
+    assert "comparison_shots" not in json.dumps(V3ProjectModeService._public_safe_projection(plan))
+    md = bind_suite(plan).metadata
+    assert md["variation_execution_contract"]["outputs"][0]["output_purpose"] != "primary_presentation"
+    store = NS(get_output={r.output_id: r for r in records}.get)
+    assert not comparison_images(store, md)
+    with suite_scope(store, md):
+        for stage in ("plan", "provider_prompt_finalize"):
+            req = NS(stage=stage, scenario_id="general_creative", template_id="general_template")
+            parts = brain_content(req, "{}", "responses")
+            assert len(parts) == 3 and "comparison only" in parts[0]["text"]
+            assert "not approvals" in parts[0]["text"]
+
+
+def test_mixed_review_history_is_private_and_never_counts_as_delivery(tmp_path):
+    path = tmp_path / "image.png"
+    Image.new("RGB", (8, 8)).save(path)
+    def output(key, slot, **fields):
+        return NS(output_id=key, job_id="j", created_at=key, preview_url="/images/" + key,
+                  thumbnail_path=str(path), metadata={**KEYS, **fields, "mode_role_recipe": {
+                      "role_key": key, "index": slot}})
+    records = [output("attempt", 1, delivery_preferred_output=False), output("chosen", 1),
+               output("manual", 2), output("unreviewed", 3)]
+    review = dict(job_id="j", output_id="manual", status="manual_review", verification_state="unverified")
+    meta = history(records, [review], final_ids=["chosen"], return_plan=True)["metadata"]
+    assert meta["completed_role_keys"] == ["chosen"]
+    past = meta["retained_variation_history"]
+    assert [s["output_id"] for s in past["delivered_shots"]] == ["chosen"]
+    assert [s["output_id"] for s in past["comparison_shots"]] == ["chosen", "attempt", "manual"]
+    assert not past["used"]
+    past_request = BrainRunRequest(user_input="Repeat only the product, with a different shot.",
+        stage="provider_prompt_finalize", scenario_id="general_creative", template_id="general_template",
+        requested_image_count=1, metadata={"canonical_prompt_context": {"retained_variation_history": {
+            "mode": MODE, "comparison_shots": [{"output_id": "private-key"}]}}})
+    payload = build_remote_payload(past_request)
+    assert "private-key" not in payload and "Output 1 is the next unused shot" in payload
+
+
+def test_recent_rejected_attempts_and_previous_openers_share_the_bounded_window():
+    rows = [{"output_id": f"{j}-{i}", "job_id": j, "comparison_only": j >= 3,
+             "alternate": i >= 2} for j in range(5) for i in range(4)]
+    chosen = comparison_window(rows, "1-1")
+    assert len(chosen) == 6
+    assert {"0-0", "1-1", "3-0", "4-0", "4-1"}.issubset({r["output_id"] for r in chosen})
+
+
 def test_single_addition_has_no_cover_instruction_in_project_brief():
     prior = NS(output_id="old", job_id="j", created_at="1", preview_url="/images/old", metadata=KEYS)
     fresh = history([], [], count=1, return_plan=True)
