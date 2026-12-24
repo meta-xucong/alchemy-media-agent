@@ -1,12 +1,14 @@
-"""Field-aware EvolinkAI browsing search. V2 creative retrieval uses case_intelligence."""
+"""Read-only case browsing across V2 libraries. Creative retrieval stays in case_intelligence."""
 from __future__ import annotations
 
 import hashlib
 import json
 import math
 import re
+import unicodedata
 from collections import Counter, defaultdict
 from dataclasses import dataclass
+from functools import lru_cache
 from threading import Lock
 
 from app.providers.evolinkai import EVOLINKAI_PROVIDER_ID
@@ -14,11 +16,21 @@ from app.repositories import repository
 from app.schemas import EvolinkCaseSearchRequest, EvolinkCaseSearchResponse, PromptCase
 from app.services.bootstrap import bootstrap_v2_repository
 from app.services.case_intelligence import _case_has_facet, _case_summary, _excluded_by_risk
-from app.services.evolink_search_terms import english_title_words, fields_text, normalize, term_label, terms
+from app.services.evolink_search_terms import (
+    GRID_LAYOUTS, SUBTYPES, english_title_words, evidence_terms, fields_text, normalize, term_label, terms,
+)
+from app.services.structured_templates import (
+    DATA_DIR, get_structured_case, structured_case_references, structured_template_catalog,
+)
 
 _CURSOR = re.compile(r"([a-f0-9]{20})\.([a-f0-9]{16})\.([1-9][0-9]{0,8})")
-_QUERY_FILLER = re.compile(r"帮我(?:找|搜)|我想(?:找|做)|想找|找一下|适合|適合|一张|一張|一个|一個|类似|類似|风格|風格")
-_SECTION_LAYOUTS = {"layout.two columns", "layout.three columns", "layout.six panel", "layout.nine panel"}
+_QUERY_FILLER = re.compile(r"帮我(?:找|搜)|我想(?:找|做)|想找|找一下|适合|適合|一张|一張|一个|一個|类似|類似|风格|風格|设计|設計|的")
+_SECTION_LAYOUTS = {"layout.two columns", "layout.three columns"}
+
+
+@lru_cache(maxsize=1)
+def _translations() -> dict[str, str]:
+    return json.loads((DATA_DIR / "search_titles_en.json").read_text(encoding="utf-8"))
 
 
 class CaseSearchCursorError(ValueError):
@@ -29,28 +41,80 @@ class CaseSearchCursorError(ValueError):
 @dataclass(frozen=True)
 class _CaseFields:
     case: PromptCase
-    title: str
+    titles: set[str]
     weights: dict[str, int]
-    subject: set[str]
-    layout: set[str]
+    group: str = ""
 
 
-def _index_fields(case: PromptCase) -> _CaseFields:
-    title = normalize(case.title)
-    title_terms = terms(title)
-    subject = terms(fields_text(case.prompt_atoms.get("subject")))
-    subject.update(term for term in terms(case.category) if term.startswith("subject."))
-    layout = terms(fields_text(case.prompt_atoms.get("composition")) + " " + fields_text(case.visual_features.get("composition_type")))
+def _evidence(*values: str) -> set[str]:
+    # Never form multiword aliases across independent fields.
+    return set().union(*(evidence_terms(value) for value in values if value))
+
+
+def _index_fields(case: PromptCase, *, group: str = "", source_title: str = "", shared_title: bool = False,
+                  categories: tuple[str, ...] = (), slots: tuple[str, ...] = ()) -> _CaseFields:
+    translations = _translations()
+    titles = {normalize(s) for s in (case.title, translations.get(case.title)) if s}
+    aliases = {normalize(s) for s in (source_title, translations.get(source_title)) if s}
+    title_terms = _evidence(*titles)
+    # Shared source headings describe whole collections. Keep them available
+    # for direct lookup but do not mix their terms into individual cards.
+    source = set() if shared_title else _evidence(*(aliases - titles))
+    atoms = case.prompt_atoms
+    subject = evidence_terms(fields_text(atoms.get("subject")))
+    if not group:
+        subject.update(term for term in terms(case.category) if term.startswith("subject."))
+    layout = _evidence(fields_text(atoms.get("composition")), fields_text(case.visual_features.get("composition_type")))
     if (title_terms | layout) & _SECTION_LAYOUTS:
         layout.add("layout.multi panel")
-    metadata = terms(" ".join((case.category, *case.style_tags, *case.use_case_tags,
-                               fields_text(case.prompt_atoms.get("material_texture")),
-                               fields_text(case.prompt_atoms.get("lighting")))))
-    summary = terms(case.summary)
-    body = terms(case.raw_prompt[:4000])
-    weights = {**dict.fromkeys(body, 1), **dict.fromkeys(summary, 2), **dict.fromkeys(metadata, 3),
+    tags = categories if group else (case.category, *case.style_tags, *case.use_case_tags)
+    metadata = _evidence(*tags, *(translations.get(name, "") for name in categories),
+                         *(fields_text(atoms.get(key)) for key in (
+                             "material_texture", "lighting", "color_palette", "mood", "style")))
+    metadata.update(term for term in _evidence(*slots) if not term.startswith("layout."))
+    summary = evidence_terms(case.summary)
+    # A structured prompt contains synthetic coordinates for its 12x12 layout.
+    # Search the published card and original source instead of those instructions.
+    body = set() if group else evidence_terms(case.raw_prompt[:4000])
+    # Do not turn a reference prop, navigation menu, or a negative prompt into
+    # a primary subject. Explicit grids in descriptions are layout evidence.
+    primary = title_terms | subject | source
+    if group or not any(term.startswith("subject.") for term in primary):
+        primary.update(summary)
+    else:
+        for parent, children in SUBTYPES.items():
+            if parent in primary:
+                primary.update(summary & children)
+    explicit_grid = (title_terms | layout) & GRID_LAYOUTS
+    weights = {**dict.fromkeys(body, 1), **dict.fromkeys(summary, 2), **dict.fromkeys(metadata, 3), **dict.fromkeys(source, 4),
                **dict.fromkeys(subject | layout, 6), **dict.fromkeys(title_terms, 8)}
-    return _CaseFields(case, title, weights, subject | title_terms, layout | title_terms)
+    for term in list(weights):
+        if term.startswith("subject.") and term not in primary:
+            del weights[term]
+        elif term in GRID_LAYOUTS and explicit_grid and term not in explicit_grid:
+            del weights[term]
+        elif weights[term] == 1 and term.startswith(("purpose.", "style.")):
+            del weights[term]
+    return _CaseFields(case, titles | aliases, weights, group)
+
+
+def _structured_fields() -> tuple[_CaseFields, ...]:
+    refs = {row["source_id"]: row for row in structured_case_references()["cases"]}
+    names = Counter(row["title"] for row in refs.values())
+    fields = []
+    for group in structured_template_catalog()["groups"]:
+        for card in group["cases"]:
+            case = get_structured_case(card["case_id"])
+            if not case or not case.is_active:
+                continue
+            ref = refs.get(card["source_id"], {})
+            source_title = ref.get("title", "")
+            fields.append(_index_fields(
+                case, group=group["id"], source_title=source_title, shared_title=names[source_title] > 1,
+                categories=(group["title"], ref.get("category", "")),
+                slots=tuple(card["replaceable"]),
+            ))
+    return tuple(fields)
 
 
 def _one_edit(left: str, right: str) -> bool:
@@ -64,21 +128,23 @@ def _one_edit(left: str, right: str) -> bool:
 
 
 class EvolinkCaseIndex:
-    def __init__(self, cases: list[PromptCase], revision: str):
+    def __init__(self, cases: list[PromptCase], revision: str, *, indexed: tuple[_CaseFields, ...] = ()):
         self.revision = revision
         self.cases = {
             case.case_id: _index_fields(case)
             for case in cases
             if case.is_active and case.provider_id == EVOLINKAI_PROVIDER_ID and not case.case_id.startswith("case_structured_")
         }
+        self.cases.update((item.case.case_id, item) for item in indexed)
         self.index_version = max((item.case.index_version for item in self.cases.values()), default=None)
         self.postings: dict[str, set[str]] = defaultdict(set)
         self.titles: dict[str, set[str]] = defaultdict(set)
         self.case_ids = {key.casefold(): key for key in self.cases}
         self.title_words: dict[str, str] = {}
         for key, item in self.cases.items():
-            self.titles[item.title].add(key)
-            self.title_words.update(english_title_words(item.title))
+            for title in sorted(item.titles):
+                self.titles[title].add(key)
+                self.title_words.update(english_title_words(title))
             for term in item.weights:
                 self.postings[term].add(key)
 
@@ -97,23 +163,28 @@ class EvolinkCaseIndex:
     def search(self, request: EvolinkCaseSearchRequest) -> EvolinkCaseSearchResponse:
         offset, query_fingerprint = self._page_offset(request)
         query = normalize(request.query_text)
-        exact_id = self.case_ids.get(request.query_text.strip().casefold())
-        is_case_id = request.query_text.strip().casefold().startswith("case_")
+        identifier = unicodedata.normalize("NFKC", request.query_text).strip().casefold()
+        if re.fullmatch(r"#\d+", identifier):
+            identifier = "case_structured_" + identifier[1:]
+        exact_id = self.case_ids.get(identifier)
+        is_case_id = identifier.startswith("case_")
         exact_titles = self.titles.get(query, set()) if not is_case_id else set()
         query_terms = self._query_terms(query) if query and not is_case_id else set()
-        subjects = {term for term in query_terms if term.startswith("subject.")}
-        layouts = {term for term in query_terms if term.startswith("layout.")}
-        plain = {term for term in query_terms if "." not in term}
         importance = {
             term: 1 + math.log1p(len(self.cases) / max(1, len(self.postings.get(term, ()))))
             for term in query_terms
         }
         if is_case_id:
             candidate_ids = {exact_id} if exact_id else set()
-        elif not query:
+        elif not request.query_text.strip():
             candidate_ids = self.cases.keys()
         else:
-            candidate_ids = exact_titles.union(*(self.postings.get(term, ()) for term in query_terms))
+            # Intersect every independent constraint, even if no case covers
+            # the whole request. Weak matches must never expand the result set.
+            lists = sorted((self.postings.get(term, set()) for term in query_terms), key=len)
+            candidate_ids = set(exact_titles)
+            if lists:
+                candidate_ids.update(lists[0].intersection(*lists[1:]))
         ranked = []
 
         for key in candidate_ids:
@@ -122,30 +193,18 @@ class EvolinkCaseIndex:
                 continue
             exact = 2 if key == exact_id else int(key in exact_titles)
             present = query_terms.intersection(item.weights)
-            subject_hits = subjects.intersection(item.subject)
-            layout_hits = layouts.intersection(item.layout)
-            if query and not exact:
-                if subjects and not subject_hits:
-                    continue
-                if layouts and not subjects and not layout_hits:
-                    continue
-                if not subjects and not layouts and plain and len(plain & present) < min(3, (len(plain) + 1) // 2):
-                    continue
-                if not present:
-                    continue
-            coverage = len(subject_hits | layout_hits)
+            coverage = sum(item.weights[t] >= 6 for t in present)
             score = sum(item.weights[term] * importance[term] for term in sorted(present))
             ranked.append((exact, coverage, score, item, present))
 
-        if len(subjects) > 1 and any(subjects <= row[3].subject for row in ranked):
-            ranked = [row for row in ranked if row[0] or subjects <= row[3].subject]
         ranked.sort(key=lambda row: (-row[0], -row[1], -row[2], -row[3].case.quality_score, row[3].case.case_id))
         facets: Counter[str] = Counter()
         for _, _, _, item, _ in ranked:
             case = item.case
-            facets.update({case.category, *case.style_tags, *case.use_case_tags} - {""})
+            facets.update({item.group} if item.group else {case.category, *case.style_tags, *case.use_case_tags} - {""})
         if request.facet and request.facet != "all":
-            ranked = [row for row in ranked if _case_has_facet(row[3].case, request.facet)]
+            ranked = [row for row in ranked if (row[3].group == request.facet if row[3].group
+                                                 else _case_has_facet(row[3].case, request.facet))]
 
         total = len(ranked)
         end = offset + request.limit
@@ -158,14 +217,14 @@ class EvolinkCaseIndex:
                 )
                 for exact, _, score, item, present in ranked[offset:end]
             ],
-            ranking_explanation="Ranked active EvolinkAI cases by exact identity and evidence in title, subject, layout, and descriptive fields.",
+            ranking_explanation="Exact ID or title first, then cases covering every search term, ranked by field evidence.",
             index_version=self.index_version, total=total, has_more=end < total,
             next_cursor=f"{self.revision}.{query_fingerprint}.{end}" if end < total else None,
             facets=[{"value": value, "count": count} for value, count in sorted(facets.items(), key=lambda pair: (-pair[1], pair[0]))],
         )
 
     def _page_offset(self, request: EvolinkCaseSearchRequest) -> tuple[int, str]:
-        scope = [request.query_text.strip().casefold(), request.facet or "all", sorted(request.category_filters),
+        scope = [request.library, request.query_text.strip().casefold(), request.facet or "all", sorted(request.category_filters),
                  sorted(request.style_filters), sorted(request.use_case_filters), sorted(request.risk_filters)]
         query_fingerprint = hashlib.sha256(json.dumps(scope, ensure_ascii=False).encode()).hexdigest()[:16]
         if not request.cursor:
@@ -192,12 +251,28 @@ def _match_reason(exact: int, item: _CaseFields, present: set[str]) -> str:
         return "案例 ID 完全匹配"
     if exact == 1:
         return "标题完全匹配"
-    matches = sorted((term for term in present if item.weights[term] >= 3), key=lambda term: (not term.startswith(("subject.", "layout.")), -item.weights[term], term))
+    matches = sorted(present, key=lambda term: (not term.startswith(("subject.", "layout.")), -item.weights[term], term))
     return "匹配 " + " · ".join(term_label(term) for term in matches[:4]) if matches else ""
 
 
 _LOCK = Lock()
 _index: EvolinkCaseIndex | None = None
+
+
+@lru_cache(maxsize=1)
+def _structured_index() -> EvolinkCaseIndex:
+    payload = [structured_template_catalog(), structured_case_references(), _translations()]
+    revision = hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()[:20]
+    return EvolinkCaseIndex([], revision, indexed=_structured_fields())
+
+
+@lru_cache(maxsize=1)
+def _combined_index(ordinary: EvolinkCaseIndex) -> EvolinkCaseIndex:
+    structured = _structured_index()
+    revision = hashlib.sha256((ordinary.revision + structured.revision).encode()).hexdigest()[:20]
+    combined = EvolinkCaseIndex([], revision, indexed=(*ordinary.cases.values(), *structured.cases.values()))
+    combined.index_version = revision
+    return combined
 
 
 def _current_index() -> EvolinkCaseIndex:
@@ -214,8 +289,13 @@ def _current_index() -> EvolinkCaseIndex:
 
 
 def prewarm_evolink_search_index() -> int:
-    return len(_current_index().cases)
+    index = _current_index()
+    _structured_index()
+    return len(index.cases)
 
 
 def search_evolink_cases(request: EvolinkCaseSearchRequest) -> EvolinkCaseSearchResponse:
-    return _current_index().search(request)
+    if request.library == "structured":
+        return _structured_index().search(request)
+    index = _current_index()
+    return (_combined_index(index) if request.library == "all" else index).search(request)

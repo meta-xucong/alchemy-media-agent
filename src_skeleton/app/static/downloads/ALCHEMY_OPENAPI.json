@@ -432,6 +432,17 @@
             ],
             "title": "Facet"
           },
+          "library": {
+            "default": "evolink",
+            "description": "Browse the original catalog, structured templates, or both. Reuse the same library for pagination.",
+            "enum": [
+              "evolink",
+              "structured",
+              "all"
+            ],
+            "title": "Library",
+            "type": "string"
+          },
           "limit": {
             "default": 24,
             "maximum": 1000.0,

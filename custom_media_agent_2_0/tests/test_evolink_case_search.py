@@ -17,7 +17,7 @@ def cases():
     return [
         case("case_matcha", "Matcha Granola Ad Poster", subject="Granola with matcha"),
         case("case_drink", "Watermelon Lime Beverage Ad Poster", subject="Watermelon drink"),
-        case("case_person", "Matcha Goddess Beauty Portrait", subject="Matcha"),
+        case("case_person", "Matcha Goddess Beauty Portrait", subject="Matcha", category="portrait"),
         case("case_grain", "E-commerce Main Image - Premium Grain Powder Ad Board",
              subject="grain powder", layout="multi_panel", category="ecommerce"),
         case("case_grain_single", "Grain Powder Main Image", subject="grain powder", category="ecommerce"),
@@ -88,3 +88,93 @@ def test_pagination_facets_and_cursor_stay_on_the_same_scope(cases):
     with pytest.raises(CaseSearchCursorError) as stale:
         EvolinkCaseIndex(cases, "2" * 20).search(EvolinkCaseSearchRequest(query_text="海报", cursor=first.next_cursor))
     assert stale.value.stale
+
+
+def test_combined_search_does_not_relax_unmatched_constraints(cases):
+    cases += [
+        case("case_latte", "Latte Art Storyboard", category="storyboard"),
+        case("case_minimal", "Minimal Studio", category="portrait"),
+        case("case_minposter", "Minimal Matcha Poster"),
+        case("case_coffee", "Coffee Product Shot", category="ecommerce"),
+        case("case_film", "Coffee Storyboard", category="storyboard"),
+    ]
+    def ids(text):
+        return {c.case_id for c in query(cases, text).cases}
+    for text in ("抹茶拿铁", "抹茶六宫格", "咖啡菜单", "咖啡九宫格", "不存在的海报", "海报zzzxxy"):
+        assert not ids(text), text
+    assert ids("极简海报") == ids("极简") & ids("海报") == {"case_minposter"}
+    assert ids("咖啡分镜") == {"case_film"}
+    assert ids("抹茶海报") == {"case_matcha", "case_minposter"}
+    cases.append(case("case_both", "Iced Matcha Latte Poster"))
+    assert ids("抹茶拿铁") == ids("matcha latte") == {"case_both"}
+
+
+def test_bilingual_subjects_and_composites_are_not_independent_english_words():
+    cases = [case("case_oil", "Floral Serum Product Shot"),
+             case("case_cream", "Facial Cream Ad"), case("case_gloss", "Lipstick Ad"),
+             case("case_person", "Face portrait on cream paper"), case("case_food", "Ice Cream Ad")]
+    for zh, en, key in [("精华液", "serum", "case_oil"), ("面霜", "face cream", "case_cream"),
+                        ("口红", "lipstick", "case_gloss"), ("人物", "portrait", "case_person")]:
+        for text in [zh, en]:
+            assert [row.case_id for row in query(cases, text).cases] == [key]
+
+
+def test_layout_evidence_in_descriptions_counts_without_treating_aspect_or_pixels_as_a_grid():
+    cases = [
+        case("case_grid", "Coffee Storyboard").model_copy(update={
+            "summary": "A storyboard in a 3x3 grid, nine 16:9 panels.", "raw_prompt": "Coffee"}),
+        case("case_six", "Coffee Campaign").model_copy(update={"raw_prompt": "3x2 grid (6 frames)"}),
+        case("case_sheet", "Weightless Morning Storyboard").model_copy(update={"summary": "A cinematic 6-panel storyboard sheet."}),
+        case("case_no", "Coffee portrait", layout="16-panel, 3:2 aspect, 1024x1536"),
+        case("case_sixteen", "十六格动作设定", layout="4×4"),
+    ]
+    for q in ["九宫格", "3x3", "3×3", "3 X 3", "3*3", "咖啡 九宮格"]:
+        assert [c.case_id for c in query(cases, q).cases] == ["case_grid"], q
+    assert {c.case_id for c in query(cases, "六宫格").cases} == {"case_sheet", "case_six"}
+    assert [c.case_id for c in query(cases, "咖啡六宫格").cases] == ["case_six"]
+    assert [c.case_id for c in query(cases, "十六格").cases] == ["case_sixteen", "case_no"]
+
+
+def test_structured_scope_titles_id_facets_and_selection_do_not_change_the_legacy_library():
+    from app.services.evolink_search import search_evolink_cases
+    from app.services.structured_templates import get_structured_case
+
+    def find(text, **options):
+        return search_evolink_cases(EvolinkCaseSearchRequest(library="structured", query_text=text, **options))
+
+    for name in ["#52", "case_structured_52", "CASE_STRUCTURED_52"]:
+        assert [r.case_id for r in find(name).cases] == ["case_structured_52"]
+    assert not find("#99999").cases
+    for text in ["山脊人像", "山脊 人像", "Cloud balloon ridge travel portrait"]:
+        assert find(text).cases[0].case_id == "case_structured_529"
+    for joined, split, expected in [("电商主图", "电商 主图", 519), ("产品海报", "产品 海报", 441),
+                                    ("香水海报", "香水 海报", 367)]:
+        matches = find(joined, limit=1000).cases
+        assert matches == find(split, limit=1000).cases
+        assert f"case_structured_{expected}" in {r.case_id for r in matches}
+    assert find("面霜").cases[0].case_id == "case_structured_144"
+    assert "case_structured_125" not in {r.case_id for r in find("产品海报", limit=1000).cases}
+    assert "case_structured_347" not in {r.case_id for r in find("六宫格").cases}
+    assert "case_structured_136" not in {r.case_id for r in find("菜单").cases}
+    result = find("六宫格柠檬饮料微缩广告", facet="product-commerce-visual")
+    assert result.cases[0].case_id == "case_structured_532"
+    assert not find("#532", facet="poster-layout-system").cases
+    assert get_structured_case(result.cases[0].case_id).title == result.cases[0].title
+    first = find("海报", limit=2)
+    assert first.total > 2 and first.next_cursor
+    second = find("海报", limit=2, cursor=first.next_cursor)
+    assert first.cases + second.cases == find("海报", limit=4).cases
+    with pytest.raises(CaseSearchCursorError):
+        search_evolink_cases(EvolinkCaseSearchRequest(query_text="海报", library="all", cursor=first.next_cursor))
+
+
+def test_all_structured_titles_round_trip_in_both_locales():
+    from app.services.evolink_search import search_evolink_cases
+    from app.services.structured_templates import DATA_DIR, structured_template_catalog
+    import json
+    titles = json.loads((DATA_DIR / "search_titles_en.json").read_text(encoding="utf-8"))
+    for group in structured_template_catalog()["groups"]:
+        for item in group["cases"]:
+            for text in (item["title"], titles[item["title"]], f'#{item["source_id"]}'):
+                page = search_evolink_cases(EvolinkCaseSearchRequest(library="structured", query_text=text))
+                assert item["case_id"] in {row.case_id for row in page.cases if row.score == 1}, text

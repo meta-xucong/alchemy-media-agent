@@ -11,12 +11,16 @@ _CONCEPTS = {
     "subject": (
         ("抹茶", "matcha", "抹茶"),
         ("麦片", "granola", "oat cereal", "rolled oats", "格兰诺拉", "格蘭諾拉", "燕麦麦片", "燕麦片", "麦片", "麥片"),
-        ("谷物粉", "grain powder", "cereal powder", "multigrain powder", "谷物粉", "穀物粉", "杂粮粉", "五谷粉"),
+        ("谷物粉", "grain powder", "cereal powder", "multigrain powder", "谷物粉", "穀物粉", "杂粮粉", "五谷杂粮粉", "五谷粉"),
         ("香水", "perfume", "fragrance", "香水"),
         ("护肤品", "skincare", "skin care", "护肤品", "護膚品", "护肤", "護膚"),
+        ("面霜", "face cream", "facial cream", "moisturizing cream", "moisturising cream", "护肤霜", "美容霜"),
+        ("精华液", "serum", "serums", "精華液", "精华露", "精華露"),
+        ("口红", "lipstick", "lipsticks", "口紅", "唇膏"),
         ("咖啡", "coffee", "咖啡"),
         ("拿铁", "latte", "拿铁", "拿鐵"),
-        ("茶饮", "tea drink", "bubble tea", "奶茶", "茶饮", "茶飲"),
+        ("茶饮", "tea drink", "bubble tea", "milk tea", "奶茶", "茶饮", "茶飲"),
+        ("茶", "tea", "茶叶", "茶葉"),
         ("西瓜", "watermelon", "西瓜"),
         ("水果", "fruit", "fruits", "水果"),
         ("饮料", "beverage", "beverages", "饮料", "飲料", "饮品", "飲品"),
@@ -41,7 +45,7 @@ _CONCEPTS = {
         ("鲜花", "flowers", "flower", "鲜花", "鮮花"),
         ("星座", "zodiac", "astrology", "星座"),
         ("火象", "fire sign", "火象"),
-        ("人物", "portrait", "headshot", "人像", "肖像"),
+        ("人物", "portrait", "portraits", "headshot", "人像", "肖像", "人物写真"),
         ("角色", "character", "角色", "人物设定", "人物設定"),
         ("城市", "city", "cities", "城市"),
         ("建筑", "architecture", "building", "建筑", "建築"),
@@ -66,8 +70,12 @@ _CONCEPTS = {
          "多区块", "多區塊", "多分区", "多分區", "分区排版", "分區排版", "分区", "區塊", "区块"),
         ("双栏", "two columns", "2 columns", "two column", "2 column", "双栏", "雙欄", "两栏", "兩欄"),
         ("三栏", "three columns", "3 columns", "three column", "3 column", "三栏", "三欄"),
-        ("六宫格", "six panel", "6 panel", "six panels", "6 panels", "六宫格", "六宮格", "6宫格"),
-        ("九宫格", "nine panel", "9 panel", "nine panels", "9 panels", "九宫格", "九宮格", "9宫格"),
+        ("四宫格", "four panel", "4 panel", "four panels", "4 panels", "2x2", "四宮格", "4宫格", "四格"),
+        ("六宫格", "six panel", "6 panel", "six panels", "6 panels", "six frame", "six frames", "6 frame", "6 frames",
+         "2x3", "3x2", "六宮格", "6宫格", "6宮格", "六格", "两列三行", "三列两行", "两行三列", "三行两列"),
+        ("九宫格", "nine panel", "9 panel", "nine panels", "9 panels", "nine frame", "nine frames", "9 frame", "9 frames",
+         "3x3", "九宮格", "9宫格", "9宮格", "九格", "三行三列", "三列三行"),
+        ("十六宫格", "sixteen panel", "16 panel", "sixteen panels", "16 panels", "4x4", "十六宮格", "16宫格", "16宮格", "十六格"),
         ("网格", "grid", "collage", "网格", "網格", "宫格", "宮格", "拼图", "拼圖"),
         ("分镜", "storyboard", "分镜", "分鏡"),
         ("信息图", "infographic", "information graphic", "信息图", "資訊圖", "信息圖"),
@@ -105,8 +113,8 @@ _CONCEPTS = {
         ("赛博朋克", "cyberpunk", "赛博朋克", "賽博龐克"),
         ("立体渲染", "3d render", "3d", "立体渲染", "立體渲染", "三维渲染"),
         ("写实", "photorealistic", "realistic", "写实", "寫實"),
-        ("科技", "technology", "tech", "scientific", "科技", "科技感"),
-        ("蓝色", "blue", "蓝色", "藍色"),
+        ("科技", "technology", "tech", "scientific", "saas", "科技", "科技感"),
+        ("蓝色", "blue", "蓝色", "藍色", "teal"),
         ("玻璃", "glass", "玻璃"),
     ),
 }
@@ -116,21 +124,32 @@ _HAN = re.compile(r"[\u3400-\u9fff]")
 _STOP_WORDS = frozenset("a an the to for of and or on at in by with from it as this that is are make want find me for image visual design style high new best suitable".split())
 
 
+_GRID = re.compile(r"(?<![a-z0-9])([2-9])\s*[x×✕*]\s*([2-9])(?![a-z0-9])")
+
+
 def normalize(text: str) -> str:
-    return " ".join(re.sub(r"[^\w]+|_", " ", unicodedata.normalize("NFKC", text).casefold()).split())
+    text = unicodedata.normalize("NFKC", text).casefold()
+    # Normalize before stripping punctuation. A ratio (3:2) is not a grid.
+    return " ".join(re.sub(r"[^\w]+|_", " ", _GRID.sub(r"\1x\2", text)).split())
 
 
 _LABELS = {f"{axis}.{aliases[1]}": aliases[0] for axis, rows in _CONCEPTS.items() for aliases in rows}
-_ALIASES = {normalize(alias): f"{axis}.{aliases[1]}" for axis, rows in _CONCEPTS.items() for aliases in rows for alias in aliases[1:]}
+_ALIASES = {normalize(alias): f"{axis}.{aliases[1]}" for axis, rows in _CONCEPTS.items() for aliases in rows for alias in aliases}
 
 
-def _alias_pattern(alias: str) -> str:
-    start = r"(?<![a-z0-9])" if alias[0].isascii() else ""
-    end = r"(?![a-z0-9])" if alias[-1].isascii() else ""
-    return start + re.escape(alias) + end
+def _alias_pattern() -> re.Pattern[str]:
+    # Check each boundary once, rather than once per alias per character.
+    alternatives: dict[str, list[str]] = {}
+    for alias in sorted(_ALIASES, key=len, reverse=True):
+        start = r"(?<![a-z0-9])" if alias[0].isascii() else ""
+        if alias[0] in "一二三四五六七八九十两":
+            start = r"(?<![一二三四五六七八九十百千万\d])"
+        end = r"(?![a-z0-9])" if alias[-1].isascii() else ""
+        alternatives.setdefault(start, []).append(re.escape(alias) + end)
+    return re.compile("|".join(start + "(?:" + "|".join(words) + ")" for start, words in alternatives.items()))
 
 
-_ALIAS_PATTERN = re.compile("|".join(_alias_pattern(alias) for alias in sorted(_ALIASES, key=len, reverse=True)))
+_ALIAS_PATTERN = _alias_pattern()
 
 
 def _literal_terms(text: str):
@@ -151,6 +170,24 @@ def terms(text: str) -> set[str]:
         result.add(_ALIASES[match.group()])
         start = match.end()
     result.update(_literal_terms(normalized[start:]))
+    return result
+
+
+GRID_LAYOUTS = {"layout.four panel", "layout.six panel", "layout.nine panel", "layout.sixteen panel"}
+SUBTYPES = {
+    "subject.tea": {"subject.matcha", "subject.tea drink"},
+    "subject.skincare": {"subject.face cream", "subject.serum"},
+}
+
+
+def evidence_terms(text: str) -> set[str]:
+    """Expand facts only on the document side. A generic query need not be a subtype."""
+    result = terms(text)
+    for parent, children in SUBTYPES.items():
+        if result & children:
+            result.add(parent)
+    if result & GRID_LAYOUTS:
+        result.update({"layout.grid", "layout.multi panel"})
     return result
 
 

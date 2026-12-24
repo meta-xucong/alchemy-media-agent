@@ -277,6 +277,9 @@ class SearchPromptCasesResponse(BaseModel):
 
 
 class EvolinkCaseSearchRequest(SearchPromptCasesRequest):
+    library: Literal["evolink", "structured", "all"] = Field(
+        default="evolink", description="Browse the original catalog, structured templates, or both. Reuse the same library for pagination."
+    )
     limit: int = Field(default=24, ge=1, le=1000)
     cursor: str | None = Field(default=None, max_length=64)
     facet: str | None = Field(default=None, max_length=128)

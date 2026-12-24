@@ -1051,6 +1051,10 @@ def test_chinese_case_search_prefers_real_subject_evidence() -> None:
         "Perfume bottle on a black and gold set, styled for ecommerce.",
     ).model_copy(update={"provider_id": EVOLINKAI_PROVIDER_ID})
     repository.upsert_cases([case])
+    # Other terms cannot substitute for an explicitly requested material.
+    assert client.post(endpoint, json=payload).json()["cases"] == []
+    case = case.model_copy(update={"prompt_atoms": {**case.prompt_atoms, "material_texture": "glass bottle"}})
+    repository.upsert_cases([case])
     response = client.post(endpoint, json=payload)
     assert response.status_code == 200
     result = response.json()["cases"][0]
@@ -7120,3 +7124,21 @@ def test_evolink_public_search_cursor_uses_the_full_case_snapshot(monkeypatch):
     assert stale.json()["detail"]["error_code"] == "case_search_index_changed"
     exact = client.post(endpoint, json={"query_text": case.case_id}).json()
     assert exact["total"] == 0
+
+
+def test_browse_scopes_share_the_original_case_ids_without_changing_default_retrieval():
+    client = fresh_client()
+    endpoint = "/api/v2/prompt-cases/search"
+    original = client.post(endpoint, json={"limit": 1}).json()
+    structured = client.post(endpoint, json={"library": "structured", "limit": 1}).json()
+    both = client.post(endpoint, json={"library": "all", "limit": 1}).json()
+    assert structured["total"] == 453
+    assert both["total"] == original["total"] + structured["total"]
+    assert client.post(endpoint, json={"library": "other"}).status_code == 422
+    assert client.post(endpoint, json={"library": "all", "cursor": original["next_cursor"]}).status_code == 422
+    for key in (original["cases"][0]["case_id"], "case_structured_529"):
+        page = client.post(endpoint, json={"library": "all", "query_text": key}).json()
+        detail = client.get(f"/api/v2/prompt-cases/{key}").json()
+        assert page["total"] == 1 and page["cases"][0]["case_id"] == detail["case_id"] == key
+    assert client.post(endpoint, json={"query_text": "case_structured_529"}).json()["total"] == 0
+    assert client.post(endpoint, json={"limit": 1}).json() == original
