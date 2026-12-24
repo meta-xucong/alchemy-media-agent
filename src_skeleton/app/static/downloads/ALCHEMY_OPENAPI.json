@@ -432,6 +432,20 @@
             ],
             "title": "Facet"
           },
+          "image_base64": {
+            "anyOf": [
+              {
+                "maxLength": 699052,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Search only. Raw base64 PNG, JPEG or WebP, at most 512 KiB and 4 MP. Never saved as an asset.",
+            "title": "Image Base64"
+          },
           "library": {
             "default": "evolink",
             "description": "Browse the original catalog, structured templates, or both. Reuse the same library for pagination.",
@@ -455,12 +469,32 @@
             "title": "Query Text",
             "type": "string"
           },
+          "related_limit": {
+            "default": 0,
+            "description": "Opt in to separate suggestions on the first page.",
+            "maximum": 24.0,
+            "minimum": 0.0,
+            "title": "Related Limit",
+            "type": "integer"
+          },
           "risk_filters": {
             "items": {
               "type": "string"
             },
             "title": "Risk Filters",
             "type": "array"
+          },
+          "similar_case_id": {
+            "anyOf": [
+              {
+                "pattern": "^case_[A-Za-z0-9_-]{1,123}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Similar Case Id"
           },
           "style_filters": {
             "items": {
@@ -474,6 +508,38 @@
               "type": "string"
             },
             "title": "Use Case Filters",
+            "type": "array"
+          },
+          "visual_filters": {
+            "items": {
+              "enum": [
+                "red",
+                "orange",
+                "yellow",
+                "green",
+                "blue",
+                "purple",
+                "cream",
+                "muted",
+                "light",
+                "dark",
+                "airy",
+                "centered",
+                "overhead",
+                "softlight",
+                "backlight",
+                "editorial",
+                "serif",
+                "handwritten",
+                "illustrated",
+                "film",
+                "typography",
+                "photography"
+              ],
+              "type": "string"
+            },
+            "maxItems": 8,
+            "title": "Visual Filters",
             "type": "array"
           }
         },

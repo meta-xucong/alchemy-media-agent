@@ -15,6 +15,7 @@ from app.providers.evolinkai import EVOLINKAI_PROVIDER_ID
 from app.repositories import repository
 from app.schemas import EvolinkCaseSearchRequest, EvolinkCaseSearchResponse, PromptCase
 from app.services.bootstrap import bootstrap_v2_repository
+from app.services import case_discovery
 from app.services.case_intelligence import _case_has_facet, _case_summary, _excluded_by_risk
 from app.services.evolink_search_terms import (
     GRID_LAYOUTS, SUBTYPES, english_title_words, evidence_terms, fields_text, normalize, term_label, terms,
@@ -24,7 +25,7 @@ from app.services.structured_templates import (
 )
 
 _CURSOR = re.compile(r"([a-f0-9]{20})\.([a-f0-9]{16})\.([1-9][0-9]{0,8})")
-_QUERY_FILLER = re.compile(r"帮我(?:找|搜)|我想(?:找|做)|想找|找一下|适合|適合|一张|一張|一个|一個|类似|類似|风格|風格|设计|設計|的")
+_QUERY_FILLER = re.compile(r"帮我(?:找|搜)|我想(?:找|做)|想找|找一下|适合|適合|一张|一張|一个|一個|类似|類似|风格|風格|设计|設計|的|关于|關於|模板|排版$|多一点|多一點")
 _SECTION_LAYOUTS = {"layout.two columns", "layout.three columns"}
 
 
@@ -129,13 +130,16 @@ def _one_edit(left: str, right: str) -> bool:
 
 class EvolinkCaseIndex:
     def __init__(self, cases: list[PromptCase], revision: str, *, indexed: tuple[_CaseFields, ...] = ()):
-        self.revision = revision
+        self.catalog_revision = revision
         self.cases = {
             case.case_id: _index_fields(case)
             for case in cases
             if case.is_active and case.provider_id == EVOLINKAI_PROVIDER_ID and not case.case_id.startswith("case_structured_")
         }
         self.cases.update((item.case.case_id, item) for item in indexed)
+        self.sample_stamp = case_discovery.index_stamp()
+        self.discovery = case_discovery.Discovery(self.cases, self.sample_stamp)
+        self.revision = hashlib.sha256((revision + self.discovery.version).encode()).hexdigest()[:20]
         self.index_version = max((item.case.index_version for item in self.cases.values()), default=None)
         self.postings: dict[str, set[str]] = defaultdict(set)
         self.titles: dict[str, set[str]] = defaultdict(set)
@@ -162,6 +166,24 @@ class EvolinkCaseIndex:
 
     def search(self, request: EvolinkCaseSearchRequest) -> EvolinkCaseSearchResponse:
         offset, query_fingerprint = self._page_offset(request)
+        def eligible(key):
+            item = self.cases[key]
+            return (_matches_filters(item.case, request) and self.discovery.allowed(key, request.visual_filters))
+
+        def in_facet(item):
+            return not request.facet or request.facet == "all" or (
+                item.group == request.facet if item.group else _case_has_facet(item.case, request.facet))
+
+        def related(rows):
+            return [_case_summary(self.cases[key].case, why_selected=reason) for key, reason in rows
+                    if eligible(key) and in_facet(self.cases[key])]
+
+        if request.similar_case_id or request.image_base64:
+            rows = self.discovery.neighbors(request, lambda key: eligible(key) and in_facet(self.cases[key]))
+            return EvolinkCaseSearchResponse(
+                cases=[], total=0, next_cursor=None, has_more=False, facets=[], index_version=self.index_version,
+                related_cases=related(rows), ranking_explanation="Visual references only. No exact matches requested.",
+            )
         query = normalize(request.query_text)
         identifier = unicodedata.normalize("NFKC", request.query_text).strip().casefold()
         if re.fullmatch(r"#\d+", identifier):
@@ -189,7 +211,7 @@ class EvolinkCaseIndex:
 
         for key in candidate_ids:
             item = self.cases[key]
-            if not _matches_filters(item.case, request):
+            if not eligible(key):
                 continue
             exact = 2 if key == exact_id else int(key in exact_titles)
             present = query_terms.intersection(item.weights)
@@ -203,13 +225,20 @@ class EvolinkCaseIndex:
             case = item.case
             facets.update({item.group} if item.group else {case.category, *case.style_tags, *case.use_case_tags} - {""})
         if request.facet and request.facet != "all":
-            ranked = [row for row in ranked if (row[3].group == request.facet if row[3].group
-                                                 else _case_has_facet(row[3].case, request.facet))]
+            ranked = [row for row in ranked if in_facet(row[3])]
 
         total = len(ranked)
         end = offset + request.limit
         max_score = max(1.0, 8 * sum(importance.values()))
+        suggestions = []
+        if (request.related_limit and not offset and query and not is_case_id and not exact_titles
+                and total < request.limit):
+            suggestions = related(self.discovery.suggest(
+                query, query_terms, importance, candidate_ids, request.related_limit,
+                lambda key: eligible(key) and in_facet(self.cases[key]),
+            ))
         return EvolinkCaseSearchResponse(
+            related_cases=suggestions,
             cases=[
                 _case_summary(
                     item.case, score=1.0 if exact else round(min(0.9999, score / max_score), 4) if query else item.case.quality_score,
@@ -225,7 +254,8 @@ class EvolinkCaseIndex:
 
     def _page_offset(self, request: EvolinkCaseSearchRequest) -> tuple[int, str]:
         scope = [request.library, request.query_text.strip().casefold(), request.facet or "all", sorted(request.category_filters),
-                 sorted(request.style_filters), sorted(request.use_case_filters), sorted(request.risk_filters)]
+                 sorted(request.style_filters), sorted(request.use_case_filters), sorted(request.risk_filters),
+                 sorted(set(request.visual_filters))]
         query_fingerprint = hashlib.sha256(json.dumps(scope, ensure_ascii=False).encode()).hexdigest()[:16]
         if not request.cursor:
             return 0, query_fingerprint
@@ -259,8 +289,12 @@ _LOCK = Lock()
 _index: EvolinkCaseIndex | None = None
 
 
-@lru_cache(maxsize=1)
 def _structured_index() -> EvolinkCaseIndex:
+    return _structured_snapshot(case_discovery.index_stamp())
+
+
+@lru_cache(maxsize=1)
+def _structured_snapshot(stamp) -> EvolinkCaseIndex:
     payload = [structured_template_catalog(), structured_case_references(), _translations()]
     revision = hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()[:20]
     return EvolinkCaseIndex([], revision, indexed=_structured_fields())
@@ -283,14 +317,15 @@ def _current_index() -> EvolinkCaseIndex:
     # without a source-version change, including replacements in another worker.
     global _index
     with _LOCK:
-        if _index is None or _index.revision != revision:
+        if _index is None or _index.catalog_revision != revision or _index.sample_stamp != case_discovery.index_stamp():
             _index = EvolinkCaseIndex([PromptCase.model_validate_json(row) for row in raw], revision)
         return _index
 
 
 def prewarm_evolink_search_index() -> int:
     index = _current_index()
-    _structured_index()
+    _combined_index(index)
+    case_discovery.prewarm()
     return len(index.cases)
 
 

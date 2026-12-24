@@ -7100,6 +7100,24 @@ def test_creative_run_uses_v2_native_image_provider() -> None:
 
 
 
+def test_v2_search_references_are_read_only_and_validation_never_echoes_images(monkeypatch):
+    client = fresh_client()
+    endpoint = "/api/v2/prompt-cases/search"
+    def unexpected(*args, **kwargs):
+        raise AssertionError("Search must never start creative planning")
+    monkeypatch.setattr(main_module.case_intelligence, "search_prompt_cases", unexpected)
+    data = {"library": "structured", "similar_case_id": "case_structured_144", "related_limit": 3}
+    page = client.post(endpoint, json=data).json()
+    assert page["total"] == 0 and page["cases"] == []
+    assert len(page["related_cases"]) == 3
+    for case in page["related_cases"]:
+        assert case["case_id"] != data["similar_case_id"]
+        assert client.get("/api/v2/prompt-cases/" + case["case_id"]).status_code == 200
+    for body in (data, {"visual_filters": ["oops"]}, {"library": "structured"}):
+        res = client.post(endpoint, json=dict(body, image_base64="private-photo-marker"))
+        assert res.status_code == 422 and "private-photo-marker" not in res.text
+
+
 def test_evolink_public_search_cursor_uses_the_full_case_snapshot(monkeypatch):
     client = fresh_client()
 

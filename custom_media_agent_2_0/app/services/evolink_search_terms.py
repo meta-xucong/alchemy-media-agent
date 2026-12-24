@@ -123,7 +123,8 @@ _CONCEPTS = {
 
 _WORDS = re.compile(r"[0-9]+:[0-9]+|[a-z0-9]+|[\u3400-\u9fff]+")
 _HAN = re.compile(r"[\u3400-\u9fff]")
-_STOP_WORDS = frozenset("a an the to for of and or on at in by with from it as this that is are make want find me for image visual design style high new best suitable".split())
+_STOP_WORDS = frozenset(("a an the to for of and or on at in by with from it as this that is are make want find me image visual "
+                         "design style high new best suitable show please looking featuring template templates need something").split())
 
 
 _GRID = re.compile(r"(?<![a-z0-9])([2-9])\s*[x×✕*]\s*([2-9])(?![a-z0-9])")

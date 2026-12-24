@@ -9,6 +9,9 @@ mcp==1.27.2
 Pillow>=10.4
 opencv-python>=4.10,<5
 rapidocr-onnxruntime==1.4.4
+numpy>=1.26,<3
+onnxruntime>=1.18,<2
+tokenizers==0.21.4
 qrcode>=7.4,<9
 sse-starlette==3.0.3
 pytest>=8.0

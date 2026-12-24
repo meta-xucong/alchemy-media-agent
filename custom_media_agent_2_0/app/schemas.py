@@ -276,6 +276,13 @@ class SearchPromptCasesResponse(BaseModel):
     index_version: str | None
 
 
+VisualFilter = Literal[
+    "red", "orange", "yellow", "green", "blue", "purple", "cream", "muted", "light", "dark",
+    "airy", "centered", "overhead", "softlight", "backlight", "editorial", "serif", "handwritten",
+    "illustrated", "film", "typography", "photography",
+]
+
+
 class EvolinkCaseSearchRequest(SearchPromptCasesRequest):
     library: Literal["evolink", "structured", "all"] = Field(
         default="evolink", description="Browse the original catalog, structured templates, or both. Reuse the same library for pagination."
@@ -283,6 +290,19 @@ class EvolinkCaseSearchRequest(SearchPromptCasesRequest):
     limit: int = Field(default=24, ge=1, le=1000)
     cursor: str | None = Field(default=None, max_length=64)
     facet: str | None = Field(default=None, max_length=128)
+    related_limit: int = Field(default=0, ge=0, le=24, description="Opt in to separate suggestions on the first page.")
+    visual_filters: list[VisualFilter] = Field(default_factory=list, max_length=8)
+    similar_case_id: str | None = Field(default=None, pattern=r"^case_[A-Za-z0-9_-]{1,123}$")
+    image_base64: str | None = Field(default=None, min_length=1, max_length=699052, repr=False,
+        description="Search only. Raw base64 PNG, JPEG or WebP, at most 512 KiB and 4 MP. Never saved as an asset.")
+
+    @model_validator(mode="after")
+    def search_reference(self):
+        if self.similar_case_id and self.image_base64:
+            raise ValueError("Choose one reference, a case ID or a search image.")
+        if (self.similar_case_id or self.image_base64) and (self.query_text.strip() or self.cursor):
+            raise ValueError("Similarity search accepts filters and returns one related list. Omit query_text and cursor.")
+        return self
 
 
 class CaseSearchFacet(BaseModel):
@@ -295,6 +315,7 @@ class EvolinkCaseSearchResponse(SearchPromptCasesResponse):
     next_cursor: str | None
     has_more: bool
     facets: list[CaseSearchFacet]
+    related_cases: list[PromptCaseSummary] = Field(default_factory=list, description="Design references outside the exact count. Similarity results also appear here.")
 
 
 class SafetyDecision(BaseModel):

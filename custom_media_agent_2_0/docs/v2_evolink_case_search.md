@@ -1,10 +1,29 @@
-# V2 EvolinkAI 案例搜索升级
+# V2 案例与结构化模板搜索
 
 基线为 GitHub 主线 `1342b41d`，线上案例快照为 `github_evolinkai_gpt_image_cases:github-33dc26105599`。
 
 ## 目标与边界
 
-桌面网页、H5、Codex 工作台及第三方 API 使用同一个 EvolinkAI 检索接口和服务端分页。索引只收录 EvolinkAI 的已上架案例。结构化模板沿用现有独立检索。创意运行继续用 `search_prompt_cases` 自动选案，手选案例继续由 `template_case_id` 锁定。
+桌面网页、H5、Codex 工作台及第三方 API 使用同一个只读检索接口。普通库保留已上架的 EvolinkAI 案例，结构化模板使用已发布目录，跨库结果按原始 ID 选用。创意运行继续用 `search_prompt_cases` 自动选案，手选案例继续由 `template_case_id` 锁定。
+
+## 检索分层
+
+向 `POST /api/v2/prompt-cases/search` 发送 `query_text`。默认 `library=evolink`，也可指定 `structured` 或 `all`。编号、完整双语标题和满足检索条件的条目在 `cases` 中，分页与计数只涵盖这组。加 `related_limit`（1 至 24）时，首屏未满可同时返回 `related_cases`。相关参考根据字段证据、多语言句向量与样图特征排序，排除精确结果和重复样图。它们不改变任何模板或生成参数。
+
+找相似时使用 `similar_case_id` 或 `image_base64` 二选一，省略查询词和游标。后者仅接收一张 JPEG、PNG 或 WebP 静态图片的纯 Base64，解码后上限 512 KiB 和 4,194,304 像素。搜索不接受文件路径和图片网址。图片在内存比对，不创建素材、任务或账单。相似结果仅出现在 `related_cases`。所有模式均可用 `visual_filters` 同时指定至多八个图像特征，具体枚举见公开规范。色彩依据全画面统计，光线、排版、质感等为视觉模型推测，可能存在误差。
+
+## 准备模型与索引
+
+运行目录为 `custom_media_agent_2_0`，使用 V2 的 Python 环境。在联网的准备机运行 `python scripts/prepare_case_search_models.py`，将目录带到目标机并用 `--check` 仅校验。默认路径为 `V2_DATA_DIR/case_search_models`，可指定 `V2_SEARCH_MODELS`。首次发布前准备一次即可。部署机不需要标签编码器。权重下载独立于服务启动及用户检索。版本和校验值见 `case_vectors.py`。使用 Xenova 的 ONNX 版本 CLIP ViT-B/32 及多语言 MiniLM-L12-v2。缺少权重时保留严格搜索、预计算案例向量、已提取特征与色彩布局检索，实时查询不再进行对应的模型推理。
+
+随版本提供 `provider_data/case_search_v1.npz`，记录目录匹配签名、样图摘要、标签与向量，不附原图。初版对应 950 个普通案例和 453 个结构化模板。更新目录后在准备机执行以下命令，增量重建同一输出文件并保留旧文件直到完整校验成功。
+
+```shell
+python scripts/prepare_case_search_models.py --builder
+python scripts/build_case_search.py --catalog /path/case_index.json --snapshots /path/remote_snapshots --storage /path/storage --output /path/case_search_v1.npz
+```
+
+准备时仅从本地已发布快照和结构化图库的原样图读取图片。图库清单版本不同可指定 `--gallery-version`，仍按原始 Git blob 逐条核对。运行时优先使用 `V2_SEARCH_INDEX`，其次为数据目录同名文件，最后使用随版本的文件。失效条目不借用旧向量，尚未重建的新增案例仍可按标题和关键词找到。
 
 ## 现状与纠正
 

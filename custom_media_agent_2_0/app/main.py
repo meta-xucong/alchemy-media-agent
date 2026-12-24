@@ -14,6 +14,8 @@ from weakref import WeakValueDictionary
 
 from fastapi import FastAPI, Header, HTTPException, Query, Request, Response
 from fastapi.encoders import jsonable_encoder
+from fastapi.exception_handlers import request_validation_exception_handler
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 
@@ -50,6 +52,7 @@ from app.services.run_view import compact_run_view
 from app.services.case_assets import read_case_asset, read_case_thumbnail
 from app.services import case_intelligence
 from app.services.evolink_search import CaseSearchCursorError, prewarm_evolink_search_index, search_evolink_cases
+from app.services.case_vectors import InvalidSearchImage
 from app.services.case_intelligence import (
     build_case_profile,
     get_prompt_case,
@@ -249,6 +252,15 @@ async def _prewarm_case_search_index() -> None:
 
 
 app = FastAPI(title="Custom Media Agent 2.0 API", version=settings.version, lifespan=lifespan)
+
+
+@app.exception_handler(RequestValidationError)
+async def _redact_search_image_errors(request: Request, exc: RequestValidationError):
+    # FastAPI otherwise includes the entire private bitmap in validation errors.
+    if request.url.path == "/api/v2/prompt-cases/search":
+        errors = [{k: field[k] for k in ("loc", "type", "msg")} for field in exc.errors()]
+        return JSONResponse(status_code=422, content={"detail": errors})
+    return await request_validation_exception_handler(request, exc)
 
 
 @app.exception_handler(HistoryCountIndexError)
@@ -1265,6 +1277,11 @@ def search_cases(body: EvolinkCaseSearchRequest, request: Request, authorization
     _require_veyra_user_if_enabled(request, authorization)
     try:
         return search_evolink_cases(body)
+    except InvalidSearchImage as exc:
+        raise HTTPException(status_code=422, detail={
+            "error_code": "invalid_case_search_image",
+            "message": "Use one still JPEG, PNG or WebP up to 512 KiB and 4 MP. Send plain base64 without a URL prefix.",
+        }) from exc
     except CaseSearchCursorError as exc:
         if exc.stale:
             raise HTTPException(status_code=409, detail={
