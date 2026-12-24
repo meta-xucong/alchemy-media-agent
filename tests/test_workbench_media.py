@@ -52,6 +52,26 @@ class WorkbenchMediaTests(unittest.TestCase):
         self.opener = Opener()
         self.tools = VersionedTools("https://alchemy.example", "test-key", opener=self.opener)
 
+    def test_search_scopes_use_only_the_catalog_and_keep_legacy_default(self):
+        path = "/api/v2/prompt-cases/search"
+        page = {"cases": [{"case_id": "case_structured_529"}]}
+        with patch.object(self.tools, "_request", return_value=page) as send:
+            self.tools.call("alchemy_v2_search_cases", {"query_text": "travel"})
+            send.assert_called_once_with("POST", path, {"query_text": "travel", "limit": 24})
+            for scope in ("structured", "all", "evolink"):
+                body = dict(query_text="cloud", library=scope, facet="realistic-photography", cursor="next")
+                send.reset_mock()
+                self.assertEqual(self.tools.call("alchemy_v2_search_cases", body), page)
+                send.assert_called_once_with("POST", path, {**body, "limit": 24})
+                send.reset_mock()
+                self.assertEqual(read_panel_catalog(self.tools, {"path": path, "body": body}), page)
+                send.assert_called_once_with("POST", path, {**body, "limit": 24})
+            send.reset_mock()
+            for invalid in ({"library": "other"}, {"library": []}, {"facet": 23}):
+                with self.assertRaises(VersionedToolError):
+                    read_panel_catalog(self.tools, {"path": path, "body": {"query_text": "cloud", **invalid}})
+            send.assert_not_called()
+
     def test_installer_returns_the_shared_workbench_as_a_panel(self):
         tools = standalone_api_mcp.dispatch({"id": 1, "method": "tools/list"})["result"]["tools"]
         by_name = {tool["name"]: tool for tool in tools}

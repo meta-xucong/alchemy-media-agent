@@ -1147,6 +1147,7 @@ function bindControls() {
   if (els.v2SeedSyncBtn) els.v2SeedSyncBtn.addEventListener("click", () => syncV2Provider("seed"));
   if (els.v2RemoteSyncBtn) els.v2RemoteSyncBtn.addEventListener("click", () => syncV2Provider("remote"));
   v2StructuredLibrary = globalThis.mountV2StructuredLibrary?.(document.querySelector("[data-v2-library]"), {
+    searchPage: (body) => v2Request("/prompt-cases/search", { method: "POST", body }),
     load: () => loadV2RequestWithTimeout("/structured-templates", v2TemplateBootstrapTimeoutMs),
     loadReferences: () => loadV2RequestWithTimeout("/structured-templates/references", v2TemplateBootstrapTimeoutMs),
     resolveMedia: (path, options) => resolveAuthenticatedMediaSource(v2MediaUrl(path), options),
@@ -1157,7 +1158,7 @@ function bindControls() {
   if (els.v2TemplateSearchBtn) els.v2TemplateSearchBtn.addEventListener("click", searchV2Templates);
   if (els.v2TemplateSearch) {
     els.v2TemplateSearch.addEventListener("keydown", (event) => {
-      if (event.key === "Enter") searchV2Templates();
+      if (event.key === "Enter" && !event.isComposing) searchV2Templates();
     });
   }
   if (els.v2CountInput) {

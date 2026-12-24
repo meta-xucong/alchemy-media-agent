@@ -129,13 +129,14 @@ def test_public_alchemy_download_starts_local_mcp_without_repo_checkout(tmp_path
     for name in ("alchemy-locale.css", "alchemy-locale-en.js", "alchemy-locale.js"):
         assert panel.count((assets / name).read_text(encoding="utf-8")) == 1
     version = responses[1]["result"]["serverInfo"]["version"]
-    assert version == "1.1.3"
+    assert version == "1.1.4"
     assert f"Alchemy API MCP {version}" in client.get("/mcp-download").text
     for text in (guide.text, english.text):
         assert re.findall(r"alchemy-api-mcp-v1\.zip[^)]*", text) == [f"alchemy-api-mcp-v1.zip?v={version}"] * 2
     tools = {tool["name"]: tool["inputSchema"]["properties"] for tool in responses[2]["result"]["tools"]}
     assert "alchemy_list_capabilities" in tools
     assert "assets" in tools["alchemy_v2_create_creative_run"]
+    assert tools["alchemy_v2_search_cases"]["library"]["enum"] == ["evolink", "structured", "all"]
     assert "asset_intents" in tools["alchemy_v1_create_image_job"]
     assert "selection_id" in tools["alchemy_lab_get_session"]
     assert "asset_id" in tools["alchemy_lab_create_session"]["reference_assets"]["items"]["properties"]
@@ -378,6 +379,9 @@ def test_h5_shell_versions_only_assets_referenced_by_the_page(monkeypatch) -> No
     assert response.status_code == 200
     linked = re.findall(rf'/(?:static|mobile-static)/(?:downloads/)?([^"\s/?]+)\?v={version_marker}"', response.text)
     assert linked
+    # The installer constructs the versioned ZIP URL in mcp-setup.js.
+    assert f'src="/static/mcp-setup.js?v={version_marker}" data-bundle-version="{version_marker}"' in response.text
+    linked.append("alchemy-api-mcp-v1.zip")
     assert sorted(computed) == sorted(set(linked))
 
 

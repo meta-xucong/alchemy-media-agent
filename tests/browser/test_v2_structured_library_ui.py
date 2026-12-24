@@ -214,6 +214,30 @@ def catalog():
 
 
 @pytest.fixture(scope="module")
+def search_pages():
+    """Use the V2 ranker offline, never route searches to a running service."""
+    return json.loads(subprocess.check_output([
+        sys.executable, "-B", "-c", """
+import json,sys
+from app.services.evolink_search import search_evolink_cases
+from app.schemas import EvolinkCaseSearchRequest
+pages={}
+for q, facet in json.load(sys.stdin):
+    cursor=None
+    for _ in range(2):
+        result = search_evolink_cases(EvolinkCaseSearchRequest(
+            query_text=q, library="structured", facet=facet, cursor=cursor, limit=24))
+        pages.setdefault(q,{}).setdefault(facet,{})[cursor or ""] = result.model_dump(mode="json")
+        cursor=result.next_cursor
+        if not cursor: break
+print(json.dumps(pages,ensure_ascii=True))
+"""], cwd=ROOT / "custom_media_agent_2_0", input=json.dumps([
+        [text, ""] for text in [LEGACY["title"], "六宫格柠檬饮料微缩广告", "#340", "#52", "海报",
+                                "电商主图", "山脊人像", "Cloud balloon ridge travel portrait"]
+    ] + [[text, "product-commerce-visual"] for text in [LEGACY["title"], "六宫格柠檬饮料微缩广告"]]).encode()))
+
+
+@pytest.fixture(scope="module")
 def gallery(tmp_path_factory):
     storage = tmp_path_factory.mktemp("structured-case-gallery")
     references = json.loads(subprocess.check_output([
@@ -314,7 +338,7 @@ def check_multirow_selection(page, mobile, rows, reads, old, new):
     (1280, 850, False), (390, 850, False),
     (1366, 768, True), (1920, 1080, True), (390, 844, True), (320, 640, True),
 ])
-def test_web_and_h5_keep_old_library_and_select_structured_case(browser, catalog, gallery, width, height, multirow):
+def test_web_and_h5_keep_old_library_and_select_structured_case(browser, catalog, gallery, search_pages, width, height, multirow):
     mobile = width <= 390
     path = "/h5?module=v2" if mobile else "/?module=v2"
     size = 10 if mobile else 16
@@ -337,6 +361,8 @@ def test_web_and_h5_keep_old_library_and_select_structured_case(browser, catalog
     media = next(item["media"] for item in references["cases"] if item["source_id"] == 532)
     sample = media["sample"]
     held_thumbnails = []
+    held_searches = []
+    searches = []
 
     def route_request(route):
         request = route.request
@@ -347,9 +373,26 @@ def test_web_and_h5_keep_old_library_and_select_structured_case(browser, catalog
         if request.method == "POST" and url.path == "/api/v2/veyra/session-cookie":
             route.fulfill(json={"ok": True})
             return
-        if multirow and request.method == "POST" and url.path == "/api/v2/prompt-cases/search":
-            route.fulfill(json={"cases": [dict(row, why_selected="Matched poster. " * 12) for row in rows[:size]],
-                                "total": size, "facets": []})
+        if request.method == "POST" and url.path == "/api/v2/prompt-cases/search":
+            body = request.post_data_json
+            if body.get("library") == "structured":
+                assert body["limit"] == 24
+                searches.append(body)
+                q = body["query_text"]
+                if q == "山脊人像":
+                    held_searches.append(route)
+                    return
+                if q == "海报" and body.get("cursor") and sum(bool(s.get("cursor")) for s in searches) == 1:
+                    route.fulfill(status=409, json={"detail": {"error_code": "case_search_index_changed"}})
+                    return
+                if q == "电商主图" and sum(s["query_text"] == q for s in searches) == 1:
+                    route.fulfill(status=503, json={"detail": "offline transient failure"})
+                    return
+                route.fulfill(json=search_pages[q][body.get("facet") or ""][body.get("cursor") or ""])
+            else:
+                assert multirow
+                route.fulfill(json={"cases": [dict(row, why_selected="Matched poster. " * 12) for row in rows[:size]],
+                                    "total": size, "facets": []})
             return
         if request.method not in {"GET", "HEAD"}:
             writes.append(url.path)
@@ -469,12 +512,49 @@ def test_web_and_h5_keep_old_library_and_select_structured_case(browser, catalog
         assert sample["grid_url"] not in reads and sample["original_url"] not in reads
 
         search = page.get_by_role("searchbox", name="搜索结构化模板")
+        search.fill("海报")
+        total = search_pages["海报"][""][""]["total"]
+        load_more = page.get_by_role("button", name=f"加载更多（24/{total}）")
+        with page.expect_response(lambda r: r.status == 409 and r.url.endswith("/prompt-cases/search")):
+            load_more.evaluate("(button) => button.click()")
+        expect(load_more).to_be_enabled()
+        assert [s.get("cursor") for s in searches] == [None, search_pages["海报"][""][""]["next_cursor"], None]
+        load_more.evaluate("(button) => button.click()")
+        expect(cards).to_have_count(48)
+        assert searches[-1]["cursor"] == search_pages["海报"][""][""]["next_cursor"]
+        assert cards.locator("[data-structured-case-id]").evaluate_all(
+            "(nodes) => new Set(nodes.map(n => n.dataset.structuredCaseId)).size") == 48
+        search.fill("电商主图")
+        expect(page.locator(".sv2-status")).to_have_text("结构化模板加载失败。")
+        expect(cards).to_have_count(0)
+        retry = page.get_by_role("button", name="重新加载")
+        if mobile:
+            retry.tap()
+        else:
+            retry.click()
+            # The retry button is replaced by cards. Move off the gallery
+            # before the separate hover-preview assertion later in this test.
+            search.hover()
+        expect(cards).to_have_count(search_pages["电商主图"][""][""]["total"])
+        search.fill("")
+        expect(cards).to_have_count(24)
+        with page.expect_request(lambda r: r.url.endswith("/prompt-cases/search")):
+            search.fill("山脊人像")
+        search.fill("Cloud balloon ridge travel portrait")
+        expect(cards.locator("[data-structured-case-id]")).to_have_attribute("data-structured-case-id", "case_structured_529")
+        search.fill("#52")
+        expect(cards.locator("[data-structured-case-id]")).to_have_attribute("data-structured-case-id", "case_structured_52")
+        held_searches.pop().fulfill(json=search_pages["山脊人像"][""][""])
+        page.evaluate("() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))")
+        expect(cards.locator("[data-structured-case-id]")).to_have_attribute("data-structured-case-id", "case_structured_52")
         search.fill(LEGACY["title"])
+        expect(page.locator(".sv2-status")).to_have_text("没有匹配结果。")
         expect(cards).to_have_count(0)
         facet = page.get_by_role("combobox", name="按模板用途筛选")
         facet.select_option("product-commerce-visual")
         search.fill("六宫格柠檬饮料微缩广告")
         expect(cards).to_have_count(1)
+        assert searches[-1]["facet"] == "product-commerce-visual"
         assert reads.count(REFERENCES) == 1
         trigger = page.get_by_role("button", name="放大预览 六格商品故事")
         assert_image_first_card(cards.first)
@@ -653,7 +733,7 @@ def test_bilingual_workbench_geometry(browser, packaged_panel, packaged, expande
         context.close()
 
 
-def test_packaged_workbench_brings_structured_id_ratio_and_count_to_draft(browser, catalog, gallery, packaged_panel):
+def test_packaged_workbench_brings_structured_id_ratio_and_count_to_draft(browser, catalog, gallery, packaged_panel, search_pages):
     references, gallery_paths = gallery
     reference = next(row for row in references["cases"] if row["source_id"] == 532)
     host = """<style>iframe {display:block; width:100%; height:710px; border:0}</style>
@@ -662,6 +742,7 @@ def test_packaged_workbench_brings_structured_id_ratio_and_count_to_draft(browse
       const references = REFERENCES_FIXTURE;
       const legacy = LEGACY_FIXTURE;
       const media = MEDIA_FIXTURE;
+      const pages = SEARCH_PAGES;
       window.receipts = [];
       addEventListener("message", async ({source, data}) => {
         if (source !== document.querySelector("iframe").contentWindow || data?.jsonrpc !== "2.0") return;
@@ -672,11 +753,13 @@ def test_packaged_workbench_brings_structured_id_ratio_and_count_to_draft(browse
           result = {hostCapabilities:{message:{text:{}},experimental:{"openai/message":{}}}};
         } else if (data.method === "tools/call") {
           const path = data.params.arguments.path;
+          const body = data.params.arguments.body;
           const payload = path === "/api/access/capabilities" ? {surfaces:["v2","lab"]}
             : path === "/api/v2/structured-templates" ? catalog
             : path === "/api/v2/structured-templates/references" ? references
             : path.startsWith("/api/v2/templates/page") ? {items:[legacy]}
-            : path === "/api/v2/prompt-cases/search" ? {cases:[legacy]}
+            : path === "/api/v2/prompt-cases/search" ? (body.library === "structured"
+                ? pages[body.query_text][body.facet || ""][body.cursor || ""] : {cases:[legacy]})
             : path.startsWith("/api/v2/case-thumbnails/") ? media
             : path.startsWith("/api/v2/structured-templates/media/") ? await (await fetch(
               "/gallery-fixture?" + encodeURIComponent(path)
@@ -689,7 +772,7 @@ def test_packaged_workbench_brings_structured_id_ratio_and_count_to_draft(browse
         source.postMessage({jsonrpc:"2.0",id:data.id,result},"*");
       });
     </script>""".replace("CATALOG_FIXTURE", json.dumps(catalog)).replace("REFERENCES_FIXTURE", json.dumps(references)) \
-        .replace("LEGACY_FIXTURE", json.dumps(LEGACY)).replace("MEDIA_FIXTURE", json.dumps({
+        .replace("SEARCH_PAGES", json.dumps(search_pages)).replace("LEGACY_FIXTURE", json.dumps(LEGACY)).replace("MEDIA_FIXTURE", json.dumps({
             "mime_type": "image/jpeg", "image_base64": base64.b64encode(PREVIEW_FIXTURE.read_bytes()).decode("ascii"),
         }))
     context = browser.new_context(viewport={"width": 920, "height": 800}, service_workers="block")
@@ -770,6 +853,9 @@ def test_packaged_workbench_brings_structured_id_ratio_and_count_to_draft(browse
         reads = page.evaluate(receipt_paths)
         assert sample["grid_url"] not in reads and sample["original_url"] not in reads
         assert (panel.locator("body").evaluate(execute_search, LEGACY["title"]))["cards"] == []
+        for text in ("Cloud balloon ridge travel portrait", "电商主图", "#52"):
+            rows = panel.locator("body").evaluate(execute_search, text)["cards"]
+            assert [row["id"] for row in rows] == [x["case_id"] for x in search_pages[text][""][""]["cases"]]
         matches = panel.locator("body").evaluate(execute_search, reference["title"])
         assert [item["id"] for item in matches["cards"]] == ["case_structured_532"]
         assert matches["cards"][0]["source_id"] == 532
@@ -823,7 +909,11 @@ def test_packaged_workbench_brings_structured_id_ratio_and_count_to_draft(browse
                    or path.startswith("/api/v2/templates/page") for path in catalog_calls)
         assert catalog_calls.count(REFERENCES) == catalog_calls.count(PREVIEW) == 1
         assert catalog_calls.count(sample["grid_url"]) == catalog_calls.count(sample["original_url"]) == 1
-        assert catalog_calls.count("/api/v2/prompt-cases/search") == 1
+        queries = page.evaluate("""window.receipts.filter(r => r.method === 'tools/call'
+            && r.params.arguments.path === '/api/v2/prompt-cases/search')
+            .map(r => r.params.arguments.body.query_text)""")
+        assert queries == ["Studio", LEGACY["title"], "Cloud balloon ridge travel portrait",
+                           "电商主图", "#52", reference["title"], "#340"]
         assert all("/api/" not in url for url in requests)
         assert errors == []
     finally:

@@ -138,7 +138,9 @@ _SURFACES = {
               size=_TEXT, aspect_ratio=_RATIO, provider_hint=_TEXT, asset_ids=_IDS, assets=_V2_ASSETS, selection_id=_SUBMISSION_ID),
         _tool("alchemy_v2_get_image_job", "Read exactly one V2 image job.", ["job_id"], job_id=_ID_SCHEMA),
         _tool("alchemy_v2_list_history", "List account-scoped V2 image history.", [], limit={"type": "integer", "minimum": 1, "maximum": 200}, offset={"type": "integer", "minimum": 0}),
-        _tool("alchemy_v2_search_cases", "Search EvolinkAI cases. Reuse the query and pass next_cursor to get the next page.", [],
+        _tool("alchemy_v2_search_cases", "Search V2 cases. Use library=all for both catalogs, structured for structured templates, "
+              "or evolink (default) for original cases. Reuse library, query and facet with next_cursor.", [],
+              library={"type": "string", "enum": ["evolink", "structured", "all"]},
               query_text={"type": "string"}, limit={"type": "integer", "minimum": 1, "maximum": 50},
               cursor={"type": "string", "maxLength": 64}, facet={"type": "string", "maxLength": 128}),
         _tool("alchemy_v2_get_case", "Read one V2 prompt case.", ["case_id"], case_id=_ID_SCHEMA),
@@ -1044,7 +1046,7 @@ class VersionedTools:
                 result = self._request("GET", "/api/v2/image/history?" + urlencode({key: args[key] for key in ("limit", "offset") if key in args}))
             elif name == "alchemy_v2_search_cases":
                 search = {"query_text": args.get("query_text", ""), "limit": args.get("limit", 24)}
-                search.update({name: args[name] for name in ("cursor", "facet") if name in args})
+                search.update({key: args[key] for key in ("cursor", "facet", "library") if key in args})
                 result = self._request("POST", "/api/v2/prompt-cases/search", search)
             elif name == "alchemy_v2_get_case":
                 result = self._request("GET", f"/api/v2/prompt-cases/{args['case_id']}")

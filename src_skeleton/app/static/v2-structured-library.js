@@ -66,7 +66,7 @@
     return dialog;
   }
 
-  function mountV2StructuredLibrary(root, { load, loadReferences, resolveMedia, select, getSelected, onLegacy, openSource }) {
+  function mountV2StructuredLibrary(root, { load, loadReferences, searchPage, resolveMedia, select, getSelected, onLegacy, openSource }) {
     if (!root) return null;
     const tabs = root.querySelector("[data-v2-library-tabs]");
     const legacy = root.querySelector("[data-v2-legacy-library]");
@@ -77,6 +77,9 @@
     let limit = PAGE_SIZE;
     let catalog;
     let entries = [];
+    let byId;
+    let searchState = null;
+    let searchTimer;
     let catalogRequest;
     let catalogFailed = false;
     let references;
@@ -149,17 +152,24 @@
     query.type = "search";
     query.placeholder = "搜索结构化模板";
     query.setAttribute("aria-label", query.placeholder);
-    function filter() {
-      limit = PAGE_SIZE;
-      render();
-    }
-    for (const field of [facet, query]) field.addEventListener("input", filter);
+    query.addEventListener("input", event => {
+      if (!event.isComposing) startSearch(true);
+    });
+    query.addEventListener("compositionend", () => startSearch(true));
+    query.addEventListener("keydown", event => {
+      if (event.key === "Enter" && !event.isComposing) {
+        event.preventDefault();
+        startSearch();
+      }
+    });
+    facet.addEventListener("change", () => startSearch());
     filters.append(facet, query);
 
     const status = element("p", "sv2-status");
     status.setAttribute("role", "status");
     const content = element("div", "sv2-content");
     const more = button("加载更多", "sv2-control sv2-more", () => {
+      if (searchState) return void fetchPage(searchState);
       limit += PAGE_SIZE;
       render(true);
     });
@@ -231,6 +241,7 @@
           catalog = data;
           entries = data.groups.flatMap((group) => group.cases.map((item) => ({ group, item })))
             .sort((left, right) => right.item.source_id - left.item.source_id);
+          byId = new Map(entries.map(entry => [entry.item.case_id, entry]));
           facet.replaceChildren(new Option("全部用途", ""),
             ...data.groups.map((group) => new Option(group.title, group.id)));
           return data;
@@ -250,9 +261,7 @@
       if (references) return Promise.resolve(references);
       if (!referencesRequest) {
         referencesRequest = loadReferences().then((data) => {
-          const before = catalog && query.value.trim() ? matchingEntries() : null;
           references = new Map(data.cases.map((item) => [item.source_id, item]));
-          if (before && matchingEntries().length !== before.length) render();
           return references;
         }).finally(() => { referencesRequest = null; });
       }
@@ -404,16 +413,62 @@
       }
     }
 
-    function matchingEntries() {
-      const terms = query.value.toLowerCase().trim().split(/\s+/).filter(Boolean);
-      return entries.filter(({ group, item }) => {
-        if (facet.value && facet.value !== group.id) return false;
-        if (!terms.length) return true;
-        const source = references?.get(item.source_id);
-        const text = [item.title, item.purpose, group.title, ...item.replaceable, item.case_id,
-          `#${item.source_id}`, source?.title, source?.category].join(" ").toLowerCase();
-        return terms.every((term) => text.includes(term));
-      });
+    function browseEntries() {
+      return facet.value ? entries.filter(entry => entry.group.id === facet.value) : entries;
+    }
+
+    function startSearch(defer = false) {
+      clearTimeout(searchTimer);
+      limit = PAGE_SIZE;
+      const text = query.value.trim();
+      const state = text ? { text, facet: facet.value, matches: [], loading: true } : null;
+      searchState = state;
+      render();
+      if (!state) return browseEntries();
+      if (!defer) return fetchPage(state);
+      searchTimer = setTimeout(() => void fetchPage(state), 200);
+    }
+
+    async function fetchPage(state) {
+      if (state !== searchState) return [];
+      state.loading = true;
+      state.failed = false;
+      more.disabled = true;
+      const body = { library: "structured", query_text: state.text, limit: PAGE_SIZE };
+      if (state.facet) body.facet = state.facet;
+      if (state.cursor) body.cursor = state.cursor;
+      try {
+        let page;
+        try {
+          page = await searchPage(body);
+        } catch (error) {
+          if (state !== searchState) return [];
+          if (!body.cursor || (error.status !== 409 && !String(error.message).includes("case_search_index_changed"))) throw error;
+          delete body.cursor;
+          page = await searchPage(body);
+        }
+        if (state !== searchState) return [];
+        // The server owns ranking. The catalog owns the selectable card, its
+        // preview and its original source; never treat a summary as a template.
+        const rows = page.cases.map(row => byId.get(row.case_id));
+        if (rows.some(row => !row || (state.facet && row.group.id !== state.facet))) {
+          throw new Error("case_search_catalog_mismatch");
+        }
+        state.matches = body.cursor ? [...state.matches, ...rows] : rows;
+        state.total = page.total ?? state.matches.length;
+        state.cursor = page.next_cursor;
+        state.loading = false;
+        limit = state.matches.length;
+        render(Boolean(body.cursor));
+        return state.matches;
+      } catch {
+        if (state === searchState) {
+          state.loading = false;
+          state.failed = true;
+          render(Boolean(state.matches.length));
+        }
+        return [];
+      }
     }
 
     function render(append = false) {
@@ -434,9 +489,12 @@
         }
         return;
       }
-      const matches = matchingEntries();
-      status.textContent = !matches.length ? "没有匹配结果。"
-        : query.value.trim() || facet.value ? `找到 ${matches.length} 项` : "";
+      const matches = searchState?.matches ?? browseEntries();
+      const total = searchState?.total ?? matches.length;
+      status.textContent = searchState?.failed ? "结构化模板加载失败。"
+        : searchState?.loading ? "搜索中"
+        : !matches.length ? "没有匹配结果。"
+        : searchState || facet.value ? `找到 ${total} 项` : "";
       let list = content.firstElementChild;
       if (!list) {
         list = element("div", "v2-gallery-grid");
@@ -449,8 +507,9 @@
         else pendingIllustrations.add(card.firstElementChild);
       }
       loadVisibleIllustrations();
-      more.hidden = matches.length <= limit;
-      if (!more.hidden) more.textContent = `加载更多（${limit}/${matches.length}）`;
+      more.disabled = Boolean(searchState?.loading);
+      more.hidden = searchState ? !searchState.cursor && !searchState.failed : matches.length <= limit;
+      if (!more.hidden) more.textContent = searchState?.failed ? "重新加载" : `加载更多（${limit}/${total}）`;
       refreshSelection();
     }
 
@@ -463,13 +522,8 @@
         await ensureCatalog();
         if (!available || active !== "structured") return [];
         query.value = text;
-        filter();
-        let matches = matchingEntries();
-        if (!matches.length && !references) {
-          await ensureReferences().catch(() => {});
-          if (!available || active !== "structured" || query.value !== text) return [];
-          matches = matchingEntries();
-        }
+        const matches = await startSearch();
+        if (!available || active !== "structured" || query.value !== text) return [];
         return matches.slice(0, PAGE_SIZE).map(({ group, item }) => ({
           id: item.case_id, title: item.title, description: group.title,
           source_id: item.source_id, source_url: item.source_url,

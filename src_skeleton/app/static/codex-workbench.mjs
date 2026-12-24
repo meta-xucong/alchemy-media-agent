@@ -98,6 +98,7 @@ async function api(path, options) {
 }
 
 const structuredLibrary = globalThis.mountV2StructuredLibrary?.(el("library"), {
+  searchPage: (body) => api("/api/v2/prompt-cases/search", { body }),
   load: () => api("/api/v2/structured-templates"),
   loadReferences: () => api("/api/v2/structured-templates/references"),
   async resolveMedia(path, { signal }) {

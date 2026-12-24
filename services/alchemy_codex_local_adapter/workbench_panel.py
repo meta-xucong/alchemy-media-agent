@@ -53,6 +53,14 @@ def read_panel_catalog(client: VersionedTools, args: dict):
         query = body.get("query_text") if isinstance(body, dict) else None
         if path == _SEARCH_PATH and isinstance(query, str) and len(query) <= 500:
             payload = {"query_text": query, "limit": 24}
+            if "library" in body:
+                if body["library"] not in ("evolink", "structured", "all"):
+                    raise VersionedToolError("invalid_case_search_library", http_status=422)
+                payload["library"] = body["library"]
+            if "facet" in body:
+                if not isinstance(body["facet"], str) or len(body["facet"]) > 128:
+                    raise VersionedToolError("invalid_case_search_facet", http_status=422)
+                payload["facet"] = body["facet"]
             cursor = body.get("cursor")
             if cursor is not None:
                 if not isinstance(cursor, str) or len(cursor) > 64:
