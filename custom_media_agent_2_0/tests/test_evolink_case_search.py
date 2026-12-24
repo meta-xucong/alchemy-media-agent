@@ -135,6 +135,21 @@ def test_layout_evidence_in_descriptions_counts_without_treating_aspect_or_pixel
     assert [c.case_id for c in query(cases, "十六格").cases] == ["case_sixteen", "case_no"]
 
 
+def test_aspect_ratio_is_not_a_panel_count_and_rectangular_grid_order_matters():
+    cases = [
+        case("case_generic", "Morning").model_copy(update={"summary": "A 6-panel sheet of widescreen 16:9 panels."}),
+        case("case_wide", "Three columns", layout="3×2 grid"),
+        case("case_tall", "Two columns", layout="两列三行"),
+        case("case_aspect", "Portrait", layout="4：6 panels, 第九格, 3:2 banner"),
+    ]
+    def found(text):
+        return {c.case_id for c in query(cases, text).cases}
+    assert found("六宫格") == {"case_generic", "case_wide", "case_tall"}
+    assert found("3x2") == found("两行三列") == {"case_wide"}
+    assert found("2 × 3") == found("三行两列") == {"case_tall"}
+    assert not found("九宫格")
+
+
 def test_structured_scope_titles_id_facets_and_selection_do_not_change_the_legacy_library():
     from app.services.evolink_search import search_evolink_cases
     from app.services.structured_templates import get_structured_case

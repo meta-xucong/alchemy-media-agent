@@ -72,7 +72,9 @@ _CONCEPTS = {
         ("三栏", "three columns", "3 columns", "three column", "3 column", "三栏", "三欄"),
         ("四宫格", "four panel", "4 panel", "four panels", "4 panels", "2x2", "四宮格", "4宫格", "四格"),
         ("六宫格", "six panel", "6 panel", "six panels", "6 panels", "six frame", "six frames", "6 frame", "6 frames",
-         "2x3", "3x2", "六宮格", "6宫格", "6宮格", "六格", "两列三行", "三列两行", "两行三列", "三行两列"),
+         "六宮格", "6宫格", "6宮格", "六格"),
+        ("两列三行", "2x3", "三行两列", "二列三行", "三行二列", "2列3行", "3行2列", "兩列三行", "三行兩列"),
+        ("三列两行", "3x2", "两行三列", "三列二行", "二行三列", "3列2行", "2行3列", "三列兩行", "兩行三列"),
         ("九宫格", "nine panel", "9 panel", "nine panels", "9 panels", "nine frame", "nine frames", "9 frame", "9 frames",
          "3x3", "九宮格", "9宫格", "9宮格", "九格", "三行三列", "三列三行"),
         ("十六宫格", "sixteen panel", "16 panel", "sixteen panels", "16 panels", "4x4", "十六宮格", "16宫格", "16宮格", "十六格"),
@@ -119,7 +121,7 @@ _CONCEPTS = {
     ),
 }
 
-_WORDS = re.compile(r"[a-z0-9]+|[\u3400-\u9fff]+")
+_WORDS = re.compile(r"[0-9]+:[0-9]+|[a-z0-9]+|[\u3400-\u9fff]+")
 _HAN = re.compile(r"[\u3400-\u9fff]")
 _STOP_WORDS = frozenset("a an the to for of and or on at in by with from it as this that is are make want find me for image visual design style high new best suitable".split())
 
@@ -129,8 +131,10 @@ _GRID = re.compile(r"(?<![a-z0-9])([2-9])\s*[x×✕*]\s*([2-9])(?![a-z0-9])")
 
 def normalize(text: str) -> str:
     text = unicodedata.normalize("NFKC", text).casefold()
-    # Normalize before stripping punctuation. A ratio (3:2) is not a grid.
-    return " ".join(re.sub(r"[^\w]+|_", " ", _GRID.sub(r"\1x\2", text)).split())
+    # Keep the numeric colon intact: "16:9 panels" must not yield "9 panels".
+    text = re.sub(r"(?<=\d)\s*:\s*(?=\d)", ":", text)
+    text = _GRID.sub(r"\1x\2", text)
+    return " ".join(re.sub(r"[^\w:]+|_|(?<!\d):|:(?!\d)", " ", text).split())
 
 
 _LABELS = {f"{axis}.{aliases[1]}": aliases[0] for axis, rows in _CONCEPTS.items() for aliases in rows}
@@ -142,8 +146,10 @@ def _alias_pattern() -> re.Pattern[str]:
     alternatives: dict[str, list[str]] = {}
     for alias in sorted(_ALIASES, key=len, reverse=True):
         start = r"(?<![a-z0-9])" if alias[0].isascii() else ""
-        if alias[0] in "一二三四五六七八九十两":
-            start = r"(?<![一二三四五六七八九十百千万\d])"
+        if alias[0].isdigit():
+            start = r"(?<![a-z0-9:第])"
+        elif alias[0] in "一二三四五六七八九十两兩":
+            start = r"(?<![第一二三四五六七八九十百千万\d])"
         end = r"(?![a-z0-9])" if alias[-1].isascii() else ""
         alternatives.setdefault(start, []).append(re.escape(alias) + end)
     return re.compile("|".join(start + "(?:" + "|".join(words) + ")" for start, words in alternatives.items()))
@@ -186,6 +192,8 @@ def evidence_terms(text: str) -> set[str]:
     for parent, children in SUBTYPES.items():
         if result & children:
             result.add(parent)
+    if result & {"layout.2x3", "layout.3x2"}:
+        result.add("layout.six panel")
     if result & GRID_LAYOUTS:
         result.update({"layout.grid", "layout.multi panel"})
     return result
