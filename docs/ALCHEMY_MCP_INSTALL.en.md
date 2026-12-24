@@ -7,13 +7,13 @@ Your Alchemy API key determines which tools are available across V1, V2, V3, and
 ## Set up with Codex
 
 1. Open [Alchemy MCP setup](https://alchemy.aiself.vip/mcp-download), select English if needed, and choose **Copy Codex setup instructions**. Paste them into a Codex chat. You can also copy the instructions from **Open Platform** when you create a key.
-2. Codex can read this guide, download and extract the [ZIP package](https://alchemy.aiself.vip/static/downloads/alchemy-api-mcp-v1.zip?v=1.1.4), and configure the local STDIO server `alchemy_api`.
+2. Codex can read this guide, download and extract the [ZIP package](https://alchemy.aiself.vip/static/downloads/alchemy-api-mcp-v1.zip?v=1.1.5), and configure the local STDIO server `alchemy_api`.
 3. Sign in to [Alchemy API keys](https://alchemy.aiself.vip/api-access) and create an API key. Alchemy shows the full key once. Enter it in your local Codex MCP settings.
 4. Save the settings and open a new Codex chat. Ask Codex to run `alchemy_list_capabilities` to verify access. This check is read-only.
 
 ## Manual setup
 
-1. [Download the ZIP](https://alchemy.aiself.vip/static/downloads/alchemy-api-mcp-v1.zip?v=1.1.4) and extract it into a permanent folder. The working directory should directly contain the `alchemy_api_mcp` folder. For a self-hosted deployment, use its setup page and download URL.
+1. [Download the ZIP](https://alchemy.aiself.vip/static/downloads/alchemy-api-mcp-v1.zip?v=1.1.5) and extract it into a permanent folder. The working directory should directly contain the `alchemy_api_mcp` folder. For a self-hosted deployment, use its setup page and download URL.
 2. Add a local STDIO server named `alchemy_api` in Codex settings, or add the following to the active `~/.codex/config.toml`. Set `cwd` to the absolute path to the extracted folder.
 
 ```toml
@@ -43,6 +43,10 @@ Ask Codex to open the Alchemy image workbench. The panel shows the versions your
 In V2, search either **Case library** or **Structured templates** by ID, Chinese or English title, subject, or layout. **Load more** continues the same search. Both tabs carry your selection, aspect ratio, and image count into your chat draft.
 
 The read-only tool `alchemy_v2_search_cases` searches the original library by default. Set `library="structured"` to search structured templates such as `#529`, or `library="all"` to search both catalogs. Keep the same query, library, and facet when passing `next_cursor` as the next `cursor`. Use the original `case_id` for selection.
+
+In Explore, describe the design or open Visual filters. Exact matches and related designs appear separately. Choose Similar on any case or use Image search. The workbench sends a resized copy to Alchemy for this search only. It stays separate from generation inputs. Expand “Other templates using the first image” to select a specific template by ID when several share that sample.
+
+Try `{"library":"all","query_text":"face cream ad in soft light","related_limit":6}` or `{"library":"all","similar_case_id":"case_structured_144"}`. The `related_cases` list contains suggested and similar designs, excluded from the exact count. For image searches, `first_match_variants` lists other templates using the first result’s sample.
 
 With the workbench beside the chat, choose **Add to Codex draft** to put your V1, V2, or Lab selection in the unsent draft. If the draft is unavailable in fullscreen, return to the side-by-side view and try again. In the browser workbench, copy the draft and paste it into the chat.
 

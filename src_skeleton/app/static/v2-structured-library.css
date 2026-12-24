@@ -10,6 +10,44 @@
   border-radius: .85rem;
   background: color-mix(in srgb, currentColor 4%, transparent);
 }
+.sv2-tabs, .sv2-discovery, .sv2-discovery * { box-sizing: border-box; }
+.sv2-tabs .sv2-tab { min-width: 0; align-content: center; overflow-wrap: anywhere; }
+.sv2-discovery[hidden], .sv2-discovery [hidden], .sv2-related[hidden], .sv2-related:empty { display: none !important; }
+.sv2-discovery { min-width: 0; }
+.sv2-refine-row { display: flex; align-items: flex-start; gap: .5rem; margin-top: .5rem; }
+.sv2-refine-row > button { flex: none; font-size: .8rem; }
+.sv2-refine { flex: 1; min-width: 0; }
+.sv2-refine > summary { padding-block: .6rem; cursor: pointer; font-size: .85rem; }
+.sv2-variants { margin-bottom: .45rem; }
+.sv2-variant { display: flex; align-items: center; justify-content: space-between; font-size: .85rem; gap: .5rem; padding-block: .3rem; }
+.sv2-variant span { overflow-wrap: anywhere; }
+.sv2-variant small { display: block; opacity: .7; }
+.sv2-variant button { flex: none; }
+.sv2-refine .sv2-category { flex: 1 1 8rem; min-width: 0; width: 100%; }
+.sv2-heading { font-size: .9rem; line-height: 1.5; margin: .9rem 0 .5rem; }
+.sv2-related .sv2-heading { border-top: 1px solid color-mix(in srgb,currentColor 16%,transparent); padding-top: .65rem; }
+.sv2-origin { margin: 0 .55rem .45rem; opacity: .75; font-size: .7rem; }
+[data-v2-library] .v2-gallery-card { position: relative; }
+[data-v2-library] .v2-gallery-card .sv2-similar {
+  position: absolute;
+  inset: .3rem .3rem auto auto;
+  border: 1px solid #ffffff50;
+  color: white;
+  background: #17222dde;
+  border-radius: 1rem;
+  cursor: pointer;
+  min-width: 0;
+  max-width: calc(100% - .6rem);
+  min-height: 1.7rem;
+  padding: .18rem .48rem;
+  font-weight: 500;
+  line-height: 1.2;
+  font-family: inherit;
+  font-size: .72rem;
+}
+@media (hover: hover) and (pointer: fine) {
+  .v2-gallery-card:not(:hover):not(:focus-within) .sv2-similar { opacity: 0; }
+}
 .sv2-tab, .sv2-control {
   appearance: none;
   min-height: 2.25rem;
@@ -289,6 +327,11 @@ html[lang="en"] .v2-gallery-card .v2-gallery-title {
   display: none !important;
 }
 @media (max-width: 520px) {
+  .sv2-tabs { display: grid; width: 100%; grid-template-columns: 1fr 1.3fr 1fr; }
+  .sv2-tabs .sv2-tab { font-size: .81rem; padding-inline: .2rem; }
+  .sv2-tab-source { font-size: .63rem; }
+  form.sv2-filters { display: grid; grid-template-columns: 1fr 1fr; }
+  form.sv2-filters .sv2-search { grid-column: 1/-1; width: 100%; }
   .v2-gallery-grid:not(.empty-v2-list) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .sv2-tab, .sv2-control, .sv2-category, .sv2-search { min-height: 2.75rem; }
   .v2-gallery-caption { padding-inline-start: .45rem; }

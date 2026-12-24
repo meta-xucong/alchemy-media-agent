@@ -291,6 +291,53 @@ def assert_image_first_card(card):
     assert choice.locator(".v2-gallery-choice-label").bounding_box()["height"] < 28
 
 
+def check_discovery(ui, mobile=False):
+    def press(node):
+        node.tap() if mobile else node.click()
+    press(ui.get_by_role("tab", name="综合搜索"))
+    panel = ui.locator(".sv2-discovery")
+    expect(panel).to_be_visible()
+    field = panel.locator("input[type=search]")
+    field.fill("#340")
+    press(panel.get_by_role("button", name="搜索", exact=True))
+    match = panel.locator(".sv2-hits [data-discovery-choice=case_structured_340]")
+    expect(match).to_be_visible()
+    # A filtered reference must use its own case ID, never the previous selection.
+    press(panel.locator("summary"))
+    panel.locator("select").nth(1).select_option("cream")
+    expect(panel.locator(".sv2-related")).to_contain_text(LEGACY["title"])
+    assert panel.evaluate("(root) => root.scrollWidth <= root.clientWidth + 2")
+    if panel.locator(".sv2-related .v2-gallery-select").is_enabled():
+        press(panel.locator(".sv2-related .v2-gallery-select"))
+    expect(panel.locator(".sv2-related .v2-gallery-select")).to_have_attribute("aria-pressed", "true")
+    press(panel.locator(".sv2-hits .sv2-similar"))
+    expect(panel.locator(".sv2-related h4.sv2-heading")).to_have_text("相似设计")
+    expect(panel.locator(".sv2-hits")).to_be_hidden()
+    expect(field).to_have_value("")
+    panel.locator("input[type=file]").set_input_files(PREVIEW_FIXTURE)
+    variants = panel.locator(".sv2-variants")
+    press(variants.locator("summary"))
+    expect(variants).to_contain_text(LEGACY["case_id"])
+    expect(variants.locator(".v2-gallery-select")).to_have_attribute("aria-pressed", "true")
+    expect(panel.locator(".sv2-related .v2-gallery-card")).to_have_count(1)
+    match = panel.locator(".sv2-related [data-discovery-choice=case_structured_340]")
+    press(match)
+    expect(match).to_have_attribute("aria-pressed", "true")
+    press(variants.locator(".v2-gallery-select"))
+    expect(match).to_have_attribute("aria-pressed", "false")
+    press(match)
+    expect(match).to_have_attribute("aria-pressed", "true")
+    assert panel.evaluate("(root) => root.scrollWidth <= root.clientWidth + 2")
+    press(panel.get_by_role("button", name="清除搜索"))
+    expect(panel.locator(".sv2-related")).to_be_hidden()
+    panel.locator("input[type=file]").set_input_files(PREVIEW_FIXTURE)
+    expect(variants).to_be_visible()
+    press(ui.get_by_role("tab", name="结构化模板"))
+    press(ui.get_by_role("tab", name="综合搜索"))
+    expect(panel.locator(".sv2-related")).to_be_hidden()
+    expect(panel.get_by_role("button", name="清除搜索")).to_be_hidden()
+
+
 def check_multirow_selection(page, mobile, rows, reads, old, new):
     grid = page.locator("#v2TemplateGrid")
     cards = grid.locator(".v2-gallery-card")
@@ -375,7 +422,22 @@ def test_web_and_h5_keep_old_library_and_select_structured_case(browser, catalog
             return
         if request.method == "POST" and url.path == "/api/v2/prompt-cases/search":
             body = request.post_data_json
-            if body.get("library") == "structured":
+            if body.get("library") == "all":
+                assert body["related_limit"] > 0
+                image = body.get("image_base64")
+                if image:
+                    assert base64.b64decode(image, validate=True).startswith(b"\xff\xd8")
+                    assert "similar_case_id" not in body
+                if body.get("similar_case_id"):
+                    assert body["similar_case_id"] == "case_structured_340"
+                if image or body.get("similar_case_id"):
+                    assert not body["query_text"] and not body["visual_filters"]
+                    route.fulfill(json={"cases": [], "related_cases": [new_case if image else LEGACY],
+                                        "first_match_variants": [LEGACY] if image else [], "total": 0})
+                else:
+                    assert body["query_text"] == "#340"
+                    route.fulfill(json={"cases": [new_case], "related_cases": [LEGACY] if body["visual_filters"] == ["cream"] else [], "total": 1})
+            elif body.get("library") == "structured":
                 assert body["limit"] == 24
                 searches.append(body)
                 q = body["query_text"]
@@ -475,6 +537,8 @@ def test_web_and_h5_keep_old_library_and_select_structured_case(browser, catalog
         expect(page.locator("#v2TemplateGrid")).to_contain_text(LEGACY["title"])
         if multirow:
             check_multirow_selection(page, mobile, rows, reads, old, new)
+            if width == 320:
+                check_discovery(page, mobile)
             assert not writes and not errors
             return
         legacy_card = page.locator("#v2TemplateGrid .v2-gallery-card")
@@ -525,7 +589,7 @@ def test_web_and_h5_keep_old_library_and_select_structured_case(browser, catalog
         assert cards.locator("[data-structured-case-id]").evaluate_all(
             "(nodes) => new Set(nodes.map(n => n.dataset.structuredCaseId)).size") == 48
         search.fill("电商主图")
-        expect(page.locator(".sv2-status")).to_have_text("结构化模板加载失败。")
+        expect(page.locator("[data-v2-structured-library] .sv2-status")).to_have_text("结构化模板加载失败。")
         expect(cards).to_have_count(0)
         retry = page.get_by_role("button", name="重新加载")
         if mobile:
@@ -548,7 +612,7 @@ def test_web_and_h5_keep_old_library_and_select_structured_case(browser, catalog
         page.evaluate("() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))")
         expect(cards.locator("[data-structured-case-id]")).to_have_attribute("data-structured-case-id", "case_structured_52")
         search.fill(LEGACY["title"])
-        expect(page.locator(".sv2-status")).to_have_text("没有匹配结果。")
+        expect(page.locator("[data-v2-structured-library] .sv2-status")).to_have_text("没有匹配结果。")
         expect(cards).to_have_count(0)
         facet = page.get_by_role("combobox", name="按模板用途筛选")
         facet.select_option("product-commerce-visual")
@@ -622,6 +686,9 @@ def test_web_and_h5_keep_old_library_and_select_structured_case(browser, catalog
         new.click()
         expect(search).to_have_value("#340")
         expect(page.locator("[data-structured-case-id='case_structured_340']")).to_have_text("已选用")
+        check_discovery(page, mobile)
+        expect(subject).to_have_value("Herbal soda")
+        expect(page.locator("#v2SelectedTemplateLabel")).to_contain_text(new_case["title"])
         assert errors == []
         assert writes == []
     finally:
@@ -758,6 +825,11 @@ def test_packaged_workbench_brings_structured_id_ratio_and_count_to_draft(browse
             : path === "/api/v2/structured-templates" ? catalog
             : path === "/api/v2/structured-templates/references" ? references
             : path.startsWith("/api/v2/templates/page") ? {items:[legacy]}
+            : path === "/api/v2/prompt-cases/search" && body.library === "all"
+              ? {cases:body.query_text ? pages["#340"][""][""].cases : [],
+                 first_match_variants:body.image_base64 ? [legacy] : [],
+                 related_cases:body.image_base64 ? pages["#340"][""][""].cases :
+                   (body.similar_case_id || body.visual_filters.includes("cream") ? [legacy] : []), total:1}
             : path === "/api/v2/prompt-cases/search" ? (body.library === "structured"
                 ? pages[body.query_text][body.facet || ""][body.cursor || ""] : {cases:[legacy]})
             : path.startsWith("/api/v2/case-thumbnails/") ? media
@@ -914,6 +986,13 @@ def test_packaged_workbench_brings_structured_id_ratio_and_count_to_draft(browse
             .map(r => r.params.arguments.body.query_text)""")
         assert queries == ["Studio", LEGACY["title"], "Cloud balloon ridge travel portrait",
                            "电商主图", "#52", reference["title"], "#340"]
+        page.set_viewport_size({"width": 340, "height": 820})
+        check_discovery(panel)
+        picker.select_option("en")
+        expect(panel.get_by_role("tab", name="Explore")).to_be_visible()
+        expect(panel.locator(".sv2-discovery")).to_contain_text("Image search")
+        assert panel.locator(".sv2-discovery").evaluate("(node) => node.scrollWidth <= node.clientWidth + 2")
+        assert len(page.evaluate("window.receipts.filter(row => row.method === 'ui/message')")) == 1
         assert all("/api/" not in url for url in requests)
         assert errors == []
     finally:

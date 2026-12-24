@@ -157,6 +157,10 @@
 
   function displayCopy(node, element, name, text) {
     if (element.closest(verbatim)) return text;
+    if (locale === "en" && !name && element.matches(".sv2-tab")) {
+      if (text === "案例库") return "Cases";
+      if (text === "结构化模板") return "Templates";
+    }
     // Only a catalog preview owns a case ID. Already-English examples can
     // contain literal signs, packaging or brand names in another language.
     const caseId = previewCases.get(node);

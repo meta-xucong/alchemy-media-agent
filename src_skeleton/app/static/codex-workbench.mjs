@@ -293,6 +293,7 @@ async function loadCatalog({ append = false, semantic = false } = {}) {
   const product = draft.product;
   if (!isCatalog(product)) return [];
   const query = product === "v2" && append ? v2CatalogQuery : el("query").value.trim();
+  if (!append && typeof structuredLibrary !== "undefined") structuredLibrary?.showRelated([]);
   if (!append) {
     catalogProduct = null;
     catalog = [];
@@ -325,7 +326,7 @@ async function loadCatalog({ append = false, semantic = false } = {}) {
       items = filtered.slice(0, pageSize);
       remaining = filtered.slice(pageSize);
     } else if (query) {
-      const body = { query_text: query, limit: 24 };
+      const body = { query_text: query, limit: 24, related_limit: 6 };
       if (append && nextCursor) body.cursor = nextCursor;
       let result;
       try {
@@ -336,6 +337,9 @@ async function loadCatalog({ append = false, semantic = false } = {}) {
         result = await api("/api/v2/prompt-cases/search", { body });
         if (sequence !== catalogSequence) return [];
         catalog = [];
+      }
+      if (!body.cursor && sequence === catalogSequence && typeof structuredLibrary !== "undefined") {
+        structuredLibrary?.showRelated(result.related_cases);
       }
       items = result.cases || [];
       cursor = result.next_cursor ?? null;
@@ -527,6 +531,7 @@ function renderCaseCard(item) {
   globalThis.syncV2GalleryChoice(choose, item.title, draft.case_id === item.id, true);
   choose.addEventListener("click", () => handleDraft({ case_id: draft.case_id === item.id ? null : item.id }));
   const card = globalThis.makeV2GalleryCard(preview, item.title, choose);
+  structuredLibrary?.addSimilar(card, item.id);
   card.classList.add("card");
   if (item.matchReason) {
     const reason = make("small", item.matchReason);
@@ -641,10 +646,13 @@ if (typeof context?.registerTool === "function") {
   register("alchemy_read_draft", "Read the current product draft and its parameters. Does not submit.", schema(), async () => snapshot(), true);
   register("alchemy_find_cards", "Search the active V2 library or LAB style catalog. Structured results include a selectable template ID and the case source.", schema({ query: textSchema }, ["query"]), async ({ query }) => {
     if (draft.product === "v2" && structuredLibrary?.isActive()) {
-      return { product: "v2", library: "structured", cards: await structuredLibrary.search(query) };
+      return { product: "v2", library: structuredLibrary.scope(), cards: await structuredLibrary.search(query),
+        related_cards: structuredLibrary.relatedCards() };
     }
     el("query").value = query;
-    return { product: draft.product, cards: await loadCatalog({ semantic: true }) };
+    const result = { product: draft.product, cards: await loadCatalog({ semantic: true }) };
+    if (draft.product === "v2") result.related_cards = structuredLibrary?.relatedCards() || [];
+    return result;
   }, false);
   register("alchemy_update_draft", "Set user-requested settings in this page only. Read the draft and find catalog IDs first. Never submits an image task.", schema({
     product: { type: "string", enum: products }, ratio: { type: "string", enum: ratios },
@@ -690,7 +698,14 @@ function reloadMode() {
   }
 }
 for (const button of modeButtons) button.addEventListener("click", () => handleDraft({ product: button.dataset.product }));
-el("search").addEventListener("submit", (event) => { event.preventDefault(); reload({ semantic: true }); });
+// MCP Apps can disallow native form submissions, including the submit event.
+const searchButton = el("search").querySelector("button");
+searchButton.type = "button";
+searchButton.addEventListener("click", () => reload({ semantic: true }));
+el("query").addEventListener("keydown", event => {
+  if (event.key === "Enter" && !event.isComposing) { event.preventDefault(); searchButton.click(); }
+});
+el("search").addEventListener("submit", event => event.preventDefault());
 el("more").addEventListener("click", () => reload({ append: true }));
 el("ratio").addEventListener("change", () => handleDraft({ ratio: el("ratio").value }));
 el("count").addEventListener("change", () => handleDraft({ [draft.product === "lab" ? "target_count" : "count"]: Number(el("count").value) }));

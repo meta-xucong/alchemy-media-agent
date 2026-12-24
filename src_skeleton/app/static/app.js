@@ -15730,6 +15730,7 @@ function applyV2TemplateIndex(index) {
 }
 
 function applyV2TemplatePage(page, { reset = false } = {}) {
+  if (reset && typeof v2StructuredLibrary !== "undefined") v2StructuredLibrary?.showRelated(page?.related_cases);
   const items = page?.items || [];
   const nextTemplates = reset ? [] : [...v2State.templates];
   const seen = new Set(nextTemplates.map((item) => item.case_id));
@@ -15777,7 +15778,7 @@ async function loadV2TemplatePage({ reset = false, refreshIndex = false, silent 
     let page;
     if (query) {
       const body = {
-        query_text: query, facet, cursor, limit: 24,
+        query_text: query, facet, cursor, limit: 24, related_limit: 6,
         risk_filters: ["exclude_protected_ip", "exclude_unlicensed_logo"],
       };
       try {
@@ -16069,6 +16070,7 @@ function renderV2Templates(templates) {
     globalThis.syncV2GalleryChoice(button, title, isSelected);
     button.addEventListener("click", selectTemplate);
     const card = globalThis.makeV2GalleryCard(preview, title, button);
+    if (typeof v2StructuredLibrary !== "undefined") v2StructuredLibrary?.addSimilar(card, template.case_id);
     card.classList.add("v2-template-card");
     card.classList.toggle("selected", isSelected);
     if (isSearchMode && template.why_selected) {

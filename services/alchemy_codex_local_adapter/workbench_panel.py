@@ -9,7 +9,7 @@ from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.request import Request
 
-from .versioned_tools import VersionedToolError, VersionedTools
+from .versioned_tools import VersionedToolError, VersionedTools, discovery_fields
 
 
 WORKBENCH_URI = "ui://alchemy/workbench.html"
@@ -52,7 +52,7 @@ def read_panel_catalog(client: VersionedTools, args: dict):
     if body is not None:
         query = body.get("query_text") if isinstance(body, dict) else None
         if path == _SEARCH_PATH and isinstance(query, str) and len(query) <= 500:
-            payload = {"query_text": query, "limit": 24}
+            payload = {"query_text": query, "limit": 24, **discovery_fields(body)}
             if "library" in body:
                 if body["library"] not in ("evolink", "structured", "all"):
                     raise VersionedToolError("invalid_case_search_library", http_status=422)

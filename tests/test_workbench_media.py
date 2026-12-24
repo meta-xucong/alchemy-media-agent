@@ -72,6 +72,28 @@ class WorkbenchMediaTests(unittest.TestCase):
                     read_panel_catalog(self.tools, {"path": path, "body": {"query_text": "cloud", **invalid}})
             send.assert_not_called()
 
+    def test_case_discovery_and_panel_share_filters_and_never_upload_an_asset(self):
+        path = "/api/v2/prompt-cases/search"
+        with patch.object(self.tools, "_request", return_value={"related_cases": []}) as send:
+            for fields in ({"query_text": "matcha latte"}, {"similar_case_id": "case_structured_144"},
+                           {"image_base64": "YWJjZA=="}):
+                request = {"query_text": "", "library": "all", "related_limit": 5,
+                           "visual_filters": ["softlight", "cream"], **fields}
+                self.tools.call("alchemy_v2_search_cases", request)
+                send.assert_called_once_with("POST", path, dict(request, limit=24))
+                send.reset_mock()
+                read_panel_catalog(self.tools, {"path": path, "body": request})
+                send.assert_called_once_with("POST", path, dict(request, limit=24))
+                send.reset_mock()
+            for bad in ({"similar_case_id": "case_missing", "image_base64": "YWJjZA=="},
+                        {"image_base64": "https://example.test/x"}, {"visual_filters": ["unknown"]},
+                        {"image_base64": "A" * 700000}, {"related_limit": 25}):
+                with self.assertRaises(VersionedToolError):
+                    read_panel_catalog(self.tools, {"path": path, "body": dict(query_text="", **bad)})
+                with self.assertRaises(VersionedToolError):
+                    self.tools.call("alchemy_v2_search_cases", bad)
+            send.assert_not_called()
+
     def test_installer_returns_the_shared_workbench_as_a_panel(self):
         tools = standalone_api_mcp.dispatch({"id": 1, "method": "tools/list"})["result"]["tools"]
         by_name = {tool["name"]: tool for tool in tools}

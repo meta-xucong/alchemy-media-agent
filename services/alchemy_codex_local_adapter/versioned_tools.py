@@ -108,6 +108,16 @@ _REFERENCE = _tool("", "", ["asset_id"], asset_id=_ID_SCHEMA,
 _SELECTION = _tool("", "", ["selection_id", "parameters"], selection_id=_SUBMISSION_ID,
                    settings_version={"type": "integer", "minimum": 2, "maximum": 2},
                    parameters=_SELECTION_PARAMETERS)["inputSchema"]
+_VISUAL_FILTERS = ["red", "orange", "yellow", "green", "blue", "purple", "cream", "muted", "light", "dark",
+                   "airy", "centered", "overhead", "softlight", "backlight", "editorial", "serif", "handwritten",
+                   "illustrated", "film", "typography", "photography"]
+_DISCOVERY_FIELDS = {
+    "related_limit": {"type": "integer", "minimum": 0, "maximum": 24},
+    "similar_case_id": {"type": "string", "pattern": "^case_[A-Za-z0-9_-]{1,123}$"},
+    "image_base64": {"type": "string", "maxLength": 699052, "pattern": "^[A-Za-z0-9+/]+={0,2}$"},
+    "visual_filters": {"type": "array", "items": {"type": "string", "enum": _VISUAL_FILTERS}, "maxItems": 8},
+}
+
 _SURFACES = {
     "v1": [
         _tool("alchemy_v1_create_session", "Create a V1 session. Save a UUID v4 selection_id first for receipt recovery.", ["project_id"], project_id=_ID_SCHEMA, title=_TEXT, selection_id=_SUBMISSION_ID),
@@ -139,10 +149,13 @@ _SURFACES = {
         _tool("alchemy_v2_get_image_job", "Read exactly one V2 image job.", ["job_id"], job_id=_ID_SCHEMA),
         _tool("alchemy_v2_list_history", "List account-scoped V2 image history.", [], limit={"type": "integer", "minimum": 1, "maximum": 200}, offset={"type": "integer", "minimum": 0}),
         _tool("alchemy_v2_search_cases", "Search V2 cases. Use library=all for both catalogs, structured for structured templates, "
-              "or evolink (default) for original cases. Reuse library, query and facet with next_cursor.", [],
+              "or evolink (default) for original cases. Reuse query and filters with next_cursor. Set related_limit to "
+              "return separate related_cases. For similar designs send similar_case_id or raw image_base64 (512 KiB max) "
+              "without query or cursor. Image search lists alternative IDs for the top design in first_match_variants. "
+              "Read only, never generates.", [],
               library={"type": "string", "enum": ["evolink", "structured", "all"]},
-              query_text={"type": "string"}, limit={"type": "integer", "minimum": 1, "maximum": 50},
-              cursor={"type": "string", "maxLength": 64}, facet={"type": "string", "maxLength": 128}),
+              query_text={"type": "string", "minLength": 0}, limit={"type": "integer", "minimum": 1, "maximum": 50},
+              cursor={"type": "string", "maxLength": 64}, facet={"type": "string", "maxLength": 128}, **_DISCOVERY_FIELDS),
         _tool("alchemy_v2_get_case", "Read one V2 prompt case.", ["case_id"], case_id=_ID_SCHEMA),
     ],
     "lab": [
@@ -261,12 +274,13 @@ def _validate(value: Any, schema: dict[str, Any]) -> None:
             for key, item in value.items():
                 _validate(item, schema["properties"][key])
     elif kind == "array":
-        valid = type(value) is list and len(value) >= schema.get("minItems", 0)
+        valid = type(value) is list and schema.get("minItems", 0) <= len(value) <= schema.get("maxItems", len(value))
         if valid:
             for item in value:
                 _validate(item, schema["items"])
     elif kind == "string":
-        valid = (type(value) is str and bool(value.strip())
+        valid = (type(value) is str and len(value.strip()) >= schema.get("minLength", 1)
+                 and len(value) <= schema.get("maxLength", len(value))
                  and (not schema.get("enum") or value in schema["enum"])
                  and (not schema.get("pattern") or re.fullmatch(schema["pattern"], value) is not None))
     elif kind == "integer":
@@ -279,6 +293,17 @@ def _validate(value: Any, schema: dict[str, Any]) -> None:
         valid = True
     if not valid:
         raise VersionedToolError("versioned_tool_invalid_arguments")
+
+
+def discovery_fields(args):
+    fields = {key: args[key] for key in _DISCOVERY_FIELDS if key in args}
+    for key, value in fields.items():
+        _validate(value, _DISCOVERY_FIELDS[key])
+    if ("similar_case_id" in fields or "image_base64" in fields) and (
+        args.get("query_text", "").strip() or args.get("cursor") or {"image_base64", "similar_case_id"} <= fields.keys()
+    ):
+        raise VersionedToolError("invalid_case_reference", http_status=422)
+    return fields
 
 
 def _compact(value: Any) -> Any:
@@ -1047,6 +1072,7 @@ class VersionedTools:
             elif name == "alchemy_v2_search_cases":
                 search = {"query_text": args.get("query_text", ""), "limit": args.get("limit", 24)}
                 search.update({key: args[key] for key in ("cursor", "facet", "library") if key in args})
+                search.update(discovery_fields(args))
                 result = self._request("POST", "/api/v2/prompt-cases/search", search)
             elif name == "alchemy_v2_get_case":
                 result = self._request("GET", f"/api/v2/prompt-cases/{args['case_id']}")

@@ -7,13 +7,13 @@
 ## 让 Codex 帮你安装
 
 1. 打开 [Alchemy MCP 下载与安装](https://alchemy.aiself.vip/mcp-download)，点击「复制给 Codex 安装」，粘贴到 Codex 会话。账户的「开放平台」中新建密钥时也有这个按钮。
-2. Codex 可以打开安装指南和 [主站 ZIP](https://alchemy.aiself.vip/static/downloads/alchemy-api-mcp-v1.zip?v=1.1.4)，解压并配置本机 STDIO 服务 `alchemy_api`。
+2. Codex 可以打开安装指南和 [主站 ZIP](https://alchemy.aiself.vip/static/downloads/alchemy-api-mcp-v1.zip?v=1.1.5)，解压并配置本机 STDIO 服务 `alchemy_api`。
 3. 登录 [Alchemy API 密钥](https://alchemy.aiself.vip/api-access)，创建并保存一把 API 密钥。完整密钥只显示一次，请将它填在 Codex 的本机 MCP 设置内。
 4. 保存配置并重新打开 Codex 会话。请 Codex 调用 `alchemy_list_capabilities` 查看账户权限。这个调用只查询信息。
 
 ## 手动安装
 
-1. 从 [Alchemy 主站下载 ZIP](https://alchemy.aiself.vip/static/downloads/alchemy-api-mcp-v1.zip?v=1.1.4)，解压到固定用户目录。工作目录应当直接包含 `alchemy_api_mcp` 文件夹。若是自建站，使用该站的安装页和下载地址。
+1. 从 [Alchemy 主站下载 ZIP](https://alchemy.aiself.vip/static/downloads/alchemy-api-mcp-v1.zip?v=1.1.5)，解压到固定用户目录。工作目录应当直接包含 `alchemy_api_mcp` 文件夹。若是自建站，使用该站的安装页和下载地址。
 2. 在 Codex 设置中添加名为 `alchemy_api` 的本机 STDIO 服务，或编辑实际生效的 `~/.codex/config.toml`。把以下内容加入现有配置，在 `cwd` 填写解压后的绝对路径。
 
 ```toml
@@ -43,6 +43,10 @@ Codex 的配置字段见 [OpenAI 官方 MCP 配置说明](https://learn.chatgpt.
 V2 的「案例库」和「结构化模板」都能按编号、中英文名称、主体或版式搜索。点击「加载更多」继续查看同一查询。两边选中的案例都能随画幅和张数带到当前会话草稿。
 
 在对话中调用只读工具 `alchemy_v2_search_cases` 时，省略 `library` 仍只搜普通案例。用 `library="structured"` 搜结构化模板，例如 `#529`，用 `library="all"` 同时查两个库。翻页时保留原来的查询、范围和分类，将 `next_cursor` 作为下一次的 `cursor`。选用时保留原始 `case_id`。
+
+在「综合搜索」描述画面或点开「筛选设计特征」。精确匹配和相关参考分开显示。点击「找相似」查找相近的案例。也可以点「以图搜图」，工作台会把缩小后的图片发送到 Alchemy 搜索接口，仅用于本次检索，不会加入生图素材。如果第一张样图对应多个模板，展开「首张样图的其他模板」即可按编号选用。
+
+直接调用工具时可用 `{"library":"all","query_text":"柔光面霜广告","related_limit":6}`，或用 `{"library":"all","similar_case_id":"case_structured_144"}`。相关参考与相似设计在 `related_cases` 中，不计入精确结果总数。以图搜图时，`first_match_variants` 列出首项的同图模板。
 
 工作台与当前会话并排使用。V1、V2 和 LAB 选好参数后点「带到 Codex」，参数会追加到当前会话的未发送草稿。全屏时如果无法写入草稿，切回并排后再次点击。使用网页备用入口时，点「复制 Codex 草稿」再粘贴到会话。用户在会话里明确提出生成后，Codex 使用 `alchemy_generate_workbench` 提交。回执丢失时沿用同一个选型 ID、需求和引用素材。
 

@@ -186,9 +186,11 @@ textarea { padding: .5rem; resize: vertical; }
 .draft { container: settings / inline-size; position: sticky; top: .65rem; overflow-wrap: anywhere; }
 #search { display: flex; gap: .4rem; margin-bottom: .5rem; }
 #search button { flex: 0 0 6.5rem; padding-inline: .3rem; white-space: nowrap; }
-.workspace .sv2-tabs { display: grid; grid-template-columns: 2fr 3fr; width: min(100%, 18rem); }
+.workspace .sv2-tabs { display: grid; grid-template-columns: 1fr 1.3fr 1fr; width: min(100%, 26rem); }
 .workspace .sv2-tab { min-width: 0; padding-inline: .35rem; }
 .workspace .sv2-filters { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr); }
+.workspace form.sv2-filters { grid-template-columns: repeat(2,minmax(0, 1fr)); }
+.workspace form.sv2-filters .sv2-search { grid-column: 1/-1; }
 #catalog-notice, #run-notice, #selected, #total { margin: .45rem 0; font-size: .875rem; }
 :is(#catalog-notice, #run-notice):empty { margin: 0; }
 .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 8rem), 1fr)); gap: .5rem; }

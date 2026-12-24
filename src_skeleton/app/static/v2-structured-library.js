@@ -71,6 +71,8 @@
     const tabs = root.querySelector("[data-v2-library-tabs]");
     const legacy = root.querySelector("[data-v2-legacy-library]");
     const structured = root.querySelector("[data-v2-structured-library]");
+    const explore = element("div", "sv2-discovery");
+    structured.after(explore);
     const legacyCount = root.querySelector("[data-v2-legacy-count]");
     let available = true;
     let active = "legacy";
@@ -174,6 +176,10 @@
       render(true);
     });
     structured.append(filters, status, content, more);
+    const structuredSuggestions = element("section", "sv2-related");
+    const legacySuggestions = element("section", "sv2-related");
+    structured.append(structuredSuggestions);
+    legacy.append(legacySuggestions);
 
     const legacyTab = button("案例库", "sv2-tab", () => changeTab("legacy"));
     const structuredTab = button("结构化模板", "sv2-tab", () => changeTab("structured"));
@@ -183,7 +189,8 @@
       tab.setAttribute("aria-description", `来源 ${source}`);
       tab.append(caption);
     }
-    const tabItems = [[legacyTab, legacy, "legacy"], [structuredTab, structured, "structured"]];
+    const exploreTab = button("综合搜索", "sv2-tab", () => changeTab("all"));
+    const tabItems = [[legacyTab, legacy, "legacy"], [structuredTab, structured, "structured"], [exploreTab, explore, "all"]];
     tabs.setAttribute("role", "tablist");
     tabs.setAttribute("aria-label", "V2 模板库");
     for (const [tab, panel, name] of tabItems) {
@@ -197,10 +204,11 @@
       tab.addEventListener("keydown", (event) => {
         if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
         event.preventDefault();
-        const target = event.key === "Home" ? "legacy" : event.key === "End" ? "structured"
-          : name === "legacy" ? "structured" : "legacy";
-        changeTab(target);
-        (target === "legacy" ? legacyTab : structuredTab).focus();
+        const index = tabItems.findIndex(item => item[0] === tab);
+        const target = event.key === "Home" ? tabItems[0] : event.key === "End" ? tabItems.at(-1)
+          : tabItems[(index + (event.key === "ArrowLeft" ? -1 : 1) + tabItems.length) % tabItems.length];
+        changeTab(target[2]);
+        target[0].focus();
       });
     }
 
@@ -210,7 +218,7 @@
         const selected = name === active;
         tab.setAttribute("aria-selected", String(selected));
         tab.tabIndex = selected ? 0 : -1;
-        panel.hidden = available ? !selected : name === "structured";
+        panel.hidden = available ? !selected : name !== "legacy";
       }
       // LAB shares the workbench catalog container with V2.
       if (legacyCount) legacyCount.hidden = available && active !== "legacy";
@@ -224,13 +232,14 @@
     }
 
     function changeTab(next) {
+      if (next !== "all") forgetSearchImage();
       active = next;
       syncTabs();
       if (next === "structured") {
         void ensureCatalog().catch(() => {});
         void ensureReferences().catch(() => {});
         loadVisibleIllustrations();
-      } else onLegacy?.();
+      } else if (next === "legacy") onLegacy?.();
     }
 
     function ensureCatalog() {
@@ -326,6 +335,7 @@
       trigger.append(illustration, thumb);
       const card = makeV2GalleryCard(trigger, item.title, choose(item));
       card.classList.add("sv2-card");
+      addSimilar(card, item.case_id);
 
       const signal = gallery.signal;
       let hovered = false;
@@ -403,6 +413,11 @@
     }
 
     function refreshSelection() {
+      for (const choice of root.querySelectorAll("[data-discovery-choice]")) {
+        const selected = choice.dataset.discoveryChoice === getSelected();
+        syncV2GalleryChoice(choice, choice.dataset.title, selected);
+        choice.closest(".v2-gallery-card")?.classList.toggle("sv2-selected", selected);
+      }
       const id = getSelected();
       for (const use of content.querySelectorAll("[data-structured-case-id]")) {
         const selected = use.dataset.structuredCaseId === id;
@@ -434,7 +449,7 @@
       state.loading = true;
       state.failed = false;
       more.disabled = true;
-      const body = { library: "structured", query_text: state.text, limit: PAGE_SIZE };
+      const body = { library: "structured", query_text: state.text, limit: PAGE_SIZE, related_limit: 6 };
       if (state.facet) body.facet = state.facet;
       if (state.cursor) body.cursor = state.cursor;
       try {
@@ -455,6 +470,7 @@
           throw new Error("case_search_catalog_mismatch");
         }
         state.matches = body.cursor ? [...state.matches, ...rows] : rows;
+        if (!body.cursor) state.related = page.related_cases;
         state.total = page.total ?? state.matches.length;
         state.cursor = page.next_cursor;
         state.loading = false;
@@ -472,6 +488,7 @@
     }
 
     function render(append = false) {
+      if (!append) drawSuggestions(structuredSuggestions, searchState?.related);
       filters.hidden = !catalog;
       more.hidden = true;
       if (!append) {
@@ -513,12 +530,287 @@
       refreshSelection();
     }
 
+    const toolbar = element("form", "sv2-filters");
+    const keyword = element("input", "sv2-search");
+    keyword.type = "search";
+    keyword.maxLength = 500;
+    keyword.placeholder = "搜两个库，描述你想要的画面";
+    keyword.setAttribute("aria-label", keyword.placeholder);
+    const file = element("input");
+    file.type = "file";
+    file.accept = "image/png,image/jpeg,image/webp";
+    file.hidden = true;
+    const pick = button("以图搜图", "sv2-control", () => file.click());
+    const submit = element("button", "sv2-control", "搜索");
+    submit.type = "button";
+    submit.addEventListener("click", () => discover());
+    keyword.addEventListener("keydown", event => {
+      if (event.key === "Enter" && !event.isComposing) { event.preventDefault(); discover(); }
+    });
+    toolbar.append(keyword, submit, pick, file);
+    const refine = element("details", "sv2-refine");
+    const summary = element("summary", "", "筛选设计特征");
+    const choices = element("div", "sv2-filters");
+    const scope = element("select", "sv2-category");
+    scope.setAttribute("aria-label", "搜索范围");
+    scope.append(new Option("全部案例", "all"), new Option("案例库", "evolink"), new Option("结构化模板", "structured"));
+    choices.append(scope);
+    const options = [
+      ["色彩", { cream: "奶油色", red: "红色", orange: "橙色", yellow: "黄色", green: "绿色", blue: "蓝色", purple: "紫色", muted: "低饱和", light: "明亮", dark: "暗调" }],
+      ["构图", { airy: "大面积留白", centered: "居中", overhead: "俯拍", editorial: "杂志排版" }],
+      ["光线", { softlight: "柔光", backlight: "逆光" }],
+      ["风格", { film: "胶片感", illustrated: "插画", photography: "摄影" }],
+      ["字体", { serif: "衬线体", handwritten: "手写字", typography: "文字排版" }],
+    ].map(([label, values]) => {
+      const field = element("select", "sv2-category");
+      field.setAttribute("aria-label", label);
+      field.append(new Option(label, ""), ...Object.entries(values).map(([id, text]) => new Option(text, id)));
+      choices.append(field);
+      return field;
+    });
+    refine.append(summary, choices);
+    const feedback = element("p", "sv2-status");
+    feedback.setAttribute("role", "status");
+    const hits = element("section", "sv2-hits");
+    const referencesPanel = element("section", "sv2-related");
+    const next = button("加载更多", "sv2-control sv2-more", () => discover({ append: true }));
+    function clearSearch() {
+      for (const field of [scope, ...options]) field.selectedIndex = 0;
+      keyword.value = "";
+      discover();
+    }
+    function forgetSearchImage() {
+      if (current?.reading || current?.reference?.image_base64) clearSearch();
+    }
+    const reset = button("清除搜索", "sv2-control", () => {
+      clearSearch();
+      keyword.focus();
+    });
+    choices.addEventListener("change", () => discover({ reference: keyword.value.trim() ? null : current?.reference }));
+    const tools = element("div", "sv2-refine-row");
+    tools.append(refine, reset);
+    explore.append(toolbar, tools, feedback, hits, next, referencesPanel);
+    const help = "输入关键词、筛选特征或选择一张图片。搜图不会添加生图素材。";
+    feedback.textContent = help;
+    next.hidden = reset.hidden = true;
+    let current;
+    toolbar.addEventListener("submit", event => { event.preventDefault(); discover(); });
+    keyword.addEventListener("search", () => { if (!keyword.value) discover(); });
+    file.addEventListener("change", async () => {
+      const photo = file.files?.[0];
+      file.value = "";
+      if (!photo) return;
+      const pending = { reading: true };
+      current = pending;
+      keyword.value = "";
+      feedback.textContent = "正在读取图片…";
+      reset.hidden = false;
+      next.hidden = true;
+      clearGroup(hits);
+      clearGroup(referencesPanel);
+      try {
+        if (photo.size > 20 * 1024 * 1024 || !["image/jpeg", "image/png", "image/webp"].includes(photo.type)) throw Error();
+        const bitmap = await createImageBitmap(photo);
+        const canvas = document.createElement("canvas");
+        try {
+          const scale = Math.min(1, 512 / Math.max(bitmap.width, bitmap.height));
+          canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+          canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+          const ctx = canvas.getContext("2d");
+          ctx.fillStyle = "#fff";
+          ctx.fillRect(0, 0, canvas.width, canvas.height);
+          ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+        } finally { bitmap.close(); }
+        if (current !== pending || !available || active !== "all") return;
+        const image_base64 = canvas.toDataURL("image/jpeg", .9).split(",")[1];
+        await discover({ reference: { image_base64 } });
+      } catch {
+        if (current === pending) feedback.textContent = "请使用 20 MB 以内的 JPG、PNG 或 WebP 图片。";
+      }
+    });
+
+    function addSimilar(card, key) {
+      const similar = button("找相似", "sv2-similar", () => {
+        changeTab("all");
+        keyword.value = "";
+        for (const field of [scope, ...options]) field.selectedIndex = 0;
+        discover({ reference: { similar_case_id: key } });
+        exploreTab.focus({ preventScroll: true });
+        tabs.scrollIntoView({ block: "nearest" });
+      });
+      card.append(similar);
+    }
+
+    function clearGroup(group) {
+      group.observer?.disconnect();
+      group.controller?.abort();
+      group.relatedCards = [];
+      for (const image of group.querySelectorAll("[data-gallery-object]")) releasePhoto(image);
+      group.replaceChildren();
+      group.hidden = true;
+    }
+
+    function drawSuggestions(group, rows) {
+      drawGroup(group, rows || [], "相关参考");
+    }
+
+    function discoveryChoice(row, signal) {
+      const key = row.case_id;
+      const structuredCase = key.startsWith("case_structured_");
+      const use = button("选用", "sv2-control", async () => {
+        if (structuredCase) {
+          try { await ensureCatalog(); } catch { use.textContent = "重新加载"; return; }
+          if (!byId.has(key)) { use.textContent = "已下架"; return; }
+        }
+        if (signal.aborted) return;
+        await select(structuredCase ? byId.get(key).item : row);
+        refreshSelection();
+      });
+      use.dataset.discoveryChoice = key;
+      use.dataset.title = row.title || key;
+      return use;
+    }
+
+    function drawGroup(group, rows, label, variants = []) {
+      clearGroup(group);
+      if (!rows.length) return;
+      group.hidden = false;
+      if (group !== hits) group.relatedCards = rows.map(row => ({ id: row.case_id, title: row.title }));
+      group.controller = new AbortController();
+      const { signal } = group.controller;
+      const grid = element("div", "v2-gallery-grid");
+      group.append(element("h4", "sv2-heading", label));
+      if (variants.length) {
+        const details = element("details", "sv2-refine sv2-variants");
+        details.append(element("summary", "", "首张样图的其他模板"));
+        for (const row of variants) {
+          const line = element("div", "sv2-variant");
+          const name = element("span", "", row.title);
+          name.append(element("small", "", row.case_id));
+          line.append(name, discoveryChoice(row, signal));
+          details.append(line);
+        }
+        group.append(details);
+      }
+      group.append(grid);
+      const queue = new Map();
+      // Only request thumbnails for visible cards, never originals on search.
+      group.observer = typeof IntersectionObserver === "function" ? new IntersectionObserver(entries => {
+        for (const entry of entries) {
+          if (!entry.isIntersecting || signal.aborted) continue;
+          group.observer.unobserve(entry.target);
+          void queue.get(entry.target)?.();
+          queue.delete(entry.target);
+        }
+      }, { rootMargin: "100px" }) : null;
+      for (const row of rows) {
+        const key = row.case_id;
+        const isStructured = key.startsWith("case_structured_");
+        const title = row.title || key;
+        const image = element("img");
+        image.alt = title;
+        image.hidden = true;
+        const asset = /^\/api\/v2\/case-thumbnails\/(?:(?:grid|preview)\/)?(images\/[a-zA-Z0-9_-]+\/[a-zA-Z0-9_.-]+\.[a-zA-Z0-9]+)$/.exec(row.preview_url || "");
+        const path = variant => asset && "/api/v2/case-thumbnails/" + variant + "/" + asset[1];
+        const use = discoveryChoice(row, signal);
+        const preview = button("", "sv2-visual", async () => {
+          if (isStructured) {
+            try { await ensureCatalog(); } catch { return; }
+            if (!signal.aborted && byId.has(key)) openPhoto(byId.get(key).item, image);
+            return;
+          }
+          const full = element("img");
+          full.alt = title;
+          if (image.src) full.src = image.src;
+          const frame = element("figure", "sv2-preview-photo");
+          frame.append(full);
+          const dialog = openV2LibraryPreview({ title, visual: frame, purpose: row.summary });
+          const abort = new AbortController();
+          dialog.addEventListener("close", () => { abort.abort(); releasePhoto(full); }, { once: true });
+          if (asset) await loadPhoto(full, path("preview"), { signal: abort.signal, preview: true });
+        });
+        markV2CasePreview(preview, title);
+        preview.append(image);
+        const card = makeV2GalleryCard(preview, title, use);
+        addSimilar(card, key);
+        const note = element("small", "sv2-origin", isStructured ? "结构化模板" : "案例库");
+        card.append(note);
+        grid.append(card);
+        queue.set(preview, async () => {
+          try {
+            const media = isStructured ? (await ensureReferences()).get(Number(key.slice("case_structured_".length)))?.media : null;
+            const url = isStructured ? media?.sample?.grid_url || media?.grid_url : path("grid");
+            if (url && await loadPhoto(image, url, { signal })) return;
+          } catch { /* The case is still selectable if its thumbnail fails. */ }
+          if (!signal.aborted) preview.append(element("span", "", "预览暂不可用"));
+        });
+        if (group.observer) group.observer.observe(preview);
+        else void queue.get(preview)();
+      }
+      refreshSelection();
+    }
+
+    async function discover({ reference = null, append = false } = {}) {
+      const previous = current;
+      const visual_filters = options.map(field => field.value).filter(Boolean);
+      const text = reference ? "" : keyword.value.trim();
+      const body = append ? { ...previous.body, cursor: previous.cursor } : {
+        library: scope.value, query_text: text, visual_filters, limit: PAGE_SIZE, related_limit: reference ? 18 : 8, ...reference,
+      };
+      const state = { body, reference: append ? previous.reference : reference };
+      current = state;
+      next.hidden = true;
+      reset.hidden = false;
+      if (!append) {
+        clearGroup(hits);
+        clearGroup(referencesPanel);
+      }
+      if (!append && !reference && !text && !visual_filters.length && scope.value === "all") {
+        reset.hidden = true;
+        feedback.textContent = help;
+        return;
+      }
+      feedback.textContent = "搜索中";
+      try {
+        let page;
+        try { page = await searchPage(body); }
+        catch (error) {
+          if (current !== state || !body.cursor || (error.status !== 409 && !String(error.message).includes("case_search_index_changed"))) throw error;
+          delete body.cursor;
+          page = await searchPage(body);
+        }
+        if (current !== state) return;
+        state.rows = body.cursor ? [...previous.rows, ...page.cases] : page.cases;
+        state.cursor = page.next_cursor;
+        const related = page.related_cases || [];
+        drawGroup(hits, state.rows, "精确匹配");
+        drawGroup(referencesPanel, related, state.reference ? "相似设计" : "相关参考", page.first_match_variants);
+        feedback.textContent = state.rows.length || (state.reference && related.length) ? ""
+          : related.length ? "没有完全匹配的案例，以下设计可供参考。" : "没有匹配结果。";
+        next.hidden = !state.cursor;
+        next.textContent = "加载更多（" + state.rows.length + "/" + page.total + "）";
+        return page;
+      } catch {
+        if (current !== state) return;
+        feedback.textContent = "搜索失败，请重试。";
+        if (append) { current = previous; next.hidden = false; }
+      }
+    }
     render();
     syncTabs();
     return {
       refreshSelection,
-      isActive: () => available && active === "structured",
+      addSimilar,
+      showRelated: rows => drawSuggestions(legacySuggestions, rows),
+      relatedCards: () => ({ all: referencesPanel, structured: structuredSuggestions, legacy: legacySuggestions })[active]?.relatedCards || [],
+      scope: () => active,
+      isActive: () => available && active !== "legacy",
       async search(text) {
+        if (active === "all") {
+          keyword.value = text;
+          const results = await discover();
+          return (results?.cases || []).map(item => ({ id: item.case_id, title: item.title }));
+        }
         await ensureCatalog();
         if (!available || active !== "structured") return [];
         query.value = text;
@@ -531,6 +823,7 @@
       },
       setAvailable(value) {
         if (available === value) return;
+        if (!value) forgetSearchImage();
         available = value;
         syncTabs();
         loadVisibleIllustrations();
