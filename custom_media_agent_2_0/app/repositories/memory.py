@@ -138,15 +138,26 @@ class InMemoryV2Repository:
         return self.prompt_cases.list_values(active_only=active_only)
 
 
-    def active_case_search_records(self, provider_id: str) -> list[str]:
+    def active_case_search_snapshot(
+        self, provider_id: str, previous: bytes | None = None,
+    ) -> tuple[bytes | None, list[str] | None]:
+        """Read the change stamp and any required payloads from one WAL snapshot."""
         connection = connect(self.database_path)
         try:
-            return [str(row[0]) for row in connection.execute(
+            connection.execute("BEGIN")
+            row = connection.execute("SELECT stamp FROM v2_case_revision WHERE id=1").fetchone()
+            stamp = row[0] if row else None
+            if stamp is not None and stamp == previous:
+                return stamp, None
+            return stamp, [str(row[0]) for row in connection.execute(
                 "SELECT payload FROM v2_records WHERE namespace='prompt_cases' AND provider_id=? AND active=1 ORDER BY record_key",
                 (provider_id,),
             )]
         finally:
             connection.close()
+
+    def active_case_search_records(self, provider_id: str) -> list[str]:
+        return self.active_case_search_snapshot(provider_id)[1] or []
 
     def has_active_cases(self) -> bool:
         """Test bootstrap readiness without loading the active case catalog."""

@@ -15,6 +15,30 @@ _SCHEMA_LOCK = threading.Lock()
 _INITIALIZED_DATABASES_MAX = 8
 
 
+def _install_case_revision(connection: sqlite3.Connection) -> None:
+    """Invalidate browsing snapshots in the writing transaction, including other workers."""
+    connection.execute(
+        "CREATE TABLE IF NOT EXISTS v2_case_revision (id INTEGER PRIMARY KEY CHECK(id=1), stamp BLOB NOT NULL)"
+    )
+    for event, condition in (
+        ("INSERT", "NEW.namespace='prompt_cases'"),
+        ("DELETE", "OLD.namespace='prompt_cases'"),
+        ("UPDATE", "OLD.namespace='prompt_cases' OR NEW.namespace='prompt_cases'"),
+    ):
+        connection.execute(f"""
+            CREATE TRIGGER IF NOT EXISTS v2_case_revision_{event}
+            AFTER {event} ON v2_records WHEN {condition}
+            BEGIN
+                UPDATE v2_case_revision SET stamp=randomblob(16) WHERE id=1;
+            END
+        """)
+    # A pre-existing catalog also needs a unique initial stamp. Avoid write
+    # transactions when other processes open an already initialized database.
+    if not connection.execute("SELECT 1 FROM v2_case_revision WHERE id=1").fetchone():
+        with connection:
+            connection.execute("INSERT OR IGNORE INTO v2_case_revision VALUES (1,randomblob(16))")
+
+
 def connect(database_path: Path) -> sqlite3.Connection:
     path = Path(database_path)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -41,6 +65,7 @@ def connect(database_path: Path) -> sqlite3.Connection:
                         "CREATE INDEX IF NOT EXISTS v2_records_case_sort_idx "
                         "ON v2_records(namespace, active, quality DESC, record_key)"
                     )
+                    _install_case_revision(connection)
                     _INITIALIZED_DATABASES[key] = None
                     _INITIALIZED_DATABASES.move_to_end(key)
                     while len(_INITIALIZED_DATABASES) > _INITIALIZED_DATABASES_MAX:

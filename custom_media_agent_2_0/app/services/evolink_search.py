@@ -8,7 +8,7 @@ import re
 import unicodedata
 from collections import Counter, defaultdict
 from dataclasses import dataclass, replace
-from functools import lru_cache
+from functools import cached_property, lru_cache
 from threading import Lock
 
 from app.providers.evolinkai import EVOLINKAI_PROVIDER_ID
@@ -45,6 +45,14 @@ class _CaseFields:
     weights: dict[str, int]
     group: str = ""
     listed_menu: bool = False
+
+    @cached_property
+    def display(self):
+        # Bound to this published case, never to a user's query, upload or score.
+        return _case_summary(self.case)
+
+    def summary(self, *, why_selected: str, score: float | None = None):
+        return self.display.model_copy(deep=True, update={"why_selected": why_selected, "score": score})
 
 
 def _evidence(*values: str) -> set[str]:
@@ -142,6 +150,7 @@ def _one_edit(left: str, right: str) -> bool:
 class EvolinkCaseIndex:
     def __init__(self, cases: list[PromptCase], revision: str, *, indexed: tuple[_CaseFields, ...] = ()):
         self.catalog_revision = revision
+        self.store_stamp: bytes | None = None
         self.raw_cases = {
             case.case_id: _index_fields(case)
             for case in cases
@@ -191,7 +200,7 @@ class EvolinkCaseIndex:
                 item.group == request.facet if item.group else _case_has_facet(item.case, request.facet))
 
         def related(rows):
-            return [_case_summary(self.cases[key].case, why_selected=reason) for key, reason in rows
+            return [self.cases[key].summary(why_selected=reason) for key, reason in rows
                     if eligible(key) and in_facet(self.cases[key])]
 
         if request.similar_case_id or request.image_base64:
@@ -269,8 +278,8 @@ class EvolinkCaseIndex:
         return EvolinkCaseSearchResponse(
             related_cases=suggestions,
             cases=[
-                _case_summary(
-                    item.case, score=1.0 if exact else round(min(0.9999, score / max_score), 4) if query else item.case.quality_score,
+                item.summary(
+                    score=1.0 if exact else round(min(0.9999, score / max_score), 4) if query else item.case.quality_score,
                     why_selected=_match_reason(exact, item, present),
                 )
                 for _, exact, score, item, present in ranked[offset:end]
@@ -340,14 +349,19 @@ def _combined_index(ordinary: EvolinkCaseIndex) -> EvolinkCaseIndex:
 
 def _current_index() -> EvolinkCaseIndex:
     bootstrap_v2_repository(seed_cases=True)
-    raw = repository.active_case_search_records(EVOLINKAI_PROVIDER_ID)
-    revision = hashlib.sha256("\n".join(raw).encode()).hexdigest()[:20]
-    # Cache one published snapshot. Reading its payload also detects edits made
-    # without a source-version change, including replacements in another worker.
     global _index
     with _LOCK:
-        if _index is None or _index.catalog_revision != revision or _index.sample_stamp != case_discovery.index_stamp():
+        samples_changed = _index is None or _index.sample_stamp != case_discovery.index_stamp()
+        stamp, raw = repository.active_case_search_snapshot(
+            EVOLINKAI_PROVIDER_ID, None if samples_changed else _index.store_stamp,
+        )
+        if raw is None:
+            return _index
+        # Cursor identity stays content-based, even after a no-op publication.
+        revision = hashlib.sha256("\n".join(raw).encode()).hexdigest()[:20]
+        if samples_changed or _index.catalog_revision != revision:
             _index = EvolinkCaseIndex([PromptCase.model_validate_json(row) for row in raw], revision)
+        _index.store_stamp = stamp
         return _index
 
 
