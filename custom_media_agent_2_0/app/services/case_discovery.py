@@ -18,7 +18,8 @@ from app.config import settings
 from app.services import case_sample_evidence as evidence, case_vectors as vectors
 from app.services.case_preview_urls import case_preview_asset_path
 from app.services.evolink_search_terms import (
-    GRID_DIRECTIONS, GRID_LAYOUTS, OUTPUT_FORMS, SUBTYPES, evidence_terms, term_label,
+    GRID_DIRECTIONS, GRID_LAYOUTS, ITEMIZED_FORMS, OUTPUT_FORMS, SUBTYPES, evidence_terms,
+    priced_entries, supported_context, term_label,
 )
 from app.services.structured_templates import DATA_DIR
 
@@ -65,7 +66,8 @@ _ATTRIBUTES = {
         "centered": "居中|中心构图|centred|centered", "overhead": "俯拍|平铺|flat lay|overhead",
         "softlight": "柔光|自然光|soft light|natural light|diffused|daylight", "backlight": "逆光|backlit",
         "editorial": "杂志|图文混排|editorial|magazine", "serif": "宋体|衬线|serif",
-        "handwritten": "手写|handwritten", "illustrated": "插画|illustration|illustrated",
+        "handwritten": "手写|手寫|书法|handwritten|handwriting|hand lettering|hand lettered|calligraphy",
+        "illustrated": "插画|illustration|illustrated",
         "film": "胶片|film", "photography": "摄影|photograph|photography",
     }.items()
 }
@@ -317,6 +319,9 @@ class Discovery:
                 supported.update(subtypes.intersection(raw))
         weights = {term: weight for term, weight in raw.items()
                    if weight >= 4 or not term.startswith("subject.") or term in supported}
+        if self.cases[key].listed_menu and "subject.menu" in sample.subjects:
+            for term in ITEMIZED_FORMS:
+                weights.setdefault(term, 2)
         counts = GRID_LAYOUTS.intersection(raw)
         named_grid = max(raw.get("layout.grid", 0), raw.get("layout.storyboard", 0)) >= 6
         if counts or (named_grid and sample.clear_grid):
@@ -403,10 +408,12 @@ class Discovery:
         semantic_floor = max(.42, float(similarities.mean() + 2.5 * similarities.std())) if similarities is not None else 1.
         total = sum(importance.values())
         ranked = []
-        subjects = {t for t in terms if t.startswith("subject.")}
+        subjects = {t for t in terms if t.startswith("subject.") and t not in ITEMIZED_FORMS}
         family = {parent for parent, children in SUBTYPES.items() if subjects & children}
         layouts = terms & (GRID_LAYOUTS | GRID_DIRECTIONS)
         forms = terms & OUTPUT_FORMS
+        if not forms and priced_entries(query):
+            forms.add("layout.price list")
         visuals = {k for k, pattern in _ATTRIBUTES.items() if pattern.search(query)}
         best = {}
         for key, item in self.cases.items():
@@ -416,21 +423,30 @@ class Discovery:
             similarity = float(similarities[i]) if i is not None and similarities is not None else 0.
             matched = terms.intersection(item.weights)
             strong = subjects & matched
-            form_hits = forms & matched
+            form_hits = forms.intersection(item.weights)
             sample = self.assets.get(key)
             visual_hits = visuals & sample.tags if sample else set()
+            listed = bool(forms & ITEMIZED_FORMS and "layout.price list" in item.weights)
+            # A picture of the requested topic cannot stand in for a list.
+            # A different kind of list is reusable as a reference only.
+            if forms & ITEMIZED_FORMS and not (form_hits & ITEMIZED_FORMS or listed):
+                continue
+            context = supported_context(subjects - strong, item.weights, sample.subjects) if sample else set()
+            if context is None:
+                continue
             # A visually verified subject may have a different name in
             # the catalog. Only offer that *reference* when the complete
             # requested grid and the card's own subject are also supported.
             visually_related = bool(subjects and layouts and layouts <= matched and sample
                                     and subjects <= sample.subjects
                                     and any(item.weights.get(t, 0) >= 4 for t in sample.subjects))
-            if subjects and not (strong or form_hits or visually_related or family.intersection(item.weights)):
+            if subjects and not (strong or form_hits or listed or context or visually_related
+                                 or family.intersection(item.weights)):
                 continue
             if layouts and not layouts.intersection(item.weights) and (
                     not strong or GRID_LAYOUTS.intersection(item.weights)):
                 continue
-            if not matched and not visual_hits and similarity <= semantic_floor:
+            if not matched and not (context or listed or visual_hits) and similarity <= semantic_floor:
                 continue
             overlap = sum(importance[t] * (.55 + .45 * item.weights[t] / 8) for t in sorted(matched)) / total
             score = .48 * overlap + .52 * similarity + .18 * bool(strong)
@@ -438,17 +454,20 @@ class Discovery:
             if sample:
                 supported = subjects if visually_related else strong
                 score += .18 * len(supported & sample.subjects) / max(1, len(subjects))
-            labels = sorted(matched, key=lambda t: (t not in form_hits, t not in strong, -item.weights[t], t))
+            evidence = matched | context | form_hits
+            if listed:
+                evidence.add("layout.price list")
+            labels = sorted(evidence, key=lambda t: (t not in form_hits, t not in strong, -item.weights[t], t))
             hints = list(map(term_label, labels[:3])) + [VISUAL[t].split()[0] for t in sorted(visual_hits)]
             reason = "相关参考" if not hints else "部分匹配 " + " · ".join(list(dict.fromkeys(hints))[:3])
             # An explicitly requested document or grid is more reusable than
             # an unrelated format depicting the same topic. Similarity and
             # diversity only break ties within a given structural match.
-            priority = len(form_hits) + len(layouts & matched)
+            priority = (len(form_hits) + len(layouts & matched), listed)
             ranked.append((priority, score, key, reason))
             for anchor in strong:
                 if anchor not in best or (priority, score) > best[anchor][:2]:
                     best[anchor] = (priority, score, key)
         first = {key for _, _, key in best.values()} if len(best) > 1 else set()
-        ranked.sort(key=lambda r: (-r[0], r[2] not in first, -r[1], r[2]))
+        ranked.sort(key=lambda r: (-r[0][0], not r[0][1], r[2] not in first, -r[1], r[2]))
         return self._distinct(((key, why) for _, _, key, why in ranked), excluded, limit)

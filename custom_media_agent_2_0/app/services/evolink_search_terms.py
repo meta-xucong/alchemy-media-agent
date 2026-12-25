@@ -81,6 +81,8 @@ _CONCEPTS = {
         ("网格", "grid", "collage", "网格", "網格", "宫格", "宮格", "拼图", "拼圖"),
         ("分镜", "storyboard", "分镜", "分鏡"),
         ("信息图", "infographic", "information graphic", "信息图", "資訊圖", "信息圖"),
+        ("价目表", "price list", "price lists", "pricing table", "rate card", "价目", "價目", "价格表", "價目表",
+         "报价表", "報價表"),
         ("特写", "close up", "closeup", "macro shot", "特写", "特寫"),
     ),
     "purpose": (
@@ -100,7 +102,8 @@ _CONCEPTS = {
         ("时尚", "fashion", "时尚", "時尚"),
         ("室内", "interior", "indoors", "室内", "室內"),
         ("婚礼", "wedding", "婚礼", "婚禮"),
-        ("界面", "interface", "dashboard", "ui", "界面", "介面", "仪表盘", "儀表盤"),
+        ("界面", "interface", "dashboard", "ui", "界面", "介面", "仪表盘", "儀表盤",
+         "navigation menu", "dropdown menu", "menu bar", "导航菜单", "導覽選單", "下拉菜单", "菜单栏"),
     ),
     "style": (
         ("极简", "minimal", "minimalist", "minimalism", "极简", "極簡", "简约", "簡約"),
@@ -183,17 +186,54 @@ def terms(text: str) -> set[str]:
 GRID_LAYOUTS = {"layout.four panel", "layout.six panel", "layout.nine panel", "layout.sixteen panel"}
 GRID_DIRECTIONS = {"layout.2x3", "layout.3x2"}
 SUBJECT_LABELS = {"subject." + aliases[1]: aliases[1] for aliases in _CONCEPTS["subject"]}
+ITEMIZED_FORMS = {"subject.menu", "layout.price list"}
 # A requested artifact controls which design can be reused when the exact
 # combination is missing. Keep these distinct from its topic and decoration.
 OUTPUT_FORMS = {
-    "subject.menu", "subject.map", "subject.album", "layout.infographic", "layout.storyboard",
+    *ITEMIZED_FORMS, "subject.map", "subject.album", "layout.infographic", "layout.storyboard",
     "purpose.invitation", "purpose.manual", "purpose.packaging", "purpose.interface",
 }
 SUBTYPES = {
     "subject.tea": {"subject.matcha", "subject.tea drink"},
     "subject.skincare": {"subject.face cream", "subject.serum"},
     "subject.beverage": {"subject.tea drink", "subject.latte"},
+    "subject.apparel": {"subject.dress", "subject.hoodie"},
+    "subject.furniture": {"subject.sofa"},
+    "subject.fruit": {"subject.watermelon"},
 }
+# These are contextual associations, not synonyms or guaranteed subtypes.
+# A qualifier can explicitly select another interpretation even when the
+# image encoder supports both (e.g. tea made with foamed milk).
+CONTEXTUAL_SUBJECTS = {
+    "subject.coffee": ({"subject.latte"}, {"subject.tea"}),
+    "subject.beverage": ({"subject.coffee", "subject.tea"}, set()),
+    "subject.pet": ({"subject.cat", "subject.dog"}, set()),
+}
+
+_PER_ITEM = re.compile(
+    r"\bprices?\s+for\s+each\s+\w+|\b(?:item|product|service|dish)\s+names?\s+and\s+prices\b"
+    r"|(?:每[个道项种款份]|各个|逐个)[^。；，\n]{0,12}(?:价格|单价|售价)"
+    r"|(?:菜品|品名|商品名称|菜名|服务项目|项目名称|产品名称)\s*(?:及其|和|与|及|、)\s*(?:对应的?)?(?:价格|单价|售价)",
+    re.IGNORECASE,
+)
+
+
+def priced_entries(text: str) -> bool:
+    """Individually priced entries, not one product's price."""
+    return bool(_PER_ITEM.search(text))
+
+
+def supported_context(subjects: set[str], weights: dict[str, int], visual: frozenset[str]) -> set[str] | None:
+    """Return the actual evidence terms so a suggestion never claims a literal hit."""
+    if len(subjects) != 1:
+        return set()
+    topic = next(iter(subjects))
+    if topic not in visual or topic not in CONTEXTUAL_SUBJECTS:
+        return set()
+    alternatives, incompatible = CONTEXTUAL_SUBJECTS[topic]
+    if alternatives.intersection(weights) and incompatible.intersection(weights):
+        return None  # an explicit conflict also rules out visual-only suggestions
+    return alternatives.intersection(weights, visual)
 
 
 def evidence_terms(text: str) -> set[str]:

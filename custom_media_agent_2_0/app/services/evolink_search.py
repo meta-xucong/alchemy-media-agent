@@ -18,13 +18,15 @@ from app.services.bootstrap import bootstrap_v2_repository
 from app.services import case_discovery
 from app.services.case_intelligence import _case_has_facet, _case_summary, _excluded_by_risk
 from app.services.evolink_search_terms import (
-    GRID_LAYOUTS, SUBTYPES, english_title_words, evidence_terms, fields_text, normalize, term_label, terms,
+    GRID_LAYOUTS, ITEMIZED_FORMS, SUBTYPES, english_title_words, evidence_terms, fields_text,
+    normalize, priced_entries, term_label, terms,
 )
 from app.services.structured_templates import get_structured_case, structured_case_references, structured_template_catalog
 
 _CURSOR = re.compile(r"([a-f0-9]{20})\.([a-f0-9]{16})\.([1-9][0-9]{0,8})")
 _QUERY_FILLER = re.compile(r"帮我(?:找|搜)|我想(?:找|做)|想找|找一下|适合|適合|一张|一張|一个|一個|类似|類似|风格|風格|设计|設計|的|关于|關於|模板|排版$|多一点|多一點")
 _SECTION_LAYOUTS = {"layout.two columns", "layout.three columns"}
+_RANKING_VERSION = "form-and-topic-v3"
 
 
 _translations = case_discovery.translations
@@ -41,6 +43,7 @@ class _CaseFields:
     titles: set[str]
     weights: dict[str, int]
     group: str = ""
+    listed_menu: bool = False
 
 
 def _evidence(*values: str) -> set[str]:
@@ -72,7 +75,18 @@ def _index_fields(case: PromptCase, *, group: str = "", source_title: str = "", 
     summary = evidence_terms(case.summary)
     # A structured prompt contains synthetic coordinates for its 12x12 layout.
     # Search the published card and original source instead of those instructions.
-    body = set() if group else evidence_terms(case.raw_prompt[:4000])
+    description = "" if group else case.raw_prompt[:4000]
+    body = evidence_terms(description) if description else set()
+    # A document may describe the list in its layout, while its primary
+    # subject is the mascot, a dish or a product. A body-only mention also
+    # needs an actual item layout and independent visual confirmation.
+    listed_menu = ("subject.menu" in body and priced_entries(description) and any(
+        {"subject.menu", "layout.grid"} <= evidence_terms(line)
+        for line in re.split(r"[.!?\n。！？]", description)
+    ))
+    if any(priced_entries(text) for text in (case.summary, fields_text(atoms.get("composition")),
+                                            fields_text(atoms.get("style"))) if text):
+        layout.add("layout.price list")
     # Do not turn a reference prop, navigation menu, or a negative prompt into
     # a primary subject. Explicit grids in descriptions are layout evidence.
     primary = title_terms | subject | source
@@ -92,7 +106,7 @@ def _index_fields(case: PromptCase, *, group: str = "", source_title: str = "", 
             del weights[term]
         elif weights[term] == 1 and term.startswith(("purpose.", "style.")):
             del weights[term]
-    return _CaseFields(case, titles | aliases, weights, group)
+    return _CaseFields(case, titles | aliases, weights, group, listed_menu)
 
 
 def _structured_fields() -> tuple[_CaseFields, ...]:
@@ -136,7 +150,7 @@ class EvolinkCaseIndex:
         self.cases = self.raw_cases.copy()
         self.sample_stamp = case_discovery.index_stamp()
         self.discovery = case_discovery.Discovery(self.cases, self.sample_stamp)
-        self.revision = hashlib.sha256((revision + self.discovery.version).encode()).hexdigest()[:20]
+        self.revision = hashlib.sha256((_RANKING_VERSION + revision + self.discovery.version).encode()).hexdigest()[:20]
         self.index_version = max((item.case.index_version for item in self.cases.values()), default=None)
         self.postings: dict[str, set[str]] = defaultdict(set)
         self.titles: dict[str, set[str]] = defaultdict(set)
@@ -226,9 +240,13 @@ class EvolinkCaseIndex:
             sample = self.discovery.assets.get(key)
             if sample and present:
                 score += sum(importance[t] for t in sorted(sample.subjects & present))
-            ranked.append((exact, coverage, score, item, present))
+            # Reusable price lists outrank single-offer examples even when
+            # the latter mention the requested format in the headline.
+            listed = bool(present & ITEMIZED_FORMS and "layout.price list" in item.weights)
+            order = (-exact, not listed, -coverage, -score, -item.case.quality_score, key)
+            ranked.append((order, exact, score, item, present))
 
-        ranked.sort(key=lambda row: (-row[0], -row[1], -row[2], -row[3].case.quality_score, row[3].case.case_id))
+        ranked.sort(key=lambda row: row[0])
         facets: Counter[str] = Counter()
         for _, _, _, item, _ in ranked:
             case = item.case
@@ -253,7 +271,7 @@ class EvolinkCaseIndex:
                     item.case, score=1.0 if exact else round(min(0.9999, score / max_score), 4) if query else item.case.quality_score,
                     why_selected=_match_reason(exact, item, present),
                 )
-                for exact, _, score, item, present in ranked[offset:end]
+                for _, exact, score, item, present in ranked[offset:end]
             ],
             ranking_explanation="Exact ID or title first, then cases covering every search term, ranked by field evidence.",
             index_version=self.index_version, total=total, has_more=end < total,
