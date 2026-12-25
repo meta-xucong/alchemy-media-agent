@@ -99,6 +99,7 @@ async function api(path, options) {
 }
 
 const structuredLibrary = globalThis.mountV2StructuredLibrary?.(el("library"), {
+  mediaEpoch: () => Boolean(workbenchPanel || access),
   thumbnailConcurrency: workbenchPanel ? 1 : 2,
   searchPage: (body, signal) => api("/api/v2/prompt-cases/search", { body, signal }),
   load: () => api("/api/v2/structured-templates"),
@@ -111,7 +112,7 @@ const structuredLibrary = globalThis.mountV2StructuredLibrary?.(el("library"), {
     const response = await request(path, { signal });
     const blob = await response.blob();
     if (!["image/webp", "image/jpeg", "image/png"].includes(blob.type)) throw new Error("Unexpected case gallery media type");
-    return { url: URL.createObjectURL(blob), objectUrl: true };
+    return { url: URL.createObjectURL(blob), objectUrl: true, blob };
   },
   select: (item) => {
     caseNames.set(item.case_id, item.title);

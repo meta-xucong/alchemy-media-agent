@@ -686,6 +686,7 @@ function invalidateHistoryDemand(moduleName, { refreshHero = true } = {}) {
 
 function clearHistoryDemandCaches() {
   state.historyAuthEpoch = (state.historyAuthEpoch || 0) + 1;
+  if (typeof v2StructuredLibrary !== "undefined") v2StructuredLibrary?.clearTileCache?.();
   for (const moduleName of ["v1", "v2"]) {
     invalidateHistoryDemand(moduleName);
     const model = moduleName === "v2" ? v2State : state;
@@ -1153,6 +1154,7 @@ function bindControls() {
     load: () => loadV2RequestWithTimeout("/structured-templates", v2TemplateBootstrapTimeoutMs),
     loadReferences: () => loadV2RequestWithTimeout("/structured-templates/references", v2TemplateBootstrapTimeoutMs),
     resolveMedia: (path, options) => resolveAuthenticatedMediaSource(v2MediaUrl(path), options),
+    mediaEpoch: () => state.historyAuthEpoch || 0,
     onSearchDemand: reserveV2SearchSlot,
     select: (item) => selectV2Template(item.case_id, item),
     getSelected: () => v2State.selectedTemplateId,
@@ -11154,7 +11156,7 @@ async function loadV2TemplatePage({ reset = false, refreshIndex = false, silent 
     return true;
   } catch (error) {
     if (sequence === v2State.templatePageSequence) {
-      if (!v2State.visibleTemplates.length) v2State.templateBootstrap = "failed";
+      if (v2State.templateBootstrap) v2State.templateBootstrap = "failed";
       updateV2Notice(`案例加载失败：${friendlyError(error)}`, "error");
     }
     return false;
@@ -13069,7 +13071,7 @@ async function resolveAuthenticatedMediaSource(url, { signal = null, preview = f
   if (!blob.size || !String(blob.type || "").toLowerCase().startsWith("image/")) {
     throw new Error("Media response did not contain an image.");
   }
-  return { url: URL.createObjectURL(blob), objectUrl: true };
+  return { url: URL.createObjectURL(blob), objectUrl: true, blob };
 }
 
 function releaseImageObjectUrl(image) {

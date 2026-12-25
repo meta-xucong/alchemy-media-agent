@@ -122,6 +122,7 @@
 
   function mountV2StructuredLibrary(root, {
     load, loadReferences, searchPage, resolveMedia, select, getSelected, onLegacy, openSource, onSearchDemand,
+    mediaEpoch = () => 0,
     thumbnailConcurrency = 2,
   }) {
     if (!root) return null;
@@ -147,6 +148,37 @@
     // One viewport and dispatch budget across the catalog, structured templates and search.
     // Keep a slot occupied until the transport settles: a panel read cannot be recalled.
     const thumbnails = new Map();
+    // Only a new, authorized result can request a cached tile. Keep decoded
+    // bytes local to this library, never a DOM node or a revocable object URL.
+    const recentTiles = new Map();
+    const tileLifetime = 60_000;
+    const tileLimit = 32;
+    const tileMaxBytes = 128 * 1024;
+
+    function reuseTile(path, epoch) {
+      const hit = recentTiles.get(path);
+      if (!hit) return null;
+      recentTiles.delete(path);
+      if (hit.epoch !== epoch || performance.now() >= hit.expires) return null;
+      recentTiles.set(path, hit);
+      return hit.blob
+        ? { url: URL.createObjectURL(hit.blob), objectUrl: true }
+        : { url: hit.data, objectUrl: false };
+    }
+
+    function rememberTile(path, epoch, source) {
+      const value = { epoch, expires: performance.now() + tileLifetime };
+      if (source.blob instanceof Blob && source.blob.size <= tileMaxBytes) {
+        value.blob = source.blob;
+      } else if (!source.objectUrl && source.url.length <= tileMaxBytes * 4 / 3 &&
+                 /^data:image\/(?:webp|jpeg|png);base64,/.test(source.url)) {
+        value.data = source.url;
+      } else return;
+      recentTiles.delete(path);
+      if (recentTiles.size >= tileLimit) recentTiles.delete(recentTiles.keys().next().value);
+      recentTiles.set(path, value);
+    }
+
     let loadingThumbnails = 0;
     let waitingForIndex = false;
     let legacyLoading = null;
@@ -258,10 +290,13 @@
     }
 
     async function loadPhoto(image, path, { signal, preview = false, shouldContinue, searchLead = false, searchTile = false }) {
-      const expired = () => signal.aborted || !image.isConnected || shouldContinue?.() === false;
+      const epoch = mediaEpoch();
+      const expired = () => signal.aborted || !image.isConnected || shouldContinue?.() === false || epoch !== mediaEpoch();
       if (!path || expired()) return false;
+      const cacheable = !preview && searchTile && globalThis.isV2CardGrid(path);
       try {
-        const source = await resolveMedia(path, { signal, preview, searchLead, searchTile });
+        const cached = cacheable && reuseTile(path, epoch);
+        const source = cached || await resolveMedia(path, { signal, preview, searchLead, searchTile });
         if (expired()) {
           if (source.objectUrl) URL.revokeObjectURL(source.url);
           return false;
@@ -274,9 +309,11 @@
           image.removeAttribute("src");
           return false;
         }
+        if (cacheable && !cached) rememberTile(path, epoch, source);
         image.hidden = false;
         return true;
       } catch {
+        if (cacheable && epoch === mediaEpoch()) recentTiles.delete(path);
         releasePhoto(image);
         image.removeAttribute("src");
         return false;
@@ -944,6 +981,7 @@
     syncTabs();
     return {
       refreshSelection,
+      clearTileCache: () => recentTiles.clear(),
       observeThumbnail,
       clearThumbnails,
       setLegacyLoading(value, searching = false) {
@@ -973,7 +1011,10 @@
       },
       setAvailable(value) {
         if (available === value) return;
-        if (!value) forgetSearchImage();
+        if (!value) {
+          recentTiles.clear();
+          forgetSearchImage();
+        }
         available = value;
         syncTabs();
       },

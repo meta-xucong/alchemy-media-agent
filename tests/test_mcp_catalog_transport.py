@@ -42,6 +42,16 @@ def origin(*steps):
             if step == 503:
                 self.send_header("Retry-After", "30")
             self.end_headers()
+            if step == "stuck-body":
+                self.wfile.write(data[:1])
+                time.sleep(4.5)
+                self.close_connection = True
+                return
+            if step == "slow-body":
+                for byte in data:
+                    time.sleep(1)
+                    self.wfile.write(bytes([byte]))
+                return
             self.wfile.write(data[:-1] if step == "cut" else data)
             if step in ("cut", "stale"):
                 self.close_connection = True
@@ -86,6 +96,23 @@ def test_truncated_grid_and_stale_keepalive_recover():
         assert read_panel_catalog(client, {"path": GRID})["image_base64"] == "Z3JpZA=="
         assert client._request("POST", SEARCH, {}) == {"items": []}
         assert len(calls) == 3
+
+
+def test_stalled_grid_body_recovers_on_one_fresh_connection():
+    with origin("ok", "stuck-body", "ok") as (url, calls):
+        client = VersionedTools(url, "key")
+        client._request("POST", SEARCH, {})
+        started = time.monotonic()
+        assert read_panel_catalog(client, {"path": GRID})["image_base64"] == "Z3JpZA=="
+        assert time.monotonic() - started < 4.5
+        assert [call[1] for call in calls] == [SEARCH, GRID, GRID]
+        assert calls[0][0] == calls[1][0] != calls[2][0]
+
+
+def test_slow_grid_with_body_progress_never_restarts():
+    with origin("slow-body") as (url, calls):
+        assert read_panel_catalog(VersionedTools(url, "key"), {"path": GRID})["image_base64"] == "Z3JpZA=="
+        assert len(calls) == 1
 
 
 def test_second_failure_has_safe_diagnostics():

@@ -129,7 +129,7 @@ def test_public_alchemy_download_starts_local_mcp_without_repo_checkout(tmp_path
     for name in ("alchemy-locale.css", "alchemy-locale-en.js", "alchemy-locale.js"):
         assert panel.count((assets / name).read_text(encoding="utf-8")) == 1
     version = responses[1]["result"]["serverInfo"]["version"]
-    assert version == "1.1.10"
+    assert version == "1.1.11"
     assert f"Alchemy API MCP {version}" in client.get("/mcp-download").text
     for text in (guide.text, english.text):
         assert re.findall(r"alchemy-api-mcp-v1\.zip[^)]*", text) == [f"alchemy-api-mcp-v1.zip?v={version}"] * 2

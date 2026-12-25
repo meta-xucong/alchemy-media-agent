@@ -25,6 +25,9 @@ _PASSIVE = re.compile(
 
 
 CASE_SEARCH = "/api/v2/prompt-cases/search"
+# A lost grid response can go into multi-second TCP backoff after HTTP 200.
+# Limit consecutive silence, not the duration of a progressing download.
+_FIRST_GRID_IDLE_SECONDS = 3.0
 
 
 class _CatalogPool:
@@ -52,7 +55,7 @@ class _CatalogPool:
         return cls(key[1], timeout=timeout)
 
     @contextmanager
-    def open(self, request, *, timeout, fresh=False):
+    def open(self, request, *, timeout, fresh=False, grid=False):
         url = urlsplit(request.full_url)
         key = (url.scheme, url.netloc, sha256(request.get_header("Authorization").encode()).digest())
         deadline = time.monotonic() + timeout
@@ -81,6 +84,8 @@ class _CatalogPool:
                 if response.status != 200:
                     raise HTTPError(request.full_url, response.status, response.reason,
                                     response.headers, BytesIO(response.read(65536)))
+                if grid and not fresh:
+                    sock.settimeout(min(_FIRST_GRID_IDLE_SECONDS, max(.1, deadline - time.monotonic())))
                 yield response
                 reuse = not response.will_close and response.isclosed() and conn.sock is not None
         finally:
@@ -172,7 +177,7 @@ def _request(opener, request, *, timeout, limit, error_type, token, invalid_code
         retry = False
         stage, facts = "connect_or_headers", {}
         try:
-            options = {"fresh": attempt > 1} if opener is CATALOG_POOL else {}
+            options = {"fresh": attempt > 1, "grid": grid} if opener is CATALOG_POOL else {}
             with opener.open(request, timeout=seconds, **options) as response:
                 headers = getattr(response, "headers", None) or {}
                 if passive:

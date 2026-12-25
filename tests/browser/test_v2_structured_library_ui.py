@@ -430,6 +430,66 @@ def test_structured_grids_only_need_the_directory_for_originals(browser, catalog
 
 
 @pytest.mark.parametrize("surface", ["desktop", "h5", "mcp"])
+def test_repeat_tiles_reuse_only_live_decoded_grids(browser, surface):
+    pixels = BytesIO()
+    Image.new("RGB", (4, 3), "blue").save(pixels, format="PNG")
+    page = browser.new_page()
+    page.set_default_timeout(8000)
+    try:
+        page.set_content("""<main><div data-v2-library-tabs></div><div data-v2-legacy-library></div>
+                          <div data-v2-structured-library></div></main><section style="height:90px"></section>""")
+        page.add_script_tag(content=library_script(surface))
+        page.evaluate("""({panel, encoded}) => {
+            window.reads = 0;
+            window.epoch = 0;
+            window.broken = false;
+            window.offset = 0;
+            const clock = performance.now.bind(performance);
+            performance.now = () => clock() + offset;
+            const main = document.querySelector("main");
+            const slot = document.querySelector("section");
+            window.lib = mountV2StructuredLibrary(main, {
+                getSelected: () => null, mediaEpoch: () => epoch,
+                resolveMedia: async () => {
+                    reads++;
+                    const base = broken ? 'YWJj' : encoded;
+                    if (panel) return {url:'data:image/png;base64,' + base};
+                    const blob = new Blob([Uint8Array.from(atob(base), c => c.charCodeAt(0))], {type:'image/png'});
+                    return {url:URL.createObjectURL(blob), objectUrl:true, blob};
+                }
+            });
+            window.draw = path => new Promise(done => {
+                lib.clearThumbnails(slot);
+                const img = document.createElement("img");
+                slot.replaceChildren(img);
+                lib.observeThumbnail(slot, img, path, {
+                    searchTile:true, searchLead:true,
+                    onResult: ok => done([ok,reads,img.naturalWidth,img.src])
+                });
+            });
+        }""", {"panel": surface == "mcp", "encoded": base64.b64encode(pixels.getvalue()).decode()})
+        first = page.evaluate("draw", GRID)
+        second = page.evaluate("draw", GRID)
+        assert first[:3] == second[:3] == [True, 1, 4]
+        if surface != "mcp":
+            assert first[3] != second[3]  # Never recycle the previous card's revoked URL.
+        page.evaluate("epoch++")
+        assert page.evaluate("draw", GRID)[:3] == [True, 2, 4]
+        page.evaluate("offset += 61000")
+        assert page.evaluate("draw", GRID)[:3] == [True, 3, 4]
+        assert page.evaluate("draw", PREVIEW)[:3] == [True, 4, 4]
+        assert page.evaluate("draw", PREVIEW)[:3] == [True, 5, 4]
+        page.evaluate("lib.clearTileCache(); broken = true")
+        assert page.evaluate("draw", GRID)[:2] == [False, 6]
+        page.evaluate("broken = false")
+        assert page.evaluate("draw", GRID)[:3] == [True, 7, 4]
+        page.evaluate("lib.setAvailable(false); lib.setAvailable(true)")
+        assert page.evaluate("draw", GRID)[:3] == [True, 8, 4]
+    finally:
+        page.close()
+
+
+@pytest.mark.parametrize("surface", ["desktop", "h5", "mcp"])
 def test_v2_thumbnail_priority_across_queries_and_tabs(browser, surface):
     """Hold the transport open to observe dispatch order, not network completion order."""
     script = library_script(surface)
