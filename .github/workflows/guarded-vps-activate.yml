@@ -403,6 +403,13 @@ jobs:
             if [ -f "$release/ops/vps-release/bridge-compose.yml" ]; then
               bridge_compose=(-f "$release/ops/vps-release/bridge-compose.yml")
             fi
+            # Optional per-gateway resolver. Never change the host resolver or
+            # require it on old rollback releases and unprovisioned hosts.
+            local dns_dir="$release/ops/vps-release/dns-cache"
+            if [ -f "$dns_dir/compose.yml" ] && systemctl is-active --quiet alchemy-dns-cache.service &&
+               cmp -s "$dns_dir/dnsmasq.conf" /etc/alchemy/dns-cache.conf; then
+              bridge_compose+=(-f "$dns_dir/compose.yml")
+            fi
             (
               cd "$release"
               ALCHEMY_RENDER_BRIDGE_PRIMARY_CONFIG="$bridge_control" \

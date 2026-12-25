@@ -1,0 +1,6 @@
+# Applied only on the guarded VPS path, with a separately enabled DNS unit.
+# Keep both upstreams as libc fallbacks if the local listener itself goes down.
+services:
+  alchemy-media-agent:
+    dns: ["127.0.0.55", "8.8.8.8", "1.1.1.1"]
+    dns_opt: ["timeout:1", "attempts:1"]
