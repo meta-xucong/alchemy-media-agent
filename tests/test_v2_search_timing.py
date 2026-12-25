@@ -34,14 +34,17 @@ def test_only_http_catalog_reuses_verification_settings_not_clients(monkeypatch)
     for cookie in ("a", "b"):
         assert client.post(PATH, json={}, headers={"cookie": "account=" + cookie}).status_code == 200
     assert client.get("/api/v2/health").status_code == 200
+    assert client.get("/api/v2/case-thumbnails/grid/images/demo/output.jpg").status_code == 200
+    assert client.get("/api/v2/structured-templates/media/0123456789abcdef/3/sample-grid").status_code == 200
     monkeypatch.setattr(main, "_v2_proxy_target_url", lambda *_: "https://upstream.invalid" + PATH)
     assert client.post(PATH, json={}).status_code == 200
-    assert len(calls) == 4
-    (first, a), (second, b), (other, _), (https, _) = calls
+    assert len(calls) == 6
+    (first, a), (second, b), (other, _), (grid, _), (sample, _), (https, _) = calls
     assert first is not second and a["cookie"] == "account=a" and b["cookie"] == "account=b"
     assert a["x-request-id"] != b["x-request-id"]
     verifier = first.options["verify"]
     assert verifier is second.options["verify"]
+    assert verifier is grid.options["verify"] is sample.options["verify"]
     assert verifier.check_hostname and verifier.verify_mode == ssl.CERT_REQUIRED
     assert "verify" not in other.options and "verify" not in https.options
     assert first.options["follow_redirects"] is False

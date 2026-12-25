@@ -7,6 +7,7 @@ import hmac
 import json
 import logging
 import time
+from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import Any
 
@@ -17,6 +18,9 @@ from app.config import settings
 
 log = logging.getLogger(__name__)
 _account_client = RunVar("veyra_account_client", default=None)
+# Only set inside a shared, in-flight V2 catalog identity lookup. Never inherit
+# the shorter first leg in the subsequent product operation or a debit.
+catalog_lookup = ContextVar("catalog_lookup", default=None)
 
 
 class VeyraAuthError(RuntimeError):
@@ -143,17 +147,29 @@ async def _account_get(client: httpx.AsyncClient, user_id: int) -> httpx.Respons
     loop = asyncio.get_running_loop()
     start = loop.time()
     budget = settings.veyra_request_timeout_seconds
+    profile = catalog_lookup.get()
+    first = budget * 2 / 3
+    if profile is not None:
+        # Two attempts still share the original deadline. A stalled connection
+        # must not consume 6.7 seconds before a second idempotent GET can start.
+        first = min(first, 1.25)
+    marks = {"connect_tcp": "connect", "start_tls": "tls", "send_request_headers": "send",
+             "receive_response_headers": "headers", "receive_response_body": "response"}
+
+    def finish_phase():
+        if profile is not None:
+            name = "gw_" + marks.get(phase, "pool")
+            profile[name] = profile.get(name, 0.) + (loop.time() - phase_start) * 1000
+
     # Keep only the phase name. Trace details can contain the internal token.
     async def phase_changed(event, _details):
-        nonlocal phase
-        if event.endswith(".started"):
-            name = event.split(".")[-2]
-            if name in {"connect_tcp", "start_tls", "send_request_headers", "receive_response_headers",
-                        "receive_response_body"}:
-                phase = name
+        nonlocal phase, phase_start
+        if event.endswith(".started") and (name := event.split(".")[-2]) in marks:
+            finish_phase()
+            phase, phase_start = name, loop.time()
 
-    for attempt, deadline in enumerate((start + budget * 2 / 3, start + budget), 1):
-        phase = "pool"
+    for attempt, deadline in enumerate((start + first, start + budget), 1):
+        phase, phase_start = "pool", loop.time()
         try:
             async with asyncio.timeout_at(deadline):
                 # Explicit requests share sockets but never send another account's cookies.
@@ -167,6 +183,8 @@ async def _account_get(client: httpx.AsyncClient, user_id: int) -> httpx.Respons
             reason = type(exc).__name__
         except httpx.HTTPError as exc:
             raise VeyraAuthError("Account lookup failed.") from exc
+        finally:
+            finish_phase()
         remaining = start + budget - loop.time()
         log.warning("account_lookup attempt=%d phase=%s reason=%s elapsed_ms=%d",
                     attempt, phase, reason, int((loop.time() - start) * 1000))

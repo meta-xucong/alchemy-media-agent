@@ -22,6 +22,7 @@ class CaseSearchTiming:
         start = perf_counter()
         state = scope.setdefault("state", {})
         state["case_search_id"] = uuid4().hex
+        state["case_search_phases"] = phases = {}
         reading = received = None
         size = 0
         disconnected = reported = False
@@ -54,6 +55,12 @@ class CaseSearchTiming:
             ]
             if "case_search_setup_ms" in state:
                 metrics.append(f"gw_setup;dur={state['case_search_setup_ms']:.1f}")
+            if phases:
+                # Network timings are a breakdown of account verification, not
+                # extra work. Simultaneous readers can share the same lookup.
+                accounted = sum(phases.get(k, 0.) for k in ("gw_key", "gw_account", "gw_usage"))
+                metrics.append(f"gw_route;dur={max(0., (first - start) * 1000 - accounted):.1f}")
+                metrics.extend(f"{key};dur={duration:.1f}" for key, duration in phases.items())
             if headers is not None:
                 # Forward only the service's numeric timings. Never log arbitrary headers.
                 metrics.extend(v.strip() for v in headers.get("server-timing", "").split(",")

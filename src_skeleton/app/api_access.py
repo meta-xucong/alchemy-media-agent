@@ -4,6 +4,7 @@ import asyncio
 from functools import partial
 import re
 import sqlite3
+from time import perf_counter
 from urllib.parse import urlsplit
 from anyio import CapacityLimiter, fail_after, to_thread
 from anyio.lowlevel import RunVar
@@ -14,6 +15,7 @@ from app.config import settings
 from app.developer_api import DeveloperDiagnostics
 from app.developer_contract import ID as _ID, capabilities_for, surface_for_path as _surface_for_path
 from app.storage import media_store
+from app.services.veyra_auth import catalog_lookup
 from app.services.api_keys import (
     ALL_SURFACES,
     AVAILABLE_LIFETIME_DAYS,
@@ -139,20 +141,29 @@ def _ui_write(request):
 def install_api_access(app, *, session_user, account_loader, admin_resolver):
     pending = RunVar("pending_key_account_reads", default=None)
 
-    async def verify_read(owner):
+    async def check_catalog(owner):
+        profile = {}
+        marker = catalog_lookup.set(profile)
+        try:
+            return await account_loader(owner), profile
+        finally:
+            catalog_lookup.reset(marker)
+
+    async def verify_read(owner, catalog):
         # Share only overlapping reads. Each key still resolves its own scope
         # and passes the post-verification revocation check in record_use.
         checks = pending.get()
         if checks is None:
             checks = {}
             pending.set(checks)
-        task = checks.get(owner)
+        key = (owner, catalog)
+        task = checks.get(key)
         if task is None or task.done():
-            task = checks[owner] = asyncio.create_task(account_loader(owner))
+            task = checks[key] = asyncio.create_task(check_catalog(owner) if catalog else account_loader(owner))
 
             def finished(done):
-                if checks.get(owner) is done:
-                    del checks[owner]
+                if checks.get(key) is done:
+                    del checks[key]
                 if not done.cancelled():
                     done.exception()  # All waiters may have disconnected.
 
@@ -182,10 +193,14 @@ def install_api_access(app, *, session_user, account_loader, admin_resolver):
         if scheme.lower() == "bearer" and token.startswith((PREFIX, LIVE_PREFIX, "awb_")):
             if not settings.veyra_auth_enabled:
                 return _error("account_login_not_configured", 503)
+            metrics = request.scope.get("state", {}).get("case_search_phases")
             try:
+                began = perf_counter()
                 store = key_store()
                 resolve = store.resolve_workbench_access if workbench_access else store.resolve
                 identity = await _key_db(resolve, token, pool="read")
+                if metrics is not None:
+                    metrics["gw_key"] = (perf_counter() - began) * 1000
             except KeyAccessError as exc:
                 return _error(exc.code, exc.status)
             except (sqlite3.Error, OSError):
@@ -199,12 +214,27 @@ def install_api_access(app, *, session_user, account_loader, admin_resolver):
             elif not key_allows(request.method, request.url.path, surfaces):
                 return _error("api_key_route_not_allowed", 403)
             try:
-                verify = verify_read if request.method == "GET" else account_loader
-                account = await verify(identity["owner_id"])
+                # Catalog search is a read even with an image in its POST body.
+                # Use the same exact route policy as the workbench grant.
+                catalog = _workbench_catalog_surface(request.method, request.url.path) == "v2"
+                began = perf_counter()
+                if catalog:
+                    account, profile = await verify_read(identity["owner_id"], True)
+                    if metrics is not None:
+                        metrics.update(profile)
+                elif request.method == "GET":
+                    account = await verify_read(identity["owner_id"], False)
+                else:
+                    account = await account_loader(identity["owner_id"])
+                if metrics is not None:
+                    metrics["gw_account"] = (perf_counter() - began) * 1000
                 if account.user_id != identity["owner_id"] or account.status != "active":
                     return _error("account_inactive", 403)
+                began = perf_counter()
                 await _key_db(store.record_use, identity["id"], pool="usage",
                               workbench_token=token if workbench_access else None)
+                if metrics is not None:
+                    metrics["gw_usage"] = (perf_counter() - began) * 1000
                 request.state.alchemy_api_user_id = identity["owner_id"]
                 request.state.alchemy_api_user_is_admin = False
                 request.state.alchemy_api_key_surfaces = surfaces

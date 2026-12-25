@@ -3367,7 +3367,7 @@ async def _proxy_v2_request(path: str, request: Request) -> Response:
     body = await request.body()
     timeout = httpx.Timeout(settings.v2_api_proxy_timeout_seconds, connect=8.0)
     options = {}
-    if search_id:
+    if search_id or (request.method == "GET" and path.startswith(("case-thumbnails/", "structured-templates/media/"))):
         setup_start = time.perf_counter()
         if target_url.startswith("http://"):
             context = getattr(app.state, "v2_search_verification", None)
