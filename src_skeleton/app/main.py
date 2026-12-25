@@ -3311,11 +3311,24 @@ async def _require_veyra_admin(request: Request, authorization: str = ""):
     return context
 
 
+_search_context_lock = threading.Lock()
+
+
+def _search_verification_context():
+    # HTTPX builds TLS contexts even for a plain HTTP hop. Load its standard
+    # trust settings once off the event loop. Never share clients or cookies.
+    with _search_context_lock:
+        if not hasattr(app.state, "v2_search_verification"):
+            app.state.v2_search_verification = httpx.create_ssl_context()
+        return app.state.v2_search_verification
+
+
 async def _proxy_v2_request(path: str, request: Request) -> Response:
     query = str(request.url.query)
     headers = _v2_proxy_request_headers(request)
-    if getattr(request.state, "case_search_id", None):
-        headers["x-request-id"] = getattr(request.state, "developer_request_id", None) or request.state.case_search_id
+    search_id = getattr(getattr(request, "state", None), "case_search_id", None)
+    if search_id:
+        headers["x-request-id"] = getattr(request.state, "developer_request_id", None) or search_id
     api_user_id = getattr(getattr(request, "state", None), "alchemy_api_user_id", None)
     api_surfaces = getattr(getattr(request, "state", None), "alchemy_api_key_surfaces", None)
     v2_key = type(api_user_id) is int and "v2" in set(api_surfaces or ())
@@ -3353,8 +3366,16 @@ async def _proxy_v2_request(path: str, request: Request) -> Response:
     target_url = _v2_proxy_target_url(path, query)
     body = await request.body()
     timeout = httpx.Timeout(settings.v2_api_proxy_timeout_seconds, connect=8.0)
+    options = {}
+    if search_id:
+        setup_start = time.perf_counter()
+        if target_url.startswith("http://"):
+            context = getattr(app.state, "v2_search_verification", None)
+            options["verify"] = context or await asyncio.to_thread(_search_verification_context)
     try:
-        async with httpx.AsyncClient(timeout=timeout, follow_redirects=False) as client:
+        async with httpx.AsyncClient(timeout=timeout, follow_redirects=False, **options) as client:
+            if search_id:
+                request.state.case_search_setup_ms = (time.perf_counter() - setup_start) * 1000
             upstream = await client.request(
                 request.method,
                 target_url,

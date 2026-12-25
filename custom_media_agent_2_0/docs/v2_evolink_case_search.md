@@ -68,6 +68,7 @@ python scripts/build_case_search.py --catalog /path/case_index.json --snapshots 
 | `gw_pre` | 主站收到 HTTP 请求到开始读请求体，包含网关侧鉴权 |
 | `gw_body` | 主站读请求体到读完或中断。此时主站可能已缓冲部分数据 |
 | `gw_forward` | 请求体读完到主站准备返回响应头，包括转发、V2 调度与响应序列化 |
+| `gw_setup` | 转发客户端初始化时间，已计入 gw_forward。主站通过 HTTP 访问 V2 搜索时，进程内复用默认验证配置。请求客户端、Cookie 和连接仍各自独立 |
 | `v2_auth`、`v2_index` | V2 进入搜索处理函数后验证身份、获取搜索索引 |
 | `v2_decode`、`v2_reuse` 或 `v2_features` | 图片解码后核对特征。reuse 表示已复用同款向量，features 表示需要尝试编码 |
 | `v2_queue`、`v2_vision`、`v2_text` | 等待共享编码器和图像或文本编码，含首次加载。未取得向量时显示 `v2_novision` 或 `v2_notext`，沿用原降级策略 |

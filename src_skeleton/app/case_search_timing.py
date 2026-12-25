@@ -52,6 +52,8 @@ class CaseSearchTiming:
                 f"gw_forward;dur={(end - last) * 1000:.1f}",
                 f"gw_total;dur={(end - start) * 1000:.1f}",
             ]
+            if "case_search_setup_ms" in state:
+                metrics.append(f"gw_setup;dur={state['case_search_setup_ms']:.1f}")
             if headers is not None:
                 # Forward only the service's numeric timings. Never log arbitrary headers.
                 metrics.extend(v.strip() for v in headers.get("server-timing", "").split(",")

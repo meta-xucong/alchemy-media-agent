@@ -1,6 +1,7 @@
 """Read-only integration of the catalog timing boundary with the real gateway."""
 import logging
 import re
+import ssl
 
 import httpx
 import pytest
@@ -8,6 +9,42 @@ from fastapi.testclient import TestClient
 
 
 PATH = "/api/v2/prompt-cases/search"
+
+
+def test_only_http_catalog_reuses_verification_settings_not_clients(monkeypatch):
+    from app import main
+
+    class LocalClient:
+        def __init__(self, **options):
+            self.options = options
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_):
+            pass
+
+        async def request(self, method, url, *, content, headers):
+            calls.append((self, headers))
+            return httpx.Response(200, json={})
+
+    calls = []
+    monkeypatch.setattr(main.httpx, "AsyncClient", LocalClient)
+    client = TestClient(main.app)
+    for cookie in ("a", "b"):
+        assert client.post(PATH, json={}, headers={"cookie": "account=" + cookie}).status_code == 200
+    assert client.get("/api/v2/health").status_code == 200
+    monkeypatch.setattr(main, "_v2_proxy_target_url", lambda *_: "https://upstream.invalid" + PATH)
+    assert client.post(PATH, json={}).status_code == 200
+    assert len(calls) == 4
+    (first, a), (second, b), (other, _), (https, _) = calls
+    assert first is not second and a["cookie"] == "account=a" and b["cookie"] == "account=b"
+    assert a["x-request-id"] != b["x-request-id"]
+    verifier = first.options["verify"]
+    assert verifier is second.options["verify"]
+    assert verifier.check_hostname and verifier.verify_mode == ssl.CERT_REQUIRED
+    assert "verify" not in other.options and "verify" not in https.options
+    assert first.options["follow_redirects"] is False
 
 
 def test_catalog_correlates_timing_without_leaking_search_or_credentials(monkeypatch, caplog):
@@ -32,7 +69,7 @@ def test_catalog_correlates_timing_without_leaking_search_or_credentials(monkeyp
     assert re.fullmatch("[a-f0-9]{32}", rid)
     assert len(sent) == 1 and sent[0][0] == payload and sent[0][1]["x-request-id"] == rid
     stages = response.headers["server-timing"]
-    for segment in ("gw_pre", "gw_body", "gw_forward", "gw_total", "v2_index", "v2_rank"):
+    for segment in ("gw_pre", "gw_body", "gw_forward", "gw_setup", "gw_total", "v2_index", "v2_rank"):
         assert f"{segment};dur=" in stages
     assert "private_query" not in stages and "private_query" not in caplog.text
     assert rid in caplog.text and "s=local" not in caplog.text
