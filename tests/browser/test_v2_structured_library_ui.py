@@ -280,6 +280,95 @@ def browser():
         browser.close()
 
 
+@pytest.mark.parametrize("width,phase", [(320, "pending"), (374, "release"), (430, "retry")])
+def test_h5_first_touch_during_v2_bootstrap(browser, width, phase):
+    """Exercise real hit testing, including a response between touchstart and touchend."""
+    ctx = browser.new_context(
+        viewport={"width": width, "height": 738}, device_scale_factor=3.25,
+        is_mobile=True, has_touch=True, offline=True, service_workers="block",
+    )
+    ctx.add_init_script(f"localStorage.setItem('alchemy_veyra_access_token', '{KEY}')")
+    held, writes, errors = {}, [], []
+    response = {"total": 1, "items": [LEGACY], "has_more": False, "index_version": "test"}
+
+    def serve(route):
+        req = route.request
+        path = urlsplit(req.url).path
+        if not req.url.startswith(ORIGIN + "/"):
+            return route.abort()
+        if req.method == "POST" and path.endswith("/session-cookie"):
+            return route.fulfill(json={"ok": True})
+        if req.method != "GET":
+            writes.append((req.method, path))
+            return route.abort()
+        if path == "/h5":
+            return route.fulfill(path=APP / "mobile_static/index.html", content_type="text/html; charset=utf-8")
+        if path.startswith(("/mobile-static/", "/static/")):
+            file = APP / path.lstrip("/").replace("mobile-static/", "mobile_static/")
+            return route.fulfill(path=file) if file.is_file() else route.fulfill(status=404)
+        if path.endswith("/templates/page"):
+            if "page" in held:
+                return route.fulfill(json=response)
+            held["page"] = route
+            return
+        if path.endswith("/runtime/model-settings"):
+            held["settings"] = route
+            return
+        if path.endswith("/templates/index"):
+            return route.fulfill(json={"total": 1, "facets": [], "index_version": "test"})
+        if path == GRID:
+            return route.fulfill(path=PREVIEW_FIXTURE, content_type="image/jpeg")
+        if "/history" in path:
+            return route.fulfill(json={"items": [], "total": 0})
+        return route.fulfill(json={"authenticated": True, "user_id": 1, "providers": [], "enabled": False})
+
+    try:
+        ctx.route("**/*", serve)
+        page = ctx.new_page()
+        page.on("pageerror", lambda error: errors.append(str(error)))
+        page.set_default_timeout(8000)
+        page.goto(ORIGIN + "/h5?module=v2", wait_until="domcontentloaded")
+        page.wait_for_function('v2State.loading && activePanelName() === "v2"')
+        button = page.locator('[data-mobile-open="v2-cases"]')
+        button.scroll_into_view_if_needed()
+        button.wait_for(state="visible")
+        button.evaluate("el => el.scrollIntoView({behavior: 'instant', block: 'center'})")
+        button.tap(trial=True)
+        point = button.evaluate("""el => {
+          const r = el.getBoundingClientRect(), x = r.left + r.width/2, y = r.top + r.height/2;
+          if (!el.contains(document.elementFromPoint(x,y))) throw Error("entry covered");
+          return {x,y};
+        }""")
+        expect(page.locator("#v2RunBtn")).to_be_disabled()
+        touch = ctx.new_cdp_session(page)
+        touch.send("Input.dispatchTouchEvent", {"type": "touchStart", "touchPoints": [point]})
+        if phase == "release":
+            held["page"].fulfill(json=response)
+            held["settings"].fulfill(json={})
+            page.wait_for_function("v2State.loaded")
+            assert button.evaluate("""(el, {x,y}) => el.contains(document.elementFromPoint(x,y))""", point)
+        touch.send("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []})
+        expect(page.locator("body")).to_have_attribute("data-mobile-active-surface", "v2-cases")
+        grid = page.locator("#v2TemplateGrid")
+        if phase != "release":
+            expect(grid.get_by_role("status")).to_be_visible()
+            if phase == "retry":
+                held["page"].fulfill(status=503, json={"detail": "unavailable"})
+                grid.locator(".empty-v2-message button").tap()
+            else:
+                held["page"].fulfill(json=response)
+            expect(grid.locator("article")).to_have_count(1)
+            expect(page.locator("#v2RunBtn")).to_be_disabled()
+            held["settings"].fulfill(json={})
+        page.wait_for_function("v2State.loaded")
+        expect(page.locator("body")).to_have_attribute("data-mobile-active-surface", "v2-cases")
+        expect(grid.locator("article")).to_have_count(1)
+        expect(page.locator("#v2RunBtn")).to_be_enabled()
+        assert not writes and not errors
+    finally:
+        ctx.close()
+
+
 def find_case(catalog, case_id):
     return next(card for group in catalog["groups"] for card in group["cases"] if card["case_id"] == case_id)
 

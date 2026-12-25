@@ -236,7 +236,7 @@ function createHarness(shell, { active = "image", ticket = false, respond } = {}
   const els = new Proxy(elements, {
     get(target, key) { return target[key] ??= node(); },
   });
-  const surfaces = new Map(["account", "v1-history", "v2-history"].map((id) => [id, node({ mobileView: id }, true)]));
+  const surfaces = new Map(["account", "v1-history", "v2-history", "v2-cases"].map((id) => [id, node({ mobileView: id }, true)]));
   const document = {
     body, title: "test", documentElement: { clientHeight: 800 },
     addEventListener(name, callback) { listeners.set(name, callback); },
@@ -1643,6 +1643,24 @@ for (const shell of shells) {
   });
 
   if (shell.name === "mobile") {
+    test("mobile: late session sync cannot dismiss a manually opened case library", async () => {
+      const h = historyHarness(shell, "v2");
+      installBootstrap(h, shell);
+      installMobileHistory(h);
+      const cookie = deferred();
+      h.context.syncVeyraSessionCookie = () => cookie.promise;
+      const bootstrap = h.listeners.get("DOMContentLoaded")();
+      await h.settle();
+      h.context.switchTab("v2");
+      h.context.openMobileSurface("v2-cases");
+      assert.equal(h.context.document.body.dataset.mobileActiveSurface, "v2-cases");
+      cookie.resolve();
+      await bootstrap;
+      await h.settle();
+      assert.equal(h.context.document.body.dataset.mobileActiveSurface, "v2-cases");
+      assert.equal(h.calls.filter(({path}) => path.startsWith("/templates/page")).length, 1);
+    });
+
     test("mobile: opening surfaces pushes once and only normal user closes call history.back", async () => {
       const h = historyHarness(shell, "v2");
       const navigation = installMobileHistory(h);

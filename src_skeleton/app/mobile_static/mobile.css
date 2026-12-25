@@ -918,6 +918,7 @@ body.h5-simplified .hero-gallery-lane .case-slide div strong {
 }
 
 .mobile-entry-card {
+  touch-action: manipulation;
   min-height: 82px;
   display: grid;
   align-content: space-between;

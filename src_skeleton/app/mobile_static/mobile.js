@@ -236,6 +236,7 @@ const v2State = {
   caseSearchFacets: [],
   caseSearchTotal: 0,
   templatePageSequence: 0,
+  templateBootstrap: "",
   templateRenderLimit: v2TemplatePageSize,
   historyRenderLimit: v2HistoryPageSize,
   selectedRatio: "",
@@ -607,13 +608,14 @@ document.addEventListener("DOMContentLoaded", async () => {
   bindControls();
   setupH5AdvancedPanels();
   setupMobileV3Adapter();
+  const initialNavigation = state.mobileNavigation;
   const hadVeyraTicket = new URLSearchParams(window.location.search).has("ticket");
   try {
     const ticketAccepted = await handleVeyraTicketFromUrl();
     if (hadVeyraTicket && !ticketAccepted) return;
     if (await enforceVeyraUiAuth({ target: "alchemy-mobile" })) return;
     await syncVeyraSessionCookie();
-    restoreInitialModuleRoute();
+    restoreInitialModuleRoute(initialNavigation === state.mobileNavigation);
     updateMobileAccountSummary();
     if (historyDemandVisible("v1")) await ensureV1Module();
     scheduleInitialBackgroundLoads({ hadVeyraTicket });
@@ -1408,6 +1410,7 @@ function bindControls() {
 }
 
 function switchTab(tabName) {
+  state.mobileNavigation = (state.mobileNavigation || 0) + 1;
   if (document.body.dataset.mobileActiveSurface) closeMobileSurface({ silent: true });
   updateHeroCopy(tabName);
   document.body.dataset.activeModule = tabName || "image";
@@ -1735,13 +1738,14 @@ function panelExists(tabName) {
   return Array.from(els.panels).some((panel) => panel.dataset.panel === tabName);
 }
 
-function restoreInitialModuleRoute() {
+function restoreInitialModuleRoute(restore = true) {
   const route = initialModuleRoute();
   try {
     window.sessionStorage.removeItem(pendingModuleRouteStorageKey);
   } catch {
     // Ignore storage failures; direct URL routing remains available.
   }
+  if (!restore) return;
   if (route === "rare-style-explorer") {
     openLabModule("rare-style-explorer");
     return;
@@ -4648,29 +4652,6 @@ function mobileV3ProjectDetailLoadingActive() {
 
 function mobileV3ImageLoaded(image) {
   return Boolean(image?.complete && image.naturalWidth > 0);
-}
-
-function ensureMobilePageLoadingLayer() {
-  let layer = document.querySelector("#mobilePageLoadingLayer");
-  if (layer) return layer;
-  layer = document.createElement("div");
-  layer.id = "mobilePageLoadingLayer";
-  layer.className = "v3-mobile-loading-layer mobile-page-loading-layer";
-  layer.hidden = true;
-  layer.innerHTML = `
-    <strong id="mobilePageLoadingTitle">正在加载</strong>
-    <small id="mobilePageLoadingDetail">正在读取页面数据。</small>
-  `;
-  document.body.appendChild(layer);
-  return layer;
-}
-
-function setMobilePageLoading(visible, title = "", detail = "") {
-  const layer = ensureMobilePageLoadingLayer();
-  layer.hidden = !visible;
-  document.body.classList.toggle("v3-mobile-loading-active", Boolean(visible));
-  setText("#mobilePageLoadingTitle", title || "正在加载");
-  setText("#mobilePageLoadingDetail", detail || "正在读取页面数据。");
 }
 
 function renderMobileV3ProjectSkeletons(count = 6) {
@@ -10729,7 +10710,7 @@ function applyV2HistoryResponse(historyResponse = {}) {
   if (activePanelName() === "v2") renderHeroHistory(v2State.history, { source: "v2" });
 }
 
-async function initV2({ silent = true, force = false } = {}) {
+async function initV2({ force = false } = {}) {
   if (v2State.loading) return;
   if (!force && v2State.loaded) {
     renderV2ProviderInheritance();
@@ -10738,50 +10719,50 @@ async function initV2({ silent = true, force = false } = {}) {
   }
   v2State.loading = true;
   toggleV2Loading(true);
-  const showPageOverlay = activePanelName() === "v2" || !silent;
-  if (showPageOverlay) setMobilePageLoading(true, "正在加载 V2", "正在读取历史、模板和中枢状态。");
-  const loadingNotice = "正在读取 V2 设置和案例。";
-  updateV2Notice(loadingNotice);
+  // Keep navigation stable under a finger. Only the case grid is waiting for cases.
+  const sequence = v2State.templatePageSequence;
+  v2State.templateBootstrap = "loading";
   if (force) invalidateHistoryDemand("v2");
   ensureHistoryDemand("v2").catch((error) => updateV2Notice(`2.0 历史加载失败：${v2HistoryLoadErrorMessage(error)}`, "error"));
   try {
+    const catalog = Promise.all([
+      loadV2TemplateBootstrap("/templates/index", null),
+      loadV2TemplateBootstrap(v2TemplatePageEndpoint(), null),
+    ]).then(([index, page]) => {
+      if (sequence !== v2State.templatePageSequence) return;
+      v2State.templateBootstrap = page ? "" : "failed";
+      if (index) applyV2TemplateIndex(index);
+      if (page) applyV2TemplatePage(page, { reset: true });
+      renderV2CaseFacets();
+      renderV2Templates(v2State.visibleTemplates);
+      if (page) scheduleV2TemplatePrefetch();
+    });
     const [
       health,
       providersResponse,
       imageProviderCapabilities,
-      templateIndexResponse,
-      templatesPageResponse,
       orchestratorStatus,
       modelSettings,
     ] = await Promise.all([
       loadV2OptionalResource("/health", { agents_sdk_available: false }),
       loadV2OptionalResource("/resource-providers", { providers: [] }),
       loadV2OptionalResource("/provider-capabilities", { providers: [] }),
-      loadV2TemplateBootstrap("/templates/index", null),
-      loadV2TemplateBootstrap(v2TemplatePageEndpoint(), null),
       loadV2OptionalResource("/orchestrator/status", null),
       loadV2OptionalResource("/runtime/model-settings", null),
+      catalog,
     ]);
     v2State.health = health;
     v2State.providers = providersResponse?.providers || [];
     v2State.imageProviderCapabilities = imageProviderCapabilities?.providers || [];
     v2State.orchestratorStatus = orchestratorStatus;
     v2State.modelSettings = modelSettings;
-    if (templateIndexResponse) applyV2TemplateIndex(templateIndexResponse);
-    if (templatesPageResponse) {
-      applyV2TemplatePage(templatesPageResponse, { reset: true });
-    }
-    scheduleV2TemplatePrefetch();
     v2State.loaded = true;
     renderV2Health(health);
     renderV2Providers(v2State.providers);
-    renderV2CaseFacets();
-    renderV2Templates(v2State.visibleTemplates);
     renderV2ModelSettings();
     renderV2ProviderInheritance();
     renderV2Brain(null, orchestratorStatus);
     renderV2AssetPanel();
-    if ((window.AlchemyLocale?.sourceText(els.v2NoticeBar) ?? els.v2NoticeBar?.textContent) === loadingNotice) updateV2Notice("");
   } catch (error) {
     v2State.loaded = false;
     if (els.v2HealthState) els.v2HealthState.textContent = "离线";
@@ -10790,7 +10771,6 @@ async function initV2({ silent = true, force = false } = {}) {
   } finally {
     v2State.loading = false;
     toggleV2Loading(false);
-    if (showPageOverlay) setMobilePageLoading(false);
   }
 }
 
@@ -11164,6 +11144,7 @@ async function loadV2TemplatePage({ reset = false, refreshIndex = false, silent 
       page = await loadV2TemplatePageData({ cursor, facet }, { allowPrefetchReuse: !reset });
     }
     if (sequence !== v2State.templatePageSequence) return false;
+    v2State.templateBootstrap = "";
     applyV2TemplatePage(page, { reset });
     pageLoaded = true;
     scheduleV2TemplatePrefetch();
@@ -11172,12 +11153,15 @@ async function loadV2TemplatePage({ reset = false, refreshIndex = false, silent 
     }
     return true;
   } catch (error) {
-    if (sequence === v2State.templatePageSequence) updateV2Notice(`案例加载失败：${friendlyError(error)}`, "error");
+    if (sequence === v2State.templatePageSequence) {
+      if (!v2State.visibleTemplates.length) v2State.templateBootstrap = "failed";
+      updateV2Notice(`案例加载失败：${friendlyError(error)}`, "error");
+    }
     return false;
   } finally {
     if (sequence === v2State.templatePageSequence) {
       v2State.templateLoadingMore = false;
-      if (pageLoaded || !reset) {
+      if (pageLoaded || !reset || v2State.templateBootstrap === "failed") {
         renderV2CaseFacets();
         renderV2Templates(v2State.visibleTemplates);
       }
@@ -11403,9 +11387,24 @@ function renderV2Templates(templates) {
   if (templates.length === 0) {
     const empty = document.createElement("p");
     empty.className = "empty-v2-message";
-    empty.textContent = v2State.caseSearchQuery
-      ? `没有匹配“${v2State.caseSearchQuery}”的案例。`
-      : "暂无案例数据。";
+    if (v2State.templateBootstrap === "loading") {
+      empty.setAttribute("role", "status");
+      empty.textContent = "正在加载";
+    } else if (v2State.templateBootstrap === "failed") {
+      const retry = document.createElement("button");
+      retry.type = "button";
+      retry.className = "button secondary";
+      retry.textContent = "重试";
+      retry.addEventListener("click", () => {
+        retry.disabled = true;
+        loadV2TemplatePage({ reset: true, refreshIndex: true });
+      });
+      empty.appendChild(retry);
+    } else {
+      empty.textContent = v2State.caseSearchQuery
+        ? `没有匹配“${v2State.caseSearchQuery}”的案例。`
+        : "暂无案例数据。";
+    }
     els.v2TemplateGrid.appendChild(empty);
     return;
   }
@@ -13374,6 +13373,7 @@ function resetV2SessionState() {
 }
 
 function toggleV2Loading(isLoading) {
+  isLoading = isLoading || v2State.loading || els.v2SearchThinking?.hidden === false;
   [els.v2RefreshBtn, els.v2SeedSyncBtn, els.v2RemoteSyncBtn, els.v2TemplateSearchBtn, els.v2RunBtn, els.v2RefreshHistoryBtn]
     .filter(Boolean)
     .forEach((button) => {
