@@ -121,6 +121,19 @@ def query_image(encoded: str) -> Image.Image:
     return decode_image(data)
 
 
+def color_grid(image: Image.Image) -> np.ndarray:
+    """Keep absolute color by position, lost in the normalized histogram and edge tiles."""
+    return np.asarray(image.resize((16, 16), Image.Resampling.BILINEAR), dtype=np.uint8)
+
+
+def matches_colors(query: np.ndarray, sample: np.ndarray) -> bool:
+    # Accept small recompression errors, not just the same palette. Require
+    # both global and local agreement, with enough contrast to be distinctive.
+    error = query.astype(np.float32) - sample
+    return bool(np.abs(error).max() <= 16 and np.mean(error ** 2) <= 2.55 ** 2
+                and np.mean(sample.var(axis=(0, 1))) >= 8 ** 2)
+
+
 def appearance(image: Image.Image) -> tuple[np.ndarray, set[str]]:
     """Whole-frame palette and spatial ink distribution complement CLIP's center crop."""
     frame = image.resize((64, 64), Image.Resampling.BILINEAR)

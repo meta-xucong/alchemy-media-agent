@@ -26,6 +26,7 @@ from app.services.structured_templates import DATA_DIR
 logger = logging.getLogger(__name__)
 INDEX = "case_search_v2.npz"
 FORMAT = "clip-minilm-appearance-v2"
+_SAME_SPATIAL = .999
 
 # Independent zero-shot decisions on the actual sample. Opposing prompts are
 # scored in pairs, so scene type cannot force the font, composition or light.
@@ -97,6 +98,7 @@ class Sample:
     clear_grid: bool = False
     subjects: frozenset[str] = frozenset()
     title_fit: float = 0.
+    frame: np.ndarray | None = None
 
 
 class _LegacyIndex(ValueError):
@@ -110,6 +112,11 @@ def read_samples(path):
         if str(arrays["version"]) != FORMAT:
             raise ValueError("Wrong discovery format")
         keys = arrays["keys"]
+        # Optional v2 column. Existing managed indexes remain readable until
+        # the next refresh can backfill colors from the published originals.
+        frames = arrays["frames"] if "frames" in arrays else None
+        if frames is not None and (frames.shape != (len(keys), 16, 16, 3) or frames.dtype != np.uint8):
+            raise ValueError("Bad sample colors")
         columns = [arrays[k] for k in ("signatures", "digests", "tags", "grids", "clear_grids", "subjects", "title_fit")]
         if not np.isfinite(columns[-1]).all() or len(set(keys)) != len(keys):
             raise ValueError("Invalid sample evidence")
@@ -119,8 +126,10 @@ def read_samples(path):
             if values.shape != (len(keys), width) or not np.isfinite(values).all():
                 raise ValueError("Bad search vector")
         return {str(key): Sample(str(sig), str(digest), frozenset(str(tags).split()), v, t, a,
-                                 str(grid), bool(clear), frozenset(str(subjects).split("|")) - {""}, float(fit))
-                for key, sig, digest, tags, grid, clear, subjects, fit, v, t, a in zip(keys, *columns, *features, strict=True)}
+                                 str(grid), bool(clear), frozenset(str(subjects).split("|")) - {""}, float(fit),
+                                 frames[i] if frames is not None else None)
+                for i, (key, sig, digest, tags, grid, clear, subjects, fit, v, t, a)
+                in enumerate(zip(keys, *columns, *features, strict=True))}
 
 
 def published_index():
@@ -176,6 +185,7 @@ def build_index(cases, read_photo, output, *, require_models=True, progress=None
         previous = {}
     seen = {}
     pending = []
+    backfilled = False
     labels = vectors.encode_text([text for pair in PROBES.values() for text in pair], labels=True)
     if require_models and labels is None:
         raise RuntimeError("Install the local search encoders before building the index")
@@ -189,6 +199,11 @@ def build_index(cases, read_photo, output, *, require_models=True, progress=None
         sig, digest = fingerprint(case), hashlib.sha256(data).hexdigest()
         old = previous.get(key)
         if old and old.signature == sig and old.digest == digest and (not require_models or (old.text.any() and old.vision.any())):
+            if old.frame is None:
+                frame = (seen[digest].frame if digest in seen
+                         else vectors.color_grid(vectors.decode_image(data, sample=True)))
+                old = replace(old, frame=frame)
+                backfilled = True
             rows[key] = old
             seen[digest] = old
             continue
@@ -196,8 +211,10 @@ def build_index(cases, read_photo, output, *, require_models=True, progress=None
             visual = seen[digest]
             tags, clip, appearance = visual.tags, visual.vision, visual.appearance
             grid, clear = visual.grid, visual.clear_grid
+            frame = visual.frame
         else:
             image = vectors.decode_image(data, sample=True)
+            frame = vectors.color_grid(image)
             appearance, tags = vectors.appearance(image)
             grid, clear = evidence.grid_geometry(image)
             clip = vectors.encode_vision(image)
@@ -207,7 +224,7 @@ def build_index(cases, read_photo, output, *, require_models=True, progress=None
                 clip = np.zeros(512, dtype=np.float32)
             tags.update(_classify(clip, labels))
         seen[digest] = rows[key] = Sample(sig, digest, frozenset(tags), clip, np.zeros(384, np.float32),
-                                          appearance, grid, clear)
+                                          appearance, grid, clear, frame=frame)
         terms = [case.title, translations().get(case.title, ""), *(VISUAL[t] for t in sorted(tags)), case.summary[:220]]
         pending.append((key, " ".join(terms)))
         if progress and len(pending) % 100 == 0:
@@ -224,7 +241,7 @@ def build_index(cases, read_photo, output, *, require_models=True, progress=None
     if not rows:
         raise ValueError("Empty case index")
     changed = bool(pending) or rows.keys() != previous.keys()
-    if not changed and baseline == output:
+    if not changed and not backfilled and baseline == output:
         return len(rows), 0
     # Scores depend on the comparison population, including removed cases.
     # Never recalibrate an unchanged bundle on export. For a mixed refresh,
@@ -246,6 +263,7 @@ def build_index(cases, read_photo, output, *, require_models=True, progress=None
                                 digests=[r.digest for r in rows.values()], tags=[" ".join(sorted(r.tags)) for r in rows.values()],
                                 grids=[r.grid for r in rows.values()],
                                 clear_grids=[r.clear_grid for r in rows.values()],
+                                frames=np.stack([r.frame for r in rows.values()]),
                                 subjects=["|".join(sorted(r.subjects)) for r in rows.values()],
                                 title_fit=[r.title_fit for r in rows.values()],
                                 **{k: np.asarray([getattr(r, k) for r in rows.values()], dtype=np.float16)
@@ -343,7 +361,7 @@ class Discovery:
     def _same_design(spatial, content):
         # Near-identical whole-frame palette AND edge layout, corroborated
         # by CLIP. A similar subject alone is not a duplicate.
-        return (spatial >= .999) & (content >= .95)
+        return (spatial >= _SAME_SPATIAL) & (content >= .95)
 
     def variants(self, first, eligible):
         """Keep the alternative template IDs for the leading image without duplicating cards."""
@@ -372,8 +390,37 @@ class Discovery:
                     break
         return output
 
+    def _published_copy(self, image, spatial):
+        """Only reuse an indexed vector for a single unambiguous design."""
+        scores = self.spatial @ spatial
+        nearby = np.flatnonzero(scores >= _SAME_SPATIAL)
+        if not len(nearby):
+            return None
+        colors = vectors.color_grid(image)
+        hits = []
+        for i in nearby:
+            sample = self.assets[self.ids[i]]
+            if sample.frame is None:
+                return None
+            if vectors.matches_colors(colors, sample.frame):
+                hits.append(i)
+        if not hits:
+            return None
+        best = min(hits, key=lambda i: (-scores[i], self.ids[i] in self.conflicts, self.ids[i]))
+        row = self.assets[self.ids[best]]
+        for i in hits:
+            other = self.assets[self.ids[i]]
+            if other.digest != row.digest and not self._same_design(
+                    other.appearance @ row.appearance, other.vision @ row.vision):
+                return None
+        return row
+
     def neighbors(self, request, eligible):
         anchor = request.similar_case_id
+        if not self.ids:
+            if request.image_base64:
+                vectors.query_image(request.image_base64)  # still validate the upload
+            return []
         if anchor:
             if anchor not in self.assets:
                 return []
@@ -383,9 +430,12 @@ class Discovery:
             # Neither the request bitmap nor its vector enters any cache.
             image = vectors.query_image(request.image_base64)
             spatial, _ = vectors.appearance(image)
-            visual = _encode(vectors.encode_vision, image)
-        if not self.ids:
-            return []
+            copy = self._published_copy(image, spatial)
+            if copy is not None:
+                # Unlike an ID search, the matched card remains selectable.
+                visual, spatial = copy.vision, copy.appearance
+            else:
+                visual = _encode(vectors.encode_vision, image)
         scores = self.spatial @ spatial
         if visual is not None and visual.any():
             content = self.vision @ visual
