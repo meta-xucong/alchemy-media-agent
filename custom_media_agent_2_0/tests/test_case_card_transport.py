@@ -7,6 +7,8 @@ import pytest
 
 import app.main as main
 from app.services import case_assets
+from app.services import case_thumbnail_prewarm as warm
+from app.workers import resource_sync_worker as worker
 
 
 def webp(size):
@@ -59,3 +61,43 @@ def test_small_or_bad_grids_and_unwritable_cache(tmp_path, monkeypatch):
     monkeypatch.setattr(case_assets, "write_case_media_atomically", blocked)
     source = webp((900, 600))
     assert len(case_assets.card_thumbnail(source)) < len(source)
+
+
+def test_existing_grid_worker_warms_only_displayed_derivatives(tmp_path, monkeypatch):
+    settings = SimpleNamespace(storage_dir=tmp_path, case_thumbnail_dir=tmp_path / "cards")
+    monkeypatch.setattr(case_assets, "settings", settings)
+    monkeypatch.setattr(worker, "settings", settings)
+    monkeypatch.setattr(warm, "bootstrap_v2_repository", lambda **kw: None)
+    monkeypatch.setattr(warm, "_template_asset_paths", lambda **kw: ["example"])
+    monkeypatch.setattr(warm.repository, "list_cases", lambda **kw: ["example"])
+    regular = webp((600, 400))
+    monkeypatch.setattr(warm, "read_case_thumbnail", lambda *a, **kw: (regular, "image/webp"))
+    requests = []
+
+    def local_file(storage, version, source_id, variant):
+        assert storage == tmp_path and version == "current"
+        requests.append((source_id, variant))
+        return tmp_path / str(source_id)
+
+    from app.services import structured_case_gallery as gallery
+    monkeypatch.setattr(gallery, "reference_payload", lambda storage: {
+        "media_version": "current", "cases": [
+            {"source_id": 101, "media": {"sample": {"grid_url": "sample-grid"}}},
+            {"source_id": 305, "media": {"grid_url": "grid"}},
+            {"source_id": 345, "media": None},
+        ]})
+    monkeypatch.setattr(gallery, "media_file", local_file)
+    for key in (101, 305):
+        (tmp_path / str(key)).write_bytes(webp((600, 600)))
+
+    worker._prewarm("preview", 0)
+    assert not requests and not settings.case_thumbnail_dir.exists()
+    worker._prewarm("grid", 1)
+    assert not requests and len(list(settings.case_thumbnail_dir.rglob("*.webp"))) == 1
+    worker._prewarm("grid", 0)
+    assert requests == [(101, "sample-grid"), (305, "grid")]
+    assert len(list(settings.case_thumbnail_dir.rglob("*.webp"))) == 3
+    monkeypatch.setattr(case_assets.Image, "open", lambda *a, **kw: pytest.fail("unexpected re-encoding"))
+    assert len(case_assets.card_thumbnail(regular)) < len(regular)
+    for key in (101, 305):
+        assert case_assets.card_thumbnail((tmp_path / str(key)).read_bytes())

@@ -10,7 +10,7 @@ import time
 from app.config import PROJECT_ROOT, ensure_runtime_dirs, settings
 from app.providers.evolinkai import EVOLINKAI_PROVIDER_ID
 from app.services.bootstrap import bootstrap_v2_repository
-from app.services.case_thumbnail_prewarm import prewarm_case_thumbnails
+from app.services.case_thumbnail_prewarm import prewarm_case_thumbnails, prewarm_structured_cards
 from app.services.resource_sync import describe_sync_error, sync_resource_provider
 
 
@@ -39,6 +39,17 @@ def refresh_case_discovery(result) -> str:
     return "updated"
 
 
+def _prewarm(variant: str, limit: int) -> dict:
+    limit = max(0, limit)
+    result = prewarm_case_thumbnails(variant=variant, limit=limit)
+    payload = result.as_dict()
+    if variant == "grid" and (not limit or result.attempted < limit):
+        payload["structured_attempted"] = prewarm_structured_cards(
+            settings.storage_dir, limit=limit - result.attempted if limit else 0,
+        )
+    return payload
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Run the Custom Media Agent 2.0 provider sync worker.")
     parser.add_argument("--provider-id", default=EVOLINKAI_PROVIDER_ID)
@@ -57,8 +68,8 @@ def main() -> None:
     while True:
         try:
             if args.prewarm_only:
-                prewarm = prewarm_case_thumbnails(variant=args.prewarm_variant, limit=max(0, args.prewarm_limit))
-                print({"provider_id": args.provider_id, "status": "prewarmed", "thumbnail_prewarm": prewarm.as_dict()}, flush=True)
+                prewarm = _prewarm(args.prewarm_variant, args.prewarm_limit)
+                print({"provider_id": args.provider_id, "status": "prewarmed", "thumbnail_prewarm": prewarm}, flush=True)
                 if args.once:
                     return
                 time.sleep(max(60, args.interval_minutes * 60))
@@ -68,8 +79,7 @@ def main() -> None:
             discovery = refresh_case_discovery(result)
             prewarm_payload = None
             if result.status == "completed" and settings.case_thumbnail_prewarm_enabled and not args.skip_prewarm:
-                prewarm = prewarm_case_thumbnails(variant=args.prewarm_variant, limit=max(0, args.prewarm_limit))
-                prewarm_payload = prewarm.as_dict()
+                prewarm_payload = _prewarm(args.prewarm_variant, args.prewarm_limit)
             print(
                 {
                     "provider_id": result.provider_id,
