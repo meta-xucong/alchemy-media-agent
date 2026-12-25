@@ -16,7 +16,7 @@ for (const file of ["static/app.js", "mobile_static/mobile.js"]) {
     const paused = [], requests = [];
     const ctx = vm.createContext({
       v2State: { templatePageSequence: 0, caseSearchQuery: "coffee" },
-      v2StructuredLibrary: { setLegacyLoading: value => paused.push(value) },
+      v2StructuredLibrary: { setLegacyLoading: (value, search) => paused.push([value, Boolean(search)]) },
       v2Request: () => new Promise((resolve, reject) => requests.push({ resolve, reject })),
       updateV2Notice() {}, friendlyError: String,
     });
@@ -25,10 +25,10 @@ for (const file of ["static/app.js", "mobile_static/mobile.js"]) {
     const last = ctx.loadV2TemplatePage({ reset: true });
     requests[0].resolve({ cases: [] });
     assert.equal(await first, false);
-    assert.deepEqual(paused, [true, true]);
+    assert.deepEqual(paused, [[true,true], [true,true]]);
     requests[1].reject(new Error("offline"));
     assert.equal(await last, false);
-    assert.deepEqual(paused, [true, true, false]);
+    assert.deepEqual(paused, [[true,true], [true,true], [false,false]]);
   });
 
   test(file + " reads the next search page with the same query, and restarts a stale cursor", async () => {

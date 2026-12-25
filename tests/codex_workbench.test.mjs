@@ -9,23 +9,45 @@ const styles = new Map([["M001", {}], ["M002", {}]]);
 const limits = { maxSelectedStyles: 8, maxImagesPerStyle: 4, maxTotalImages: 12 };
 const hostCode = await readFile(new URL("../services/alchemy_codex_local_adapter/workbench_panel_host.js", import.meta.url), "utf8");
 
-function panelHost(capabilities, messageError) {
+function panelHost(capabilities, messageError, catalog) {
   const requests = [];
   let receive;
   const parent = { postMessage(request) {
     requests.push(JSON.parse(JSON.stringify(request)));
     if (request.id == null) return;
-    const result = request.method === "ui/initialize" ? { hostCapabilities: capabilities } : {};
+    const result = request.method === "ui/initialize" ? { hostCapabilities: capabilities }
+      : request.method === "tools/call" ? catalog(request.params.arguments) : {};
     const reply = request.method === "ui/message" && messageError
       ? { error: { code: -32603, message: messageError } } : { result };
     queueMicrotask(() => receive({ source: parent, data: { jsonrpc: "2.0", id: request.id, ...reply } }));
   } };
   const panel = runInNewContext(hostCode + "\nconnectWorkbenchPanel({})", {
     window: { parent, addEventListener(_event, listener) { receive = listener; } },
-    setTimeout, clearTimeout, Response,
+    setTimeout, clearTimeout, Response, AbortSignal,
   });
   return { panel, requests };
 }
+
+test("an abandoned tile never holds a new panel search or continues collecting", async () => {
+  const sent = [];
+  const { panel } = panelHost({ message: { text: {} }, experimental: { "openai/message": {} } }, null, args => {
+    sent.push(JSON.parse(JSON.stringify(args)));
+    const reply = args.grid === "tile" ? { pending: true } : { ok: true };
+    return { content: [{ type: "text", text: JSON.stringify(reply) }] };
+  });
+  const tile = "/api/v2/case-thumbnails/grid/images/poster/file.jpg";
+  const controller = new AbortController();
+  const pending = panel.request(tile, undefined, { grid: "tile", signal: controller.signal });
+  await new Promise(resolve => setImmediate(resolve));
+  controller.abort();
+  await assert.rejects(pending, { name: "AbortError" });
+  const path = "/api/v2/prompt-cases/search";
+  const body = { query_text: "", similar_case_id: "test" };
+  await panel.request(path, body);
+  await panel.request(tile, undefined, { grid: "lead" });
+  await new Promise(resolve => setTimeout(resolve, 80));
+  assert.deepEqual(sent, [{ path: tile, grid: "tile" }, { path, body }, { path: tile, grid: "lead" }]);
+});
 
 test("the desktop bridge stages editable text in the active draft", async () => {
   const { panel, requests } = panelHost({ message: { text: {} }, experimental: { "openai/message": {} } });

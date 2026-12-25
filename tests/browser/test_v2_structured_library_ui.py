@@ -308,20 +308,23 @@ def test_v2_thumbnail_priority_across_queries_and_tabs(browser, surface):
             window.tab = name => document.querySelector('#v2-library-tab-' + name).click();
             window.lib = mountV2StructuredLibrary(document.querySelector('main'), {
                 thumbnailConcurrency: slots, getSelected: () => picked,
+                onSearchDemand: needed => { window.searchDemand = needed; },
                 select: row => { window.picked = row.case_id; },
                 loadReferences: () => new Promise(resolve => {
                     window.releaseIndex = () => resolve({cases: [{source_id: 101,
                         media: {sample: {grid_url: gallery + 'first.webp'}}}]});
                 }),
                 searchPage: async ({query_text: q}) => {
+                    if (q === 'fail') throw Error('offline');
+                    if (q === 'empty') return {cases: [], total: 0};
                     const cases = Array.from({length: 30}, (_, i) => ({...fixture,
                         case_id: 'case_' + q + i, preview_url: fixture.preview_url.replace('fixture', q + i)}));
                     if (q === 'mixed') cases.unshift({case_id:'case_structured_101', title:'First'});
                     return {cases, total: cases.length};
                 },
                 // A panel read already sent to the host can finish even after cancellation.
-                resolveMedia: (path, {signal}) => new Promise(resolve => {
-                    reads.push({path, signal, finish: () => resolve({url})});
+                resolveMedia: (path, {signal, searchLead}) => new Promise(resolve => {
+                    reads.push({path, signal, searchLead, finish: () => resolve({url})});
                 }),
             });
             tab('all');
@@ -329,6 +332,7 @@ def test_v2_thumbnail_priority_across_queries_and_tabs(browser, surface):
         }""", {"slots": slots, "fixture": LEGACY, "gallery": GALLERY,
                "url": "data:image/jpeg;base64," + base64.b64encode(PREVIEW_FIXTURE.read_bytes()).decode()})
         page.wait_for_function("reads.length > 0")
+        assert page.evaluate("searchDemand")
         page.evaluate("settle()")
         assert page.evaluate("reads.map(x => x.path)") == [GRID.replace("fixture", f"old{i}") for i in range(slots)]
         page.evaluate("lib.search('mixed')")
@@ -344,10 +348,13 @@ def test_v2_thumbnail_priority_across_queries_and_tabs(browser, surface):
         page.evaluate("releaseIndex()")
         page.wait_for_function("n => reads.length === 2*n", arg=slots)
         assert page.evaluate("reads.at(-1).path") == GALLERY + "first.webp"
+        assert page.evaluate("reads.filter(x => !x.signal.aborted && x.searchLead).map(x => x.path)") == [
+            GALLERY + "first.webp"]
         page.evaluate("reads.at(-1).finish()")
         expect(page.locator(".sv2-discovery .sv2-visual img").first).to_be_visible()
         page.wait_for_function("n => reads.length > 2*n", arg=slots)
         page.evaluate("tab('legacy')")
+        assert not page.evaluate("searchDemand")
         assert page.evaluate("n => reads.every((x,i) => i === n || x.signal.aborted)", 2 * slots - 1)
         page.evaluate("reads.forEach(x => x.finish())")
         page.evaluate("settle()")
@@ -362,6 +369,10 @@ def test_v2_thumbnail_priority_across_queries_and_tabs(browser, surface):
         assert page.evaluate("reads.every(x => !x.path.includes('preview/'))")
         page.locator('[data-discovery-choice="case_mixed29"]').click()
         assert page.evaluate("picked") == "case_mixed29"
+        for query in ("empty", "fail", ""):
+            page.evaluate("query => lib.search(query)", query)
+            assert not page.evaluate("searchDemand")
+            assert page.evaluate("picked") == "case_mixed29"
     finally:
         page.close()
 

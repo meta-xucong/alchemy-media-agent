@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
+from threading import Event
 from urllib.error import HTTPError, URLError
 import unittest
 from unittest.mock import patch
@@ -195,6 +196,81 @@ class WorkbenchMediaTests(unittest.TestCase):
         fetched = request.call_args.args[0]
         self.assertEqual(fetched.full_url, "https://alchemy.example" + path)
         self.assertIsNone(fetched.get_header("Authorization"))
+
+    def test_serial_panel_can_search_and_read_a_lead_while_an_old_tile_is_stalled(self):
+        old = "/api/v2/case-thumbnails/grid/images/test/old.jpg"
+        lead = "/api/v2/structured-templates/media/0123456789abcdef/305/sample-grid"
+        held, finished = Event(), Event()
+
+        def open_image(request, *, timeout):
+            if request.full_url.endswith(old):
+                held.wait(2)
+                finished.set()
+            return MediaResponse(WEBP, "image/webp")
+
+        with patch.object(self.opener, "open", side_effect=open_image) as opened, \
+                patch.object(self.tools, "_request", return_value={"cases": []}) as query:
+            tile = {"path": old, "grid": "tile"}
+            try:
+                self.assertEqual(read_panel_catalog(self.tools, tile), {"pending": True})
+                self.assertEqual(read_panel_catalog(self.tools, tile), {"pending": True})
+                search = {"path": "/api/v2/prompt-cases/search", "body": {
+                    "query_text": "", "library": "all", "similar_case_id": "case_structured_101"}}
+                self.assertEqual(read_panel_catalog(self.tools, search), {"cases": []})
+                query.assert_called_once()
+                result = read_panel_catalog(self.tools, {"path": lead, "grid": "lead"})
+                self.assertEqual(base64.b64decode(result["image_base64"]), WEBP)
+                self.assertFalse(finished.is_set())
+            finally:
+                held.set()
+            self.assertTrue(finished.wait(1))
+            self.assertEqual(read_panel_catalog(self.tools, {**tile, "grid": "lead"})["mime_type"], "image/webp")
+            self.assertEqual(opened.call_count, 2)
+
+    def test_panel_grid_handoff_is_bounded_and_scoped_to_the_same_account_and_site(self):
+        path = "/api/v2/case-thumbnails/grid/images/test/one.jpg"
+        tile = {"path": path, "grid": "tile"}
+        lead = {"path": path, "grid": "lead"}
+        other = VersionedTools("https://alchemy.example", "other-key", opener=self.opener)
+        site = VersionedTools("https://other.example", "test-key", opener=self.opener)
+        release = Event()
+
+        def open_image(request, *, timeout):
+            if request.get_header("Authorization") == "Bearer test-key" and request.host == "alchemy.example":
+                release.wait(2)
+            return MediaResponse(WEBP, "image/webp")
+
+        with patch.object(self.opener, "open", side_effect=open_image) as opened:
+            try:
+                self.assertEqual(read_panel_catalog(self.tools, tile), {"pending": True})
+                self.assertEqual(read_panel_catalog(other, tile), {"pending": True, "busy": True})
+                self.assertEqual(read_panel_catalog(other, lead)["mime_type"], "image/webp")
+                self.assertEqual(read_panel_catalog(site, lead)["mime_type"], "image/webp")
+            finally:
+                release.set()
+            self.assertEqual(read_panel_catalog(self.tools, lead)["mime_type"], "image/webp")
+            self.assertEqual(opened.call_count, 3)
+
+    def test_panel_cooperative_reads_only_allow_v2_grid_images(self):
+        for path in ["/api/v2/case-thumbnails/preview/images/poster/demo.jpg",
+                     "/api/v2/structured-templates/media/0123456789abcdef/1/original",
+                     "/api/v2/structured-templates/media/0123456789abcdef/1/preview",
+                     "/api/v2/case-thumbnails/grid/images/poster/..",
+                     "/api/v2/prompt-cases/search", "/api/access/capabilities",
+                     "/static/lab-style-samples/M004-0123456789ab.webp"]:
+            with self.subTest(path=path), self.assertRaises(VersionedToolError):
+                read_panel_catalog(self.tools, {"path": path, "grid": "tile"})
+        self.assertEqual(self.opener.requests, [])
+
+    def test_bad_grid_does_not_leave_a_poisoned_future(self):
+        lead = {"path": "/api/v2/structured-templates/media/0123456789abcdef/51/grid", "grid": "lead"}
+        with patch.object(self.opener, "open", side_effect=[
+            MediaResponse(b"", "image/webp"), MediaResponse(WEBP, "image/webp"),
+        ]) as opened:
+            with self.assertRaises(VersionedToolError):
+                read_panel_catalog(self.tools, lead)
+            self.assertEqual(read_panel_catalog(self.tools, lead)["mime_type"], "image/webp")
+            self.assertEqual(opened.call_count, 2)
 
     def test_workbench_panel_forwards_native_lab_semantic_search(self):
         path = "/api/lab/rare-style-explorer/styles/search"

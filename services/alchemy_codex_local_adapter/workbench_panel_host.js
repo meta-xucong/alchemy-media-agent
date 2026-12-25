@@ -4,9 +4,8 @@ function connectWorkbenchPanel(samples) {
 
   window.addEventListener("message", ({ source, data }) => {
     if (source !== window.parent || data?.jsonrpc !== "2.0" || !pending.has(data.id)) return;
-    const { method, resolve, reject, timeout } = pending.get(data.id);
-    pending.delete(data.id);
-    clearTimeout(timeout);
+    const { method, resolve, reject, cleanup } = pending.get(data.id);
+    cleanup();
     if (data.error) {
       const unavailable = method === "ui/message" && /^the composer is unavailable\.?$/i.test(data.error.message);
       reject(new Error(unavailable
@@ -17,16 +16,55 @@ function connectWorkbenchPanel(samples) {
     }
   });
 
-  function call(method, params) {
+  function call(method, params, signal) {
     return new Promise((resolve, reject) => {
+      signal?.throwIfAborted();
       const id = ++sequence;
-      const timeout = setTimeout(() => {
+      function cleanup() {
         pending.delete(id);
+        clearTimeout(timeout);
+        signal?.removeEventListener("abort", cancel);
+      }
+      function cancel() {
+        cleanup();
+        reject(signal.reason);
+      }
+      const timeout = setTimeout(() => {
+        cleanup();
         reject(new Error("Codex 桌面端响应超时。"));
       }, 25000);
-      pending.set(id, { method, resolve, reject, timeout });
+      pending.set(id, { method, resolve, reject, cleanup });
+      signal?.addEventListener("abort", cancel, { once: true });
       window.parent.postMessage({ jsonrpc: "2.0", id, method, params }, "*");
     });
+  }
+
+  // A serial host cannot accept a search until the previous tool returns.
+  // For slow grids, collect the same local read later and yield to user input.
+  async function catalog(args, signal) {
+    let delay = 40;
+    for (;;) {
+      const result = await call("tools/call", { name: "alchemy_workbench_catalog", arguments: args }, signal);
+      const record = result?.content?.find((entry) => entry.type === "text");
+      if (!record) throw new Error("无法读取此目录，请检查 Alchemy API Key。");
+      const payload = JSON.parse(record.text);
+      if (result.isError) {
+        const error = new Error("无法读取此目录，请检查 Alchemy API Key。");
+        error.status = payload.http_status;
+        throw error;
+      }
+      if (!args.grid || payload.pending !== true) return Response.json(payload);
+      await new Promise(resolve => {
+        const timer = setTimeout(done, delay);
+        function done() {
+          clearTimeout(timer);
+          signal.removeEventListener("abort", done);
+          resolve();
+        }
+        signal.addEventListener("abort", done, { once: true });
+      });
+      if (args.grid !== "lead" || payload.busy) delay = Math.min(delay * 2, 240);
+    }
   }
 
   const ready = (async () => {
@@ -49,19 +87,15 @@ function connectWorkbenchPanel(samples) {
       await ready;
       return call("ui/open-link", { url });
     },
-    async request(path, body) {
+    async request(path, body, { signal, grid } = {}) {
       await ready;
       const args = body ? { path, body } : { path };
-      const result = await call("tools/call", { name: "alchemy_workbench_catalog", arguments: args });
-      const record = result?.content?.find((entry) => entry.type === "text");
-      if (!record) throw new Error("无法读取此目录，请检查 Alchemy API Key。");
-      const payload = JSON.parse(record.text);
-      if (result.isError) {
-        const error = new Error("无法读取此目录，请检查 Alchemy API Key。");
-        error.status = payload.http_status;
-        throw error;
+      if (grid) {
+        args.grid = grid;
+        const deadline = AbortSignal.timeout(25000);
+        signal = signal ? AbortSignal.any([signal, deadline]) : deadline;
       }
-      return Response.json(payload);
+      return catalog(args, signal);
     },
     async stageDraft(text) {
       await ready;

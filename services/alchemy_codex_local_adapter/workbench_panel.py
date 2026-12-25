@@ -2,10 +2,13 @@
 from __future__ import annotations
 
 import base64
+from concurrent.futures import ThreadPoolExecutor, wait
+from hashlib import sha256
 from importlib.resources import files
 import json
 import re
 from pathlib import Path
+from time import monotonic
 from urllib.error import HTTPError, URLError
 from urllib.request import Request
 
@@ -20,7 +23,8 @@ CATALOG_TOOL = {
     "description": "Read available products, V2 cases, LAB styles or recent V3 basic projects.",
     "inputSchema": {
         "type": "object",
-        "properties": {"path": {"type": "string", "maxLength": 2048}, "body": {"type": "object"}},
+        "properties": {"path": {"type": "string", "maxLength": 2048}, "body": {"type": "object"},
+                       "grid": {"type": "string", "enum": ["lead", "tile"]}},
         "required": ["path"],
         "additionalProperties": False,
     },
@@ -49,6 +53,13 @@ def read_panel_catalog(client: VersionedTools, args: dict):
     body = args.get("body")
     if not isinstance(path, str) or len(path) > 2048:
         raise VersionedToolError("workbench_catalog_route_not_allowed", http_status=403)
+    if "grid" in args:
+        ordinary = (_THUMB_PATH.fullmatch(path) and path.startswith("/api/v2/case-thumbnails/grid/")
+                    and path.rsplit("/", 1)[1] not in {".", ".."})
+        structured = _STRUCTURED_MEDIA_PATH.fullmatch(path) and path.endswith(("/grid", "/sample-grid"))
+        if body is not None or args["grid"] not in ("lead", "tile") or not (ordinary or structured):
+            raise VersionedToolError("workbench_catalog_route_not_allowed", http_status=403)
+        return _panel_grids.read(client, path, lead=args["grid"] == "lead")
     if body is not None:
         query = body.get("query_text") if isinstance(body, dict) else None
         if path == _SEARCH_PATH and isinstance(query, str) and len(query) <= 500:
@@ -105,6 +116,44 @@ def _read_thumbnail(client: VersionedTools, path: str, *, authenticated: bool = 
     if kind not in {"image/webp", "image/png", "image/jpeg"} or not 0 < len(image) <= max_bytes:
         raise VersionedToolError("workbench_thumbnail_invalid")
     return {"mime_type": kind, "image_base64": base64.b64encode(image).decode("ascii")}
+
+
+class _GridReads:
+    """Only the serial stdio dispatcher owns the map. Workers do one image GET each."""
+
+    def __init__(self):
+        self.pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="v2-grid")
+        self.reads = {}
+
+    def read(self, client, path, *, lead):
+        # A discarded view stops collecting. Keep a bounded set of unclaimed
+        # replies for at most the panel call window, never a queue of old GETs.
+        now = monotonic()
+        key = (client.base_url, sha256(client._token.encode()).digest(), path)
+        for other, (started, future) in list(self.reads.items()):
+            if future.done() and now - started >= 25:
+                del self.reads[other]
+        if key not in self.reads:
+            running = sum(not f.done() for _, f in self.reads.values())
+            if running >= (2 if lead else 1):
+                return {"pending": True, "busy": True}
+            if len(self.reads) >= 6:
+                oldest_ready = next(k for k, (_, f) in self.reads.items() if f.done())
+                del self.reads[oldest_ready]
+            future = self.pool.submit(_read_thumbnail, client, path)
+            self.reads[key] = (now, future)
+        _, future = self.reads[key]
+        # A tile may become the next search lead. Collect it as soon as it is
+        # ready, yielding periodically so another query can supersede it.
+        if lead and not future.done():
+            wait([future], timeout=0.1)
+        if not future.done():
+            return {"pending": True}
+        del self.reads[key]
+        return future.result()
+
+
+_panel_grids = _GridReads()
 
 
 def workbench_resource() -> dict[str, str]:

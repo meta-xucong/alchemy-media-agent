@@ -63,8 +63,8 @@ let staging = false;
 let previewedStyleIds = null;
 const pageSize = 12;
 
-async function request(path, { body, authorize = true, signal } = {}) {
-  if (workbenchPanel) return workbenchPanel.request(path, body);
+async function request(path, { body, authorize = true, signal, grid } = {}) {
+  if (workbenchPanel) return workbenchPanel.request(path, body, { signal, grid });
   const headers = body ? { "Content-Type": "application/json" } : {};
   if (authorize) {
     if (!access) throw new Error("请从 Codex 重新连接工作台。");
@@ -102,8 +102,11 @@ const structuredLibrary = globalThis.mountV2StructuredLibrary?.(el("library"), {
   searchPage: (body) => api("/api/v2/prompt-cases/search", { body }),
   load: () => api("/api/v2/structured-templates"),
   loadReferences: () => api("/api/v2/structured-templates/references"),
-  async resolveMedia(path, { signal }) {
-    if (workbenchPanel) return { url: await readPanelImage(path), objectUrl: false };
+  async resolveMedia(path, { signal, preview, searchLead }) {
+    if (workbenchPanel) {
+      const grid = preview ? undefined : (searchLead ? "lead" : "tile");
+      return { url: await readPanelImage(path, { signal, grid }), objectUrl: false };
+    }
     const response = await request(path, { signal });
     const blob = await response.blob();
     if (!["image/webp", "image/jpeg", "image/png"].includes(blob.type)) throw new Error("Unexpected case gallery media type");
@@ -340,7 +343,7 @@ async function loadCatalog({ append = false, semantic = false } = {}) {
         catalog = [];
       }
       if (!body.cursor && sequence === catalogSequence && typeof structuredLibrary !== "undefined") {
-        structuredLibrary?.showRelated(result.related_cases);
+        structuredLibrary?.showRelated(result.related_cases, !result.cases?.length);
       }
       items = result.cases || [];
       cursor = result.next_cursor ?? null;
@@ -380,8 +383,8 @@ function make(tag, text = "") {
   return node;
 }
 
-async function readPanelImage(path) {
-  const { mime_type, image_base64 } = await api(path);
+async function readPanelImage(path, options) {
+  const { mime_type, image_base64 } = await api(path, options);
   return `data:${mime_type};base64,${image_base64}`;
 }
 
@@ -566,10 +569,11 @@ function renderCatalog() {
     });
     return card;
   }));
-  for (const image of el("catalog").querySelectorAll("img[data-thumbnail]")) {
+  for (const [index, image] of el("catalog").querySelectorAll("img[data-thumbnail]").entries()) {
     if (draft.product === "v2" && structuredLibrary) {
       image.loading = "eager";
       structuredLibrary.observeThumbnail(image.parentElement, image, image.dataset.thumbnail, {
+        searchLead: Boolean(v2CatalogQuery) && index === 0,
         onResult: loaded => { if (!loaded) image.replaceWith(makePlaceholder()); },
       });
     } else if (thumbnailObserver) thumbnailObserver.observe(image);

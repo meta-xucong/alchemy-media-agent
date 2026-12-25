@@ -105,7 +105,8 @@
   }
 
   function mountV2StructuredLibrary(root, {
-    load, loadReferences, searchPage, resolveMedia, select, getSelected, onLegacy, openSource, thumbnailConcurrency = 2,
+    load, loadReferences, searchPage, resolveMedia, select, getSelected, onLegacy, openSource, onSearchDemand,
+    thumbnailConcurrency = 2,
   }) {
     if (!root) return null;
     const tabs = root.querySelector("[data-v2-library-tabs]");
@@ -132,7 +133,7 @@
     const thumbnails = new Map();
     let loadingThumbnails = 0;
     let waitingForIndex = false;
-    let legacyLoading = false;
+    let legacyLoading = null;
     const thumbnailObserver = typeof IntersectionObserver === "function" ? new IntersectionObserver(entries => {
       for (const { target, isIntersecting } of entries) {
         const task = thumbnails.get(target);
@@ -142,7 +143,8 @@
     }) : null;
 
     function observeThumbnail(target, image, path, options = {}) {
-      thumbnails.set(target, { image, path, ...options, visible: !thumbnailObserver });
+      // Until the first observation, don't hand the search slot back to history.
+      thumbnails.set(target, { image, path, ...options, visible: thumbnailObserver ? undefined : true });
       if (thumbnailObserver) thumbnailObserver.observe(target);
       else queueMicrotask(pumpThumbnails);
     }
@@ -173,12 +175,18 @@
 
     function pumpThumbnails() {
       const visible = [];
+      let demand = (active === "all" && (current?.reading || current?.loading))
+        || (active === "structured" && searchState?.loading)
+        || (active === "legacy" && legacyLoading === "search");
       for (const [target, task] of thumbnails) {
-        if (!available || !task.visible || !target.isConnected || target.closest("[hidden]")
-            || (legacyLoading && legacy.contains(target))) {
+        const eligible = available && target.isConnected && !target.closest("[hidden]")
+          && !(legacyLoading && legacy.contains(target));
+        if (eligible && task.visible !== false && task.searchTile) demand = true;
+        if (!eligible || !task.visible) {
           task.controller?.abort();
         } else if (!task.controller) visible.push(target);
       }
+      onSearchDemand?.(available && Boolean(demand) && !root.closest("[hidden]"));
       visible.sort((a, b) => (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING) ? -1 : 1);
       let capacity = thumbnailConcurrency;
       for (const target of visible) {
@@ -201,7 +209,7 @@
       loadingThumbnails += 1;
       try {
         const path = typeof task.path === "function" ? task.path(references) : task.path;
-        const options = { signal, shouldContinue: task.shouldContinue };
+        const options = { signal, shouldContinue: task.shouldContinue, searchLead: task.searchLead, searchTile: task.searchTile };
         let loaded = await loadPhoto(task.image, path, options);
         if (!loaded && task.fallback && task.fallback !== path) {
           loaded = await loadPhoto(task.image, task.fallback, options);
@@ -218,11 +226,11 @@
       }
     }
 
-    async function loadPhoto(image, path, { signal, preview = false, shouldContinue }) {
+    async function loadPhoto(image, path, { signal, preview = false, shouldContinue, searchLead = false, searchTile = false }) {
       const expired = () => signal.aborted || !image.isConnected || shouldContinue?.() === false;
       if (!path || expired()) return false;
       try {
-        const source = await resolveMedia(path, { signal, preview });
+        const source = await resolveMedia(path, { signal, preview, searchLead, searchTile });
         if (expired()) {
           if (source.objectUrl) URL.revokeObjectURL(source.url);
           return false;
@@ -591,7 +599,7 @@
     }
 
     function render(append = false) {
-      if (!append) drawSuggestions(structuredSuggestions, searchState?.related);
+      if (!append) drawSuggestions(structuredSuggestions, searchState?.related, !searchState?.matches.length);
       filters.hidden = !catalog;
       more.hidden = true;
       if (!append) {
@@ -624,12 +632,15 @@
         const preview = card.firstElementChild;
         observeThumbnail(preview, preview.querySelector(".sv2-illustration"),
           sources => sources.get(item.source_id)?.media?.grid_url, {
+            searchTile: Boolean(searchState || facet.value),
+            searchLead: list.firstElementChild === card && Boolean(searchState || facet.value),
             onResult: loaded => { preview.dataset.illustrationState = loaded ? "ready" : "unavailable"; },
           });
       }
       more.disabled = Boolean(searchState?.loading);
       more.hidden = searchState ? !searchState.cursor && !searchState.failed : matches.length <= limit;
       if (!more.hidden) more.textContent = searchState?.failed ? "重新加载" : `加载更多（${limit}/${total}）`;
+      pumpThumbnails();
       refreshSelection();
     }
 
@@ -711,12 +722,16 @@
       next.hidden = true;
       clearGroup(hits);
       clearGroup(referencesPanel);
+      pumpThumbnails();
       try {
         const image_base64 = await searchImageBase64(photo);
         if (current !== pending || !available || active !== "all") return;
         await discover({ reference: { image_base64 } });
       } catch {
         if (current === pending) feedback.textContent = "请使用 20 MB 以内的 JPG、PNG 或 WebP 图片。";
+      } finally {
+        pending.reading = false;
+        pumpThumbnails();
       }
     });
 
@@ -740,8 +755,8 @@
       group.hidden = true;
     }
 
-    function drawSuggestions(group, rows) {
-      drawGroup(group, rows || [], "相关参考");
+    function drawSuggestions(group, rows, primary) {
+      drawGroup(group, rows || [], "相关参考", [], primary);
     }
 
     function discoveryChoice(row, signal) {
@@ -761,7 +776,7 @@
       return use;
     }
 
-    function drawGroup(group, rows, label, variants = []) {
+    function drawGroup(group, rows, label, variants = [], primary = true) {
       clearGroup(group);
       if (!rows.length) return;
       group.hidden = false;
@@ -821,6 +836,8 @@
           return media?.sample?.grid_url || media?.grid_url;
         };
         observeThumbnail(preview, image, isStructured ? samplePath : path("grid"), {
+          searchTile: true,
+          searchLead: primary && grid.firstElementChild === card,
           onResult: loaded => { if (!loaded) preview.append(element("span", "", "预览暂不可用")); },
         });
       }
@@ -845,8 +862,11 @@
       if (!append && !reference && !text && !visual_filters.length && scope.value === "all") {
         reset.hidden = true;
         feedback.textContent = help;
+        pumpThumbnails();
         return;
       }
+      state.loading = true;
+      pumpThumbnails();
       feedback.textContent = "搜索中";
       try {
         let page;
@@ -861,7 +881,7 @@
         state.cursor = page.next_cursor;
         const related = page.related_cases || [];
         drawGroup(hits, state.rows, "精确匹配");
-        drawGroup(referencesPanel, related, state.reference ? "相似设计" : "相关参考", page.first_match_variants);
+        drawGroup(referencesPanel, related, state.reference ? "相似设计" : "相关参考", page.first_match_variants, !state.rows.length);
         feedback.textContent = state.rows.length || (state.reference && related.length) ? ""
           : related.length ? "没有完全匹配的案例，以下设计可供参考。" : "没有匹配结果。";
         next.hidden = !state.cursor;
@@ -871,6 +891,9 @@
         if (current !== state) return;
         feedback.textContent = "搜索失败，请重试。";
         if (append) { current = previous; next.hidden = false; }
+      } finally {
+        state.loading = false;
+        pumpThumbnails();
       }
     }
     render();
@@ -879,12 +902,12 @@
       refreshSelection,
       observeThumbnail,
       clearThumbnails,
-      setLegacyLoading(value) {
-        legacyLoading = value;
+      setLegacyLoading(value, searching = false) {
+        legacyLoading = value ? (searching ? "search" : "browse") : null;
         pumpThumbnails();
       },
       addSimilar,
-      showRelated: rows => drawSuggestions(legacySuggestions, rows),
+      showRelated: (rows, primary = true) => drawSuggestions(legacySuggestions, rows, primary),
       relatedCards: () => ({ all: referencesPanel, structured: structuredSuggestions, legacy: legacySuggestions })[active]?.relatedCards || [],
       scope: () => active,
       isActive: () => available && active !== "legacy",

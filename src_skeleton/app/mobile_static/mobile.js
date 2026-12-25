@@ -1151,6 +1151,7 @@ function bindControls() {
     load: () => loadV2RequestWithTimeout("/structured-templates", v2TemplateBootstrapTimeoutMs),
     loadReferences: () => loadV2RequestWithTimeout("/structured-templates/references", v2TemplateBootstrapTimeoutMs),
     resolveMedia: (path, options) => resolveAuthenticatedMediaSource(v2MediaUrl(path), options),
+    onSearchDemand: reserveV2SearchSlot,
     select: (item) => selectV2Template(item.case_id, item),
     getSelected: () => v2State.selectedTemplateId,
     onLegacy: () => renderV2Templates(v2State.visibleTemplates),
@@ -11095,8 +11096,8 @@ function applyV2TemplateIndex(index) {
 }
 
 function applyV2TemplatePage(page, { reset = false } = {}) {
-  if (reset && typeof v2StructuredLibrary !== "undefined") v2StructuredLibrary?.showRelated(page?.related_cases);
   const items = page?.items || [];
+  if (reset && typeof v2StructuredLibrary !== "undefined") v2StructuredLibrary?.showRelated(page?.related_cases, !items.length);
   const nextTemplates = reset ? [] : [...v2State.templates];
   const seen = new Set(nextTemplates.map((item) => item.case_id));
   items.forEach((item) => {
@@ -11129,8 +11130,8 @@ async function loadV2TemplatePage({ reset = false, refreshIndex = false, silent 
   if (!reset && (v2State.templateLoadingMore || !v2State.templateHasMore)) return false;
   const sequence = ++v2State.templatePageSequence;
   const library = typeof v2StructuredLibrary !== "undefined" ? v2StructuredLibrary : null;
-  if (reset) library?.setLegacyLoading(true);
   const query = v2State.caseSearchQuery;
+  if (reset) library?.setLegacyLoading(true, Boolean(query));
   const facet = v2State.activeCaseFacet;
   const cursor = reset ? null : v2State.templateNextCursor;
   v2State.templateLoadingMore = true;
@@ -11431,6 +11432,7 @@ function renderV2Templates(templates) {
       preview.appendChild(image);
       if (library) {
         library.observeThumbnail(preview, image, thumbnailImageUrl, {
+          searchTile: isSearchMode, searchLead: isSearchMode && index === 0,
           shouldContinue, fallback: fullImageUrl,
           onResult: loaded => {
             if (!loaded) {
@@ -12926,9 +12928,24 @@ function protectedMediaAbortError() {
   return error;
 }
 
+let v2SearchSlotReserved = false;
+function reserveV2SearchSlot(needed) {
+  if (needed === v2SearchSlotReserved) return;
+  v2SearchSlotReserved = needed;
+  if (!needed) scheduleProtectedMediaFetches();
+}
+
 function scheduleProtectedMediaFetches() {
   while (protectedMediaActive < protectedMediaConcurrency && protectedMediaQueue.length) {
-    const visibleIndex = protectedMediaQueue.findIndex((entry) => !entry.preview);
+    // Use the next free slot. Never interrupt a reader or exceed the shared cap.
+    const leadIndex = protectedMediaQueue.findIndex((entry) => entry.leadWaiters > 0);
+    // Keep the last slot available during the handoff from old cards to a
+    // new result. The other slot continues to serve normal media in order.
+    const reserved = v2SearchSlotReserved && protectedMediaActive === protectedMediaConcurrency - 1;
+    const visibleIndex = leadIndex >= 0 ? leadIndex : protectedMediaQueue.findIndex(
+      (entry) => !entry.preview && (!reserved || entry.tileWaiters > 0),
+    );
+    if (reserved && visibleIndex < 0) return;
     if (visibleIndex < 0 && protectedMediaPreviewActive) return;
     const [entry] = protectedMediaQueue.splice(Math.max(0, visibleIndex), 1);
     if (!entry || entry.waiters <= 0) {
@@ -12947,7 +12964,7 @@ function scheduleProtectedMediaFetches() {
         credentials: "include",
         headers: entry.token ? { Authorization: `Bearer ${entry.token}` } : undefined,
         signal: entry.controller.signal,
-        priority: "low",
+        priority: entry.leadWaiters ? "high" : "low",
       });
       if (!response.ok) throw Object.assign(new Error(`Media request failed (${response.status})`), { status: response.status });
       const blob = await response.blob();
@@ -12963,7 +12980,7 @@ function scheduleProtectedMediaFetches() {
   }
 }
 
-function fetchProtectedMediaBlob(url, signal, { preview = false, timeoutMs = 30000 } = {}) {
+function fetchProtectedMediaBlob(url, signal, { preview = false, searchLead = false, searchTile = false, timeoutMs = 30000 } = {}) {
   if (signal?.aborted) return Promise.reject(protectedMediaAbortError());
   const token = getVeyraToken();
   const key = JSON.stringify([url, token]);
@@ -12973,12 +12990,15 @@ function fetchProtectedMediaBlob(url, signal, { preview = false, timeoutMs = 300
     let rejectEntry;
     const promise = new Promise((resolve, reject) => { resolveEntry = resolve; rejectEntry = reject; });
     promise.catch(() => {});
-    entry = { key, url, token, controller: new AbortController(), promise, resolve: resolveEntry, reject: rejectEntry, waiters: 0, started: false, preview, timeoutMs };
+    entry = { key, url, token, controller: new AbortController(), promise, resolve: resolveEntry, reject: rejectEntry,
+      waiters: 0, leadWaiters: 0, tileWaiters: 0, started: false, preview, timeoutMs };
     protectedMediaInflight.set(key, entry);
     protectedMediaQueue.push(entry);
   }
   if (!preview && !entry.started) entry.preview = false;
   if (!entry.started) entry.timeoutMs = Math.max(entry.timeoutMs, timeoutMs);
+  if (searchLead && !preview) entry.leadWaiters += 1;
+  if (searchTile && !preview) entry.tileWaiters += 1;
   entry.waiters += 1;
   scheduleProtectedMediaFetches();
   return new Promise((resolve, reject) => {
@@ -12987,6 +13007,8 @@ function fetchProtectedMediaBlob(url, signal, { preview = false, timeoutMs = 300
       if (settled) return false;
       settled = true;
       entry.waiters = Math.max(0, entry.waiters - 1);
+      if (searchLead && !preview) entry.leadWaiters -= 1;
+      if (searchTile && !preview) entry.tileWaiters -= 1;
       signal?.removeEventListener("abort", onAbort);
       if (!entry.waiters) {
         if (!entry.started) {
@@ -13037,10 +13059,10 @@ function deferAuthenticatedImageUntilVisible(image, start, signal) {
   deferredAuthenticatedImageObserver.observe(image);
 }
 
-async function resolveAuthenticatedMediaSource(url, { signal = null, preview = false, timeoutMs = 30000 } = {}) {
+async function resolveAuthenticatedMediaSource(url, { signal = null, preview = false, searchLead = false, searchTile = false, timeoutMs = 30000 } = {}) {
   const value = String(url || "").trim();
   if (!mediaUrlNeedsAuthenticatedFetch(value)) return { url: value, objectUrl: false };
-  const blob = await fetchProtectedMediaBlob(value, signal, { preview, timeoutMs });
+  const blob = await fetchProtectedMediaBlob(value, signal, { preview, searchLead, searchTile, timeoutMs });
   if (!blob.size || !String(blob.type || "").toLowerCase().startsWith("image/")) {
     throw new Error("Media response did not contain an image.");
   }

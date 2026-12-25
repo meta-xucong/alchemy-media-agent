@@ -412,6 +412,88 @@ for (const [surface, file] of [
     assert.deepEqual(requests, ["/preview"]);
   });
 
+  test(surface + " gives a search cover the next free slot without cancelling history or duplicating reads", async () => {
+    const desktop = surface === "desktop";
+    const queue = desktop ? "v3ProtectedMediaQueue" : "protectedMediaQueue";
+    const start = source.indexOf("const " + queue + " =");
+    const end = source.indexOf(extract(source, "resolveAuthenticatedMediaSource"), start)
+      + extract(source, "resolveAuthenticatedMediaSource").length;
+    const reads = [];
+    const resolve = vm.runInNewContext(source.slice(start, end) + "\nresolveAuthenticatedMediaSource", {
+      ...clock(), AbortController, getVeyraToken: () => "scope",
+      mediaUrlNeedsAuthenticatedFetch: () => true, URL: { createObjectURL: () => "blob:image" },
+      fetch: (url, { priority, signal }) => new Promise((done) => {
+        reads.push({ url, priority, signal, finish: () => done({
+          ok: true, blob: async () => ({ type: "image/webp", size: 1 }),
+        }) });
+      }),
+    });
+    const hold = Array.from({ length: 8 }, (_, i) => resolve("/history/" + i));
+    const queued = resolve("/withdrawn");
+    const cancel = new AbortController();
+    const joined = resolve("/withdrawn", { searchLead: true, signal: cancel.signal });
+    cancel.abort();
+    await assert.rejects(joined, { name: "AbortError" });
+    const tile = resolve("/cover");
+    const lead = resolve("/cover", { searchLead: true });
+    assert.equal(reads.length, 2);
+    reads[0].finish();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(reads[2].url, "/cover");
+    assert.equal(reads[2].priority, "high");
+    assert.equal(reads[1].signal.aborted, false);
+    reads[2].finish();
+    await Promise.all([tile, lead]);
+    for (let i = 1; i < reads.length; i++) {
+      if (i !== 2) reads[i].finish();
+      await new Promise(resolve => setImmediate(resolve));
+    }
+    await Promise.all([...hold, queued]);
+    assert.equal(reads.length, 10);
+    assert.equal(reads.at(-1).url, "/withdrawn");
+    assert.equal(reads.at(-1).priority, "low");
+    assert.equal(reads[3].url, "/history/2");
+  });
+
+  test(surface + " hands the search slot to the next query and returns it when search goes idle", async () => {
+    const desktop = surface === "desktop";
+    const enqueue = desktop ? "fetchV3ProtectedMediaBlob" : "fetchProtectedMediaBlob";
+    const start = source.indexOf("const " + (desktop ? "v3ProtectedMediaQueue" : "protectedMediaQueue"));
+    const end = source.indexOf(extract(source, enqueue), start) + extract(source, enqueue).length;
+    const reads = [];
+    const { add, demand } = vm.runInNewContext(source.slice(start, end)
+      + "\n({add:" + enqueue + ", demand:reserveV2SearchSlot})", {
+      ...clock(), AbortController, getVeyraToken: () => "scope",
+      fetch: (url) => new Promise(done => reads.push({ url,
+        finish: () => done({ ok: true, blob: async () => ({ size: 1, type: "image/webp" }) }),
+      })),
+    });
+    const history = [add("h1"), add("h2"), add("h3"), add("h4")];
+    demand(true);
+    reads[0].finish();
+    await history[0];
+    assert.equal(reads.length, 2);
+    const lead = add("first", null, { searchLead: true });
+    const next = add("tile", null, { searchTile: true });
+    reads[2].finish();
+    await lead;
+    assert.equal(reads[3].url, "tile");
+    reads[3].finish();
+    await next;
+    assert.equal(reads.length, 4);
+    const like = add("similar", null, { searchLead: true });
+    assert.equal(reads[4].url, "similar");
+    reads[4].finish();
+    await like;
+    demand(false);
+    assert.equal(reads[5].url, "h3");
+    reads[1].finish();
+    reads[5].finish();
+    await history[2];
+    reads[6].finish();
+    await Promise.all(history);
+  });
+
   test(surface + " keeps a download slot for thumbnails and releases a stalled original", async () => {
     const desktop = surface === "desktop";
     const queue = desktop ? "v3ProtectedMediaQueue" : "protectedMediaQueue";
