@@ -1,6 +1,7 @@
 """Account-bound access-key UI endpoints; all product work stays in V3."""
 from __future__ import annotations
 import asyncio
+from contextlib import contextmanager
 from functools import partial
 import re
 import sqlite3
@@ -141,15 +142,25 @@ def _ui_write(request):
 def install_api_access(app, *, session_user, account_loader, admin_resolver):
     pending = RunVar("pending_key_account_reads", default=None)
 
-    async def check_catalog(owner):
-        profile = {}
+    async def check_catalog(owner, profile):
         marker = catalog_lookup.set(profile)
         try:
-            return await account_loader(owner), profile
+            return await account_loader(owner)
         finally:
             catalog_lookup.reset(marker)
 
-    async def verify_read(owner, catalog):
+    @contextmanager
+    def timed(metrics, phase):
+        if metrics is None:
+            yield
+            return
+        began = perf_counter()
+        try:
+            yield
+        finally:
+            metrics[phase] = (perf_counter() - began) * 1000
+
+    async def verify_read(owner, catalog, metrics=None):
         # Share only overlapping reads. Each key still resolves its own scope
         # and passes the post-verification revocation check in record_use.
         checks = pending.get()
@@ -158,16 +169,21 @@ def install_api_access(app, *, session_user, account_loader, admin_resolver):
             pending.set(checks)
         key = (owner, catalog)
         task = checks.get(key)
-        if task is None or task.done():
-            task = checks[key] = asyncio.create_task(check_catalog(owner) if catalog else account_loader(owner))
+        if task is not None and not task.done():
+            # A joining reader only waited for the tail of the shared request.
+            # Don't attribute the initiating reader's DNS/TLS time to it.
+            with timed(metrics, "gw_join"):
+                return await asyncio.shield(task)
+        profile = metrics if metrics is not None else {}
+        task = checks[key] = asyncio.create_task(check_catalog(owner, profile) if catalog else account_loader(owner))
 
-            def finished(done):
-                if checks.get(key) is done:
-                    del checks[key]
-                if not done.cancelled():
-                    done.exception()  # All waiters may have disconnected.
+        def finished(done):
+            if checks.get(key) is done:
+                del checks[key]
+            if not done.cancelled():
+                done.exception()  # All waiters may have disconnected.
 
-            task.add_done_callback(finished)
+        task.add_done_callback(finished)
         return await asyncio.shield(task)
 
     async def account_for(request):
@@ -195,12 +211,10 @@ def install_api_access(app, *, session_user, account_loader, admin_resolver):
                 return _error("account_login_not_configured", 503)
             metrics = request.scope.get("state", {}).get("case_search_phases")
             try:
-                began = perf_counter()
-                store = key_store()
-                resolve = store.resolve_workbench_access if workbench_access else store.resolve
-                identity = await _key_db(resolve, token, pool="read")
-                if metrics is not None:
-                    metrics["gw_key"] = (perf_counter() - began) * 1000
+                with timed(metrics, "gw_key"):
+                    store = key_store()
+                    resolve = store.resolve_workbench_access if workbench_access else store.resolve
+                    identity = await _key_db(resolve, token, pool="read")
             except KeyAccessError as exc:
                 return _error(exc.code, exc.status)
             except (sqlite3.Error, OSError):
@@ -217,24 +231,16 @@ def install_api_access(app, *, session_user, account_loader, admin_resolver):
                 # Catalog search is a read even with an image in its POST body.
                 # Use the same exact route policy as the workbench grant.
                 catalog = _workbench_catalog_surface(request.method, request.url.path) == "v2"
-                began = perf_counter()
-                if catalog:
-                    account, profile = await verify_read(identity["owner_id"], True)
-                    if metrics is not None:
-                        metrics.update(profile)
-                elif request.method == "GET":
-                    account = await verify_read(identity["owner_id"], False)
-                else:
-                    account = await account_loader(identity["owner_id"])
-                if metrics is not None:
-                    metrics["gw_account"] = (perf_counter() - began) * 1000
+                with timed(metrics, "gw_account"):
+                    if catalog or request.method == "GET":
+                        account = await verify_read(identity["owner_id"], catalog, metrics)
+                    else:
+                        account = await account_loader(identity["owner_id"])
                 if account.user_id != identity["owner_id"] or account.status != "active":
                     return _error("account_inactive", 403)
-                began = perf_counter()
-                await _key_db(store.record_use, identity["id"], pool="usage",
-                              workbench_token=token if workbench_access else None)
-                if metrics is not None:
-                    metrics["gw_usage"] = (perf_counter() - began) * 1000
+                with timed(metrics, "gw_usage"):
+                    await _key_db(store.record_use, identity["id"], pool="usage",
+                                  workbench_token=token if workbench_access else None)
                 request.state.alchemy_api_user_id = identity["owner_id"]
                 request.state.alchemy_api_user_is_admin = False
                 request.state.alchemy_api_key_surfaces = surfaces

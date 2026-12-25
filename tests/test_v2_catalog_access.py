@@ -1,5 +1,8 @@
 """V2 catalog reads use fresh authority without serializing work behind a slow lookup."""
 import asyncio
+import sqlite3
+import threading
+import time
 
 import httpx
 
@@ -79,9 +82,89 @@ def test_search_and_grid_coalesce_only_inflight_not_permissions(native, monkeypa
             b = asyncio.create_task(browser.post(SEARCH, json={}, headers=headers(two)))
             await asyncio.sleep(.08)
             release.set()
-            assert [x.status_code for x in await asyncio.gather(a, b)] == [200, 200]
+            first, second = await asyncio.gather(a, b)
+            assert [first.status_code, second.status_code] == [200, 200]
+            assert "gw_join;dur=" in second.headers["server-timing"]
             assert seen == [101]
             assert (await browser.post(SEARCH, json={}, headers=headers(two))).status_code == 200
             assert seen == [101, 101]
 
     asyncio.run(asyncio.wait_for(exercise(), 5))
+
+
+def _timings(response):
+    return {pair.split(";")[0]: float(pair.split("=")[1])
+            for pair in response.headers["server-timing"].split(", ")}
+
+
+def test_catalog_distinguishes_db_write_wait_from_account(native, monkeypatch):
+    token = create(native)["secret"]
+    gate = threading.Event()
+    record = native.store.record_use
+
+    def use(*a, **kw):
+        gate.set()
+        return record(*a, **kw)
+
+    async def proxy(path, request):
+        return {"ok": True}
+
+    monkeypatch.setattr(native.store, "record_use", use)
+    monkeypatch.setattr(native.main, "_proxy_v2_request", proxy)
+    lock = sqlite3.connect(native.store.path, check_same_thread=False)
+    lock.execute("BEGIN IMMEDIATE")
+
+    def release():
+        gate.wait(timeout=2)
+        time.sleep(.32)
+        lock.close()
+
+    worker = threading.Thread(target=release)
+    worker.start()
+    try:
+        response = native.client.post(SEARCH, json={}, headers=headers(token))
+    finally:
+        worker.join()
+    values = _timings(response)
+    assert response.status_code == 200 and gate.is_set()
+    assert values["gw_usage"] >= 300 and values["gw_usage"] > values["gw_account"]
+    assert values["gw_loop_lag"] < values["gw_usage"] / 2
+
+
+def test_catalog_loop_block_and_key_failure_remain_attributable(native, monkeypatch):
+    token = create(native)["secret"]
+
+    async def block(user):
+        time.sleep(.35)  # synthetic loop stall, no network
+        return auth.VeyraAccount(user_id=user, status="disabled")
+
+    monkeypatch.setattr(native.main, "load_account", block)
+    result = native.client.post(SEARCH, json={}, headers=headers(token))
+    values = _timings(result)
+    assert result.status_code == 403 and values["gw_loop_lag"] >= 120
+    assert values["gw_account"] >= 330 and values["gw_route"] < values["gw_account"]
+
+    def unavailable(*args, **kwargs):
+        time.sleep(.025)
+        raise sqlite3.OperationalError("busy")
+
+    monkeypatch.setattr(native.store, "resolve", unavailable)
+    result = native.client.post(SEARCH, json={}, headers=headers(token))
+    assert result.status_code == 503 and _timings(result)["gw_key"] >= 20
+
+
+def test_failed_catalog_lookup_keeps_network_phase(native, upstream, monkeypatch):
+    token = create(native)["secret"]
+    calls, replies = upstream
+    monkeypatch.setattr(native.main, "load_account", auth.load_account)
+
+    async def fail():
+        await calls[-1].extensions["trace"]("connection.start_tls.started", {})
+        await asyncio.sleep(.02)
+        raise httpx.ReadTimeout("offline")
+
+    replies.extend([fail, fail])
+    result = native.client.post(SEARCH, json={}, headers=headers(token))
+    values = _timings(result)
+    assert result.status_code == 502 and len(calls) == 2
+    assert 30 <= values["gw_tls"] <= values["gw_account"]

@@ -1,4 +1,5 @@
 """Time the search boundary without reading ahead, buffering, or retrying requests."""
+import asyncio
 import logging
 import re
 from time import perf_counter
@@ -27,10 +28,31 @@ class CaseSearchTiming:
         size = 0
         disconnected = reported = False
 
+        # Clock drift while waiting for the first receive distinguishes a
+        # blocked loop from an async network/worker wait. Overlaps gw_pre.
+        loop = asyncio.get_running_loop()
+        due = loop.time() + .1
+        max_lag = 0.
+
+        def sample():
+            nonlocal due, max_lag, timer
+            now = loop.time()
+            max_lag = max(max_lag, now - due)
+            due = now + .1
+            timer = loop.call_at(due, sample)
+
+        timer = loop.call_at(due, sample)
+
+        def stop_sampling():
+            if not timer.cancelled():
+                timer.cancel()
+                phases["gw_loop_lag"] = max(max_lag, loop.time() - due) * 1000
+
         async def measured_receive():
             nonlocal reading, received, size, disconnected
             if reading is None:
                 reading = perf_counter()
+                stop_sampling()
             event = await receive()
             if event["type"] == "http.request":
                 size += len(event.get("body", b""))
@@ -42,6 +64,7 @@ class CaseSearchTiming:
 
         def report(status, headers=None):
             nonlocal reported
+            stop_sampling()
             reported = True
             end = perf_counter()
             first = reading if reading is not None else end
