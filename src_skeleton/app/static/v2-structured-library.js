@@ -178,28 +178,37 @@
       let demand = (active === "all" && (current?.reading || current?.loading))
         || (active === "structured" && searchState?.loading)
         || (active === "legacy" && legacyLoading === "search");
+      let waitingForLead = Boolean(demand);
       for (const [target, task] of thumbnails) {
         const eligible = available && target.isConnected && !target.closest("[hidden]")
           && !(legacyLoading && legacy.contains(target));
-        if (eligible && task.visible !== false && task.searchTile) demand = true;
+        if (eligible && task.visible !== false && task.searchTile) {
+          demand = true;
+          if (task.searchLead && !task.controller) waitingForLead = true;
+        }
         if (!eligible || !task.visible) {
           task.controller?.abort();
         } else if (!task.controller) visible.push(target);
       }
-      onSearchDemand?.(available && Boolean(demand) && !root.closest("[hidden]"));
+      const reserve = available && Boolean(demand) && !root.closest("[hidden]");
+      onSearchDemand?.(reserve, reserve && waitingForLead);
       visible.sort((a, b) => (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING) ? -1 : 1);
-      let capacity = thumbnailConcurrency;
       for (const target of visible) {
-        if (loadingThumbnails >= capacity) break;
+        if (loadingThumbnails >= thumbnailConcurrency) break;
         const task = thumbnails.get(target);
-        // Reserve one slot for the first structured hit. An independent ordinary
-        // thumbnail can still make progress while the media index is in flight.
+        // Visibility notifications and legacy directory reads can settle out of order.
+        // Reserve locally too, so a queued tile cannot prevent the lead from dispatching.
+        if (waitingForLead && !task.searchLead && loadingThumbnails === thumbnailConcurrency - 1) continue;
         if (typeof task.path === "function" && !references) {
           requestThumbnailIndex();
-          capacity = thumbnailConcurrency - 1;
           continue;
         }
         void fetchThumbnail(target, task);
+        // resolveMedia has now enqueued the lead with its own priority.
+        if (task.searchLead) {
+          waitingForLead = false;
+          if (reserve) onSearchDemand?.(true, false);
+        }
       }
     }
 
@@ -349,7 +358,6 @@
       syncTabs();
       if (next === "structured") {
         void ensureCatalog().catch(() => {});
-        void ensureReferences().catch(() => {});
       } else if (next === "legacy") onLegacy?.();
     }
 
@@ -386,6 +394,13 @@
         }).finally(() => { referencesRequest = null; });
       }
       return referencesRequest;
+    }
+
+    function structuredGrid(item) {
+      const match = /^\/api\/v2\/structured-templates\/media\/[a-f0-9]{16}\/([1-9]\d*)\/(?:sample-grid|grid)$/.exec(item.preview_url || "");
+      if (!match || item.case_id !== "case_structured_" + match[1]) return null;
+      if (item.source_id != null && String(item.source_id) !== match[1]) return null;
+      return match[0];
     }
 
     async function sampleFor(item) {
@@ -457,7 +472,9 @@
       }
       function loadThumbnail() {
         if (!available || active !== "structured" || !hovered || signal.aborted || !thumb.hidden || thumbRequest) return;
-        thumbRequest = sampleFor(item)
+        const grid = structuredGrid(item);
+        if (grid && !grid.endsWith("/sample-grid")) return;
+        thumbRequest = (grid ? Promise.resolve({ grid_url: grid }) : sampleFor(item))
           .then((sample) => {
             if (sample?.grid_url && hovered && available && active === "structured") return loadPhoto(thumb, sample.grid_url, { signal });
           })
@@ -631,7 +648,7 @@
         list.append(card);
         const preview = card.firstElementChild;
         observeThumbnail(preview, preview.querySelector(".sv2-illustration"),
-          sources => sources.get(item.source_id)?.media?.grid_url, {
+          structuredGrid(item)?.replace(/\/sample-grid$/, "/grid") || (sources => sources.get(item.source_id)?.media?.grid_url), {
             searchTile: Boolean(searchState || facet.value),
             searchLead: list.firstElementChild === card && Boolean(searchState || facet.value),
             onResult: loaded => { preview.dataset.illustrationState = loaded ? "ready" : "unavailable"; },
@@ -835,7 +852,7 @@
           const media = sources.get(Number(key.slice("case_structured_".length)))?.media;
           return media?.sample?.grid_url || media?.grid_url;
         };
-        observeThumbnail(preview, image, isStructured ? samplePath : path("grid"), {
+        observeThumbnail(preview, image, isStructured ? structuredGrid(row) || samplePath : path("grid"), {
           searchTile: true,
           searchLead: primary && grid.firstElementChild === card,
           onResult: loaded => { if (!loaded) preview.append(element("span", "", "预览暂不可用")); },

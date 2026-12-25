@@ -284,13 +284,66 @@ def find_case(catalog, case_id):
     return next(card for group in catalog["groups"] for card in group["cases"] if card["case_id"] == case_id)
 
 
+def library_script(surface):
+    if surface == "mcp":
+        with ZipFile(BUNDLE) as bundle:
+            return bundle.read("alchemy_api_mcp/workbench_assets/v2-structured-library.js").decode()
+    return (APP / "static/v2-structured-library.js").read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("surface", ["desktop", "h5", "mcp"])
+def test_structured_grids_only_need_the_directory_for_originals(browser, catalog, gallery, surface):
+    page = browser.new_page(viewport={"width": 1366 if surface == "desktop" else 370, "height": 812},
+                            has_touch=surface == "h5")
+    page.set_default_timeout(5000)
+    page.set_content("""<main><div data-v2-library-tabs></div><div data-v2-legacy-library></div>
+                        <div data-v2-structured-library></div></main>""")
+    page.add_script_tag(content=library_script(surface))
+    references, _ = gallery
+    row = next(item for item in references["cases"] if item["source_id"] == 532)
+    media = row["media"]
+    sample = media["sample"]
+    item = dict(find_case(catalog, "case_structured_532"), preview_url=sample["grid_url"])
+    try:
+        page.evaluate("""({item, row, url}) => {
+            window.reads = [];
+            window.picked = null;
+            const lib = mountV2StructuredLibrary(document.querySelector('main'), {
+                getSelected: () => picked, select: card => { window.picked = card.case_id; },
+                searchPage: async () => ({cases:[item], total:1}),
+                load: async () => ({groups: [{id:'pack', title:'Pack', cases:[item]}]}),
+                loadReferences: async () => { reads.push('directory'); return {cases:[row]}; },
+                resolveMedia: async (path, options) => { reads.push([path, options.searchLead]); return {url}; },
+            });
+            document.querySelector('#v2-library-tab-all').click();
+            return lib.search('#532');
+        }""", {"item": item, "row": row,
+               "url": "data:image/jpeg;base64," + base64.b64encode(PREVIEW_FIXTURE.read_bytes()).decode()})
+        expect(page.locator(".sv2-discovery .sv2-visual img")).to_be_visible()
+        assert page.evaluate("reads") == [[sample["grid_url"], True]]
+        page.locator('[data-discovery-choice="case_structured_532"]').click()
+        page.wait_for_function("picked === 'case_structured_532'")
+        page.locator("#v2-library-tab-structured").click()
+        expect(page.locator(".sv2-illustration")).to_be_visible()
+        assert page.evaluate("reads") == [[sample["grid_url"], True], [media["grid_url"], False]]
+        trigger = page.locator('[data-illustration-source="532"]')
+        if surface == "desktop":
+            trigger.hover()
+            expect(trigger).to_have_attribute("data-sample-visible", "")
+            assert page.evaluate("reads.at(-1)") == [sample["grid_url"], False]
+        assert "directory" not in page.evaluate("reads")
+        trigger.tap() if surface == "h5" else trigger.click()
+        expect(page.locator("figcaption")).to_contain_text(sample["author"])
+        assert page.evaluate("reads.slice(-2)") == ["directory", [sample["original_url"], False]]
+        assert page.evaluate("picked") == item["case_id"]
+    finally:
+        page.close()
+
+
 @pytest.mark.parametrize("surface", ["desktop", "h5", "mcp"])
 def test_v2_thumbnail_priority_across_queries_and_tabs(browser, surface):
     """Hold the transport open to observe dispatch order, not network completion order."""
-    script = (APP / "static/v2-structured-library.js").read_text(encoding="utf-8")
-    if surface == "mcp":
-        with ZipFile(BUNDLE) as bundle:
-            script = bundle.read("alchemy_api_mcp/workbench_assets/v2-structured-library.js").decode()
+    script = library_script(surface)
     slots = 1 if surface == "mcp" else 2
     page = browser.new_page(viewport={"width": 1366 if surface == "desktop" else 370, "height": 812},
                             has_touch=surface == "h5")
@@ -308,7 +361,7 @@ def test_v2_thumbnail_priority_across_queries_and_tabs(browser, surface):
             window.tab = name => document.querySelector('#v2-library-tab-' + name).click();
             window.lib = mountV2StructuredLibrary(document.querySelector('main'), {
                 thumbnailConcurrency: slots, getSelected: () => picked,
-                onSearchDemand: needed => { window.searchDemand = needed; },
+                onSearchDemand: (needed, lead) => { window.searchDemand = needed; window.leadPending = lead; },
                 select: row => { window.picked = row.case_id; },
                 loadReferences: () => new Promise(resolve => {
                     window.releaseIndex = () => resolve({cases: [{source_id: 101,
@@ -319,7 +372,8 @@ def test_v2_thumbnail_priority_across_queries_and_tabs(browser, surface):
                     if (q === 'empty') return {cases: [], total: 0};
                     const cases = Array.from({length: 30}, (_, i) => ({...fixture,
                         case_id: 'case_' + q + i, preview_url: fixture.preview_url.replace('fixture', q + i)}));
-                    if (q === 'mixed') cases.unshift({case_id:'case_structured_101', title:'First'});
+                    if (q === 'mixed') cases.unshift({case_id:'case_structured_101', title:'First',
+                        preview_url: gallery + '12345678abcdef12/305/sample-grid'}); // wrong id, use directory
                     return {cases, total: cases.length};
                 },
                 // A panel read already sent to the host can finish even after cancellation.
@@ -343,11 +397,13 @@ def test_v2_thumbnail_priority_across_queries_and_tabs(browser, surface):
         # Keep a slot for the first card, but don't block an independent ordinary
         # result on the desktop and phone while the media index is outstanding.
         assert page.evaluate("reads.length") == 2 * slots - 1
+        assert page.evaluate("leadPending")
         if slots > 1:
             assert page.evaluate("reads.at(-1).path") == GRID.replace("fixture", "mixed0")
         page.evaluate("releaseIndex()")
         page.wait_for_function("n => reads.length === 2*n", arg=slots)
         assert page.evaluate("reads.at(-1).path") == GALLERY + "first.webp"
+        assert not page.evaluate("leadPending")
         assert page.evaluate("reads.filter(x => !x.signal.aborted && x.searchLead).map(x => x.path)") == [
             GALLERY + "first.webp"]
         page.evaluate("reads.at(-1).finish()")
@@ -372,7 +428,43 @@ def test_v2_thumbnail_priority_across_queries_and_tabs(browser, surface):
         for query in ("empty", "fail", ""):
             page.evaluate("query => lib.search(query)", query)
             assert not page.evaluate("searchDemand")
+            assert not page.evaluate("leadPending")
             assert page.evaluate("picked") == "case_mixed29"
+    finally:
+        page.close()
+
+
+@pytest.mark.parametrize("slots", [1, 2])
+def test_v2_lead_keeps_a_dispatch_slot_before_its_first_visibility_notification(browser, slots):
+    page = browser.new_page()
+    try:
+        page.set_content("""<main><div data-v2-library-tabs></div><div data-v2-legacy-library></div>
+                            <div data-v2-structured-library></div></main>""")
+        page.add_script_tag(path=APP / "static/v2-structured-library.js")
+        page.evaluate("""({legacy, slots}) => {
+            window.reads = [];
+            const targets = [];
+            window.IntersectionObserver = class {
+                constructor(notify) {
+                    window.reveal = (...ids) => notify(ids.map(i => ({target:targets[i], isIntersecting:true})));
+                }
+                observe(target) { targets.push(target); }
+                unobserve() {}
+            };
+            const cases = [0,1,2].map(i => ({...legacy, case_id:'case_' + i,
+                preview_url:legacy.preview_url.replace('fixture','item' + i)}));
+            const lib = mountV2StructuredLibrary(document.querySelector('main'), {
+                thumbnailConcurrency: slots, getSelected: () => null, searchPage: async () => ({cases, total:3}),
+                resolveMedia: path => new Promise(() => reads.push(path)),
+            });
+            document.querySelector('#v2-library-tab-all').click();
+            return lib.search('test');
+        }""", {"legacy": LEGACY, "slots": slots})
+        page.evaluate("reveal(1, 2)")
+        assert page.evaluate("reads.length") == slots - 1
+        page.evaluate("reveal(0)")
+        assert page.evaluate("reads.at(-1)") == GRID.replace("fixture", "item0")
+        assert page.evaluate("reads.length") == slots
     finally:
         page.close()
 

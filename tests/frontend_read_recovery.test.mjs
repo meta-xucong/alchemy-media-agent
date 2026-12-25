@@ -469,12 +469,16 @@ for (const [surface, file] of [
       })),
     });
     const history = [add("h1"), add("h2"), add("h3"), add("h4")];
-    demand(true);
+    demand(true, true);
     reads[0].finish();
     await history[0];
     assert.equal(reads.length, 2);
-    const lead = add("first", null, { searchLead: true });
+    // A regular card has a URL before the first structured result does.
     const next = add("tile", null, { searchTile: true });
+    assert.equal(reads.length, 2, "only the lead may take the last free slot");
+    const lead = add("first", null, { searchLead: true });
+    assert.equal(reads[2].url, "first");
+    demand(true, false);
     reads[2].finish();
     await lead;
     assert.equal(reads[3].url, "tile");

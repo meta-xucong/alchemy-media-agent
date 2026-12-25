@@ -73,6 +73,7 @@ from app.services.revision import RevisionSourceError, build_revision_request
 from app.services.resource_sync import get_sync_run, list_resource_providers, sync_resource_provider
 from app.services.resource_sync_scheduler import ResourceSyncScheduler
 from app.services.structured_case_gallery import media_file, reference_payload
+from app.services.structured_previews import catalog_previews, gallery_revision, grid_urls, search_previews
 from app.services.structured_templates import structured_case_references, structured_template_catalog
 from app.services.runtime_model_settings import (
     apply_persisted_runtime_model_settings,
@@ -240,6 +241,10 @@ async def lifespan(_: FastAPI):
 
 
 async def _prewarm_case_search_index() -> None:
+    try:
+        await asyncio.to_thread(lambda: grid_urls(settings.storage_dir, gallery_revision(settings.storage_dir)))
+    except Exception:
+        logger.exception("V2 structured thumbnail index prewarm failed")
     try:
         count = await asyncio.to_thread(prewarm_evolink_search_index)
         logger.info("V2 EvolinkAI browse index prewarmed: %d cases", count)
@@ -1281,7 +1286,7 @@ def search_cases(body: EvolinkCaseSearchRequest, request: Request, response: Res
             mark("auth")
             result = search_evolink_cases(body)
             mark("rank")
-            return result
+            return search_previews(result, settings.storage_dir)
     except InvalidSearchImage as exc:
         raise HTTPException(status_code=422, detail={
             "error_code": "invalid_case_search_image",
@@ -1333,9 +1338,10 @@ def templates(
 def structured_templates(request: Request, authorization: str = Header(default=""), if_none_match: str = Header(default="")):
     _require_veyra_user_if_enabled(request, authorization)
     catalog = structured_template_catalog()
+    revision = gallery_revision(settings.storage_dir)
     return _cacheable_template_response(
-        f"template:structured:{catalog['index_version']}:{structured_case_references()['index_version']}",
-        lambda: catalog, if_none_match=if_none_match,
+        f"template:structured:{catalog['index_version']}:{structured_case_references()['index_version']}:{revision}",
+        lambda: catalog_previews(catalog, grid_urls(settings.storage_dir, revision)), if_none_match=if_none_match,
     )
 
 
@@ -1344,7 +1350,7 @@ def structured_references(request: Request, authorization: str = Header(default=
     _require_veyra_user_if_enabled(request, authorization)
     catalog = reference_payload(settings.storage_dir)
     return _cacheable_template_response(
-        f"template:structured:references:{catalog['index_version']}:{catalog['media_version']}",
+        f"template:structured:references:{catalog['index_version']}:{gallery_revision(settings.storage_dir)}",
         lambda: catalog, if_none_match=if_none_match,
     )
 

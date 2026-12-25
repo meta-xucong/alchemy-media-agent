@@ -13,7 +13,7 @@ from app import main as main_module
 from app.services import queue_worker
 from app.services.case_intelligence import get_prompt_case
 from app.services.prompting import compose_prompt_plan
-from app.services.structured_case_gallery import gallery_version
+from app.services.structured_case_gallery import gallery_root, gallery_version, manifest_path
 from app.services.structured_templates import SOURCE_REPO, SOURCE_REVISION, SOURCE_TAG, structured_template_catalog
 from scripts import build_structured_case_gallery as builder
 from test_v2_api import fresh_client
@@ -106,9 +106,24 @@ def test_all_reference_entries_have_exactly_one_selectable_layout():
     ).status_code == 304
 
 
+def test_unreadable_gallery_does_not_disable_search_or_template_selection():
+    client = fresh_client()
+    path = manifest_path(gallery_root(main_module.settings.storage_dir), gallery_version())
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("{", encoding="utf-8")
+    result = client.post("/api/v2/prompt-cases/search", json={"library": "structured", "query_text": "#305"})
+    assert result.status_code == 200
+    assert result.json()["cases"][0]["case_id"] == "case_structured_305"
+    assert result.json()["cases"][0]["preview_url"] is None
+    catalog = client.get("/api/v2/structured-templates")
+    assert catalog.status_code == 200 and catalog.json()["total"] == 453
+    assert client.get("/api/v2/prompt-cases/case_structured_305").status_code == 200
+
+
 def test_prepared_media_keeps_illustration_and_serves_approved_original_on_demand(tmp_path, monkeypatch):
     client = fresh_client()
     storage = main_module.settings.storage_dir
+    before_cards = client.get("/api/v2/structured-templates")
     before = client.get("/api/v2/structured-templates/references")
     references = before.json()["cases"][:2]
     sample = io.BytesIO()
@@ -152,6 +167,18 @@ def test_prepared_media_keeps_illustration_and_serves_approved_original_on_deman
     sample_media = media[original_id]["sample"]
     assert sample_media["author"] == approval["author"]
     assert sample_media["permission_url"] == approval["permission_url"]
+    updated = client.get("/api/v2/structured-templates", headers={"If-None-Match": before_cards.headers["etag"]})
+    assert updated.status_code == 200
+    cards = {row["source_id"]: row for group in updated.json()["groups"] for row in group["cases"]}
+    for source_id, grid in ((original_id, sample_media["grid_url"]), (art_id, media[art_id]["grid_url"])):
+        assert cards[source_id]["preview_url"] == grid
+        key = f"case_structured_{source_id}"
+        results = client.post("/api/v2/prompt-cases/search", json={"query_text": f"#{source_id}", "library": "structured"})
+        assert results.status_code == 200
+        match = next(item for item in results.json()["cases"] if item["case_id"] == key)
+        assert match["preview_url"] == grid
+        assert get_prompt_case(key).preview_url is None
+    assert all("preview_url" not in row for group in structured_template_catalog()["groups"] for row in group["cases"])
     for source_id in (original_id, art_id):
         for variant, width in zip(builder.VARIANTS, (512, 1280)):
             response = client.get(media[source_id][f"{variant}_url"])

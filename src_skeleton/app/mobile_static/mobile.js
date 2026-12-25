@@ -12928,11 +12928,13 @@ function protectedMediaAbortError() {
   return error;
 }
 
-let v2SearchSlotReserved = false;
-function reserveV2SearchSlot(needed) {
-  if (needed === v2SearchSlotReserved) return;
-  v2SearchSlotReserved = needed;
-  if (!needed) scheduleProtectedMediaFetches();
+let v2SearchSlotReserved = null;
+function reserveV2SearchSlot(needed, waitingForLead = false) {
+  const slot = needed ? (waitingForLead ? "lead" : "tile") : null;
+  if (slot === v2SearchSlotReserved) return;
+  v2SearchSlotReserved = slot;
+  // The first URL may arrive after other tiles. Wake them on handoff or cancellation.
+  if (slot !== "lead") scheduleProtectedMediaFetches();
 }
 
 function scheduleProtectedMediaFetches() {
@@ -12943,7 +12945,7 @@ function scheduleProtectedMediaFetches() {
     // new result. The other slot continues to serve normal media in order.
     const reserved = v2SearchSlotReserved && protectedMediaActive === protectedMediaConcurrency - 1;
     const visibleIndex = leadIndex >= 0 ? leadIndex : protectedMediaQueue.findIndex(
-      (entry) => !entry.preview && (!reserved || entry.tileWaiters > 0),
+      (entry) => !entry.preview && (!reserved || (v2SearchSlotReserved === "tile" && entry.tileWaiters > 0)),
     );
     if (reserved && visibleIndex < 0) return;
     if (visibleIndex < 0 && protectedMediaPreviewActive) return;
