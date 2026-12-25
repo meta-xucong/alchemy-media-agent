@@ -185,6 +185,35 @@ def _thumbnail_cache_path(asset_path: str, snapshot_path: Path, variant: str) ->
     return settings.case_thumbnail_dir / digest[:2] / f"{digest}.webp"
 
 
+def card_thumbnail(grid: bytes) -> bytes:
+    """Derive a two-density list card only from an already authorized grid."""
+    digest = hashlib.sha256(grid).hexdigest()
+    path = settings.case_thumbnail_dir / "cards-v1" / digest[:2] / f"{digest}.webp"
+    try:
+        cached = path.read_bytes()
+        if cached and len(cached) < len(grid):
+            return cached
+    except OSError:
+        pass
+    try:
+        with Image.open(io.BytesIO(grid), formats=["WEBP"]) as image:
+            if image.width <= 448 and image.height <= 560:
+                return grid
+            image.thumbnail((448, 560), Image.Resampling.LANCZOS)
+            output = io.BytesIO()
+            image.save(output, format="WEBP", quality=78, method=3)
+            card = output.getvalue()
+    except (OSError, ValueError, Image.DecompressionBombError):
+        return grid
+    if len(card) >= len(grid):
+        return grid
+    try:
+        write_case_media_atomically(path, card)
+    except OSError:
+        pass  # A read-only cache must not break the catalog.
+    return card
+
+
 def _make_thumbnail(content: bytes, variant: str = DEFAULT_CASE_THUMBNAIL_VARIANT) -> bytes:
     spec = CASE_THUMBNAIL_VARIANTS[variant]
     with Image.open(io.BytesIO(content)) as image:

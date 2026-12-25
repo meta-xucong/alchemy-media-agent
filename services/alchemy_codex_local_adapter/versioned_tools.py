@@ -20,7 +20,7 @@ from urllib.parse import urlencode, urlsplit
 from uuid import uuid4
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
-from .mcp_http import request_json
+from .mcp_http import CATALOG_POOL, request_json
 
 if __package__ == "alchemy_api_mcp":
     from .alchemy_settlement import with_settlement
@@ -371,6 +371,7 @@ class VersionedTools:
         self.base_url = base_url.rstrip("/")
         self._token = session_token
         self._opener = opener or build_opener(ProxyHandler({}), _NoRedirect())
+        self._catalog_opener = opener or CATALOG_POOL
         self._output_directory = output_directory
 
     @classmethod
@@ -386,7 +387,7 @@ class VersionedTools:
             request.add_header("Idempotency-Key", submission_id)
         return request_json(self._opener, request, timeout=timeout, limit=MAX_RESPONSE_BYTES,
                             error_type=VersionedToolError, token=self._token,
-                            invalid_code="product_api_unavailable")
+                            invalid_code="product_api_unavailable", catalog_opener=self._catalog_opener)
 
     def _read_workbench_image(self, args: dict[str, Any]) -> dict[str, Any]:
         if args.get("rendition") == "both":

@@ -2,6 +2,22 @@
   const PAGE_SIZE = 24;
   const SEARCH_IMAGE_EDGE = 512;
 
+  // Only list-size derivatives opt in. The URL used to select the original
+  // template (and the bytes submitted for image search) stay unchanged.
+  globalThis.isV2CardGrid = (url) => {
+    const path = String(url).split(/[?#]/, 1)[0];
+    return /\/api\/v2\/(?:case-thumbnails\/grid\/images\/[^/]+\/[^/]+|structured-templates\/media\/[0-9a-f]{16}\/[1-9]\d*\/(?:sample-)?grid)$/.test(path);
+  };
+
+  function searchFailure(error) {
+    if (error?.status === 401 || error?.status === 403) return "没有搜索权限，请检查登录状态或密钥。";
+    if (error?.status === 429) return "搜索请求过多，请稍后重试。";
+    if (error?.name === "TimeoutError" || error?.readFailure === "timeout") return "搜索超时，请重试。";
+    if (error?.readFailure === "incomplete_response" || error?.readFailure === "connection_interrupted"
+        || error?.readFailure === "connection_failed" || error?.name === "TypeError") return "搜索连接中断，请重试。";
+    return "搜索失败，请重试。";
+  }
+
   async function plainSearchJpeg(photo) {
     if (photo.type !== "image/jpeg" || photo.size > 512 * 1024 || !photo.arrayBuffer) return null;
     const bytes = new Uint8Array(await photo.arrayBuffer());
@@ -179,12 +195,14 @@
         || (active === "structured" && searchState?.loading)
         || (active === "legacy" && legacyLoading === "search");
       let waitingForLead = Boolean(demand);
+      let loadingLead = false;
       for (const [target, task] of thumbnails) {
         const eligible = available && target.isConnected && !target.closest("[hidden]")
           && !(legacyLoading && legacy.contains(target));
         if (eligible && task.visible !== false && task.searchTile) {
           demand = true;
           if (task.searchLead && !task.controller) waitingForLead = true;
+          if (task.searchLead && task.controller && !task.controller.signal.aborted) loadingLead = true;
         }
         if (!eligible || !task.visible) {
           task.controller?.abort();
@@ -196,6 +214,9 @@
       for (const target of visible) {
         if (loadingThumbnails >= thumbnailConcurrency) break;
         const task = thumbnails.get(target);
+        // Don't split the first image's bandwidth with later results. Decode,
+        // failure, scrolling out, or cancellation all repump the queue.
+        if (loadingLead && task.searchTile && !task.searchLead) continue;
         // Visibility notifications and legacy directory reads can settle out of order.
         // Reserve locally too, so a queued tile cannot prevent the lead from dispatching.
         if (waitingForLead && !task.searchLead && loadingThumbnails === thumbnailConcurrency - 1) continue;
@@ -206,6 +227,7 @@
         void fetchThumbnail(target, task);
         // resolveMedia has now enqueued the lead with its own priority.
         if (task.searchLead) {
+          loadingLead = true;
           waitingForLead = false;
           if (reserve) onSearchDemand?.(true, false);
         }
@@ -565,6 +587,7 @@
       limit = PAGE_SIZE;
       const text = query.value.trim();
       const state = text ? { text, facet: facet.value, matches: [], loading: true } : null;
+      searchState?.controller?.abort();
       searchState = state;
       render();
       if (!state) return browseEntries();
@@ -576,6 +599,7 @@
       if (state !== searchState) return [];
       state.loading = true;
       state.failed = false;
+      state.controller = new AbortController();
       more.disabled = true;
       const body = { library: "structured", query_text: state.text, limit: PAGE_SIZE, related_limit: 6 };
       if (state.facet) body.facet = state.facet;
@@ -583,12 +607,12 @@
       try {
         let page;
         try {
-          page = await searchPage(body);
+          page = await searchPage(body, state.controller.signal);
         } catch (error) {
           if (state !== searchState) return [];
           if (!body.cursor || (error.status !== 409 && !String(error.message).includes("case_search_index_changed"))) throw error;
           delete body.cursor;
-          page = await searchPage(body);
+          page = await searchPage(body, state.controller.signal);
         }
         if (state !== searchState) return [];
         // The server owns ranking. The catalog owns the selectable card, its
@@ -731,6 +755,7 @@
       const photo = file.files?.[0];
       file.value = "";
       if (!photo) return;
+      current?.controller?.abort();
       const pending = { reading: true };
       current = pending;
       keyword.value = "";
@@ -868,7 +893,8 @@
       const body = append ? { ...previous.body, cursor: previous.cursor } : {
         library: scope.value, query_text: text, visual_filters, limit: PAGE_SIZE, related_limit: reference ? 18 : 8, ...reference,
       };
-      const state = { body, reference: append ? previous.reference : reference };
+      previous?.controller?.abort();
+      const state = { body, reference: append ? previous.reference : reference, controller: new AbortController() };
       current = state;
       next.hidden = true;
       reset.hidden = false;
@@ -887,11 +913,11 @@
       feedback.textContent = "搜索中";
       try {
         let page;
-        try { page = await searchPage(body); }
+        try { page = await searchPage(body, state.controller.signal); }
         catch (error) {
           if (current !== state || !body.cursor || (error.status !== 409 && !String(error.message).includes("case_search_index_changed"))) throw error;
           delete body.cursor;
-          page = await searchPage(body);
+          page = await searchPage(body, state.controller.signal);
         }
         if (current !== state) return;
         state.rows = body.cursor ? [...previous.rows, ...page.cases] : page.cases;
@@ -904,9 +930,10 @@
         next.hidden = !state.cursor;
         next.textContent = "加载更多（" + state.rows.length + "/" + page.total + "）";
         return page;
-      } catch {
+      } catch (error) {
         if (current !== state) return;
-        feedback.textContent = "搜索失败，请重试。";
+        feedback.textContent = searchFailure(error);
+        feedback.append(" ", button("重新加载", "sv2-control", () => void discover({ reference: state.reference, append })));
         if (append) { current = previous; next.hidden = false; }
       } finally {
         state.loading = false;

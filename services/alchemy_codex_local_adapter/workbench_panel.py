@@ -12,6 +12,7 @@ from time import monotonic
 from urllib.error import HTTPError, URLError
 from urllib.request import Request
 
+from .mcp_http import CASE_SEARCH, read_grid
 from .versioned_tools import VersionedToolError, VersionedTools, discovery_fields
 
 
@@ -43,7 +44,7 @@ _STRUCTURED_REFERENCES_PATH = _STRUCTURED_TEMPLATES_PATH + "/references"
 _STRUCTURED_MEDIA_PATH = re.compile(
     _STRUCTURED_TEMPLATES_PATH + r"/media/[0-9a-f]{16}/[1-9][0-9]*/(?:grid|preview|sample-grid|original)"
 )
-_SEARCH_PATH = "/api/v2/prompt-cases/search"
+_SEARCH_PATH = CASE_SEARCH
 _MAX_THUMB_BYTES = 2 * 1024 * 1024
 _MAX_ORIGINAL_BYTES = 4 * 1024 * 1024
 
@@ -105,9 +106,14 @@ def _read_thumbnail(client: VersionedTools, path: str, *, authenticated: bool = 
         headers["Authorization"] = "Bearer " + client._token
     request = Request(client.base_url + path, headers=headers)
     try:
-        with client._opener.open(request, timeout=18) as response:
-            kind = response.headers.get_content_type()
-            image = response.read(max_bytes + 1)
+        if (path.startswith("/api/v2/case-thumbnails/grid/") or
+                (_STRUCTURED_MEDIA_PATH.fullmatch(path) and path.endswith(("/grid", "/sample-grid")))):
+            kind, image = read_grid(client._catalog_opener, request, limit=max_bytes,
+                                    error_type=VersionedToolError, token=client._token)
+        else:
+            with client._opener.open(request, timeout=18) as response:
+                kind = response.headers.get_content_type()
+                image = response.read(max_bytes + 1)
     except HTTPError as error:
         error.close()
         raise VersionedToolError("workbench_thumbnail_unavailable", http_status=error.code) from None

@@ -31,7 +31,7 @@ function connectWorkbenchPanel(samples) {
       }
       const timeout = setTimeout(() => {
         cleanup();
-        reject(new Error("Codex 桌面端响应超时。"));
+        reject(new DOMException("Codex 桌面端响应超时。", "TimeoutError"));
       }, 25000);
       pending.set(id, { method, resolve, reject, cleanup });
       signal?.addEventListener("abort", cancel, { once: true });
@@ -49,8 +49,10 @@ function connectWorkbenchPanel(samples) {
       if (!record) throw new Error("无法读取此目录，请检查 Alchemy API Key。");
       const payload = JSON.parse(record.text);
       if (result.isError) {
-        const error = new Error("无法读取此目录，请检查 Alchemy API Key。");
+        const error = new Error(payload.read_failure && ![401, 403].includes(payload.http_status)
+          ? "搜索失败，请重试。" : "无法读取此目录，请检查 Alchemy API Key。");
         error.status = payload.http_status;
+        error.readFailure = payload.read_failure;
         throw error;
       }
       if (!args.grid || payload.pending !== true) return Response.json(payload);

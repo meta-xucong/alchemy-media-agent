@@ -49,7 +49,7 @@ from app.schemas import (
 from app.services.bootstrap import bootstrap_v2_repository
 from app.services.access_bridge import verify_access_headers
 from app.services.run_view import compact_run_view
-from app.services.case_assets import read_case_asset, read_case_thumbnail
+from app.services.case_assets import card_thumbnail, read_case_asset, read_case_thumbnail
 from app.services import case_intelligence
 from app.services.evolink_search import CaseSearchCursorError, prewarm_evolink_search_index, search_evolink_cases
 from app.services.case_search_timing import mark, trace_search
@@ -1362,10 +1362,12 @@ def structured_case_media(version: str, source_id: int, variant: str, request: R
     if path is None:
         raise HTTPException(status_code=404, detail={"error_code": "structured_case_media_not_found"})
     media_type = {".webp": "image/webp", ".jpg": "image/jpeg", ".png": "image/png"}[path.suffix]
-    return FileResponse(
-        path, media_type=media_type,
-        headers={"Cache-Control": "private, max-age=86400, immutable", "Vary": "Authorization, Cookie"},
-    )
+    headers = {"Cache-Control": "private, max-age=86400, immutable", "Vary": "Authorization, Cookie"}
+    if variant in ("grid", "sample-grid") and media_type == "image/webp":
+        headers["Vary"] += ", X-Alchemy-Grid"
+        if request.headers.get("X-Alchemy-Grid") == "card-v1":
+            return Response(card_thumbnail(path.read_bytes()), media_type=media_type, headers=headers)
+    return FileResponse(path, media_type=media_type, headers=headers)
 
 
 @app.get("/api/v2/templates/index")
@@ -1470,7 +1472,14 @@ def case_thumbnail(asset_path: str, request: Request, authorization: str = Heade
     if not asset:
         raise HTTPException(status_code=404, detail={"error_code": "case_thumbnail_not_found", "message": "Case thumbnail not found."})
     content, media_type = asset
-    return Response(content=content, media_type=media_type, headers={"Cache-Control": "public, max-age=31536000, immutable"})
+    headers = {"Cache-Control": "public, max-age=31536000, immutable"}
+    if variant == "grid" and media_type == "image/webp":
+        headers["Vary"] = "X-Alchemy-Grid"
+        if request.headers.get("X-Alchemy-Grid") == "card-v1":
+            content = card_thumbnail(content)
+            headers.update({"Cache-Control": "private, max-age=86400, immutable",
+                            "Vary": "Authorization, Cookie, X-Alchemy-Grid"})
+    return Response(content=content, media_type=media_type, headers=headers)
 
 
 def _case_thumbnail_request(asset_path: str) -> tuple[str, str]:

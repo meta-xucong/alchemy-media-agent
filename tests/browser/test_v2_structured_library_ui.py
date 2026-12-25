@@ -388,7 +388,9 @@ def test_v2_thumbnail_priority_across_queries_and_tabs(browser, surface):
         page.wait_for_function("reads.length > 0")
         assert page.evaluate("searchDemand")
         page.evaluate("settle()")
-        assert page.evaluate("reads.map(x => x.path)") == [GRID.replace("fixture", f"old{i}") for i in range(slots)]
+        # Even with two slots, the next tile must not compete for bandwidth
+        # before the search lead has decoded (or failed / been cancelled).
+        assert page.evaluate("reads.map(x => x.path)") == [GRID.replace("fixture", "old0")]
         page.evaluate("lib.search('mixed')")
         assert page.evaluate("reads.every(x => x.signal.aborted)")
         page.evaluate("reads.forEach(x => x.finish())")
@@ -396,22 +398,22 @@ def test_v2_thumbnail_priority_across_queries_and_tabs(browser, surface):
         page.evaluate("settle()")
         # Keep a slot for the first card, but don't block an independent ordinary
         # result on the desktop and phone while the media index is outstanding.
-        assert page.evaluate("reads.length") == 2 * slots - 1
+        assert page.evaluate("reads.length") == slots
         assert page.evaluate("leadPending")
         if slots > 1:
             assert page.evaluate("reads.at(-1).path") == GRID.replace("fixture", "mixed0")
         page.evaluate("releaseIndex()")
-        page.wait_for_function("n => reads.length === 2*n", arg=slots)
+        page.wait_for_function("n => reads.length === n + 1", arg=slots)
         assert page.evaluate("reads.at(-1).path") == GALLERY + "first.webp"
         assert not page.evaluate("leadPending")
         assert page.evaluate("reads.filter(x => !x.signal.aborted && x.searchLead).map(x => x.path)") == [
             GALLERY + "first.webp"]
         page.evaluate("reads.at(-1).finish()")
         expect(page.locator(".sv2-discovery .sv2-visual img").first).to_be_visible()
-        page.wait_for_function("n => reads.length > 2*n", arg=slots)
+        page.wait_for_function("n => reads.length > n + 1", arg=slots)
         page.evaluate("tab('legacy')")
         assert not page.evaluate("searchDemand")
-        assert page.evaluate("n => reads.every((x,i) => i === n || x.signal.aborted)", 2 * slots - 1)
+        assert page.evaluate("n => reads.every((x,i) => i === n || x.signal.aborted)", slots)
         page.evaluate("reads.forEach(x => x.finish())")
         page.evaluate("settle()")
         count = page.evaluate("reads.length")
@@ -430,6 +432,51 @@ def test_v2_thumbnail_priority_across_queries_and_tabs(browser, surface):
             assert not page.evaluate("searchDemand")
             assert not page.evaluate("leadPending")
             assert page.evaluate("picked") == "case_mixed29"
+    finally:
+        page.close()
+
+
+@pytest.mark.parametrize("surface", ["desktop", "h5", "mcp"])
+def test_v2_search_cancels_superseded_reads_and_retries_only_on_click(browser, surface):
+    page = browser.new_page(viewport={"width": 1366 if surface == "desktop" else 370, "height": 800})
+    try:
+        page.set_content("<main><div data-v2-library-tabs></div><div data-v2-legacy-library></div>"
+                         "<div data-v2-structured-library></div></main>")
+        page.add_script_tag(content=library_script(surface))
+        result = page.evaluate("""async () => {
+            const calls = [];
+            let stale;
+            const lib = mountV2StructuredLibrary(document.querySelector("main"), {
+                getSelected: () => null,
+                searchPage: async (body, signal) => {
+                    calls.push(body.query_text);
+                    if (calls.length === 1) {
+                        stale = signal;
+                        await new Promise(resolve => signal.addEventListener("abort", resolve, {once:true}));
+                        throw signal.reason;
+                    }
+                    if (calls.length === 2) throw Object.assign(new Error(), {readFailure:"timeout"});
+                    return {cases:[], total:0};
+                }
+            });
+            document.querySelector("#v2-library-tab-all").click();
+            const old = lib.search("old");
+            await lib.search("new");
+            const status = document.querySelector(".sv2-discovery .sv2-status");
+            const before = [calls.length, stale.aborted, status.textContent];
+            status.querySelector("button").click();
+            await old;
+            return {before, calls, grid: [
+                "/api/v2/case-thumbnails/grid/images/set/img.jpg",
+                "/api/v2/structured-templates/media/1234567890abcdef/101/sample-grid",
+                "/api/v2/structured-templates/media/1234567890abcdef/305/original",
+                "/api/v2/case-thumbnails/preview/images/set/img.jpg",
+                "/api/v2/image/history/1/thumbnail"
+            ].map(isV2CardGrid)};
+        }""")
+        assert result["before"][:2] == [2, True] and "搜索超时" in result["before"][2]
+        assert result["calls"] == ["old", "new", "new"]
+        assert result["grid"] == [True, True, False, False, False]
     finally:
         page.close()
 

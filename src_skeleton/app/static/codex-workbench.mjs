@@ -66,6 +66,7 @@ const pageSize = 12;
 async function request(path, { body, authorize = true, signal, grid } = {}) {
   if (workbenchPanel) return workbenchPanel.request(path, body, { signal, grid });
   const headers = body ? { "Content-Type": "application/json" } : {};
+  if (!body && globalThis.isV2CardGrid?.(path)) headers["X-Alchemy-Grid"] = "card-v1";
   if (authorize) {
     if (!access) throw new Error("请从 Codex 重新连接工作台。");
     headers.Authorization = "Bearer " + access;
@@ -99,7 +100,7 @@ async function api(path, options) {
 
 const structuredLibrary = globalThis.mountV2StructuredLibrary?.(el("library"), {
   thumbnailConcurrency: workbenchPanel ? 1 : 2,
-  searchPage: (body) => api("/api/v2/prompt-cases/search", { body }),
+  searchPage: (body, signal) => api("/api/v2/prompt-cases/search", { body, signal }),
   load: () => api("/api/v2/structured-templates"),
   loadReferences: () => api("/api/v2/structured-templates/references"),
   async resolveMedia(path, { signal, preview, searchLead }) {

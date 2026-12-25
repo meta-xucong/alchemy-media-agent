@@ -1,8 +1,13 @@
 """Bounded JSON transport for the two public MCP clients."""
-from http.client import HTTPException, IncompleteRead
+from contextlib import contextmanager
+from hashlib import sha256
+from http.client import HTTPConnection, HTTPSConnection, HTTPException, IncompleteRead
+from io import BytesIO
 import json
 import re
+import socket
 import ssl
+import threading
 import time
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
@@ -17,6 +22,81 @@ _PASSIVE = re.compile(
     rf"|projects/{_ID}/(?:job-submissions|planning-operations)/{_ID}"
     rf"|jobs/{_ID}/export\?include_review=true)"
 )
+
+
+CASE_SEARCH = "/api/v2/prompt-cases/search"
+
+
+class _CatalogPool:
+    """Lease connections exclusively across short-lived tool instances.
+
+    Only the serial catalog reader and its two grid workers use this pool.
+    A broken read is never retried by the pool itself.
+    """
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.idle = []
+
+    def _take(self, key, timeout, fresh):
+        now = time.monotonic()
+        with self.lock:
+            while self.idle and now - self.idle[0][0] >= 15:
+                self.idle.pop(0)[2].close()
+            if not fresh:
+                for i in reversed(range(len(self.idle))):
+                    if self.idle[i][1] == key:
+                        conn = self.idle.pop(i)[2]
+                        conn.timeout = timeout
+                        return conn
+        cls = HTTPSConnection if key[0] == "https" else HTTPConnection
+        return cls(key[1], timeout=timeout)
+
+    @contextmanager
+    def open(self, request, *, timeout, fresh=False):
+        url = urlsplit(request.full_url)
+        key = (url.scheme, url.netloc, sha256(request.get_header("Authorization").encode()).digest())
+        deadline = time.monotonic() + timeout
+        conn = self._take(key, timeout, fresh)
+        timer = None
+        reuse = False
+        try:
+            if conn.sock is None:
+                conn.connect()
+            sock = conn.sock
+            remaining = max(.001, deadline - time.monotonic())
+            sock.settimeout(remaining)
+
+            # Socket timeouts alone reset for every chunk. Bound slow streams too.
+            def expire():
+                try:
+                    sock.shutdown(socket.SHUT_RDWR)
+                except OSError:
+                    pass
+
+            timer = threading.Timer(remaining, expire)
+            timer.daemon = True
+            timer.start()
+            conn.request(request.get_method(), request.selector, request.data, dict(request.header_items()))
+            with conn.getresponse() as response:
+                if response.status != 200:
+                    raise HTTPError(request.full_url, response.status, response.reason,
+                                    response.headers, BytesIO(response.read(65536)))
+                yield response
+                reuse = not response.will_close and response.isclosed() and conn.sock is not None
+        finally:
+            if timer:
+                timer.cancel()
+                timer.join()
+            if reuse and time.monotonic() < deadline:
+                with self.lock:
+                    if len(self.idle) >= 3:
+                        self.idle.pop(0)[2].close()
+                    self.idle.append((time.monotonic(), key, conn))
+            else:
+                conn.close()
+
+
+CATALOG_POOL = _CatalogPool()
 
 
 def _http_error(exc, error_type, write, token):
@@ -59,34 +139,58 @@ def _read_context(headers, token):
     return facts
 
 
-def request_json(opener, request, *, timeout, limit, error_type, token, invalid_code):
+def request_json(opener, request, *, timeout, limit, error_type, token, invalid_code, catalog_opener=None):
     url = urlsplit(request.full_url)
-    write = request.get_method() != "GET"
     resource = url.path + ("?" + url.query if url.query else "")
+    search = (catalog_opener is not None and request.get_method() == "POST" and resource == CASE_SEARCH
+              and not request.has_header("Idempotency-key"))
+    write = request.get_method() != "GET" and not search
     passive = not write and request.data is None and _PASSIVE.fullmatch(resource) is not None
+    return _request(catalog_opener if search else opener, request, timeout=timeout, limit=limit,
+                    error_type=error_type, token=token, invalid_code=invalid_code, write=write,
+                    passive=passive or search, catalog=search, grid=False)
+
+
+def read_grid(opener, request, *, limit, error_type, token):
+    # Called only after the panel's grid URL allowlist. Never accept a write.
+    if request.get_method() != "GET" or request.data is not None:
+        raise error_type("workbench_catalog_route_not_allowed")
+    request.add_header("X-Alchemy-Grid", "card-v1")
+    return _request(opener, request, timeout=18, limit=limit, error_type=error_type, token=token,
+                    invalid_code="workbench_thumbnail_invalid", write=False, passive=True, catalog=True, grid=True)
+
+
+def _request(opener, request, *, timeout, limit, error_type, token, invalid_code, write, passive, catalog, grid):
+    if catalog:
+        timeout = min(timeout, 18)  # keep both attempts inside the host's 25 s RPC
     deadline = time.monotonic() + timeout
     for attempt in (1, 2):
         # Reserve time for a single re-read within the original timeout budget.
         seconds = timeout
         if passive:
-            seconds = timeout * .65 if attempt == 1 else max(.1, deadline - time.monotonic())
+            seconds = timeout * (.45 if catalog else .65) if attempt == 1 else max(.1, deadline - time.monotonic())
         retry = False
         stage, facts = "connect_or_headers", {}
         try:
-            with opener.open(request, timeout=seconds) as response:
+            options = {"fresh": attempt > 1} if opener is CATALOG_POOL else {}
+            with opener.open(request, timeout=seconds, **options) as response:
                 headers = getattr(response, "headers", None) or {}
                 if passive:
                     facts = _read_context(headers, token)
                 declared = headers.get("Content-Length")
                 if declared is not None:
                     facts["expected_bytes"] = int(declared)
+                    if not 0 <= facts["expected_bytes"] <= limit:
+                        raise ValueError("response limit")
                 stage = "body"
                 raw = response.read(limit + 1)
                 facts["received_bytes"] = len(raw)
-            if len(raw) > limit:
-                raise ValueError("response limit")
-            if declared is not None and facts["expected_bytes"] != len(raw):
-                raise IncompleteRead(b"")
+                if len(raw) > limit:
+                    raise ValueError("response limit")
+                if declared is not None and facts["expected_bytes"] != len(raw):
+                    raise IncompleteRead(b"")
+                if grid:
+                    return headers.get_content_type(), raw
             stage = "decode"
             result = json.loads(raw.decode("utf-8"))
             if not isinstance(result, dict):
@@ -106,7 +210,8 @@ def request_json(opener, request, *, timeout, limit, error_type, token, invalid_
                 facts.setdefault("received_bytes", len(exc.partial))
             reason = _network_reason(exc)
             retry = reason in {"timeout", "connection_interrupted", "incomplete_response"}
-            error = error_type("product_api_unavailable", outcome_unknown=write)
+            error = error_type("workbench_thumbnail_unavailable" if grid else "product_api_unavailable",
+                               outcome_unknown=write)
         except (ValueError, RecursionError):
             reason = "invalid_response"
             error = error_type(invalid_code, outcome_unknown=write)
@@ -115,4 +220,6 @@ def request_json(opener, request, *, timeout, limit, error_type, token, invalid_
             continue
         if passive:
             error.context.update(read_attempts=attempt, read_failure=reason, read_stage=stage, **facts)
+        if grid and stage == "http":
+            error.code = "workbench_thumbnail_unavailable"
         raise error from None

@@ -1147,7 +1147,7 @@ function bindControls() {
   if (els.v2SeedSyncBtn) els.v2SeedSyncBtn.addEventListener("click", () => syncV2Provider("seed"));
   if (els.v2RemoteSyncBtn) els.v2RemoteSyncBtn.addEventListener("click", () => syncV2Provider("remote"));
   v2StructuredLibrary = globalThis.mountV2StructuredLibrary?.(document.querySelector("[data-v2-library]"), {
-    searchPage: (body) => v2Request("/prompt-cases/search", { method: "POST", body }),
+    searchPage: (body, signal) => v2Request("/prompt-cases/search", { method: "POST", body, signal }),
     load: () => loadV2RequestWithTimeout("/structured-templates", v2TemplateBootstrapTimeoutMs),
     loadReferences: () => loadV2RequestWithTimeout("/structured-templates/references", v2TemplateBootstrapTimeoutMs),
     resolveMedia: (path, options) => resolveAuthenticatedMediaSource(v2MediaUrl(path), options),
@@ -12962,9 +12962,11 @@ function scheduleProtectedMediaFetches() {
     if (entry.preview) protectedMediaPreviewActive = true;
     const mediaDeadline = setTimeout(() => entry.controller.abort(), entry.timeoutMs);
     void (async () => {
+      const headers = entry.token ? { Authorization: `Bearer ${entry.token}` } : {};
+      if (globalThis.isV2CardGrid?.(entry.url)) headers["X-Alchemy-Grid"] = "card-v1";
       const response = await fetch(entry.url, {
         credentials: "include",
-        headers: entry.token ? { Authorization: `Bearer ${entry.token}` } : undefined,
+        headers,
         signal: entry.controller.signal,
         priority: entry.leadWaiters ? "high" : "low",
       });
