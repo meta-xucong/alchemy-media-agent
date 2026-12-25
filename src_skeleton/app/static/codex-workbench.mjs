@@ -1,4 +1,4 @@
-import { caseThumbnail, countLimits, formats, initialDraft, intensities, isCatalog, labFamilies, labFreshness, labIntent, labModes, labPath, labQualities, products, qualities, ratios, selectionParameters, supportsRatio, transformModes, updateDraft, v3ProjectsPath, v3ProjectSettings, variationModes } from "./codex-workbench-state.mjs?v=6";
+import { caseThumbnail, countLimits, formats, initialDraft, intensities, isCatalog, labFamilies, labFreshness, labIntent, labModes, labPath, labQualities, products, qualities, ratios, selectionParameters, supportsRatio, transformModes, updateDraft, v3ProjectsPath, v3ProjectSettings, variationModes } from "./codex-workbench-state.mjs?v=7";
 
 const el = (id) => document.getElementById(id);
 const workbenchPanel = globalThis.alchemyWorkbenchPanel;
@@ -63,8 +63,29 @@ let staging = false;
 let previewedStyleIds = null;
 const pageSize = 12;
 
+function workbenchSignal(parent) {
+  const ms = 18000;
+  if (AbortSignal.timeout && (!parent || AbortSignal.any)) {
+    const deadline = AbortSignal.timeout(ms);
+    return parent ? AbortSignal.any([parent, deadline]) : deadline;
+  }
+  // The browser workbench can run on WebViews older than timeout() and any().
+  // Keep the same deadline through response body consumption.
+  if (parent?.aborted) return parent;
+  const controller = new AbortController();
+  const cancel = () => {
+    clearTimeout(timer);
+    parent?.removeEventListener("abort", cancel);
+    controller.abort();
+  };
+  const timer = setTimeout(cancel, ms);
+  parent?.addEventListener("abort", cancel, { once: true });
+  return controller.signal;
+}
+
 async function request(path, { body, authorize = true, signal, grid } = {}) {
   if (workbenchPanel) return workbenchPanel.request(path, body, { signal, grid });
+  if (!body) path = globalThis.v2ThumbnailTransportUrl?.(path) ?? path;
   const headers = body ? { "Content-Type": "application/json" } : {};
   if (!body && globalThis.isV2CardGrid?.(path)) headers["X-Alchemy-Grid"] = "card-v1";
   if (authorize) {
@@ -77,7 +98,7 @@ async function request(path, { body, authorize = true, signal, grid } = {}) {
     method: body ? "POST" : "GET",
     headers,
     body: body ? JSON.stringify(body) : undefined,
-    signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(18000)]) : AbortSignal.timeout(18000),
+    signal: workbenchSignal(signal),
   }, () => access === token);
   if (!response.ok) {
     if (response.status === 401) {
@@ -152,11 +173,11 @@ async function connect() {
 
 function setDraft(patch) {
   const input = {};
-  for (const key of Object.keys(initialDraft())) if (Object.hasOwn(patch, key)) input[key] = patch[key];
+  for (const key of Object.keys(initialDraft())) if (Object.prototype.hasOwnProperty.call(patch, key)) input[key] = patch[key];
   if (!access || !surfaces.includes(input.product || draft.product)) throw new Error("当前 API Key 没有此目录权限。");
   const changedProduct = input.product && input.product !== draft.product;
   const base = changedProduct ? drafts.get(input.product) : draft;
-  const restored = (input.product || base.product) === "v3" && Object.hasOwn(input, "project_id") && base.project_id !== input.project_id
+  const restored = (input.product || base.product) === "v3" && Object.prototype.hasOwnProperty.call(input, "project_id") && base.project_id !== input.project_id
     ? v3ProjectSettings(projects.get(input.project_id)) : {};
   draft = updateDraft(base, { ...restored, ...input }, styles, limits, projects);
   drafts.set(draft.product, draft);

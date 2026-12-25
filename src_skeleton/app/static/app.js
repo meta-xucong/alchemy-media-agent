@@ -17910,8 +17910,9 @@ function fetchV3ProtectedMediaBlob(url, signal, { preview = false, searchLead = 
 }
 
 async function resolveAuthenticatedMediaSource(url, { signal = null, v3Queued = true, preview = false, searchLead = false, searchTile = false, timeoutMs = 30000 } = {}) {
-  const value = String(url || "").trim();
-  if (!mediaUrlNeedsAuthenticatedFetch(value)) return { url: value, objectUrl: false };
+  const source = String(url || "").trim();
+  if (!mediaUrlNeedsAuthenticatedFetch(source)) return { url: source, objectUrl: false };
+  const value = globalThis.v2ThumbnailTransportUrl?.(source) ?? source;
   const token = getVeyraToken();
   const headers = token ? { Authorization: `Bearer ${token}` } : undefined;
   let blob;

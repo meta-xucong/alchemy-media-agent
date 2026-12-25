@@ -668,6 +668,18 @@ def test_case_thumbnail_endpoint_generates_cached_webp_from_snapshot(tmp_path) -
         assert image.width <= 1280
         assert image.height <= 1600
 
+    # Both browser aliases must reuse the existing derivative, including its
+    # mtime. A catalog transport change must not force another cache warm-up.
+    def derivatives():
+        return {p: p.stat().st_mtime_ns for p in thumbnail_dir.rglob("*.webp")}
+
+    cached = derivatives()
+    for variant, original in [("grid", response), ("preview", preview)]:
+        alias = client.get(f"/api/v2/case-thumbnails/{variant}/id/c2FtcGxlX2Nhc2Uvb3V0cHV0LmpwZw?v=7")
+        assert alias.status_code == 200 and alias.content == original.content
+        assert alias.headers["cache-control"] == original.headers["cache-control"]
+    assert derivatives() == cached
+
 
 def test_case_thumbnail_endpoint_returns_404_for_unthumbnailable_assets(tmp_path) -> None:
     client = fresh_client()

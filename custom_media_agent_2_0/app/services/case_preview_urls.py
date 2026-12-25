@@ -1,8 +1,31 @@
 from __future__ import annotations
 
+import base64
+import binascii
+import re
 from urllib.parse import ParseResult, quote, unquote, urlparse
 
 from app.services.github_source import allowed_case_repo_keys
+
+
+def thumbnail_asset_path(path: str) -> str:
+    """Map a browser thumbnail ID to the existing snapshot and cache key."""
+    if not path.startswith("id/"):
+        return path
+    key = path[3:]
+    # One directory and one raster filename (7..511 ASCII bytes) as
+    # canonical, unpadded base64url. No additional URL decoding is needed.
+    if not re.fullmatch(r"[A-Za-z0-9_-]{10,682}", key):
+        return ""
+    try:
+        raw = base64.urlsafe_b64decode(key + "=" * (-len(key) % 4))
+    except binascii.Error:
+        return ""
+    if base64.urlsafe_b64encode(raw).rstrip(b"=") != key.encode("ascii"):
+        return ""
+    if not re.fullmatch(rb"[A-Za-z0-9_-]{1,255}/[A-Za-z0-9_.-]{1,250}\.(?:jpe?g|png|webp)", raw, re.I):
+        return ""
+    return "images/" + raw.decode("ascii")
 
 
 def normalize_case_preview_url(url: str | None) -> str | None:
@@ -32,6 +55,8 @@ def case_preview_asset_path(url: str | None) -> str:
         asset_path = unquote(parsed.path.split("/", 4)[-1])
         if asset_path.startswith(("grid/", "preview/")):
             asset_path = asset_path.split("/", 1)[1]
+            if cleaned.startswith("/api/v2/case-thumbnails/"):
+                asset_path = thumbnail_asset_path(asset_path)
     elif parsed.scheme.lower() in {"http", "https"}:
         return _github_repo_image_path(parsed) or ""
     elif parsed.scheme or parsed.netloc:

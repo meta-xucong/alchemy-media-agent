@@ -2,11 +2,23 @@
   const PAGE_SIZE = 24;
   const SEARCH_IMAGE_EDGE = 512;
 
+  // Browser content filters can mistake a catalog category in the path for
+  // an ad request. Encode only the local thumbnail key at the transport edge.
+  // The catalog, selected case, cache version and original asset URL stay intact.
+  globalThis.v2ThumbnailTransportUrl = (url) => {
+    const origin = globalThis.location.origin;
+    const prefix = url.startsWith(origin + "/") ? origin : "";
+    const match = /^(\/api\/v2\/case-thumbnails\/(?:grid|preview)\/)images\/([A-Za-z0-9_-]{1,255}\/[A-Za-z0-9_.-]{1,250}\.(?:jpe?g|png|webp))([?#].*)?$/i.exec(url.slice(prefix.length));
+    if (!match) return url;
+    const key = btoa(match[2]).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+    return prefix + match[1] + "id/" + key + (match[3] || "");
+  };
+
   // Only list-size derivatives opt in. The URL used to select the original
   // template (and the bytes submitted for image search) stay unchanged.
   globalThis.isV2CardGrid = (url) => {
     const path = String(url).split(/[?#]/, 1)[0];
-    return /\/api\/v2\/(?:case-thumbnails\/grid\/images\/[^/]+\/[^/]+|structured-templates\/media\/[0-9a-f]{16}\/[1-9]\d*\/(?:sample-)?grid)$/.test(path);
+    return /\/api\/v2\/(?:case-thumbnails\/grid\/(?:images\/[^/]+\/[^/]+|id\/[A-Za-z0-9_-]{10,682})|structured-templates\/media\/[0-9a-f]{16}\/[1-9]\d*\/(?:sample-)?grid)$/.test(path);
   };
 
   // Only these read-only requests are replayable. In particular, never infer
@@ -32,7 +44,7 @@
       return await catalogAttempt(url, request, check, grid, false);
     } catch (error) {
       check();
-      if (!["TimeoutError", "TypeError", "NetworkError"].includes(error.name)) throw error;
+      if (!["TimeoutError", "TypeError", "NetworkError"].includes(error?.name)) throw error;
       // Let a disconnected device regain connectivity without holding a slot
       // indefinitely. An obsolete query must release its slot immediately.
       await new Promise(resolve => {
@@ -57,9 +69,17 @@
   async function catalogAttempt(url, init, check, grid, retry) {
     const controller = new AbortController();
     const { signal } = controller;
-    const cancel = () => controller.abort();
-    const timeout = () => controller.abort(new DOMException("Catalog read timed out", "TimeoutError"));
-    const offline = () => controller.abort(new TypeError("Connection interrupted"));
+    // Older WebViews abort fetch but discard AbortSignal.reason. Keep the
+    // first cause here even when the underlying stream rejects with AbortError.
+    let stopReason;
+    const stop = reason => {
+      if (signal.aborted) return;
+      stopReason = reason;
+      controller.abort(reason);
+    };
+    const cancel = () => stop(new DOMException("Read cancelled", "AbortError"));
+    const timeout = () => stop(new DOMException("Catalog read timed out", "TimeoutError"));
+    const offline = () => stop(new TypeError("Connection interrupted"));
     const deadline = setTimeout(timeout, retry ? 9500 : 6500);
     let idle, reader, response;
     const arm = ms => {
@@ -69,7 +89,7 @@
     init.signal?.addEventListener("abort", cancel);
     globalThis.addEventListener("offline", offline);
     const stopped = new Promise((_, reject) => signal.addEventListener("abort", () => {
-      reject(signal.reason);
+      reject(stopReason);
       reader?.cancel().catch(() => {});
     }, { once: true }));
     try {
@@ -108,7 +128,7 @@
       }
       return new Response(blob, response);
     } catch (error) {
-      const reason = signal.aborted ? signal.reason : error;
+      const reason = signal.aborted ? stopReason : error;
       cancel();
       check();
       // Even an interrupted error body must not replay an HTTP rejection.
@@ -540,7 +560,7 @@
         if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
         event.preventDefault();
         const index = tabItems.findIndex(item => item[0] === tab);
-        const target = event.key === "Home" ? tabItems[0] : event.key === "End" ? tabItems.at(-1)
+        const target = event.key === "Home" ? tabItems[0] : event.key === "End" ? tabItems[tabItems.length - 1]
           : tabItems[(index + (event.key === "ArrowLeft" ? -1 : 1) + tabItems.length) % tabItems.length];
         changeTab(target[2]);
         target[0].focus();

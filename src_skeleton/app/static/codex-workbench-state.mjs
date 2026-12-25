@@ -72,9 +72,10 @@ export function updateDraft(previous, patch, styles, limits, projects = new Map(
     || next.generation_interval_seconds > 60) throw new Error("间隔秒数为 0–60。");
   if (next.seed !== null && (!Number.isSafeInteger(next.seed) || next.seed < 0)) throw new Error("Seed 必须是非负整数。");
   if (next.product === "lab") {
-    const priority = Object.hasOwn(patch, "target_count") ? "total"
-      : Object.hasOwn(patch, "per_style") ? "perStyle"
-      : Object.hasOwn(patch, "style_ids") ? "styles" : "total";
+    const supplied = (key) => Object.prototype.hasOwnProperty.call(patch, key);
+    const priority = supplied("target_count") ? "total"
+      : supplied("per_style") ? "perStyle"
+      : supplied("style_ids") ? "styles" : "total";
     const { total, imagesPerStyle } = globalThis.fitAlchemyLabQuantities(
       next.target_count, next.per_style, next.style_ids.length, limits, priority,
     );

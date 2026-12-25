@@ -128,7 +128,7 @@ def test_english_controls_fit_and_language_switch_preserves_prompt(client_page):
                          mobile) == "保留原文，做一张竖版 9:16 海报"
 
 
-def test_english_v2_gallery_captions_fit_the_card_and_keep_choice_reachable(client_page):
+def test_english_v2_gallery_captions_scroll_inside_fixed_cards_and_keep_choice_reachable(client_page):
     page, width = client_page
     mobile = width < 500
     shell = (APP / ("mobile_static" if mobile else "static") / "index.html").read_text(encoding="utf-8")
@@ -144,6 +144,7 @@ def test_english_v2_gallery_captions_fit_the_card_and_keep_choice_reachable(clie
             ["Fluorescent Foam Packaging with Soft Shadows", true],
             ["ExtraLongUnbrokenProductNameForAGalleryPreview", false],
             ["Night sky", false],
+            ["Long gallery title 超长案例名称 ".repeat(12).trim(), true],
         ]) {
             const choice = document.createElement("button");
             syncV2GalleryChoice(choice, title, selected);
@@ -159,25 +160,39 @@ def test_english_v2_gallery_captions_fit_the_card_and_keep_choice_reachable(clie
             grid.style.width = panel + "px";
             document.documentElement.lang = "zh-CN";
             const cards = [...grid.children];
-            const initial = cards.map(card => card.offsetWidth);
-            document.documentElement.lang = "en";
             const issues = [];
-            for (const [i, card] of cards.entries()) {
-                const title = card.querySelector(".v2-gallery-title");
-                const choice = card.querySelector(".v2-gallery-select");
-                const t = title.getBoundingClientRect(), b = choice.getBoundingClientRect();
-                const c = card.getBoundingClientRect();
-                if (title.scrollHeight > t.height + 1 || title.scrollWidth > t.width + 1)
-                    issues.push("clipped " + i);
-                if (card.offsetWidth !== initial[i] || card.scrollWidth > card.clientWidth + 1)
-                    issues.push("width " + i);
-                if (b.height < 44 || b.bottom > c.bottom + 1 || b.right > c.right + 1 ||
-                    (b.top < t.bottom - 1 && b.left < t.right - 1)) issues.push("choice " + i);
-                if (c.width < 190 && t.width < c.width - 22) issues.push("narrow title " + i);
+            const initial = cards.map(card => card.getBoundingClientRect());
+            // Both languages now use fixed rows. A long caption must scroll
+            // to its final character without moving the card or the button.
+            for (const lang of ["en", "zh-CN"]) {
+                document.documentElement.lang = lang;
+                for (const [i, card] of cards.entries()) {
+                    const title = card.querySelector(".v2-gallery-title");
+                    const choice = card.querySelector(".v2-gallery-select");
+                    const t = title.getBoundingClientRect(), b = choice.getBoundingClientRect();
+                    const c = card.getBoundingClientRect();
+                    if (c.width !== initial[i].width || c.height !== initial[i].height ||
+                        card.scrollWidth > card.clientWidth + 1) issues.push("size " + lang + i);
+                    if (b.height < 44 || b.bottom > c.bottom + 1 || b.right > c.right + 1 ||
+                        b.top < t.bottom - 1) issues.push("choice " + lang + i);
+                    if (c.width < 190 && t.width < c.width - 22) issues.push("narrow title " + lang + i);
+                    if (title.scrollWidth > title.clientWidth + 1) issues.push("horizontal " + lang + i);
+                    if (title.scrollHeight > title.clientHeight + 1) {
+                        if (!["auto", "scroll"].includes(getComputedStyle(title).overflowY))
+                            issues.push("cannot scroll " + lang + i);
+                        title.scrollTop = title.scrollHeight;
+                        const last = document.createRange();
+                        last.selectNodeContents(title);
+                        last.setStart(title.firstChild, title.firstChild.length - 1);
+                        const end = last.getBoundingClientRect();
+                        if (!title.scrollTop || !end.width || end.bottom > t.bottom + 1 || end.top < t.top - 1)
+                            issues.push("clipped " + lang + i);
+                        if (choice.getBoundingClientRect().top !== b.top || card.getBoundingClientRect().height !== c.height)
+                            issues.push("moved " + lang + i);
+                        title.scrollTop = 0;
+                    } else if (i === cards.length - 1) issues.push("long caption truncated " + lang);
+                }
             }
-            document.documentElement.lang = "zh-CN";
-            if (getComputedStyle(grid.querySelector(".v2-gallery-title")).webkitLineClamp !== "2")
-                issues.push("changed Chinese layout");
             return issues;
         }""", panel)
         assert not issues, (viewport, issues)

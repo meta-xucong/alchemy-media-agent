@@ -9,6 +9,7 @@
   const catalog = window.AlchemyUiEnglish || {};
   const caseTitles = window.AlchemyV2CaseTitles || {};
   const caseSummaries = window.AlchemyV2CaseSummaries || {};
+  const hasOwn = (object, key) => Object.prototype.hasOwnProperty.call(object, key);
   // Match literal boundaries, never user-supplied regexes. More specific messages
   // take precedence over loose labels such as "Image {0}".
   const messages = new Map();
@@ -23,7 +24,7 @@
   function formatMessage(text, depth) {
     for (const key of [text[0], ""]) {
       nextMessage: for (const { parts, english } of messages.get(key) || []) {
-        if (!text.startsWith(parts[0]) || !text.endsWith(parts.at(-1))) continue;
+        if (!text.startsWith(parts[0]) || !text.endsWith(parts[parts.length - 1])) continue;
         let start = parts[0].length;
         const values = [];
         for (let i = 1; i < parts.length; i++) {
@@ -109,8 +110,8 @@
   function translate(value, depth = 0) {
     if (locale !== "en" || !value || depth > 10 || !/[\p{Script=Han}\p{Script=Hangul}\p{Script=Katakana}\p{Script=Hiragana}。；、]/u.test(value)) return value;
     const core = value.trim().replace(/\s+/gu, " ");
-    if (Object.hasOwn(caseTitles, core)) return value.replace(value.trim(), () => caseTitles[core]);
-    const direct = Object.hasOwn(catalog, core) ? catalog[core] : null;
+    if (hasOwn(caseTitles, core)) return value.replace(value.trim(), () => caseTitles[core]);
+    const direct = hasOwn(catalog, core) ? catalog[core] : null;
     if (direct) return value.replace(value.trim(), () => direct);
     const trimmed = value.trim();
     if (trimmed.includes("\n")) return value.split("\n").map(line => translate(line, depth + 1)).join("\n");
@@ -164,9 +165,9 @@
     // Only a catalog preview owns a case ID. Already-English examples can
     // contain literal signs, packaging or brand names in another language.
     const caseId = previewCases.get(node);
-    if (caseId) return locale === "en" && Object.hasOwn(caseSummaries, caseId) ? caseSummaries[caseId] : text;
+    if (caseId) return locale === "en" && hasOwn(caseSummaries, caseId) ? caseSummaries[caseId] : text;
     const shown = translate(text);
-    if (locale !== "en" || !/\p{Script=Han}/u.test(shown) || Object.hasOwn(caseTitles, text.trim()) ||
+    if (locale !== "en" || !/\p{Script=Han}/u.test(shown) || hasOwn(caseTitles, text.trim()) ||
         !globalThis.Translator?.availability ||
         !element.closest(dynamicCopy)) return shown;
     const fields = localResults.get(node) || new Map();

@@ -13089,8 +13089,9 @@ function deferAuthenticatedImageUntilVisible(image, start, signal) {
 }
 
 async function resolveAuthenticatedMediaSource(url, { signal = null, preview = false, searchLead = false, searchTile = false, timeoutMs = 30000 } = {}) {
-  const value = String(url || "").trim();
-  if (!mediaUrlNeedsAuthenticatedFetch(value)) return { url: value, objectUrl: false };
+  const source = String(url || "").trim();
+  if (!mediaUrlNeedsAuthenticatedFetch(source)) return { url: source, objectUrl: false };
+  const value = globalThis.v2ThumbnailTransportUrl?.(source) ?? source;
   const blob = await fetchProtectedMediaBlob(value, signal, { preview, searchLead, searchTile, timeoutMs });
   if (!blob.size || !String(blob.type || "").toLowerCase().startsWith("image/")) {
     throw new Error("Media response did not contain an image.");

@@ -114,6 +114,7 @@ def test_workbench_grant_is_single_use_scoped_and_revocable(native, monkeypatch)
         assert path in {
             "templates/page", "structured-templates/references",
             "case-thumbnails/grid/images/a/b.jpg", "case-thumbnails/preview/images/a/b.jpg",
+            "case-thumbnails/grid/id/YS9iLmpwZw", "case-thumbnails/preview/id/YS9iLmpwZw",
             "structured-templates/media/0123456789abcdef/532/grid",
         }
         assert request.state.alchemy_api_user_id == 101
@@ -139,6 +140,12 @@ def test_workbench_grant_is_single_use_scoped_and_revocable(native, monkeypatch)
     assert native.client.get("/api/v2/templates/page", headers=lease_headers).status_code == 200
     assert native.client.get("/api/v2/case-thumbnails/grid/images/a/b.jpg", headers=lease_headers).status_code == 200
     assert native.client.get("/api/v2/case-thumbnails/preview/images/a/b.jpg", headers=lease_headers).status_code == 200
+    alias = "/api/v2/case-thumbnails/grid/id/YS9iLmpwZw"
+    assert native.client.get(alias, headers=lease_headers).status_code == 200
+    assert native.client.get(alias.replace("grid", "preview"), headers=lease_headers).status_code == 200
+    assert native.client.get(alias.replace("grid", "original"), headers=lease_headers).status_code == 403
+    assert native.client.get(alias + "/extra", headers=lease_headers).status_code == 403
+    assert native.client.post(alias, headers=lease_headers, json={}).status_code == 403
     assert native.client.get("/api/v2/structured-templates/references", headers=lease_headers).status_code == 200
     assert native.client.post("/api/v2/structured-templates/references", headers=lease_headers, json={}).status_code == 403
     gallery_grid = "/api/v2/structured-templates/media/0123456789abcdef/532/grid"

@@ -1,3 +1,4 @@
+from base64 import urlsafe_b64encode
 from io import BytesIO
 from types import SimpleNamespace
 
@@ -8,6 +9,7 @@ import pytest
 import app.main as main
 from app.services import case_assets
 from app.services import case_thumbnail_prewarm as warm
+from app.services.case_preview_urls import case_preview_asset_path
 from app.workers import resource_sync_worker as worker
 
 
@@ -17,8 +19,44 @@ def webp(size):
     return output.getvalue()
 
 
+def thumb_id(name):
+    return urlsafe_b64encode(name.encode()).decode().rstrip("=")
+
+
+@pytest.mark.parametrize("variant", ["grid", "preview"])
+def test_browser_thumbnail_id_reuses_authorized_legacy_reader(monkeypatch, variant):
+    name = "ad-creative_case174/output.jpg"
+    root = f"/api/v2/case-thumbnails/{variant}/"
+    calls = []
+    monkeypatch.setattr(main, "_require_veyra_user_if_enabled", lambda _, auth: calls.append(auth))
+
+    def read(path, *, variant):
+        calls.append((path, variant))
+        return b"fixture", "image/webp"
+
+    monkeypatch.setattr(main, "read_case_thumbnail", read)
+    client = TestClient(main.app)
+    for suffix in ("images/" + name, "id/" + thumb_id(name)):
+        url = root + suffix + "?v=123"
+        assert case_preview_asset_path(url) == "images/" + name
+        response = client.get(url, headers={"Authorization": "Bearer fixture"})
+        assert response.status_code == 200 and response.content == b"fixture"
+        assert calls == ["Bearer fixture", ("images/" + name, variant)]
+        calls.clear()
+    for invalid in ("a", "!", "x" * 700, "YS9iLmpwZx", thumb_id(name) + "=", thumb_id("../secret.jpg"),
+                    thumb_id("set/../out.jpg"), thumb_id("set/out.svg"), thumb_id("set/out.jpg\x00"),
+                    thumb_id("set/a\\b.jpg"), thumb_id("/set/a.jpg"), thumb_id("set/..")):
+        url = root + "id/" + invalid
+        assert case_preview_asset_path(url) == ""
+        response = client.get(url)
+        assert response.status_code == 404
+        assert calls == [""]  # Same access check, no attempt to open untrusted paths.
+        calls.clear()
+
+
 @pytest.mark.parametrize("path", [
     "/api/v2/case-thumbnails/grid/images/set/cover.jpg",
+    "/api/v2/case-thumbnails/grid/id/" + thumb_id("set/cover.jpg"),
     "/api/v2/structured-templates/media/0123456789abcdef/101/grid",
     "/api/v2/structured-templates/media/0123456789abcdef/305/sample-grid",
 ])

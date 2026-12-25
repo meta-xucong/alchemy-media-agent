@@ -28,6 +28,9 @@ REFERENCES = CATALOG + "/references"
 GALLERY = CATALOG + "/media/"
 GRID = "/api/v2/case-thumbnails/grid/images/poster/fixture.jpg"
 PREVIEW = "/api/v2/case-thumbnails/preview/images/poster/fixture.jpg"
+CARD_ID = base64.urlsafe_b64encode(b"poster/fixture.jpg").decode("ascii").rstrip("=")
+CARD_GRID = f"/api/v2/case-thumbnails/grid/id/{CARD_ID}"
+CARD_PREVIEW = f"/api/v2/case-thumbnails/preview/id/{CARD_ID}"
 PREVIEW_FIXTURE = APP / "static/codex-lab-chrome-v1.jpg"
 LEGACY = {
     "case_id": "case_legacy_fixture",
@@ -39,6 +42,8 @@ LEGACY = {
 }
 KEY = "synthetic-v2-catalog-browser"
 REVIEW_DOWNLOAD = "/api/v2/outputs/review-fixture/download"
+LEGACY_BROWSER = """delete AbortSignal.timeout; delete AbortSignal.any;
+    delete AbortSignal.prototype.reason; delete Array.prototype.at; delete Object.hasOwn;"""
 
 
 @pytest.fixture
@@ -280,10 +285,60 @@ def browser():
         browser.close()
 
 
-def test_catalog_recovers_stalled_headers_and_body_once_without_replaying_writes(browser):
+@pytest.mark.parametrize("width", [360, 1280])
+def test_gallery_previews_reserve_the_same_space_without_aspect_ratio(browser, width):
+    css = (APP / "static/v2-structured-library.css").read_text(encoding="utf-8")
+    page = browser.new_page(offline=True, viewport={"width": width, "height": 800})
+    try:
+        boxes = []
+        for legacy in (False, True):
+            page.set_content('<div class="v2-gallery-grid">' + "".join(
+                f'<article class="v2-gallery-card {kind}"><button class="v2-gallery-preview"><img></button>'
+                '<button class="v2-gallery-select">Select</button></article>'
+                for kind in ("v2-template-card", "sv2-card")) + "</div>")
+            # Simulate both the unknown property and the negative feature query.
+            page.add_style_tag(content=css.replace("aspect-ratio:", "unsupported-ratio:") if legacy else css)
+            geometry = page.locator(".v2-gallery-preview").evaluate_all("""items => items.map(el => {
+                const {width, height, bottom} = el.getBoundingClientRect();
+                return [width, height, el.firstChild.offsetHeight, el.nextElementSibling.getBoundingClientRect().top - bottom];
+            })""")
+            for w, h, img_h, gap in geometry:
+                assert w > 100 and h == pytest.approx(w * 1.25, abs=1)
+                assert img_h == pytest.approx(h, abs=1) and gap >= -1
+            boxes.append(geometry)
+        for modern, legacy in zip(*boxes):
+            assert modern == pytest.approx(legacy, abs=1)
+    finally:
+        page.close()
+
+
+def test_thumbnail_address_preserves_version_and_read_scope(browser):
+    page = browser.new_page(offline=True)
+    try:
+        page.add_script_tag(path=APP / "static/v2-structured-library.js")
+        for variant in ("grid", "preview"):
+            for name in ("ad-creative_case174/output.jpg", "portrait_0181/Photo-2.WEBP"):
+                path = f"/api/v2/case-thumbnails/{variant}/images/{name}?v=abc-123"
+                key = base64.urlsafe_b64encode(name.encode()).decode().rstrip("=")
+                target = f"/api/v2/case-thumbnails/{variant}/id/{key}?v=abc-123"
+                assert page.evaluate("""url => {
+                    const map = globalThis.v2ThumbnailTransportUrl || (x => x);
+                    return [map(url), map(map(url)), isV2CardGrid(map(url))];
+                }""", path) == [target, target, variant == "grid"]
+        for path in ("/api/v2/case-assets/images/poster/fixture.jpg", GALLERY + "0123456789abcdef/101/grid",
+                     GRID.replace("poster", ".."), GRID.replace(".jpg", ".svg"), "https://other.test" + GRID):
+            assert page.evaluate("url => v2ThumbnailTransportUrl(url)", path) == path
+    finally:
+        page.close()
+
+
+@pytest.mark.parametrize("legacy", [False, True], ids=["modern", "without-abort-reason"])
+def test_catalog_recovers_stalled_headers_and_body_once_without_replaying_writes(browser, legacy):
     """Replay the two device stalls without waiting for OS socket timeouts."""
     page = browser.new_page(offline=True, service_workers="block")
     page.clock.install()
+    if legacy:
+        assert page.evaluate("delete AbortSignal.prototype.reason && !('reason' in new AbortController().signal)")
     page.add_script_tag(path=APP / "static/v2-structured-library.js")
     try:
         page.evaluate("""grid => {
@@ -294,6 +349,7 @@ def test_catalog_recovers_stalled_headers_and_body_once_without_replaying_writes
                 Object.defineProperty(navigator, 'onLine', {configurable:true, value:mode !== 'offline'});
                 window.fetch = async (path, init) => {
                     calls.push([path, init.body, init.headers.Authorization, init.signal]);
+                    if (mode === 'hang') return new Promise(() => {});
                     if (mode === 'twice') throw new TypeError('network down');
                     if (typeof mode === 'number') return new Response('error', {status:mode});
                     if (calls.length === 1) {
@@ -316,7 +372,7 @@ def test_catalog_recovers_stalled_headers_and_body_once_without_replaying_writes
                     body:method === 'POST' ? '{"query_text":"one"}' : undefined}, () => active)
                     .then(async r => {window.ended = !r.ok ? r.status :
                         url === grid ? (await r.blob()).size : (await r.json()).cases[0]})
-                    .catch(e => {window.ended = e.name});
+                    .catch(e => {window.ended = e?.name || 'missing reason'});
             };
         }""", GRID)
         assert page.evaluate("typeof window.fetchV2CatalogRead") == "function"
@@ -325,6 +381,9 @@ def test_catalog_recovers_stalled_headers_and_body_once_without_replaying_writes
             page.clock.run_for(6500)
             assert page.evaluate("[ended, calls.length, calls[0][3].aborted]") == [4 if mode == "partial" else 1, 2, True]
             assert page.evaluate("JSON.stringify(calls[0].slice(0,3)) === JSON.stringify(calls[1].slice(0,3))")
+        page.evaluate("run('headers'); dispatchEvent(new Event('offline'))")
+        page.clock.run_for(500)
+        assert page.evaluate("[ended, calls.length]") == [1, 2]
         page.evaluate("grid => run('slow', grid, 'GET')", GRID)
         for _ in range(3):
             page.clock.run_for(1500)
@@ -354,6 +413,9 @@ def test_catalog_recovers_stalled_headers_and_body_once_without_replaying_writes
         page.evaluate("run('twice')")
         page.clock.run_for(30000)
         assert page.evaluate("[ended, calls.length]") == ["TypeError", 2]
+        page.evaluate("run('hang')")
+        page.clock.run_for(30000)
+        assert page.evaluate("[ended, calls.length]") == ["TimeoutError", 2]
         page.evaluate("grid => run('partial', grid, 'GET')", GRID)
         page.evaluate("parentRead.abort()")
         page.clock.run_for(4000)
@@ -537,7 +599,7 @@ def test_h5_first_touch_during_v2_bootstrap(browser, width, phase):
             return
         if path.endswith("/templates/index"):
             return route.fulfill(json={"total": 1, "facets": [], "index_version": "test"})
-        if path == GRID:
+        if path == CARD_GRID:
             return route.fulfill(path=PREVIEW_FIXTURE, content_type="image/jpeg")
         if "/history" in path:
             return route.fulfill(json={"items": [], "total": 0})
@@ -1109,6 +1171,8 @@ def test_web_and_h5_keep_old_library_and_select_structured_case(browser, catalog
         service_workers="block",
     )
     context.add_init_script(f"localStorage.setItem('alchemy_veyra_access_token', {json.dumps(KEY)});")
+    if not multirow:
+        context.add_init_script(LEGACY_BROWSER)
     reads, writes, errors = [], [], []
     selection = find_case(catalog, "case_structured_532")
     new_case = find_case(catalog, "case_structured_340")
@@ -1199,7 +1263,8 @@ def test_web_and_h5_keep_old_library_and_select_structured_case(browser, catalog
         elif url.path == REFERENCES:
             assert request.headers.get("authorization") == f"Bearer {KEY}"
             route.fulfill(json=references)
-        elif url.path in {GRID, PREVIEW}:
+        elif url.path in {CARD_GRID, CARD_PREVIEW}:
+            assert request.headers.get("authorization") == f"Bearer {KEY}"
             route.fulfill(path=PREVIEW_FIXTURE, content_type="image/jpeg")
         elif url.path in gallery_paths:
             assert request.headers.get("authorization") == f"Bearer {KEY}"
@@ -1252,12 +1317,13 @@ def test_web_and_h5_keep_old_library_and_select_structured_case(browser, catalog
         legacy_card = page.locator("#v2TemplateGrid .v2-gallery-card")
         assert_image_first_card(legacy_card)
         expect(legacy_card.locator("img")).to_have_css("object-fit", "contain")
-        assert CATALOG not in reads and REFERENCES not in reads and PREVIEW not in reads
+        assert CATALOG not in reads and REFERENCES not in reads and CARD_PREVIEW not in reads
+        assert CARD_GRID in reads and GRID not in reads
         page.get_by_role("button", name="放大预览 " + LEGACY["title"]).press("Enter")
         expect(page.get_by_role("dialog", name=LEGACY["title"])).to_be_visible()
         expect(page.locator("#lightboxImage")).to_have_js_property("complete", True)
         page.wait_for_function("document.querySelector('#lightboxImage').naturalWidth > 0")
-        assert PREVIEW in reads
+        assert CARD_PREVIEW in reads and PREVIEW not in reads
         expect(page.locator("#v2SelectedTemplateLabel")).not_to_contain_text(LEGACY["title"])
         page.get_by_role("button", name="关闭大图预览").click()
         legacy_card.get_by_role("button", name="选用 " + LEGACY["title"], exact=True).click()
@@ -1422,7 +1488,7 @@ def test_bilingual_workbench_geometry(browser, packaged_panel, packaged, expande
     responses = {
         "/api/access/capabilities": {"surfaces": ["v1", "v2", "v3", "lab"]},
         "/api/v2/templates/page": {"items": [
-            {**LEGACY, "case_id": f"case_{i}", "preview_url": "", "title": title}
+            {**LEGACY, "case_id": f"case_{i}", "preview_url": GRID if i == 0 and not packaged else "", "title": title}
             for i, title in enumerate(["Studio", "A long title for the gallery " * 5, "Modern poster"])
         ]},
         "/api/v3/creative-agent/workbench-projects": {"projects": []},
@@ -1459,6 +1525,10 @@ def test_bilingual_workbench_geometry(browser, packaged_panel, packaged, expande
             route.fulfill(path=asset, content_type=mime)
         elif not packaged and path == "/api/access/workbench/exchange":
             route.fulfill(json={"access": "fixture", **responses["/api/access/capabilities"]})
+        elif not packaged and path == CARD_GRID:
+            assert route.request.headers["authorization"] == "Bearer fixture"
+            assert route.request.headers["x-alchemy-grid"] == "card-v1"
+            route.fulfill(path=PREVIEW_FIXTURE, content_type="image/jpeg")
         elif not packaged and path in responses and route.request.method == "GET":
             route.fulfill(json=responses[path])
         else:
@@ -1470,6 +1540,8 @@ def test_bilingual_workbench_geometry(browser, packaged_panel, packaged, expande
     page.set_default_timeout(5000)
     page.on("pageerror", lambda e: errors.append(str(e)))
     try:
+        if not packaged and expanded:
+            page.add_init_script(LEGACY_BROWSER)
         page.goto(ORIGIN + "/#ticket=fixture")
         frame = page.frame_locator("iframe") if packaged else page
         picker = frame.locator("[data-alchemy-language]")
@@ -1478,6 +1550,13 @@ def test_bilingual_workbench_geometry(browser, packaged_panel, packaged, expande
             frame.locator(f'[data-product="{mode}"]').click()
             if mode in ("v2", "lab"):
                 frame.locator("#catalog .card").first.wait_for()
+            if mode == "v2" and not packaged:
+                page.wait_for_function("document.querySelector('#catalog .card img')?.naturalWidth > 0", timeout=3000)
+                if expanded:
+                    frame.locator("#v2-library-tab-legacy").press("End")
+                    expect(frame.locator("#v2-library-tab-all")).to_be_focused()
+                    frame.locator("#v2-library-tab-all").press("Home")
+                    expect(frame.locator("#v2-library-tab-legacy")).to_be_focused()
             if expanded and not frame.locator("#advanced").evaluate("node => node.open"):
                 frame.locator("#advanced-label").click()
             for width in (916, 320, 360, 390, 430, 462, 475, 494, 535, 600, 768, 865, 904, 1024, 1280):

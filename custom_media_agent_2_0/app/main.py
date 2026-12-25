@@ -50,6 +50,7 @@ from app.services.bootstrap import bootstrap_v2_repository
 from app.services.access_bridge import verify_access_headers
 from app.services.run_view import compact_run_view
 from app.services.case_assets import card_thumbnail, read_case_asset, read_case_thumbnail
+from app.services.case_preview_urls import thumbnail_asset_path
 from app.services import case_intelligence
 from app.services.evolink_search import CaseSearchCursorError, prewarm_evolink_search_index, search_evolink_cases
 from app.services.case_search_timing import mark, trace_search
@@ -1468,7 +1469,7 @@ def case_asset(asset_path: str, request: Request, authorization: str = Header(de
 def case_thumbnail(asset_path: str, request: Request, authorization: str = Header(default="")):
     _require_veyra_user_if_enabled(request, authorization)
     variant, normalized_asset_path = _case_thumbnail_request(asset_path)
-    asset = read_case_thumbnail(normalized_asset_path, variant=variant)
+    asset = read_case_thumbnail(normalized_asset_path, variant=variant) if normalized_asset_path else None
     if not asset:
         raise HTTPException(status_code=404, detail={"error_code": "case_thumbnail_not_found", "message": "Case thumbnail not found."})
     content, media_type = asset
@@ -1487,7 +1488,7 @@ def _case_thumbnail_request(asset_path: str) -> tuple[str, str]:
     for variant in ("grid", "preview"):
         prefix = f"{variant}/"
         if normalized.startswith(prefix):
-            return variant, normalized[len(prefix) :]
+            return variant, thumbnail_asset_path(normalized[len(prefix) :])
     return "grid", normalized
 
 

@@ -87,7 +87,7 @@ _WORKBENCH_SURFACES = set(ALL_SURFACES)
 
 
 def _workbench_catalog_surface(method, path):
-    v2_thumb = r"/api/v2/case-thumbnails/(?:grid|preview)/images/[A-Za-z0-9_-]+/[A-Za-z0-9_.-]+"
+    v2_thumb = r"/api/v2/case-thumbnails/(?:grid|preview)/(?:images/[A-Za-z0-9_-]+/[A-Za-z0-9_.-]+|id/[A-Za-z0-9_-]{10,682})"
     v2_gallery = r"/api/v2/structured-templates/media/[0-9a-f]{16}/[1-9][0-9]*/(?:grid|preview|sample-grid|original)"
     if (method == "GET" and (
         path in {

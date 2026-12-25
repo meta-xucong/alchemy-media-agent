@@ -149,6 +149,11 @@
   background: var(--media-mat, color-mix(in srgb, currentColor 6%, transparent));
   font: inherit;
 }
+/* The picture is absolutely positioned, so older WebViews need a size
+   before the first image can intersect the viewport and start loading. */
+@supports not (aspect-ratio: 4 / 5) {
+  .v2-gallery-card .v2-gallery-preview { height: 0; padding-bottom: 125%; }
+}
 .v2-gallery-card .v2-gallery-preview:focus-visible { outline-offset: -3px; }
 .v2-gallery-card .v2-gallery-preview > img,
 .v2-gallery-card .v2-gallery-preview > .placeholder {
