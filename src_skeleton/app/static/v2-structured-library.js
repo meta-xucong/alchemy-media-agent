@@ -1,5 +1,43 @@
 (function () {
   const PAGE_SIZE = 24;
+  const SEARCH_IMAGE_EDGE = 512;
+
+  async function plainSearchJpeg(photo) {
+    if (photo.type !== "image/jpeg" || photo.size > 512 * 1024 || !photo.arrayBuffer) return null;
+    const bytes = new Uint8Array(await photo.arrayBuffer());
+    let raw = "";
+    for (let i = 0; i < bytes.length; i += 8192) {
+      raw += String.fromCharCode(...bytes.subarray(i, i + 8192));
+    }
+    // The browser has already decoded the image. Only keep an ordinary JPEG
+    // stream, optionally prefixed by the fixed-size, thumbnail-free JFIF header.
+    // EXIF (including orientation/GPS), ICC, comments, extra images and trailers
+    // must still go through the canvas so we send only the displayed pixels.
+    if (!raw.startsWith("\xff\xd8") || !raw.endsWith("\xff\xd9")) return null;
+    const stream = raw.slice(2, -2).replace(/^\xff\xe0\x00\x10JFIF\x00[\s\S]{7}\x00\x00/, "");
+    if (/\xff(?![\x00\xc0-\xc2\xc4\xd0-\xd7\xda\xdb\xdd])/.test(stream)) return null;
+    return btoa(raw);
+  }
+
+  async function searchImageBase64(photo) {
+    if (photo.size > 20 * 1024 * 1024 || !["image/jpeg", "image/png", "image/webp"].includes(photo.type)) throw Error();
+    const bitmap = await createImageBitmap(photo);
+    try {
+      const scale = Math.min(1, SEARCH_IMAGE_EDGE / Math.max(bitmap.width, bitmap.height));
+      if (scale === 1) {
+        const jpeg = await plainSearchJpeg(photo);
+        if (jpeg) return jpeg;
+      }
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+      canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+      const ctx = canvas.getContext("2d");
+      ctx.fillStyle = "#fff";
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+      return canvas.toDataURL("image/jpeg", .9).split(",")[1];
+    } finally { bitmap.close(); }
+  }
 
   function element(tag, className, text = "") {
     const node = document.createElement(tag);
@@ -609,20 +647,8 @@
       clearGroup(hits);
       clearGroup(referencesPanel);
       try {
-        if (photo.size > 20 * 1024 * 1024 || !["image/jpeg", "image/png", "image/webp"].includes(photo.type)) throw Error();
-        const bitmap = await createImageBitmap(photo);
-        const canvas = document.createElement("canvas");
-        try {
-          const scale = Math.min(1, 512 / Math.max(bitmap.width, bitmap.height));
-          canvas.width = Math.max(1, Math.round(bitmap.width * scale));
-          canvas.height = Math.max(1, Math.round(bitmap.height * scale));
-          const ctx = canvas.getContext("2d");
-          ctx.fillStyle = "#fff";
-          ctx.fillRect(0, 0, canvas.width, canvas.height);
-          ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-        } finally { bitmap.close(); }
+        const image_base64 = await searchImageBase64(photo);
         if (current !== pending || !available || active !== "all") return;
-        const image_base64 = canvas.toDataURL("image/jpeg", .9).split(",")[1];
         await discover({ reference: { image_base64 } });
       } catch {
         if (current === pending) feedback.textContent = "请使用 20 MB 以内的 JPG、PNG 或 WebP 图片。";

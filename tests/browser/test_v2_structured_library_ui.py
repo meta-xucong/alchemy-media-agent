@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import base64
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from io import BytesIO
 import json
 import mimetypes
 import os
@@ -12,6 +13,7 @@ import subprocess
 import sys
 from threading import Thread
 from urllib.parse import parse_qs, urlsplit
+from zipfile import ZipFile
 
 import pytest
 from PIL import Image
@@ -280,6 +282,80 @@ def browser():
 
 def find_case(catalog, case_id):
     return next(card for group in catalog["groups"] for card in group["cases"] if card["case_id"] == case_id)
+
+
+@pytest.mark.parametrize("surface", ["desktop", "h5", "mcp"])
+def test_v2_image_search_avoids_recompressing_only_clean_small_jpegs(browser, surface):
+    """Capture the real file picker payload without a catalog server or account."""
+    script = (APP / "static/v2-structured-library.js").read_text(encoding="utf-8")
+    if surface == "mcp":
+        with ZipFile(BUNDLE) as bundle:
+            script = bundle.read("alchemy_api_mcp/workbench_assets/v2-structured-library.js").decode()
+    page = browser.new_page(viewport={"width": 1366 if surface == "desktop" else 370, "height": 812},
+                            has_touch=surface == "h5")
+    page.set_content("""<main><div data-v2-library-tabs></div><div data-v2-legacy-library></div>
+                        <div data-v2-structured-library></div></main>""")
+    page.add_script_tag(content=script)
+    page.evaluate("""() => {
+        window.sent = [];
+        mountV2StructuredLibrary(document.querySelector('main'), {
+            getSelected: () => null,
+            searchPage: async body => { sent.push(body); return {cases: [], total: 0}; }
+        });
+        document.querySelector('#v2-library-tab-all').click();
+    }""")
+    picker = page.locator(".sv2-discovery input[type=file]")
+
+    def upload(raw, mime="image/jpeg"):
+        count = page.evaluate("sent.length")
+        picker.set_input_files({"name": "sample.jpg", "mimeType": mime, "buffer": raw})
+        page.wait_for_function("n => sent.length > n", arg=count, timeout=5000)
+        assert page.evaluate("sent.length") == count + 1
+        return base64.b64decode(page.evaluate("sent.at(-1).image_base64"), validate=True)
+
+    def encode(size=(512, 269), fmt="JPEG", **kwargs):
+        out = BytesIO()
+        with Image.open(PREVIEW_FIXTURE) as image:
+            image.convert("RGB").resize(size).save(out, fmt, **kwargs)
+        return out.getvalue()
+
+    try:
+        clean = encode(quality=96)
+        assert upload(clean) == clean
+        # An app segment, comment or trailer can contain private details.
+        extra = b"private-location"
+        for marker in (0xE1, 0xED, 0xFE):
+            segment = bytes([255, marker]) + (len(extra) + 2).to_bytes(2, "big") + extra
+            assert extra not in upload(clean[:2] + segment + clean[2:])
+        assert extra not in upload(clean + extra)
+        exif = Image.Exif()
+        exif[274] = 6
+        exif[270] = extra.decode()
+        rotated = upload(encode(exif=exif))
+        assert extra not in rotated
+        with Image.open(BytesIO(rotated)) as result:
+            assert result.size == (269, 512) and not result.getexif()
+        with Image.open(BytesIO(upload(encode((1200, 900))))) as result:
+            assert result.size == (512, 384)
+        for mime in ("image/png", "image/jpeg"):
+            with Image.open(BytesIO(upload(encode(fmt="PNG"), mime))) as result:
+                assert result.format == "JPEG"
+        # Leaving the tab during asynchronous work must discard the pending image.
+        page.evaluate("""() => {
+            const read = File.prototype.arrayBuffer;
+            File.prototype.arrayBuffer = async function () {
+                const raw = await read.call(this);
+                document.querySelector('#v2-library-tab-legacy').click();
+                return raw;
+            };
+        }""")
+        count = page.evaluate("sent.length")
+        picker.set_input_files({"name": "sample.jpg", "mimeType": "image/jpeg", "buffer": clean})
+        expect(page.locator("#v2-library-tab-legacy")).to_have_attribute("aria-selected", "true")
+        page.evaluate("() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))")
+        assert page.evaluate("sent.length") == count
+    finally:
+        page.close()
 
 
 def assert_image_first_card(card):
