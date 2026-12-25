@@ -11,6 +11,26 @@ function section(source, first, next) {
 }
 
 for (const file of ["static/app.js", "mobile_static/mobile.js"]) {
+  test(file + " only the latest catalog request can resume thumbnails, including on failure", async () => {
+    const source = readFileSync(new URL("../src_skeleton/app/" + file, import.meta.url), "utf8");
+    const paused = [], requests = [];
+    const ctx = vm.createContext({
+      v2State: { templatePageSequence: 0, caseSearchQuery: "coffee" },
+      v2StructuredLibrary: { setLegacyLoading: value => paused.push(value) },
+      v2Request: () => new Promise((resolve, reject) => requests.push({ resolve, reject })),
+      updateV2Notice() {}, friendlyError: String,
+    });
+    vm.runInContext(section(source, "async function loadV2TemplatePage(", "async function loadV2TemplatePageData("), ctx);
+    const first = ctx.loadV2TemplatePage({ reset: true });
+    const last = ctx.loadV2TemplatePage({ reset: true });
+    requests[0].resolve({ cases: [] });
+    assert.equal(await first, false);
+    assert.deepEqual(paused, [true, true]);
+    requests[1].reject(new Error("offline"));
+    assert.equal(await last, false);
+    assert.deepEqual(paused, [true, true, false]);
+  });
+
   test(file + " reads the next search page with the same query, and restarts a stale cursor", async () => {
     const source = readFileSync(new URL("../src_skeleton/app/" + file, import.meta.url), "utf8");
     const v2State = {

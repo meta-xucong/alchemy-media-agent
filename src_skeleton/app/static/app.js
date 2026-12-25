@@ -15763,6 +15763,8 @@ function v2TemplatePageKey({ cursor = null, facet = v2State.activeCaseFacet, lim
 async function loadV2TemplatePage({ reset = false, refreshIndex = false, silent = true } = {}) {
   if (!reset && (v2State.templateLoadingMore || !v2State.templateHasMore)) return false;
   const sequence = ++v2State.templatePageSequence;
+  const library = typeof v2StructuredLibrary !== "undefined" ? v2StructuredLibrary : null;
+  if (reset) library?.setLegacyLoading(true);
   const query = v2State.caseSearchQuery;
   const facet = v2State.activeCaseFacet;
   const cursor = reset ? null : v2State.templateNextCursor;
@@ -15813,6 +15815,7 @@ async function loadV2TemplatePage({ reset = false, refreshIndex = false, silent 
         renderV2CaseFacets();
         renderV2Templates(v2State.visibleTemplates);
       }
+      if (reset) library?.setLegacyLoading(false);
     }
   }
 }
@@ -16013,7 +16016,8 @@ async function applyV2CaseFacet() {
 }
 
 function renderV2Templates(templates) {
-  if (typeof v2StructuredLibrary !== "undefined") v2StructuredLibrary?.refreshSelection();
+  const library = typeof v2StructuredLibrary !== "undefined" ? v2StructuredLibrary : null;
+  library?.refreshSelection();
   if (activePanelName() !== "v2" || els.v2TemplateGrid?.closest("[hidden]")) return;
   if (!els.v2TemplateGrid) return;
   const mediaEpoch = state.historyAuthEpoch || 0;
@@ -16021,6 +16025,7 @@ function renderV2Templates(templates) {
   const shouldContinue = () => mediaEpoch === (state.historyAuthEpoch || 0) && mediaToken === getVeyraToken()
     && activePanelName() === "v2" && !els.v2TemplateGrid.closest("[hidden]");
   els.v2TemplateGrid.classList.add("v2-gallery-grid");
+  library?.clearThumbnails(els.v2TemplateGrid);
   els.v2TemplateGrid.innerHTML = "";
   const isSearchMode = Boolean(v2State.caseSearchQuery);
   const renderLimit = isSearchMode ? Math.min(v2State.templateRenderLimit, templates.length) : templates.length;
@@ -16055,11 +16060,23 @@ function renderV2Templates(templates) {
       image.alt = template.title || "案例预览";
       image.width = 720;
       image.height = 900;
-      image.loading = index < v2TemplateEagerImageCount ? "eager" : "lazy";
+      image.loading = library || index < v2TemplateEagerImageCount ? "eager" : "lazy";
       image.decoding = "async";
       image.fetchPriority = index < v2TemplateEagerImageCount ? "high" : "low";
-      bindImageWithFallback(image, [thumbnailImageUrl, fullImageUrl], { shouldContinue, emptyAlt: "案例预览暂不可用" });
       preview.appendChild(image);
+      if (library) {
+        library.observeThumbnail(preview, image, thumbnailImageUrl, {
+          shouldContinue, fallback: fullImageUrl,
+          onResult: loaded => {
+            if (!loaded) {
+              image.alt = "案例预览暂不可用";
+              image.classList.add("image-load-failed");
+            }
+          },
+        });
+      } else {
+        bindImageWithFallback(image, [thumbnailImageUrl, fullImageUrl], { shouldContinue, emptyAlt: "案例预览暂不可用" });
+      }
       preview.addEventListener("click", () => openV2CasePreview(template, fullImageUrl));
     } else {
       preview.textContent = "暂无预览";

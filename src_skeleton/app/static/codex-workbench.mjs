@@ -98,6 +98,7 @@ async function api(path, options) {
 }
 
 const structuredLibrary = globalThis.mountV2StructuredLibrary?.(el("library"), {
+  thumbnailConcurrency: workbenchPanel ? 1 : 2,
   searchPage: (body) => api("/api/v2/prompt-cases/search", { body }),
   load: () => api("/api/v2/structured-templates"),
   loadReferences: () => api("/api/v2/structured-templates/references"),
@@ -543,6 +544,7 @@ function renderCaseCard(item) {
 
 function renderCatalog() {
   thumbnailObserver?.disconnect();
+  structuredLibrary?.clearThumbnails(el("catalog"));
   for (const image of el("catalog").querySelectorAll("img[data-object-url]")) {
     URL.revokeObjectURL(image.dataset.objectUrl);
   }
@@ -565,7 +567,12 @@ function renderCatalog() {
     return card;
   }));
   for (const image of el("catalog").querySelectorAll("img[data-thumbnail]")) {
-    if (thumbnailObserver) thumbnailObserver.observe(image);
+    if (draft.product === "v2" && structuredLibrary) {
+      image.loading = "eager";
+      structuredLibrary.observeThumbnail(image.parentElement, image, image.dataset.thumbnail, {
+        onResult: loaded => { if (!loaded) image.replaceWith(makePlaceholder()); },
+      });
+    } else if (thumbnailObserver) thumbnailObserver.observe(image);
     else void loadCatalogThumbnail(image);
   }
   el("more").hidden = nextCursor == null && !nextLocalPage.length;

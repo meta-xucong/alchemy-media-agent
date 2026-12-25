@@ -285,6 +285,118 @@ def find_case(catalog, case_id):
 
 
 @pytest.mark.parametrize("surface", ["desktop", "h5", "mcp"])
+def test_v2_thumbnail_priority_across_queries_and_tabs(browser, surface):
+    """Hold the transport open to observe dispatch order, not network completion order."""
+    script = (APP / "static/v2-structured-library.js").read_text(encoding="utf-8")
+    if surface == "mcp":
+        with ZipFile(BUNDLE) as bundle:
+            script = bundle.read("alchemy_api_mcp/workbench_assets/v2-structured-library.js").decode()
+    slots = 1 if surface == "mcp" else 2
+    page = browser.new_page(viewport={"width": 1366 if surface == "desktop" else 370, "height": 812},
+                            has_touch=surface == "h5")
+    page.set_default_timeout(5000)
+    page.set_content("""<style>.v2-gallery-grid {display:grid;grid-template-columns:1fr 1fr}
+                        .sv2-visual {display:block;width:100px;height:100px}</style>
+                        <main><div data-v2-library-tabs></div><div data-v2-legacy-library></div>
+                        <div data-v2-structured-library></div></main>""")
+    page.add_script_tag(content=script)
+    try:
+        page.evaluate("""({slots, fixture, gallery, url}) => {
+            window.reads = [];
+            window.picked = null;
+            window.settle = () => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+            window.tab = name => document.querySelector('#v2-library-tab-' + name).click();
+            window.lib = mountV2StructuredLibrary(document.querySelector('main'), {
+                thumbnailConcurrency: slots, getSelected: () => picked,
+                select: row => { window.picked = row.case_id; },
+                loadReferences: () => new Promise(resolve => {
+                    window.releaseIndex = () => resolve({cases: [{source_id: 101,
+                        media: {sample: {grid_url: gallery + 'first.webp'}}}]});
+                }),
+                searchPage: async ({query_text: q}) => {
+                    const cases = Array.from({length: 30}, (_, i) => ({...fixture,
+                        case_id: 'case_' + q + i, preview_url: fixture.preview_url.replace('fixture', q + i)}));
+                    if (q === 'mixed') cases.unshift({case_id:'case_structured_101', title:'First'});
+                    return {cases, total: cases.length};
+                },
+                // A panel read already sent to the host can finish even after cancellation.
+                resolveMedia: (path, {signal}) => new Promise(resolve => {
+                    reads.push({path, signal, finish: () => resolve({url})});
+                }),
+            });
+            tab('all');
+            return lib.search('old');
+        }""", {"slots": slots, "fixture": LEGACY, "gallery": GALLERY,
+               "url": "data:image/jpeg;base64," + base64.b64encode(PREVIEW_FIXTURE.read_bytes()).decode()})
+        page.wait_for_function("reads.length > 0")
+        page.evaluate("settle()")
+        assert page.evaluate("reads.map(x => x.path)") == [GRID.replace("fixture", f"old{i}") for i in range(slots)]
+        page.evaluate("lib.search('mixed')")
+        assert page.evaluate("reads.every(x => x.signal.aborted)")
+        page.evaluate("reads.forEach(x => x.finish())")
+        page.wait_for_function("!!window.releaseIndex")
+        page.evaluate("settle()")
+        # Keep a slot for the first card, but don't block an independent ordinary
+        # result on the desktop and phone while the media index is outstanding.
+        assert page.evaluate("reads.length") == 2 * slots - 1
+        if slots > 1:
+            assert page.evaluate("reads.at(-1).path") == GRID.replace("fixture", "mixed0")
+        page.evaluate("releaseIndex()")
+        page.wait_for_function("n => reads.length === 2*n", arg=slots)
+        assert page.evaluate("reads.at(-1).path") == GALLERY + "first.webp"
+        page.evaluate("reads.at(-1).finish()")
+        expect(page.locator(".sv2-discovery .sv2-visual img").first).to_be_visible()
+        page.wait_for_function("n => reads.length > 2*n", arg=slots)
+        page.evaluate("tab('legacy')")
+        assert page.evaluate("n => reads.every((x,i) => i === n || x.signal.aborted)", 2 * slots - 1)
+        page.evaluate("reads.forEach(x => x.finish())")
+        page.evaluate("settle()")
+        count = page.evaluate("reads.length")
+        page.evaluate("tab('all')")
+        page.wait_for_function("n => reads.length > n", arg=count)
+        assert page.evaluate("n => reads[n].path", count) == GRID.replace("fixture", "mixed0")
+        page.evaluate("window.scrollTo(0, document.body.scrollHeight)")
+        page.wait_for_function("n => reads.slice(n).every(x => x.signal.aborted)", arg=count)
+        page.evaluate("reads.forEach(x => x.finish())")
+        page.wait_for_function("() => /mixed2[0-9][.]jpg$/.test(reads.at(-1).path)")
+        assert page.evaluate("reads.every(x => !x.path.includes('preview/'))")
+        page.locator('[data-discovery-choice="case_mixed29"]').click()
+        assert page.evaluate("picked") == "case_mixed29"
+    finally:
+        page.close()
+
+
+def test_v2_thumbnail_index_failure_does_not_block_selection_or_other_results(browser):
+    page = browser.new_page()
+    page.set_default_timeout(5000)
+    page.set_content("""<main><div data-v2-library-tabs></div><div data-v2-legacy-library></div>
+                        <div data-v2-structured-library></div></main>""")
+    page.add_script_tag(path=APP / "static/v2-structured-library.js")
+    try:
+        page.evaluate("""({legacy, url}) => {
+            window.attempts = 0;
+            window.picked = null;
+            const item = {source_id: 101, case_id: 'case_structured_101', title: 'First'};
+            const lib = mountV2StructuredLibrary(document.querySelector('main'), {
+                thumbnailConcurrency: 1, getSelected: () => picked,
+                select: row => { window.picked = row.case_id; },
+                searchPage: async () => ({cases:[item, legacy], total:2}),
+                load: async () => ({groups: [{id:'pack', title:'Pack', cases:[item]}]}),
+                loadReferences: async () => { window.attempts++; throw Error('unavailable'); },
+                resolveMedia: async () => ({url}),
+            });
+            document.querySelector('#v2-library-tab-all').click();
+            return lib.search('mixed');
+        }""", {"legacy": LEGACY, "url": "data:image/jpeg;base64," + base64.b64encode(PREVIEW_FIXTURE.read_bytes()).decode()})
+        expect(page.locator(".sv2-discovery .sv2-visual img").last).to_be_visible()
+        assert page.evaluate("attempts") == 1
+        page.locator('[data-discovery-choice="case_structured_101"]').click()
+        page.wait_for_function("picked === 'case_structured_101'")
+    finally:
+        page.close()
+
+
+@pytest.mark.parametrize("surface", ["desktop", "h5", "mcp"])
 def test_v2_image_search_avoids_recompressing_only_clean_small_jpegs(browser, surface):
     """Capture the real file picker payload without a catalog server or account."""
     script = (APP / "static/v2-structured-library.js").read_text(encoding="utf-8")

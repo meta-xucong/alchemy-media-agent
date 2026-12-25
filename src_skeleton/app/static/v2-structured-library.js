@@ -104,7 +104,9 @@
     return dialog;
   }
 
-  function mountV2StructuredLibrary(root, { load, loadReferences, searchPage, resolveMedia, select, getSelected, onLegacy, openSource }) {
+  function mountV2StructuredLibrary(root, {
+    load, loadReferences, searchPage, resolveMedia, select, getSelected, onLegacy, openSource, thumbnailConcurrency = 2,
+  }) {
     if (!root) return null;
     const tabs = root.querySelector("[data-v2-library-tabs]");
     const legacy = root.querySelector("[data-v2-legacy-library]");
@@ -125,51 +127,114 @@
     let references;
     let referencesRequest;
     let gallery = new AbortController();
-    const pendingIllustrations = new Set();
-    let activeIllustrations = 0;
-    const illustrationObserver = typeof IntersectionObserver === "function" ? new IntersectionObserver((entries) => {
+    // One viewport and dispatch budget across the catalog, structured templates and search.
+    // Keep a slot occupied until the transport settles: a panel read cannot be recalled.
+    const thumbnails = new Map();
+    let loadingThumbnails = 0;
+    let waitingForIndex = false;
+    let legacyLoading = false;
+    const thumbnailObserver = typeof IntersectionObserver === "function" ? new IntersectionObserver(entries => {
       for (const { target, isIntersecting } of entries) {
-        if (isIntersecting) pendingIllustrations.add(target);
-        else pendingIllustrations.delete(target);
+        const task = thumbnails.get(target);
+        if (task) task.visible = isIntersecting;
       }
-      loadVisibleIllustrations();
-    }, { rootMargin: "120px" }) : null;
+      pumpThumbnails();
+    }) : null;
 
-    function loadVisibleIllustrations() {
-      if (!available || active !== "structured") return;
-      const signal = gallery.signal;
-      for (const preview of pendingIllustrations) {
-        if (activeIllustrations >= 2) break;
-        pendingIllustrations.delete(preview);
-        illustrationObserver?.unobserve(preview);
-        if (!preview.isConnected) continue;
-        activeIllustrations += 1;
-        void ensureReferences().then(async (sources) => {
-          const path = sources.get(Number(preview.dataset.illustrationSource))?.media?.grid_url;
-          const image = preview.querySelector(".sv2-illustration");
-          const loaded = path && await loadPhoto(image, path, { signal });
-          if (!signal.aborted) preview.dataset.illustrationState = loaded ? "ready" : "unavailable";
-        }).catch(() => {
-          if (!signal.aborted) preview.dataset.illustrationState = "unavailable";
-        }).finally(() => {
-          activeIllustrations -= 1;
-          loadVisibleIllustrations();
-        });
+    function observeThumbnail(target, image, path, options = {}) {
+      thumbnails.set(target, { image, path, ...options, visible: !thumbnailObserver });
+      if (thumbnailObserver) thumbnailObserver.observe(target);
+      else queueMicrotask(pumpThumbnails);
+    }
+
+    function clearThumbnails(container) {
+      for (const [target, task] of thumbnails) {
+        if (!container.contains(target)) continue;
+        thumbnails.delete(target);
+        thumbnailObserver?.unobserve(target);
+        task.controller?.abort();
+      }
+      for (const image of container.querySelectorAll("[data-gallery-object]")) releasePhoto(image);
+    }
+
+    function requestThumbnailIndex() {
+      if (waitingForIndex) return;
+      waitingForIndex = true;
+      void ensureReferences().catch(() => {
+        // Fail just this visible batch. A later search or scroll can retry the index.
+        for (const task of thumbnails.values()) {
+          if (task.visible && typeof task.path === "function") task.path = "";
+        }
+      }).finally(() => {
+        waitingForIndex = false;
+        pumpThumbnails();
+      });
+    }
+
+    function pumpThumbnails() {
+      const visible = [];
+      for (const [target, task] of thumbnails) {
+        if (!available || !task.visible || !target.isConnected || target.closest("[hidden]")
+            || (legacyLoading && legacy.contains(target))) {
+          task.controller?.abort();
+        } else if (!task.controller) visible.push(target);
+      }
+      visible.sort((a, b) => (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING) ? -1 : 1);
+      let capacity = thumbnailConcurrency;
+      for (const target of visible) {
+        if (loadingThumbnails >= capacity) break;
+        const task = thumbnails.get(target);
+        // Reserve one slot for the first structured hit. An independent ordinary
+        // thumbnail can still make progress while the media index is in flight.
+        if (typeof task.path === "function" && !references) {
+          requestThumbnailIndex();
+          capacity = thumbnailConcurrency - 1;
+          continue;
+        }
+        void fetchThumbnail(target, task);
       }
     }
 
-    async function loadPhoto(image, path, { signal, preview = false }) {
-      if (signal.aborted) return false;
+    async function fetchThumbnail(target, task) {
+      task.controller = new AbortController();
+      const { signal } = task.controller;
+      loadingThumbnails += 1;
+      try {
+        const path = typeof task.path === "function" ? task.path(references) : task.path;
+        const options = { signal, shouldContinue: task.shouldContinue };
+        let loaded = await loadPhoto(task.image, path, options);
+        if (!loaded && task.fallback && task.fallback !== path) {
+          loaded = await loadPhoto(task.image, task.fallback, options);
+        }
+        if (!signal.aborted && task.shouldContinue?.() !== false) task.onResult?.(Boolean(loaded));
+      } finally {
+        loadingThumbnails -= 1;
+        task.controller = null;
+        if (!signal.aborted && thumbnails.get(target) === task) {
+          thumbnails.delete(target);
+          thumbnailObserver?.unobserve(target);
+        }
+        pumpThumbnails();
+      }
+    }
+
+    async function loadPhoto(image, path, { signal, preview = false, shouldContinue }) {
+      const expired = () => signal.aborted || !image.isConnected || shouldContinue?.() === false;
+      if (!path || expired()) return false;
       try {
         const source = await resolveMedia(path, { signal, preview });
-        if (signal.aborted || !image.isConnected) {
+        if (expired()) {
           if (source.objectUrl) URL.revokeObjectURL(source.url);
           return false;
         }
         if (source.objectUrl) image.dataset.galleryObject = source.url;
         image.src = source.url;
         await image.decode();
-        if (signal.aborted) return false;
+        if (expired()) {
+          releasePhoto(image);
+          image.removeAttribute("src");
+          return false;
+        }
         image.hidden = false;
         return true;
       } catch {
@@ -267,6 +332,7 @@
         legacy.removeAttribute("role");
         legacy.removeAttribute("aria-labelledby");
       }
+      pumpThumbnails();
     }
 
     function changeTab(next) {
@@ -276,7 +342,6 @@
       if (next === "structured") {
         void ensureCatalog().catch(() => {});
         void ensureReferences().catch(() => {});
-        loadVisibleIllustrations();
       } else if (next === "legacy") onLegacy?.();
     }
 
@@ -383,10 +448,10 @@
         trigger.toggleAttribute("data-sample-visible", hovered && !thumb.hidden);
       }
       function loadThumbnail() {
-        if (!hovered || signal.aborted || !thumb.hidden || thumbRequest) return;
+        if (!available || active !== "structured" || !hovered || signal.aborted || !thumb.hidden || thumbRequest) return;
         thumbRequest = sampleFor(item)
           .then((sample) => {
-            if (sample?.grid_url && hovered) return loadPhoto(thumb, sample.grid_url, { signal });
+            if (sample?.grid_url && hovered && available && active === "structured") return loadPhoto(thumb, sample.grid_url, { signal });
           })
           .catch(() => {})
           .finally(() => {
@@ -532,9 +597,7 @@
       if (!append) {
         gallery.abort();
         gallery = new AbortController();
-        illustrationObserver?.disconnect();
-        pendingIllustrations.clear();
-        for (const image of content.querySelectorAll("[data-gallery-object]")) releasePhoto(image);
+        clearThumbnails(content);
         content.replaceChildren();
       }
       if (!catalog) {
@@ -558,10 +621,12 @@
       for (const { item } of matches.slice(list.children.length, limit)) {
         const card = showCase(item);
         list.append(card);
-        if (illustrationObserver) illustrationObserver.observe(card.firstElementChild);
-        else pendingIllustrations.add(card.firstElementChild);
+        const preview = card.firstElementChild;
+        observeThumbnail(preview, preview.querySelector(".sv2-illustration"),
+          sources => sources.get(item.source_id)?.media?.grid_url, {
+            onResult: loaded => { preview.dataset.illustrationState = loaded ? "ready" : "unavailable"; },
+          });
       }
-      loadVisibleIllustrations();
       more.disabled = Boolean(searchState?.loading);
       more.hidden = searchState ? !searchState.cursor && !searchState.failed : matches.length <= limit;
       if (!more.hidden) more.textContent = searchState?.failed ? "重新加载" : `加载更多（${limit}/${total}）`;
@@ -668,10 +733,9 @@
     }
 
     function clearGroup(group) {
-      group.observer?.disconnect();
+      clearThumbnails(group);
       group.controller?.abort();
       group.relatedCards = [];
-      for (const image of group.querySelectorAll("[data-gallery-object]")) releasePhoto(image);
       group.replaceChildren();
       group.hidden = true;
     }
@@ -719,16 +783,6 @@
         group.append(details);
       }
       group.append(grid);
-      const queue = new Map();
-      // Only request thumbnails for visible cards, never originals on search.
-      group.observer = typeof IntersectionObserver === "function" ? new IntersectionObserver(entries => {
-        for (const entry of entries) {
-          if (!entry.isIntersecting || signal.aborted) continue;
-          group.observer.unobserve(entry.target);
-          void queue.get(entry.target)?.();
-          queue.delete(entry.target);
-        }
-      }, { rootMargin: "100px" }) : null;
       for (const row of rows) {
         const key = row.case_id;
         const isStructured = key.startsWith("case_structured_");
@@ -762,16 +816,13 @@
         const note = element("small", "sv2-origin", isStructured ? "结构化模板" : "案例库");
         card.append(note);
         grid.append(card);
-        queue.set(preview, async () => {
-          try {
-            const media = isStructured ? (await ensureReferences()).get(Number(key.slice("case_structured_".length)))?.media : null;
-            const url = isStructured ? media?.sample?.grid_url || media?.grid_url : path("grid");
-            if (url && await loadPhoto(image, url, { signal })) return;
-          } catch { /* The case is still selectable if its thumbnail fails. */ }
-          if (!signal.aborted) preview.append(element("span", "", "预览暂不可用"));
+        const samplePath = sources => {
+          const media = sources.get(Number(key.slice("case_structured_".length)))?.media;
+          return media?.sample?.grid_url || media?.grid_url;
+        };
+        observeThumbnail(preview, image, isStructured ? samplePath : path("grid"), {
+          onResult: loaded => { if (!loaded) preview.append(element("span", "", "预览暂不可用")); },
         });
-        if (group.observer) group.observer.observe(preview);
-        else void queue.get(preview)();
       }
       refreshSelection();
     }
@@ -826,6 +877,12 @@
     syncTabs();
     return {
       refreshSelection,
+      observeThumbnail,
+      clearThumbnails,
+      setLegacyLoading(value) {
+        legacyLoading = value;
+        pumpThumbnails();
+      },
       addSimilar,
       showRelated: rows => drawSuggestions(legacySuggestions, rows),
       relatedCards: () => ({ all: referencesPanel, structured: structuredSuggestions, legacy: legacySuggestions })[active]?.relatedCards || [],
@@ -852,7 +909,6 @@
         if (!value) forgetSearchImage();
         available = value;
         syncTabs();
-        loadVisibleIllustrations();
       },
     };
   }
