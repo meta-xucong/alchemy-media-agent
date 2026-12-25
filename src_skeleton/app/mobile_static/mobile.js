@@ -1159,6 +1159,10 @@ function bindControls() {
     select: (item) => selectV2Template(item.case_id, item),
     getSelected: () => v2State.selectedTemplateId,
     onLegacy: () => renderV2Templates(v2State.visibleTemplates),
+    onLeaveLegacy: () => {
+      v2State.templatePageController?.abort();
+      clearV2TemplatePrefetch();
+    },
   });
   if (els.v2TemplateSearchBtn) els.v2TemplateSearchBtn.addEventListener("click", searchV2Templates);
   if (els.v2TemplateSearch) {
@@ -1412,6 +1416,7 @@ function bindControls() {
 }
 
 function switchTab(tabName) {
+  const leavingCatalog = document.body.dataset.activeModule === "v2" && tabName !== "v2";
   state.mobileNavigation = (state.mobileNavigation || 0) + 1;
   if (document.body.dataset.mobileActiveSurface) closeMobileSurface({ silent: true });
   updateHeroCopy(tabName);
@@ -1427,6 +1432,7 @@ function switchTab(tabName) {
     panel.classList.toggle("active", active);
     panel.hidden = !active;
   });
+  if (leavingCatalog) v2StructuredLibrary?.suspend?.();
   updateH5QuickGuide(tabName);
   if (tabName === "image") ensureV1Module().catch((error) => showNotice(`初始化失败：${friendlyError(error)}`, "error"));
   if (tabName === "v2" && v2State.loaded) ensureHistoryDemand("v2").catch((error) => updateV2Notice(friendlyError(error), "error"));
@@ -9103,6 +9109,7 @@ function closeMobileSurface(options = {}) {
   });
   if (els.mobileViewLayer) els.mobileViewLayer.hidden = true;
   if (els.mobileSheetLayer) els.mobileSheetLayer.hidden = true;
+  if (activeId === "v2-cases") v2StructuredLibrary?.suspend?.();
   document.body.classList.remove("mobile-surface-open");
   const openerId = document.body.dataset.mobileSurfaceOpener;
   document.body.dataset.mobileActiveSurface = "";
@@ -11111,6 +11118,10 @@ function v2TemplatePageKey({ cursor = null, facet = v2State.activeCaseFacet, lim
 async function loadV2TemplatePage({ reset = false, refreshIndex = false, silent = true } = {}) {
   if (!reset && (v2State.templateLoadingMore || !v2State.templateHasMore)) return false;
   const sequence = ++v2State.templatePageSequence;
+  v2State.templatePageController?.abort();
+  const controller = new AbortController();
+  v2State.templatePageController = controller;
+  const { signal } = controller;
   const library = typeof v2StructuredLibrary !== "undefined" ? v2StructuredLibrary : null;
   const query = v2State.caseSearchQuery;
   if (reset) library?.setLegacyLoading(true, Boolean(query));
@@ -11121,7 +11132,7 @@ async function loadV2TemplatePage({ reset = false, refreshIndex = false, silent 
   let pageLoaded = false;
   try {
     if (refreshIndex && !query) {
-      const index = await v2Request("/templates/index");
+      const index = await v2Request("/templates/index", { signal });
       if (sequence !== v2State.templatePageSequence) return false;
       applyV2TemplateIndex(index);
     }
@@ -11132,10 +11143,10 @@ async function loadV2TemplatePage({ reset = false, refreshIndex = false, silent 
         risk_filters: ["exclude_protected_ip", "exclude_unlicensed_logo"],
       };
       try {
-        page = await v2Request("/prompt-cases/search", { method: "POST", body });
+        page = await v2Request("/prompt-cases/search", { method: "POST", body, signal });
       } catch (error) {
         if (!cursor || error.status !== 409 || sequence !== v2State.templatePageSequence) throw error;
-        page = await v2Request("/prompt-cases/search", { method: "POST", body: { ...body, cursor: null } });
+        page = await v2Request("/prompt-cases/search", { method: "POST", body: { ...body, cursor: null }, signal });
         reset = true;
       }
       if (sequence !== v2State.templatePageSequence) return false;
@@ -11143,7 +11154,7 @@ async function loadV2TemplatePage({ reset = false, refreshIndex = false, silent 
       if (facet === "all") v2State.caseSearchTotal = Number(page.total ?? page.cases?.length ?? 0);
       page = { ...page, items: page.cases, total: page.total ?? page.cases?.length ?? 0 };
     } else {
-      page = await loadV2TemplatePageData({ cursor, facet }, { allowPrefetchReuse: !reset });
+      page = await loadV2TemplatePageData({ cursor, facet }, { allowPrefetchReuse: !reset, signal });
     }
     if (sequence !== v2State.templatePageSequence) return false;
     v2State.templateBootstrap = "";
@@ -11155,6 +11166,7 @@ async function loadV2TemplatePage({ reset = false, refreshIndex = false, silent 
     }
     return true;
   } catch (error) {
+    if (signal.aborted || error.name === "AbortError") return false;
     if (sequence === v2State.templatePageSequence) {
       if (v2State.templateBootstrap) v2State.templateBootstrap = "failed";
       updateV2Notice(`案例加载失败：${friendlyError(error)}`, "error");
@@ -11162,6 +11174,7 @@ async function loadV2TemplatePage({ reset = false, refreshIndex = false, silent 
     return false;
   } finally {
     if (sequence === v2State.templatePageSequence) {
+      v2State.templatePageController = null;
       v2State.templateLoadingMore = false;
       if (pageLoaded || !reset || v2State.templateBootstrap === "failed") {
         renderV2CaseFacets();
@@ -11172,7 +11185,7 @@ async function loadV2TemplatePage({ reset = false, refreshIndex = false, silent 
   }
 }
 
-async function loadV2TemplatePageData(request, { allowPrefetchReuse = true } = {}) {
+async function loadV2TemplatePageData(request, { allowPrefetchReuse = true, signal } = {}) {
   const key = v2TemplatePageKey(request);
   if (allowPrefetchReuse && v2State.templatePrefetchKey === key) {
     if (v2State.templatePrefetchPage) {
@@ -11181,15 +11194,19 @@ async function loadV2TemplatePageData(request, { allowPrefetchReuse = true } = {
       return page;
     }
     if (v2State.templatePrefetchPromise) {
-      const page = await v2State.templatePrefetchPromise;
-      clearV2TemplatePrefetch();
+      const pending = v2State.templatePrefetchPromise;
+      const page = await pending;
+      if (signal?.aborted) throw signal.reason;
+      if (v2State.templatePrefetchPromise === pending) clearV2TemplatePrefetch();
       if (page) return page;
     }
   }
-  return v2Request(key);
+  return v2Request(key, { signal });
 }
 
 function clearV2TemplatePrefetch() {
+  v2State.templatePrefetchController?.abort();
+  v2State.templatePrefetchController = null;
   v2State.templatePrefetchKey = "";
   v2State.templatePrefetchPromise = null;
   v2State.templatePrefetchPage = null;
@@ -11206,12 +11223,16 @@ function scheduleV2TemplatePrefetch() {
   if (v2State.templatePrefetchKey === key && (v2State.templatePrefetchPage || v2State.templatePrefetchPromise)) return;
   clearV2TemplatePrefetch();
   v2State.templatePrefetchKey = key;
-  v2State.templatePrefetchPromise = v2IdleCallback(() => historyDemandVisible("v2") ? v2Request(key) : null)
+  const controller = new AbortController();
+  v2State.templatePrefetchController = controller;
+  const { signal } = controller;
+  v2State.templatePrefetchPromise = v2IdleCallback(() => !signal.aborted && historyDemandVisible("v2") ? v2Request(key, { signal }) : null)
     .then((page) => {
-      if (v2State.templatePrefetchKey === key) v2State.templatePrefetchPage = page;
+      if (!signal.aborted) v2State.templatePrefetchPage = page;
       return page;
     })
     .catch((error) => {
+      if (signal.aborted) return null;
       if (v2State.templatePrefetchKey === key) clearV2TemplatePrefetch();
       console.warn("V2 template prefetch failed", error);
       return null;
@@ -11436,10 +11457,8 @@ function renderV2Templates(templates) {
           searchTile: isSearchMode, searchLead: isSearchMode && index === 0,
           shouldContinue, fallback: fullImageUrl,
           onResult: loaded => {
-            if (!loaded) {
-              image.alt = "案例预览暂不可用";
-              image.classList.add("image-load-failed");
-            }
+            image.alt = loaded ? (template.title || "案例预览") : "案例预览暂不可用";
+            image.classList.toggle("image-load-failed", !loaded);
           },
         });
       } else {
@@ -12965,12 +12984,16 @@ function scheduleProtectedMediaFetches() {
     void (async () => {
       const headers = entry.token ? { Authorization: `Bearer ${entry.token}` } : {};
       if (globalThis.isV2CardGrid?.(entry.url)) headers["X-Alchemy-Grid"] = "card-v1";
-      const response = await fetch(entry.url, {
+      const init = {
         credentials: "include",
         headers,
         signal: entry.controller.signal,
         priority: entry.leadWaiters ? "high" : "low",
-      });
+      };
+      const response = entry.epoch !== undefined && globalThis.fetchV2CatalogRead
+        ? await globalThis.fetchV2CatalogRead(entry.url, init,
+          () => entry.token === getVeyraToken() && entry.epoch === (state.historyAuthEpoch || 0))
+        : await fetch(entry.url, init);
       if (!response.ok) throw Object.assign(new Error(`Media request failed (${response.status})`), { status: response.status });
       const blob = await response.blob();
       if (!blob.size || !String(blob.type || "").toLowerCase().startsWith("image/")) throw new Error("Media response did not contain an image.");
@@ -12988,14 +13011,15 @@ function scheduleProtectedMediaFetches() {
 function fetchProtectedMediaBlob(url, signal, { preview = false, searchLead = false, searchTile = false, timeoutMs = 30000 } = {}) {
   if (signal?.aborted) return Promise.reject(protectedMediaAbortError());
   const token = getVeyraToken();
-  const key = JSON.stringify([url, token]);
+  const epoch = globalThis.isV2CardGrid?.(url) ? (state.historyAuthEpoch || 0) : undefined;
+  const key = JSON.stringify(epoch === undefined ? [url, token] : [url, token, epoch]);
   let entry = protectedMediaInflight.get(key);
   if (!entry) {
     let resolveEntry;
     let rejectEntry;
     const promise = new Promise((resolve, reject) => { resolveEntry = resolve; rejectEntry = reject; });
     promise.catch(() => {});
-    entry = { key, url, token, controller: new AbortController(), promise, resolve: resolveEntry, reject: rejectEntry,
+    entry = { key, url, token, epoch, controller: new AbortController(), promise, resolve: resolveEntry, reject: rejectEntry,
       waiters: 0, leadWaiters: 0, tileWaiters: 0, started: false, preview, timeoutMs };
     protectedMediaInflight.set(key, entry);
     protectedMediaQueue.push(entry);
@@ -13591,13 +13615,20 @@ async function v2Request(path, options = {}) {
   if (token && !options.skipVeyraAuth && !headers.Authorization) {
     headers.Authorization = `Bearer ${token}`;
   }
-  const response = await fetch(`${v2ApiBase}${path}`, {
-    method: options.method || "GET",
+  const url = `${v2ApiBase}${path}`;
+  const method = options.method || "GET";
+  const init = {
+    method,
     headers: Object.keys(headers).length ? headers : undefined,
     body: options.body ? JSON.stringify(options.body) : undefined,
     credentials: "include",
     signal: options.signal,
-  });
+  };
+  const catalog = globalThis.isV2CatalogQuery?.(url, method);
+  const epoch = catalog && state.historyAuthEpoch;
+  const response = await (catalog
+    ? globalThis.fetchV2CatalogRead(url, init, () => token === getVeyraToken() && epoch === state.historyAuthEpoch)
+    : fetch(url, init));
   if (!response.ok) {
     const detail = await response.text();
     if (response.status === 401 && !options.skipVeyraAuth && token === getVeyraToken()) {

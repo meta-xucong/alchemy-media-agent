@@ -28,6 +28,18 @@
 .sv2-related .sv2-heading { border-top: 1px solid color-mix(in srgb,currentColor 16%,transparent); padding-top: .65rem; }
 .sv2-origin { margin: 0 .55rem .45rem; opacity: .75; font-size: .7rem; }
 [data-v2-library] .v2-gallery-card { position: relative; }
+.v2-gallery-card .sv2-reload-grid {
+  position: absolute;
+  grid-area: 1 / 1;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  max-width: 95%;
+  min-height: 36px;
+  white-space: nowrap;
+}
+.v2-gallery-card:has(> .sv2-reload-grid) .v2-gallery-preview::before,
+.v2-gallery-card:has(> .sv2-reload-grid) .sv2-unavailable { display: none; }
 [data-v2-library] .v2-gallery-card .sv2-similar {
   position: absolute;
   inset: .3rem .3rem auto auto;

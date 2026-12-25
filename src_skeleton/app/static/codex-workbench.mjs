@@ -71,13 +71,14 @@ async function request(path, { body, authorize = true, signal, grid } = {}) {
     if (!access) throw new Error("请从 Codex 重新连接工作台。");
     headers.Authorization = "Bearer " + access;
   }
-  const response = await fetch(path, {
+  const token = access;
+  const response = await (globalThis.fetchV2CatalogRead || fetch)(path, {
     credentials: "omit",
     method: body ? "POST" : "GET",
     headers,
     body: body ? JSON.stringify(body) : undefined,
     signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(18000)]) : AbortSignal.timeout(18000),
-  });
+  }, () => access === token);
   if (!response.ok) {
     if (response.status === 401) {
       access = null;

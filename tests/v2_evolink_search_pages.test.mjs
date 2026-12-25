@@ -15,14 +15,17 @@ for (const file of ["static/app.js", "mobile_static/mobile.js"]) {
     const source = readFileSync(new URL("../src_skeleton/app/" + file, import.meta.url), "utf8");
     const paused = [], requests = [];
     const ctx = vm.createContext({
+      AbortController,
       v2State: { templatePageSequence: 0, caseSearchQuery: "coffee" },
       v2StructuredLibrary: { setLegacyLoading: (value, search) => paused.push([value, Boolean(search)]) },
-      v2Request: () => new Promise((resolve, reject) => requests.push({ resolve, reject })),
+      v2Request: (path, { signal }) => new Promise((resolve, reject) => requests.push({ resolve, reject, signal })),
       updateV2Notice() {}, friendlyError: String,
     });
     vm.runInContext(section(source, "async function loadV2TemplatePage(", "async function loadV2TemplatePageData("), ctx);
     const first = ctx.loadV2TemplatePage({ reset: true });
     const last = ctx.loadV2TemplatePage({ reset: true });
+    assert.equal(requests[0].signal.aborted, true);
+    assert.equal(requests[1].signal.aborted, false);
     requests[0].resolve({ cases: [] });
     assert.equal(await first, false);
     assert.deepEqual(paused, [[true,true], [true,true]]);
@@ -40,6 +43,7 @@ for (const file of ["static/app.js", "mobile_static/mobile.js"]) {
     const requests = [];
     let attempt = 0;
     const ctx = vm.createContext({
+      AbortController,
       v2State, v2TemplatePageSize: 12, renderV2Templates() {}, renderV2CaseFacets() {},
       scheduleV2TemplatePrefetch() {}, updateV2Notice() {},
       v2Request: async (path, { body }) => {

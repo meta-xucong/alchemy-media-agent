@@ -280,6 +280,227 @@ def browser():
         browser.close()
 
 
+def test_catalog_recovers_stalled_headers_and_body_once_without_replaying_writes(browser):
+    """Replay the two device stalls without waiting for OS socket timeouts."""
+    page = browser.new_page(offline=True, service_workers="block")
+    page.clock.install()
+    page.add_script_tag(path=APP / "static/v2-structured-library.js")
+    try:
+        page.evaluate("""grid => {
+            window.read = window.fetchV2CatalogRead || fetch;
+            window.run = (mode, url = '/api/v2/prompt-cases/search', method = 'POST') => {
+                window.calls = []; window.ended = null; window.active = true;
+                window.parentRead = new AbortController();
+                Object.defineProperty(navigator, 'onLine', {configurable:true, value:mode !== 'offline'});
+                window.fetch = async (path, init) => {
+                    calls.push([path, init.body, init.headers.Authorization, init.signal]);
+                    if (mode === 'twice') throw new TypeError('network down');
+                    if (typeof mode === 'number') return new Response('error', {status:mode});
+                    if (calls.length === 1) {
+                        if (mode === 'headers') return new Promise(() => {});
+                        if (mode === 'cut') return new Response('{"cases":');
+                        if (mode === 'offline') throw new TypeError('offline');
+                        if (mode === 'partial' || mode === 'slow') {
+                            return new Response(new ReadableStream({start(c) {
+                                window.part = () => c.enqueue(new Uint8Array([1]));
+                                window.finish = () => c.close();
+                                part();
+                            }}), {headers:{'Content-Type':'image/webp','Content-Length':'4'}});
+                        }
+                        throw new TypeError('disconnected');
+                    }
+                    return path === grid ? new Response('data', {headers:{'Content-Type':'image/webp'}})
+                        : Response.json({cases:[1]});
+                };
+                read(url, {method, signal:parentRead.signal, headers:{Authorization:'test-only'},
+                    body:method === 'POST' ? '{"query_text":"one"}' : undefined}, () => active)
+                    .then(async r => {window.ended = !r.ok ? r.status :
+                        url === grid ? (await r.blob()).size : (await r.json()).cases[0]})
+                    .catch(e => {window.ended = e.name});
+            };
+        }""", GRID)
+        assert page.evaluate("typeof window.fetchV2CatalogRead") == "function"
+        for mode in ("headers", "cut", "partial", "reset"):
+            page.evaluate("([mode, grid]) => mode === 'partial' ? run(mode, grid, 'GET') : run(mode)", [mode, GRID])
+            page.clock.run_for(6500)
+            assert page.evaluate("[ended, calls.length, calls[0][3].aborted]") == [4 if mode == "partial" else 1, 2, True]
+            assert page.evaluate("JSON.stringify(calls[0].slice(0,3)) === JSON.stringify(calls[1].slice(0,3))")
+        page.evaluate("grid => run('slow', grid, 'GET')", GRID)
+        for _ in range(3):
+            page.clock.run_for(1500)
+            page.evaluate("part()")
+        page.evaluate("finish()")
+        assert page.evaluate("[ended, calls.length]") == [4, 1]
+        page.evaluate("run('offline')")
+        page.clock.run_for(5000)
+        assert page.evaluate("calls.length") == 1
+        page.evaluate("dispatchEvent(new Event('online'))")
+        page.clock.run_for(200)
+        assert page.evaluate("[ended, calls.length]") == [1, 2]
+        for stop in ("parentRead.abort()", "window.active = false"):
+            page.evaluate("run('headers')")
+            page.evaluate(stop)
+            page.clock.run_for(15000)
+            assert page.evaluate("[ended, calls.length]") == ["AbortError", 1]
+        for status in (401, 403, 409, 422, 429, 503):
+            page.evaluate("n => run(n)", status)
+            page.clock.run_for(200)
+            assert page.evaluate("[ended, calls.length]") == [status, 1]
+        for path, method in [("/api/v2/generations", "POST"), (GRID, "POST"),
+                             (PREVIEW, "GET"), ("/api/v2/assets", "POST")]:
+            page.evaluate("args => run('reset', ...args)", [path, method])
+            page.clock.run_for(1000)
+            assert page.evaluate("[ended, calls.length]") == ["TypeError", 1]
+        page.evaluate("run('twice')")
+        page.clock.run_for(30000)
+        assert page.evaluate("[ended, calls.length]") == ["TypeError", 2]
+        page.evaluate("grid => run('partial', grid, 'GET')", GRID)
+        page.evaluate("parentRead.abort()")
+        page.clock.run_for(4000)
+        assert page.evaluate("[ended, calls.length]") == ["AbortError", 1]
+    finally:
+        page.close()
+
+
+def test_catalog_reopens_after_real_socket_closes_mid_response(browser):
+    """Send headers and half a body over loopback, then close the connection."""
+    path = "/api/v2/prompt-cases/search"
+    bodies = []
+    downloads = []
+    pixels = PREVIEW_FIXTURE.read_bytes()
+
+    class Handler(BaseHTTPRequestHandler):
+        def reply(self, content, mime, cut=False):
+            self.send_response(200)
+            self.send_header("Content-Type", mime)
+            self.send_header("Content-Length", str(len(content)))
+            self.end_headers()
+            self.wfile.write(content[:len(content) // 2] if cut else content)
+
+        def do_GET(self):
+            if self.path == "/":
+                self.reply(b"<body></body>", "text/html")
+            elif self.path == GRID:
+                downloads.append(self.headers.get("X-Alchemy-Grid"))
+                self.reply(pixels, "image/jpeg", len(downloads) == 1)
+            else:
+                self.send_error(404)
+
+        def do_POST(self):
+            if self.path != path:
+                return self.send_error(404)
+            bodies.append(self.rfile.read(int(self.headers["Content-Length"])))
+            self.reply(b'{"cases":[123]}', "application/json", len(bodies) == 1)
+
+        def log_message(self, *_args):
+            pass
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
+        thread = Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        page = browser.new_page(service_workers="block")
+        try:
+            page.goto(f"http://127.0.0.1:{server.server_port}")
+            page.add_script_tag(path=APP / "static/v2-structured-library.js")
+            result = page.evaluate("""async ([path, grid]) => {
+                const page = await fetchV2CatalogRead(path, {method:"POST", body:'{"query_text":"coffee"}'});
+                const image = await fetchV2CatalogRead(grid, {headers:{"X-Alchemy-Grid":"card-v1"}});
+                const bitmap = await createImageBitmap(await image.blob());
+                return [(await page.json()).cases,bitmap.width,bitmap.height];
+            }""", [path, GRID])
+            with Image.open(BytesIO(pixels)) as photo:
+                assert result == [[123], *photo.size]
+            assert bodies == [b'{"query_text":"coffee"}'] * 2
+            assert downloads == ["card-v1"] * 2
+        finally:
+            page.close()
+            server.shutdown()
+            thread.join()
+
+
+@pytest.mark.parametrize("mobile", [True, False])
+def test_v2_stalled_grid_releases_slot_and_retries_in_place(browser, mobile):
+    page = browser.new_page(viewport={"width": 390 if mobile else 1340, "height": 900},
+                            offline=True, is_mobile=mobile, has_touch=mobile)
+    page.set_default_timeout(4000)
+    page.set_content("""<meta name="viewport" content="width=device-width, initial-scale=1">
+            <main data-v2-library><div data-v2-library-tabs></div><div data-v2-legacy-library>
+            <article class="v2-gallery-card" style="width:150px"><button class="v2-gallery-preview"><img></button>
+            <button class="v2-gallery-select">Select</button></article></div>
+            <div data-v2-structured-library></div></main>""")
+    page.add_style_tag(path=APP / "static/v2-structured-library.css")
+    page.add_script_tag(path=APP / "static/v2-structured-library.js")
+    try:
+        page.evaluate("""([grid, full, data]) => {
+            const target = document.querySelector('.v2-gallery-preview');
+            window.attempts = []; window.outcome = []; window.clicked = [];
+            target.onclick = () => clicked.push("preview");
+            document.querySelector('.v2-gallery-select').onclick = () => clicked.push("choice");
+            const lib = mountV2StructuredLibrary(document.querySelector('main'), {
+                getSelected: () => null,
+                resolveMedia: async url => {
+                    attempts.push(url);
+                    if (attempts.length === 1) throw new DOMException('stalled', 'TimeoutError');
+                    return { url: data };
+                },
+            });
+            document.getElementById("v2-library-tab-legacy").click();
+            lib.observeThumbnail(target, target.querySelector("img"), grid, {
+                fallback: full, onResult: ok => outcome.push(ok)
+            });
+        }""", [GRID, PREVIEW, "data:image/jpeg;base64," + base64.b64encode(PREVIEW_FIXTURE.read_bytes()).decode()])
+        page.wait_for_function("attempts.length > 0")
+        assert page.evaluate("attempts") == [GRID]
+        page.locator(".v2-gallery-select").click()
+        again = page.locator(".sv2-reload-grid")
+        preview = page.locator(".v2-gallery-preview").bounding_box()
+        box = again.bounding_box()
+        assert preview["y"] <= box["y"] and box["y"] + box["height"] <= preview["y"] + preview["height"]
+        again.tap() if mobile else again.click()
+        page.wait_for_function("outcome.at(-1) === true")
+        expect(again).to_have_count(0)
+        page.locator(".v2-gallery-preview").click()
+        assert page.evaluate("[attempts, clicked]") == [[GRID, GRID], ["choice", "preview"]]
+    finally:
+        page.close()
+
+
+def test_v2_hidden_catalog_does_not_restart_a_pending_search(browser):
+    page = browser.new_page(offline=True, service_workers="block")
+    page.set_content("""<main><div data-v2-library-tabs></div><div data-v2-legacy-library></div>
+                        <div data-v2-structured-library></div></main>""")
+    page.add_script_tag(path=APP / "static/v2-structured-library.js")
+    try:
+        result = page.evaluate("""async () => {
+            const calls = [];
+            const lib = mountV2StructuredLibrary(document.querySelector('main'), {
+                getSelected: () => null,
+                load: async () => ({groups:[]}),
+                searchPage: (body,signal) => new Promise(done => calls.push({signal,done}))
+            });
+            const tab = id => document.getElementById("v2-library-tab-" + id).click();
+            tab("all");
+            const old = lib.search("one");
+            tab("structured");
+            calls[0].done({cases:[]});
+            await old;
+            const next = lib.search("two");
+            await Promise.resolve();
+            lib.suspend();
+            calls[1].done({cases:[]});
+            await next;
+            tab("all");
+            const last = lib.search("three");
+            lib.clearTileCache();
+            calls[2].done({cases:[]});
+            await last;
+            return calls.map(c => c.signal.aborted);
+        }""")
+        assert result == [True, True, True]
+    finally:
+        page.close()
+
+
 @pytest.mark.parametrize("width,phase", [(320, "pending"), (374, "release"), (430, "retry")])
 def test_h5_first_touch_during_v2_bootstrap(browser, width, phase):
     """Exercise real hit testing, including a response between touchstart and touchend."""
