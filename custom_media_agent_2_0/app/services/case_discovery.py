@@ -17,6 +17,7 @@ import numpy as np
 from app.config import settings
 from app.services import case_sample_evidence as evidence, case_vectors as vectors
 from app.services.case_preview_urls import case_preview_asset_path
+from app.services.case_search_timing import mark
 from app.services.evolink_search_terms import (
     GRID_DIRECTIONS, GRID_LAYOUTS, ITEMIZED_FORMS, OUTPUT_FORMS, SUBTYPES, evidence_terms,
     priced_entries, supported_context, term_label,
@@ -429,13 +430,16 @@ class Discovery:
         else:
             # Neither the request bitmap nor its vector enters any cache.
             image = vectors.query_image(request.image_base64)
+            mark("decode")
             spatial, _ = vectors.appearance(image)
             copy = self._published_copy(image, spatial)
+            mark("reuse" if copy is not None else "features")
             if copy is not None:
                 # Unlike an ID search, the matched card remains selectable.
                 visual, spatial = copy.vision, copy.appearance
             else:
                 visual = _encode(vectors.encode_vision, image)
+                mark("vision" if visual is not None else "novision")
         scores = self.spatial @ spatial
         if visual is not None and visual.any():
             content = self.vision @ visual
@@ -453,7 +457,11 @@ class Discovery:
             return []
         # Merge evidence per case before deduplication. Text similarity never
         # expands the strict result set, changes its counts, or affects paging.
-        embedding = _encode(vectors.encode_text, [query[:500]]) if self.ids and self.text.any() else None
+        embedding = None
+        if self.ids and self.text.any():
+            mark("match")
+            embedding = _encode(vectors.encode_text, [query[:500]])
+            mark("text" if embedding is not None else "notext")
         similarities = self.text @ embedding[0] if embedding is not None else None
         semantic_floor = max(.42, float(similarities.mean() + 2.5 * similarities.std())) if similarities is not None else 1.
         total = sum(importance.values())

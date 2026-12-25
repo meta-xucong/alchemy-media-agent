@@ -3314,6 +3314,8 @@ async def _require_veyra_admin(request: Request, authorization: str = ""):
 async def _proxy_v2_request(path: str, request: Request) -> Response:
     query = str(request.url.query)
     headers = _v2_proxy_request_headers(request)
+    if getattr(request.state, "case_search_id", None):
+        headers["x-request-id"] = getattr(request.state, "developer_request_id", None) or request.state.case_search_id
     api_user_id = getattr(getattr(request, "state", None), "alchemy_api_user_id", None)
     api_surfaces = getattr(getattr(request, "state", None), "alchemy_api_key_surfaces", None)
     v2_key = type(api_user_id) is int and "v2" in set(api_surfaces or ())
@@ -5055,12 +5057,15 @@ def _runtime_provider_settings_response(runtime_persistence_warning: str | None 
 # UI/credential adapter only. Existing session checks, account service and role
 # decisions are reused; API-key requests still execute the original V3 routes.
 from app.api_access import install_api_access
+from app.case_search_timing import CaseSearchTiming
+
 install_api_access(
     app,
     session_user=lambda request, authorization: _veyra_user_id_from_request(request, authorization),
     account_loader=lambda user_id: _veyra_account(user_id),
     admin_resolver=lambda request, authorization: _require_veyra_admin(request, authorization),
 )
+app.add_middleware(CaseSearchTiming)
 
 
 @app.get("/api-access", include_in_schema=False)

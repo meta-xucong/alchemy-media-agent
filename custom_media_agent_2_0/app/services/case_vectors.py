@@ -14,6 +14,7 @@ import numpy as np
 from PIL import Image, ImageOps
 
 from app.config import settings
+from app.services.case_search_timing import mark
 
 CLIP = "clip-vit-base-patch32"
 MINILM = "paraphrase-multilingual-MiniLM-L12-v2"
@@ -66,6 +67,7 @@ def _load(root: Path, kind: str):
 
 def encode_text(texts: list[str], *, labels=False) -> np.ndarray | None:
     with _ENCODER_SLOT:
+        mark("queue")
         root = model_root()
         tokenizer = _load(root, "label_tokenizer" if labels else "tokenizer")
         if tokenizer is None:
@@ -85,6 +87,7 @@ def encode_text(texts: list[str], *, labels=False) -> np.ndarray | None:
 
 def encode_vision(image: Image.Image) -> np.ndarray | None:
     with _ENCODER_SLOT:
+        mark("queue")
         encoder = _load(model_root(), "vision")
         if encoder is None:
             return None

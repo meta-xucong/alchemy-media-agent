@@ -16,6 +16,7 @@ from app.repositories import repository
 from app.schemas import EvolinkCaseSearchRequest, EvolinkCaseSearchResponse, PromptCase
 from app.services.bootstrap import bootstrap_v2_repository
 from app.services import case_discovery
+from app.services.case_search_timing import mark
 from app.services.case_intelligence import _case_has_facet, _case_summary, _excluded_by_risk
 from app.services.evolink_search_terms import (
     GRID_LAYOUTS, ITEMIZED_FORMS, SUBTYPES, english_title_words, evidence_terms, fields_text,
@@ -179,6 +180,7 @@ class EvolinkCaseIndex:
         return query_terms
 
     def search(self, request: EvolinkCaseSearchRequest) -> EvolinkCaseSearchResponse:
+        mark("index")
         offset, query_fingerprint = self._page_offset(request)
         def eligible(key):
             item = self.cases[key]

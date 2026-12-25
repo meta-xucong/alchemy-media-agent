@@ -52,6 +52,7 @@ from app.services.run_view import compact_run_view
 from app.services.case_assets import read_case_asset, read_case_thumbnail
 from app.services import case_intelligence
 from app.services.evolink_search import CaseSearchCursorError, prewarm_evolink_search_index, search_evolink_cases
+from app.services.case_search_timing import mark, trace_search
 from app.services.case_vectors import InvalidSearchImage
 from app.services.case_intelligence import (
     build_case_profile,
@@ -1273,10 +1274,14 @@ async def get_creative_run(
 
 
 @app.post("/api/v2/prompt-cases/search", response_model=EvolinkCaseSearchResponse)
-def search_cases(body: EvolinkCaseSearchRequest, request: Request, authorization: str = Header(default="")):
-    _require_veyra_user_if_enabled(request, authorization)
+def search_cases(body: EvolinkCaseSearchRequest, request: Request, response: Response, authorization: str = Header(default="")):
     try:
-        return search_evolink_cases(body)
+        with trace_search(response):
+            _require_veyra_user_if_enabled(request, authorization)
+            mark("auth")
+            result = search_evolink_cases(body)
+            mark("rank")
+            return result
     except InvalidSearchImage as exc:
         raise HTTPException(status_code=422, detail={
             "error_code": "invalid_case_search_image",
