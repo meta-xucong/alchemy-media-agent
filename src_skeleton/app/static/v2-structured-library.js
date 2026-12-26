@@ -338,14 +338,23 @@
     // bytes local to this library, never a DOM node or a revocable object URL.
     const recentTiles = new Map();
     const tileLifetime = 60_000;
-    const tileLimit = 32;
+    const hintLimit = 32;
     const tileMaxBytes = 128 * 1024;
+    const tileBudget = 32 * tileMaxBytes;
+
+    function liveTile(path, epoch) {
+      const hit = recentTiles.get(path);
+      if (hit && (hit.epoch !== epoch || performance.now() >= hit.expires)) {
+        recentTiles.delete(path);
+        return null;
+      }
+      return hit;
+    }
 
     function reuseTile(path, epoch) {
-      const hit = recentTiles.get(path);
+      const hit = liveTile(path, epoch);
       if (!hit) return null;
       recentTiles.delete(path);
-      if (hit.epoch !== epoch || performance.now() >= hit.expires) return null;
       recentTiles.set(path, hit);
       return hit.blob
         ? { url: URL.createObjectURL(hit.blob), objectUrl: true }
@@ -360,44 +369,67 @@
                  /^data:image\/(?:webp|jpeg|png);base64,/.test(source.url)) {
         value.data = source.url;
       } else return;
+      // Preserve the 4 MiB payload budget, but don't evict small adjacent
+      // cards just because the wire hint list is full. Bound tiny entries too.
+      value.bytes = value.blob ? value.blob.size : value.data.length;
       recentTiles.delete(path);
-      if (recentTiles.size >= tileLimit) recentTiles.delete(recentTiles.keys().next().value);
+      let remaining = tileBudget - value.bytes;
+      for (const tile of recentTiles.values()) remaining -= tile.bytes;
+      while (recentTiles.size >= 128 || remaining < 0) {
+        const oldest = recentTiles.keys().next().value;
+        remaining += recentTiles.get(oldest).bytes;
+        recentTiles.delete(oldest);
+      }
       recentTiles.set(path, value);
     }
 
     function cardHeaders() {
-      const epoch = mediaEpoch(), now = performance.now();
-      // The cache already bounds this list. A shorter window resends live
-      // cards when the user cycles between several similarity searches.
+      const epoch = mediaEpoch();
       const ids = new Set();
-      for (const [path, tile] of recentTiles) {
-        if (tile.epoch !== epoch || tile.expires <= now) recentTiles.delete(path);
-        else if (/^case_[A-Za-z0-9_-]{1,123}$/.test(tile.caseId)) ids.add(tile.caseId);
+      for (const path of recentTiles.keys()) {
+        const tile = liveTile(path, epoch);
+        if (tile && /^case_[A-Za-z0-9_-]{1,123}$/.test(tile.caseId)) {
+          ids.delete(tile.caseId);
+          ids.add(tile.caseId);
+        }
       }
-      return { "X-Alchemy-Search-Card": ["card-v1", ...ids].join(",") };
+      return { "X-Alchemy-Search-Card": ["card-v1", ...[...ids].slice(-hintLimit)].join(",") };
     }
 
     let loadingThumbnails = 0;
-    // A quick follow-up on the measured desktop and H5 interfaces takes
-    // about one fifth of a second. On fast links fill the grid immediately.
+    // Measure the opportunity to choose "similar" from the visible lead.
+    // Only user browsing, not scrollIntoView or layout shifts, ends it early.
     const handoffMs = 220;
     let settlingLead = null;
     let refillTimer;
+    let refillFrame;
+    const finishing = new Map();
+
+    function cancelLeadWindow() {
+      cancelAnimationFrame(refillFrame);
+      clearTimeout(refillTimer);
+      document.removeEventListener("wheel", finishLeadWindow, true);
+      document.removeEventListener("touchmove", finishLeadWindow, true);
+      settlingLead = null;
+    }
 
     function finishLeadWindow() {
-      clearTimeout(refillTimer);
-      document.removeEventListener("scroll", finishLeadWindow, true);
-      settlingLead = null;
+      cancelLeadWindow();
       pumpThumbnails();
     }
 
     function allowFollowUp(target) {
-      // Rapid "find similar" clicks otherwise start two transfers which are
-      // immediately discarded. Scrolling or changing results ends the pause.
+      cancelLeadWindow();
       settlingLead = target;
-      clearTimeout(refillTimer);
-      document.addEventListener("scroll", finishLeadWindow, { capture: true, passive: true });
-      refillTimer = setTimeout(finishLeadWindow, handoffMs);
+      document.addEventListener("wheel", finishLeadWindow, { capture: true, passive: true });
+      document.addEventListener("touchmove", finishLeadWindow, { capture: true, passive: true });
+      refillFrame = requestAnimationFrame(() => {
+        refillTimer = setTimeout(finishLeadWindow, handoffMs);
+      });
+    }
+
+    function stopFinishing() {
+      for (const task of finishing.values()) task.controller.abort();
     }
 
     let waitingForIndex = false;
@@ -417,15 +449,27 @@
       else queueMicrotask(pumpThumbnails);
     }
 
-    function clearThumbnails(container) {
+    function clearThumbnails(container, replacing = false) {
+      if (settlingLead && container.contains(settlingLead)) cancelLeadWindow();
+      const decoding = new Set();
       for (const [target, task] of thumbnails) {
         if (!container.contains(target)) continue;
         thumbnails.delete(target);
         thumbnailObserver?.unobserve(target);
-        task.controller?.abort();
+        // Let an already dispatched adjacent grid finish while the new search
+        // travels. It still occupies its original slot and cannot start retries.
+        if (replacing && task.gridRead && !task.controller.signal.aborted && !finishing.has(task.gridRead)) {
+          finishing.set(task.gridRead, task);
+          task.expiry = setTimeout(() => task.controller?.abort(), handoffMs);
+          // The object URL must survive until decode() settles. The task's
+          // finally block releases it even if the old card has been removed.
+          decoding.add(task.image);
+        } else task.controller?.abort();
         task.backoff?.abort();
       }
-      for (const image of container.querySelectorAll("[data-gallery-object]")) releasePhoto(image);
+      for (const image of container.querySelectorAll("[data-gallery-object]")) {
+        if (!decoding.has(image)) releasePhoto(image);
+      }
     }
 
     function requestThumbnailIndex() {
@@ -466,12 +510,22 @@
       onSearchDemand?.(reserve, reserve && waitingForLead);
       visible.sort((a, b) => (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING) ? -1 : 1);
       for (const target of visible) {
-        if (loadingThumbnails >= thumbnailConcurrency) break;
         const task = thumbnails.get(target);
+        const path = typeof task.path === "function" ? references && task.path(references) : task.path;
+        if (finishing.has(path) && !task.inline) continue;
+        if (loadingThumbnails >= thumbnailConcurrency) {
+          if (!task.searchLead || !finishing.size) continue;
+          // An attached or cached lead can decode without a network slot.
+          if (!task.inline && !liveTile(path, mediaEpoch())) {
+            finishing.values().next().value.controller.abort();
+            continue;
+          }
+        }
         // Don't split the first image's bandwidth with later results. Decode,
         // failure, scrolling out, or cancellation all repump the queue.
         if (task.searchTile && !task.searchLead && (loadingLead ||
-            (settlingLead?.isConnected && !settlingLead.closest("[hidden]")))) continue;
+            (settlingLead?.isConnected && !settlingLead.closest("[hidden]") &&
+             !liveTile(path, mediaEpoch())))) continue;
         // Visibility notifications and legacy directory reads can settle out of order.
         // Reserve locally too, so a queued tile cannot prevent the lead from dispatching.
         if (waitingForLead && !task.searchLead && loadingThumbnails === thumbnailConcurrency - 1) continue;
@@ -499,6 +553,10 @@
         let recoverable = false;
         const epoch = mediaEpoch();
         const path = typeof task.path === "function" ? references && task.path(references) : task.path;
+        if (onSearchDemand && task.searchTile && task.caseId && !task.searchLead && !task.round &&
+            globalThis.isV2CardGrid(path) && !liveTile(path, epoch)) {
+          task.gridRead = path;
+        }
         const options = {
           signal, shouldContinue: task.shouldContinue, searchLead: task.searchLead, searchTile: task.searchTile,
           recovering: Boolean(task.round), caseId: task.caseId,
@@ -518,7 +576,7 @@
           loaded = await loadPhoto(task.image, task.fallback, options);
         }
         if (signal.aborted || !target.isConnected || epoch !== mediaEpoch() || task.shouldContinue?.() === false) return;
-        if (loaded && task.searchLead && onSearchDemand && (inline || performance.now() - started >= handoffMs)) {
+        if (loaded && task.searchLead && onSearchDemand && (task.caseId || inline || performance.now() - started >= handoffMs)) {
           allowFollowUp(target);
         }
         const card = target.closest(".v2-gallery-card");
@@ -550,6 +608,12 @@
         task.onResult?.(Boolean(loaded));
       } finally {
         loadingThumbnails -= 1;
+        if (finishing.get(task.gridRead) === task) {
+          finishing.delete(task.gridRead);
+          clearTimeout(task.expiry);
+          releasePhoto(task.image);
+        }
+        task.gridRead = null;
         task.controller = null;
         if (!signal.aborted && !task.backoff && thumbnails.get(target) === task) {
           thumbnails.delete(target);
@@ -561,11 +625,13 @@
 
     async function loadPhoto(image, path, { signal, preview = false, shouldContinue, searchLead = false, searchTile = false, recovering = false, caseId, onFailure }, inline = null) {
       const epoch = mediaEpoch();
-      const expired = () => signal.aborted || !image.isConnected || shouldContinue?.() === false || epoch !== mediaEpoch();
+      const expired = () => signal.aborted || epoch !== mediaEpoch() || shouldContinue?.() === false ||
+        (!image.isConnected && finishing.get(path)?.controller.signal !== signal);
       if (!path || expired()) return false;
       const cacheable = !preview && searchTile && globalThis.isV2CardGrid(path);
+      let cached;
       try {
-        const cached = cacheable && reuseTile(path, epoch);
+        cached = cacheable && reuseTile(path, epoch);
         const source = cached || inline || await resolveMedia(path, { signal, preview, searchLead, searchTile, recovering });
         if (expired()) {
           if (source.objectUrl) URL.revokeObjectURL(source.url);
@@ -580,11 +646,11 @@
           return false;
         }
         if (cacheable && !cached) rememberTile(path, epoch, source, caseId);
-        image.hidden = false;
+        if (image.isConnected) image.hidden = false;
         return true;
       } catch (error) {
         onFailure?.(error);
-        if (cacheable && epoch === mediaEpoch()) recentTiles.delete(path);
+        if (cached && !expired()) recentTiles.delete(path);
         releasePhoto(image);
         image.removeAttribute("src");
         return false;
@@ -683,6 +749,8 @@
     }
 
     function stopSearch(forgetImage = true) {
+      cancelLeadWindow();
+      stopFinishing();
       if (active === "legacy") onLeaveLegacy?.();
       if (searchState?.loading) {
         clearTimeout(searchTimer);
@@ -1085,8 +1153,8 @@
       feedback.textContent = "正在读取图片…";
       reset.hidden = false;
       next.hidden = true;
-      clearGroup(hits);
-      clearGroup(referencesPanel);
+      clearGroup(hits, true);
+      clearGroup(referencesPanel, true);
       pumpThumbnails();
       try {
         const image_base64 = await searchImageBase64(photo);
@@ -1112,8 +1180,8 @@
       card.append(similar);
     }
 
-    function clearGroup(group) {
-      clearThumbnails(group);
+    function clearGroup(group, replacing = false) {
+      clearThumbnails(group, replacing);
       group.controller?.abort();
       group.relatedCards = [];
       group.replaceChildren();
@@ -1230,11 +1298,13 @@
       current = state;
       next.hidden = true;
       reset.hidden = false;
+      const empty = !append && !reference && !text && !visual_filters.length && scope.value === "all";
+      if (empty) stopFinishing();
       if (!append) {
-        clearGroup(hits);
-        clearGroup(referencesPanel);
+        clearGroup(hits, !empty);
+        clearGroup(referencesPanel, !empty);
       }
-      if (!append && !reference && !text && !visual_filters.length && scope.value === "all") {
+      if (empty) {
         reset.hidden = true;
         feedback.textContent = help;
         pumpThumbnails();

@@ -662,7 +662,123 @@ def test_only_matching_search_card_saves_the_first_read(browser, mode):
         page.close()
 
 
-def test_search_card_hints_follow_the_whole_live_tile_cache(browser):
+@pytest.mark.parametrize("mobile", [False, True])
+def test_v2_result_alignment_does_not_download_discarded_neighbors(browser, mobile):
+    page = browser.new_page(offline=True, viewport={"width": 360 if mobile else 1366, "height": 760},
+                            is_mobile=mobile, has_touch=mobile)
+    try:
+        page.clock.install()
+        page.set_content("""<main><div data-v2-library-tabs></div><div data-v2-legacy-library></div>
+            <div data-v2-structured-library></div></main>""")
+        page.add_script_tag(path=APP / "static/v2-structured-library.js")
+        page.evaluate("""([grid, raw]) => {
+            window.IntersectionObserver = undefined;
+            window.reads = [];
+            window.epoch = 1;
+            window.lib = mountV2StructuredLibrary(document.querySelector('main'), {
+                getSelected: () => null, mediaEpoch: () => epoch, onSearchDemand: () => {},
+                searchPage: async ({query_text}) => {
+                    const cases = [query_text, 'side'].map(id => ({case_id:'case_'+id,
+                        preview_url:grid.replace('/grid/','/').replace('fixture',id)}));
+                    return {cases, lead_card:{...cases[0],webp:raw}};
+                },
+                resolveMedia: async (path, {signal}) => {
+                    reads.push(path);
+                    return {url:'data:image/webp;base64,'+raw};
+                }
+            });
+            document.querySelector('#v2-library-tab-all').click();
+        }""", [GRID, _tile_webp()])
+        cards = page.locator(".sv2-discovery article img")
+        for name in ("first", "second", "first"):
+            page.evaluate("name => lib.search(name)", name)
+            expect(cards.first).to_be_visible()
+            page.evaluate("document.dispatchEvent(new Event('scroll'))")
+            assert page.evaluate("reads") == []
+        page.clock.fast_forward(1000)
+        expect(cards.nth(1)).to_be_visible()
+        assert page.evaluate("reads") == [GRID.replace("fixture", "side")]
+        page.evaluate("lib.search('second')")
+        expect(cards.nth(1)).to_be_visible()
+        assert page.evaluate("reads.length") == 1
+    finally:
+        page.close()
+
+
+@pytest.mark.parametrize("stop", ["reuse", "inline", "decoding", "signout", "tab"])
+def test_only_inflight_visible_grid_can_finish_during_a_new_search(browser, stop):
+    page = browser.new_page(offline=True)
+    try:
+        page.set_content("""<main><div data-v2-library-tabs></div><div data-v2-legacy-library></div>
+            <div data-v2-structured-library></div></main>""")
+        page.add_script_tag(path=APP / "static/v2-structured-library.js")
+        page.evaluate("""([path, raw]) => {
+            window.IntersectionObserver = undefined;
+            window.reads = [];
+            window.epoch = 1;
+            const card = name => ({case_id:'case_'+name, preview_url:path.replace('/grid/','/').replace('fixture',name)});
+            window.lib = mountV2StructuredLibrary(document.querySelector('main'), {
+                getSelected: () => null, mediaEpoch: () => epoch, onSearchDemand: () => {},
+                searchPage: async ({query_text}) => {
+                    const cases = [card(query_text), card('neighbor'), card('other')];
+                    if (query_text === 'next') await new Promise(done => window.complete = done);
+                    return {cases, lead_card:{...cases[0],webp:raw}};
+                },
+                resolveMedia: (url, {signal}) => new Promise(done => {
+                    const blob = new Blob([Uint8Array.from(atob(raw), c => c.charCodeAt(0))], {type:'image/webp'});
+                    reads.push({url, signal, finish: () => done({url:URL.createObjectURL(blob), objectUrl:true, blob})});
+                })
+            });
+            document.querySelector('#v2-library-tab-all').click();
+            return lib.search('old');
+        }""", [GRID, _tile_webp()])
+        page.wait_for_function("reads.length === 2")
+        page.evaluate("""async stop => {
+            const decode = HTMLImageElement.prototype.decode;
+            if (stop === 'decoding') {
+                let start;
+                const ready = new Promise(resolve => start = resolve);
+                const gate = new Promise(resolve => window.releaseDecode = resolve);
+                HTMLImageElement.prototype.decode = async function () {
+                    start();
+                    await gate;
+                    return decode.call(this);
+                };
+                reads[0].finish();
+                await ready;
+                HTMLImageElement.prototype.decode = decode;
+            }
+            window.pending = lib.search('next');
+            if (stop === 'inline') {
+                complete();
+                await pending;
+            }
+            if (stop === 'signout') { epoch++; lib.clearTileCache(); }
+            if (stop === 'tab') document.querySelector('#v2-library-tab-legacy').click();
+            window.aborted = reads.filter(x => x.signal.aborted).length;
+            if (stop === 'decoding') releaseDecode();
+            else reads[0].finish();
+            reads[1].finish();
+        }""", stop)
+        reuse = stop in ("reuse", "inline", "decoding")
+        assert page.evaluate("aborted") == (0 if reuse else 2)
+        page.evaluate("complete(); pending")
+        if reuse:
+            expect(page.locator(".sv2-discovery article img:visible")).to_have_count(3)
+            assert page.evaluate("reads.length") == 2
+        else:
+            assert not page.locator('[data-discovery-choice="case_next"]').count()
+    finally:
+        page.close()
+
+
+def _tile_webp():
+    pixels = BytesIO()
+    Image.new("RGB", (9, 6), "blue").save(pixels, format="WEBP")
+    return base64.b64encode(pixels.getvalue()).decode()
+
+
+def test_search_card_hints_stay_bounded_while_small_tiles_remain_local(browser):
     pixels = BytesIO()
     Image.new("RGB", (9, 6), "blue").save(pixels, format="WEBP")
     page = browser.new_page(offline=True)
@@ -680,7 +796,14 @@ def test_search_card_hints_follow_the_whole_live_tile_cache(browser):
             window.lib = mountV2StructuredLibrary(document.querySelector("main"), {
                 getSelected: () => null, mediaEpoch: () => epoch,
                 thumbnailEndpoint: (asset, kind, rev) => "/api/v2/case-thumbnails/" + kind + "/" + asset + "?v=" + rev,
-                resolveMedia: async () => { fetched++; return {url:"data:image/webp;base64," + webp}; },
+                resolveMedia: async () => {
+                    fetched++;
+                    if (!window.fullSize) return {url:"data:image/webp;base64," + webp};
+                    const bytes = new Uint8Array(128 * 1024);
+                    bytes.set(Uint8Array.from(atob(webp), ch => ch.charCodeAt(0)));
+                    const blob = new Blob([bytes], {type:"image/webp"});
+                    return {blob, objectUrl:true, url:URL.createObjectURL(blob)};
+                },
                 searchPage: async ({query_text: id}, signal, headers) => {
                     window.hint = headers["X-Alchemy-Search-Card"].split(",");
                     return {cases:[{case_id:"case_" + id, index_version:version,
@@ -702,16 +825,24 @@ def test_search_card_hints_follow_the_whole_live_tile_cache(browser):
         search(32)
         hints = search(1)
         assert len(hints) == 33 and "case_1" not in hints and {"case_0", "case_32"} <= set(hints)
-        assert page.evaluate("fetched") == 34
+        # A byte-bounded local hit can outlive the 32-ID on-wire hint list.
+        assert page.evaluate("fetched") == 33
         page.evaluate("version = 'v2'")
         search(1)  # Same ordinary asset path, but the underlying asset changed.
-        assert page.evaluate("fetched") == 35
+        assert page.evaluate("fetched") == 34
         assert search(1).count("case_1") == 1
         page.evaluate("epoch++")
         assert search(1) == ["card-v1"]
         page.evaluate("now += 60000")
         assert search(1) == ["card-v1"]
-        assert page.evaluate("fetched") == 37
+        assert page.evaluate("fetched") == 36
+        page.evaluate("epoch++; window.fullSize = true; fetched = 0")
+        for i in range(33):
+            search(i)
+        search(32)
+        assert page.evaluate("fetched") == 33
+        search(0)  # Exactly 32 full-size blobs fit the original 4 MiB.
+        assert page.evaluate("fetched") == 34
     finally:
         page.close()
 
