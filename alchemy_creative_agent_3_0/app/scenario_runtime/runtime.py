@@ -27,10 +27,12 @@ from ..generation_router import GenerationRouter
 from ..creative_core.rules import RULE_VERSION, stable_id
 from ..llm_brain import BrainCanonicalProviderPrompt, BrainRunRequest, BrainRunResult, V3LLMBrainAdapter
 from ..llm_brain.contracts import BRAIN_TRANSPORT_TIMEOUT_PHASES
+from ..llm_brain.adapter import finalizer_failure_notes
 from ..llm_brain.model_routing_receipts import safe_model_identifier, sanitize_model_attempts
 from ..llm_brain.fallback import build_remote_required_result
 from ..llm_brain.finalizer_lifecycle import (
     remote_brain_receipts_are_monotonic,
+    safe_prompt_validation,
     safe_remote_brain_finalizer_lifecycle,
 )
 from ..llm_brain.stage_trace import record_stage_event
@@ -3067,6 +3069,13 @@ class ScenarioRuntime:
                             else {}
                         ),
                     }
+            validation = finalizer_failure_notes(first_exc, failure)
+            if failure is None and validation:
+                audit["prompt_validation"] = validation + audit.get("prompt_validation", [])
+                # The corrected response counts its own call only. The first
+                # response was also received, even without transport metadata.
+                if type(audit.get("remote_brain_call_count")) is int:
+                    audit["remote_brain_call_count"] += 1
             if failure is not None:
                 recovered_brain_result = (
                     brain_result
@@ -3086,6 +3095,8 @@ class ScenarioRuntime:
                     failure,
                     stage="provider_prompt_finalize",
                 )
+                if validation:
+                    finalizer_failure_audit["prompt_validation"] = validation
                 blocked_brain_result = brain_result.model_copy(
                     update={
                         "audit": {
@@ -4414,6 +4425,7 @@ class ScenarioRuntime:
         safe_finalizer_lifecycle = safe_remote_brain_finalizer_lifecycle(
             audit.get("remote_brain_finalizer_lifecycle")
         )
+        prompt_validation = safe_prompt_validation(audit.get("prompt_validation"))
         safe_transport_failure = _safe_remote_brain_transport_failure(
             audit.get("remote_brain_transport_failure")
         )
@@ -4454,6 +4466,7 @@ class ScenarioRuntime:
             "state": "blocked",
             "reason_code": reason_code,
             "outcome_class": outcome_class,
+            **({"prompt_validation": prompt_validation} if prompt_validation else {}),
             "llm_used": bool(brain_result.llm_used),
             "fallback_used": bool(brain_result.fallback_used),
         **(
@@ -8071,6 +8084,10 @@ class ScenarioRuntime:
             metadata["quality_mode"] = quality_mode
         if brain_result is not None:
             metadata["llm_brain"] = brain_result.safe_metadata()
+            # Direct planning may omit the default template. Hand off the
+            # same resolved identity used for the finalizer's source binding.
+            if resolution.manifest.scenario_id == "general_creative":
+                metadata["template_id"] = self._template_id(request, resolution)
         return metadata
 
     @staticmethod

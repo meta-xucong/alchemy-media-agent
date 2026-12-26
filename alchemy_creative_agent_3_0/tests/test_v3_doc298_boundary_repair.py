@@ -273,6 +273,10 @@ def test_finalizer_contract_failure_without_transport_receipt_keeps_response_acc
 
     audit = adapter.provider_failure_audit(caught.value, stage=request.stage)
     assert "remote_brain_transport_attempt" not in audit
+    assert audit["prompt_validation"] == [
+        {"attempt": 1, "action": "blocked", "field": "output_count", "reason": "mismatch",
+         "expected_count": 1, "actual_count": 0},
+    ]
     assert audit["remote_brain_request_acceptance"] == "dispatched"
     assert audit["remote_brain_request_started"] is True
     lifecycle = audit["remote_brain_finalizer_lifecycle"]

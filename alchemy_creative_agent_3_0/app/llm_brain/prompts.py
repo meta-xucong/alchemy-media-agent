@@ -21,6 +21,7 @@ from .contracts import (
     BrainPromptGuidance,
     BrainRunRequest,
 )
+from .finalizer_lifecycle import PROMPT_VALIDATION_FIELDS
 from .prompt_policy import (
     V3_BRAIN_SOURCE_PROJECTION_CONTRACT_REV,
     V3_UNIFIED_PROMPT_COMPRESSION_POLICY_REV,
@@ -3124,8 +3125,7 @@ def _canonical_provider_prompt_finalization_payload(request: BrainRunRequest) ->
             "do not return a patch, explanation, fallback direction, or local repair text."
         )
         field = signoff_recovery.get("validation_issue")
-        if field in ("output_count", "output_index", "prompt", "review_status", "source_projection_receipt",
-                     "variation_execution_receipt", "unified_prompt", "canonical_provider_prompts"):
+        if isinstance(field, str) and field in PROMPT_VALIDATION_FIELDS:
             index = signoff_recovery.get("output_index")
             where = f" for output {index}" if type(index) is int and 1 <= index <= request.requested_image_count else ""
             payload["remote_response_contract"] += (

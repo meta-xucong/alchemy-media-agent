@@ -404,7 +404,9 @@ class BrainCanonicalProviderPrompt(V3BaseModel):
 
     output_index: StrictInt = Field(ge=1)
     prompt: str
-    review_status: Literal["approved"] = "approved"
+    # A final prompt with independent source evidence may arrive without
+    # duplicate review confirmation. Never label that as a model approval.
+    review_status: Literal["approved", "pending"] | None = "approved"
     # New unified policy fields are optional for historical records.  Fresh
     # runtime requests enable their validation explicitly in the adapter.
     prompt_status: Literal["complete"] | None = None

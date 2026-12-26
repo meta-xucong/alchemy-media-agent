@@ -33,6 +33,7 @@ from ..creative_core.doc281_output_plan_binding import (
 )
 from ..creative_core.rules import stable_id
 from ..llm_brain.prompts import delivered_anchor_shot_key
+from ..llm_brain.finalizer_lifecycle import safe_prompt_validation
 from ..product_api import V3ProductApiService
 from ..product_api.contracts import (
     GenerateContinuation,
@@ -500,6 +501,9 @@ def _doc277_safe_planning_failure_diagnostics(
         return None
 
     safe: dict[str, Any] = {"schema_version": _DOC277_PLANNING_DIAGNOSTICS_SCHEMA}
+    validation = safe_prompt_validation(value.get("prompt_validation"))
+    if validation:
+        safe["prompt_validation"] = validation
     outcome_class = value.get("outcome_class")
     if isinstance(outcome_class, str) and outcome_class in _DOC277_SAFE_PLANNING_OUTCOME_CLASSES:
         safe["outcome_class"] = outcome_class

@@ -34,6 +34,7 @@ from .contracts import (
     BRAIN_TRANSPORT_TIMEOUT_MAX_SECONDS,
     BRAIN_TRANSPORT_TIMEOUT_MIN_SECONDS,
     BrainCanonicalProviderPrompt,
+    BrainSourceProjectionReceipt,
     BrainRunRequest,
     BrainRunResult,
 )
@@ -60,6 +61,7 @@ from .prompts import (
     creative_exploration_history,
 )
 from .finalizer_lifecycle import (
+    safe_prompt_validation,
     REMOTE_BRAIN_FINALIZER_LIFECYCLE_FAILURE_CODES,
     REMOTE_BRAIN_FINALIZER_STAGE,
     build_remote_brain_finalizer_lifecycle,
@@ -180,7 +182,9 @@ class V3LLMBrainAdapter:
         finalizer_lifecycle = safe_remote_brain_finalizer_lifecycle(
             getattr(exc, "_remote_brain_finalizer_lifecycle", None)
         )
+        validation = finalizer_failure_notes(exc, exc) if finalizer_lifecycle else []
         audit = {
+            **({"prompt_validation": validation} if validation else {}),
             "remote_provider_error_class": _remote_provider_error_class(exc),
             "remote_brain_stage": _safe_remote_brain_stage(stage),
             **(
@@ -991,107 +995,86 @@ class V3LLMBrainAdapter:
             stage=request.stage,
             extra={"requested_image_count": expected_count},
         )
-        if issue := _canonical_prompt_issue(prompts_raw, expected_count):
-            raise BrainPromptContractInvalid("Remote Brain returned an invalid canonical provider-prompt contract.",
-                                             issue=issue[0], index=issue[1])
+        _validate_brain_source_projection_request(request)
+        brain_source_projection_required = request.metadata.get("brain_source_projection_required") is True
+        expected_source_digest = str(request.metadata.get("brain_source_projection_digest") or "").lower()
         unified_prompt_policy_required = (
             request.metadata.get("unified_prompt_compression_policy_revision")
             == V3_UNIFIED_PROMPT_COMPRESSION_POLICY_REV
         )
-        unified_prompt_compression_decisions: list[str] = []
-        if unified_prompt_policy_required:
-            for item in prompts_raw:
-                if not isinstance(item, dict):
-                    raise BrainPromptContractInvalid(
-                        "Remote Brain returned an invalid unified canonical prompt record."
-                    )
-                valid, reason, decision = validate_unified_prompt_record(item, required=True)
-                if not valid:
-                    raise BrainPromptContractInvalid(
-                        f"Remote Brain returned an invalid unified prompt contract: {reason}.",
-                        issue="unified_prompt", index=item["output_index"],
-                    )
-                unified_prompt_compression_decisions.append(decision)
-        brain_source_projection_required = request.metadata.get("brain_source_projection_required") is True
+        if not isinstance(prompts_raw, list) or len(prompts_raw) != expected_count:
+            raise BrainPromptContractInvalid(
+                "Remote Brain returned the wrong number of prompts.", issue="output_count",
+                expected_count=expected_count,
+                actual_count=len(prompts_raw) if isinstance(prompts_raw, list) else None,
+                reason="mismatch" if isinstance(prompts_raw, list) else "missing",
+            )
+        # Only the frozen, per-output source receipt can disambiguate redundant
+        # response fields. A plan, an archive or a locally authored row cannot.
+        source_bound = (
+            brain_source_projection_required and unified_prompt_policy_required
+            and request.stage == "provider_prompt_finalize"
+            and request.scenario_id == GENERAL_SCENARIO_ID and request.template_id == GENERAL_TEMPLATE_ID
+        )
+        notes: list[dict[str, Any]] = []
+        attempt = 2 if request.metadata.get("canonical_prompt_signoff_recovery") else 1
+
+        def accepted(field: str, position: int, reason: str) -> None:
+            notes.append({"attempt": attempt, "action": "accepted", "field": field,
+                          "output_index": position, "reason": reason})
+
+        # Work on copies. A targeted exploration repair still needs the original
+        # model response, including its untouched prompts and reference bindings.
+        prompts_raw = [dict(row) if isinstance(row, dict) else row for row in prompts_raw]
+        aligned = {i for i, row in enumerate(prompts_raw, 1)
+                   if isinstance(row, dict) and type(row.get("output_index")) is int and row["output_index"] == i}
         brain_source_projection_receipts: list[str] = []
-        if brain_source_projection_required:
-            expected_source_digest = str(request.metadata.get("brain_source_projection_digest") or "").lower()
-            expected_contract_version = str(
-                request.metadata.get("brain_source_projection_contract_version") or ""
-            )
-            expected_binding_digest = str(
-                request.metadata.get("brain_source_projection_binding_digest") or ""
-            ).lower()
-            expected_count = request.requested_image_count
-            if (
-                expected_contract_version != V3_BRAIN_SOURCE_PROJECTION_CONTRACT_REV
-                or len(expected_source_digest) != 64
-                or len(expected_binding_digest) != 64
-            ):
-                raise BrainPromptContractInvalid("Remote Brain source projection binding is not frozen.")
-            canonical_context = request.metadata.get("canonical_prompt_context")
-            source_projection = (
-                canonical_context.get("brain_source_projection")
-                if isinstance(canonical_context, Mapping)
-                else None
-            )
-            source_binding = (
-                source_projection.get("source_binding")
-                if isinstance(source_projection, Mapping)
-                else None
-            )
-            expected_source_binding_keys = {
-                "contract_version",
-                "user_intent_digest",
-                "planning_result_digest",
-                "prompt_guidance_image_set_digest",
-                "active_capability_contract_digest",
-                "reference_channel_ownership_digest",
-                "frozen_runtime_binding_digest",
-                "policy_revision",
-                "finalizer_stage",
-                "binding_digest",
-            }
-            # Historical frozen projections predate the capability guidance
-            # and protected-constraint extensions. They remain readable,
-            # while every fresh projection carries both Brain-visible source
-            # packages and their binding digests.
-            if isinstance(source_projection, Mapping) and "capability_guidance" in source_projection:
-                expected_source_binding_keys.add("capability_guidance_digest")
-            if (
-                isinstance(source_projection, Mapping)
-                and "protected_constraint_projection" in source_projection
-            ):
-                expected_source_binding_keys.add("protected_constraint_projection_digest")
-            if (
-                not isinstance(source_projection, Mapping)
-                or source_projection.get("contract_version") != V3_BRAIN_SOURCE_PROJECTION_CONTRACT_REV
-                or str(source_projection.get("source_digest") or "").lower() != expected_source_digest
-                or brain_source_projection_sha256(source_projection) != expected_source_digest
-                or source_projection.get("requested_image_count") != expected_count
-                or not isinstance(source_binding, Mapping)
-                or set(source_binding) != expected_source_binding_keys
-                or source_binding.get("contract_version") != V3_BRAIN_SOURCE_PROJECTION_CONTRACT_REV
-                or source_binding.get("binding_digest") != expected_binding_digest
-                or brain_source_projection_binding_sha256(source_binding) != expected_binding_digest
-            ):
-                raise BrainPromptContractInvalid("Remote Brain source projection context binding is invalid.")
-            for output_index, item in enumerate(prompts_raw, start=1):
-                if not isinstance(item, dict):
-                    raise BrainPromptContractInvalid("Remote Brain returned an invalid source projection record.")
+        unified_prompt_compression_decisions: list[str] = []
+        for position, row in enumerate(prompts_raw, 1):
+            if not isinstance(row, dict):
+                raise BrainPromptContractInvalid("Invalid prompt row.", index=position)
+            text = row.get("prompt")
+            if not isinstance(text, str) or not text.strip():
+                raise BrainPromptContractInvalid("Missing renderer text.", issue="prompt", index=position,
+                                                 reason="empty" if isinstance(text, str) else "missing")
+            if brain_source_projection_required:
+                receipt = row.get("source_projection_receipt")
+                keys = BrainSourceProjectionReceipt.model_fields.keys()
+                if source_bound and isinstance(receipt, dict) and receipt.keys() > keys:
+                    # The unchanged receipt must still verify against this exact
+                    # frozen source, count and position. Never rebuild a binding.
+                    row["source_projection_receipt"] = {k: receipt[k] for k in keys}
+                    accepted("source_projection_receipt", position, "unexpected_fields")
                 valid, reason = validate_brain_source_projection_receipt(
-                    item,
-                    required=True,
-                    expected_digest=expected_source_digest,
-                    expected_output_index=output_index,
-                    expected_requested_image_count=expected_count,
+                    row, required=True, expected_digest=expected_source_digest,
+                    expected_output_index=position, expected_requested_image_count=expected_count,
                 )
                 if not valid:
                     raise BrainPromptContractInvalid(
-                        f"Remote Brain returned an invalid source projection binding: {reason}.",
-                        issue="source_projection_receipt", index=output_index,
+                        "Invalid source projection binding.", issue="source_projection_receipt",
+                        index=position, reason=reason,
                     )
                 brain_source_projection_receipts.append("valid")
+            if source_bound:
+                _normalize_bound_prompt(row, position, aligned, accepted)
+            if type(row.get("output_index")) is not int or row["output_index"] != position:
+                raise BrainPromptContractInvalid("Unbound prompt position.", issue="output_index", index=position)
+            if row.get("review_status") != "approved" and not (
+                source_bound and row.get("review_status") in (None, "pending")
+            ):
+                raise BrainPromptContractInvalid("Unconfirmed prompt.", issue="review_status", index=position,
+                                                 reason="rejected" if row.get("review_status") == "rejected" else "invalid")
+            if unified_prompt_policy_required:
+                valid, reason, decision = validate_unified_prompt_record(row, required=True)
+                if not valid:
+                    field = {"prompt_status_incomplete": "prompt_status",
+                             "semantic_coverage_incomplete": "semantic_coverage",
+                             "compression_decision_missing": "compression_decision"}.get(reason, "compression_receipt")
+                    raise BrainPromptContractInvalid(
+                        f"Remote Brain returned an invalid unified prompt contract: {reason}.",
+                        issue=field, index=position, reason=reason,
+                    )
+                unified_prompt_compression_decisions.append(decision)
         variation_execution_contract = _general_variation_execution_contract_for_request(request)
         finalizer_context = request.metadata.get("canonical_prompt_context")
         suite = project_delivery_suite(request, finalizer_context, variation_execution_contract)
@@ -1113,13 +1096,12 @@ class V3LLMBrainAdapter:
                     row["variation_execution_receipt"] = {
                         k: v for k, v in receipt.items() if k not in ("semantic_output_purpose", "semantic_variation_axes")
                     }
-        if require_variation and not _matches_variation_execution_receipts(
-            prompts_raw, expected_count=expected_count, expected_contract=variation_execution_contract,
-            require_semantic_evidence=require_semantics,
-        ):
-            raise BrainPromptContractInvalid(
-                "Remote Brain did not return the required General variation execution receipts.",
-                issue="variation_execution_receipt",
+        variation_signed = require_variation
+        if require_variation:
+            variation_signed = _validate_variation_receipts(
+                prompts_raw, expected_contract=variation_execution_contract,
+                require_semantic_evidence=require_semantics,
+                accepted=accepted if source_bound else None,
             )
         first_continuation_direction = None
         baseline_text = ""
@@ -1164,58 +1146,46 @@ class V3LLMBrainAdapter:
                     if issue := _creative_exploration_integrity_error(item):
                         raise BrainCreativeExplorationSignoffInvalid(issue, output_index=index)
                     continue
-                integrity = item.get("user_direction_integrity")
-                if (
-                    isinstance(integrity, dict)
-                    and integrity.get("contract_version") == "v3_user_direction_integrity_v1"
-                    and integrity.get("owner") == "remote_v3_llm_brain"
-                ):
-                    if integrity.get("status") in {"preserved", "rewritten"}:
-                        continue
-                raise BrainPromptContractInvalid(
-                    "Remote Brain did not return the required user-direction integrity decision."
+                _check_prompt_receipt(
+                    item, "user_direction_integrity", index,
+                    expected={"contract_version": "v3_user_direction_integrity_v1", "owner": "remote_v3_llm_brain"},
+                    statuses=("preserved", "rewritten"), accepted=accepted if source_bound else None,
                 )
         semantic_preflight_required = _requires_human_semantic_preflight(request)
         if semantic_preflight_required and not _matches_human_semantic_preflight_receipts(
-            prompts_raw,
-            expected_count=expected_count,
+            prompts_raw, expected_count=expected_count,
         ):
-            raise BrainSemanticPreflightMissing(
+            exc = BrainSemanticPreflightMissing(
                 "Remote Brain did not explicitly approve the required Human Realism semantic preflight."
             )
+            exc.output_index = next(i for i, row in enumerate(prompts_raw, 1)
+                                    if row.get("semantic_preflight_status") != "approved")
+            raise exc
         naturalness_decision_required = _requires_human_naturalness_decision(request)
-        if naturalness_decision_required and not _matches_human_naturalness_decision_receipts(
-            prompts_raw,
-            expected_count=expected_count,
-        ):
-            raise BrainHumanNaturalnessDecisionMissing(
-                "Remote Brain did not return the required Human Realism naturalness decision receipt."
-            )
         reference_ownership_decision_required = _requires_reference_channel_ownership_decision(request)
-        if reference_ownership_decision_required and not _matches_reference_channel_ownership_receipts(
-            prompts_raw,
-            expected_count=expected_count,
-        ):
-            raise BrainReferenceChannelOwnershipDecisionMissing(
-                "Remote Brain did not return the required reference-channel ownership decision receipt."
-            )
         developmental_age_requirement = _required_human_developmental_age_requirement(request)
-        if developmental_age_requirement and not _matches_human_developmental_age_receipts(
-            prompts_raw,
-            expected_count=expected_count,
-            expected_requirement=developmental_age_requirement,
-        ):
-            raise BrainDevelopmentalAgeDecisionMissing(
-                "Remote Brain did not return the required developmental-age ownership receipt."
-            )
         developmental_presence_requirement = _required_human_developmental_presence_requirement(request)
-        if developmental_presence_requirement and not _matches_human_developmental_presence_receipts(
-            prompts_raw,
-            expected_count=expected_count,
-            expected_requirement=developmental_presence_requirement,
-        ):
-            raise BrainDevelopmentalPresenceDecisionMissing(
-                "Remote Brain did not return the required developmental-presence receipt."
+        if naturalness_decision_required:
+            _require_decisions(
+                prompts_raw, "human_naturalness_decision", BrainHumanNaturalnessDecisionMissing,
+                {"contract_version": "v3_human_naturalness_decision_v1", "owner": "remote_v3_llm_brain"},
+                accepted if source_bound else None,
+            )
+        if reference_ownership_decision_required:
+            _require_decisions(
+                prompts_raw, "reference_channel_ownership_decision", BrainReferenceChannelOwnershipDecisionMissing,
+                {"contract_version": "v3_reference_channel_ownership_decision_v1", "owner": "remote_v3_llm_brain"},
+                accepted if source_bound else None,
+            )
+        if developmental_age_requirement:
+            _require_decisions(
+                prompts_raw, "human_developmental_age_decision", BrainDevelopmentalAgeDecisionMissing,
+                developmental_age_requirement, accepted if source_bound else None,
+            )
+        if developmental_presence_requirement:
+            _require_decisions(
+                prompts_raw, "human_developmental_presence_decision", BrainDevelopmentalPresenceDecisionMissing,
+                developmental_presence_requirement, accepted if source_bound else None,
             )
         professional_anchor_view_requirement = _required_professional_anchor_view_requirement(request)
         professional_anchor_view_reuse_applied = False
@@ -1246,22 +1216,16 @@ class V3LLMBrainAdapter:
                     "Remote Brain did not return the required frozen Professional anchor-view receipt."
                 )
         provider_admission_requirement = _required_provider_admission_requirement(request)
-        if provider_admission_requirement and not _matches_provider_admission_receipts(
-            prompts_raw,
-            expected_count=expected_count,
-            expected_requirement=provider_admission_requirement,
-        ):
-            raise BrainProviderAdmissionDecisionMissing(
-                "Remote Brain did not return the required provider-admission receipt."
+        if provider_admission_requirement:
+            _require_decisions(
+                prompts_raw, "provider_admission_decision", BrainProviderAdmissionDecisionMissing,
+                provider_admission_requirement,
             )
         slot_delta_requirement = _required_reference_led_slot_delta_requirement(request)
-        if slot_delta_requirement and not _matches_reference_led_slot_delta_receipts(
-            prompts_raw,
-            expected_count=expected_count,
-            expected_requirement=slot_delta_requirement,
-        ):
-            raise BrainProviderAdmissionDecisionMissing(
-                "Remote Brain did not return the required reference-led slot-delta receipt."
+        if slot_delta_requirement:
+            _require_decisions(
+                prompts_raw, "reference_led_slot_delta_decision", BrainProviderAdmissionDecisionMissing,
+                slot_delta_requirement,
             )
         stage_prompt_scope_violations = _character_card_stage_prompt_scope_violations(
             prompts_raw,
@@ -1306,11 +1270,41 @@ class V3LLMBrainAdapter:
                     ] if history.get("mode") == "delivery_suite" else None,
                 )
             except ValueError as exc:
-                raise BrainPromptContractInvalid(f"General variation history rejected the plan: {exc}.") from exc
-        try:
-            prompts = [BrainCanonicalProviderPrompt.model_validate(item) for item in prompts_raw]
-        except ValidationError as exc:
-            raise BrainPromptContractInvalid("Remote Brain returned an invalid canonical provider-prompt contract.") from exc
+                raise BrainPromptContractInvalid(
+                    f"General variation history rejected the plan: {exc}.", issue="retained_variation_elements",
+                    index=getattr(exc, "output_index", None),
+                ) from exc
+        # A malformed, unsolicited decision must not veto a valid prompt.
+        # Active decisions and the bindings above never enter this set.
+        inactive = {field for field, active in {
+            "retained_variation_elements": isinstance(finalizer_context, Mapping)
+            and finalizer_context.get("retained_variation_history"),
+            "variation_execution_receipt": require_variation,
+            "semantic_preflight_status": semantic_preflight_required,
+            "human_naturalness_decision": naturalness_decision_required,
+            "reference_channel_ownership_decision": reference_ownership_decision_required,
+            "human_developmental_age_decision": developmental_age_requirement,
+            "human_developmental_presence_decision": developmental_presence_requirement,
+            "professional_anchor_view_decision": professional_anchor_view_requirement,
+            "provider_admission_decision": provider_admission_requirement,
+            "reference_led_slot_delta_decision": slot_delta_requirement,
+        }.items() if not active}
+        prompts = []
+        for index, item in enumerate(prompts_raw, 1):
+            try:
+                prompts.append(BrainCanonicalProviderPrompt.model_validate(item))
+            except ValidationError as exc:
+                errors = exc.errors(include_input=False, include_context=False, include_url=False)
+                fields = {entry["loc"][0] for entry in errors if entry["loc"]}
+                if source_bound and fields and fields <= inactive:
+                    for field in sorted(fields):
+                        item.pop(field, None)
+                        accepted(field, index, "invalid")
+                    prompts.append(BrainCanonicalProviderPrompt.model_validate(item))
+                    continue
+                field = next((k for k in BrainCanonicalProviderPrompt.model_fields if k in fields - inactive),
+                             "canonical_provider_prompts")
+                raise BrainPromptContractInvalid("Invalid prompt record.", issue=field, index=index) from exc
         record_stage_event(
             "brain_adapter",
             "canonical_finalizer_schema_validated",
@@ -1360,6 +1354,10 @@ class V3LLMBrainAdapter:
                 # Carry the source verified above to the provider. The suite
                 # schema intentionally omits a second user-direction receipt.
                 **({"suite_source_digest": expected_source_digest} if suite and brain_source_projection_required else {}),
+                **({"prompt_source_digest": expected_source_digest} if notes and not suite else {}),
+                **({"prompt_source_mode": variation_execution_contract.mode}
+                   if notes and not suite and variation_execution_contract else {}),
+                **({"prompt_validation": notes} if notes else {}),
                 "canonical_provider_prompt_provider": self.provider.provider,
                 "canonical_provider_prompt_model": self.provider.model,
                 "variation_execution_contract_required": variation_execution_contract is not None,
@@ -1368,7 +1366,7 @@ class V3LLMBrainAdapter:
                     if variation_execution_contract is not None
                     else None
                 ),
-                "variation_execution_receipts_signed": require_variation,
+                "variation_execution_receipts_signed": variation_signed,
                 **({"creative_exploration_contrasts_signed": True} if delivered_concepts else {}),
                 **(
                     {"first_continuation_shot_direction": first_continuation_direction}
@@ -2541,6 +2539,45 @@ class _BrainContinuationShotInvalid(BrainPromptContractInvalid):
     pass
 
 
+def finalizer_failure_notes(
+    first: Exception, failure: Exception | None,
+) -> list[dict[str, Any]]:
+    """Keep the initial rejection even if the bounded correction fails differently."""
+    categories = {
+        BrainPromptRequestContractInvalid: "frozen_request",
+        BrainSemanticPreflightMissing: "semantic_preflight_status",
+        BrainHumanNaturalnessDecisionMissing: "human_naturalness_decision",
+        BrainReferenceChannelOwnershipDecisionMissing: "reference_channel_ownership_decision",
+        BrainDevelopmentalAgeDecisionMissing: "human_developmental_age_decision",
+        BrainDevelopmentalPresenceDecisionMissing: "human_developmental_presence_decision",
+        BrainProfessionalAnchorViewDecisionMissing: "professional_anchor_view_decision",
+        BrainProviderAdmissionDecisionMissing: "provider_admission_decision",
+        BrainCreativeExplorationSignoffInvalid: "creative_exploration_contrasts",
+        BrainCreativeExplorationRepairExhausted: "creative_exploration_contrasts",
+        _BrainContinuationShotInvalid: "first_continuation_shot",
+    }
+    if type(first) not in categories and not isinstance(first, BrainPromptContractInvalid):
+        return []
+    notes = []
+    for attempt, error in enumerate((first, failure) if first is not failure else (first,), 1):
+        if error is None:
+            break
+        field = getattr(error, "validation_issue", None)
+        if not field or field == "canonical_provider_prompts":
+            field = categories.get(type(error), field or "finalizer_response")
+        index = getattr(error, "output_index", None)
+        if isinstance(error, BrainCreativeExplorationSignoffInvalid):
+            index = error.feedback.get("output_index")
+        notes.append({
+            "attempt": attempt, "field": field, "output_index": index,
+            "action": "blocked" if error is failure else "retry",
+            "reason": getattr(error, "validation_reason", None) or "invalid",
+            "expected_count": getattr(error, "expected_count", None),
+            "actual_count": getattr(error, "actual_count", None),
+        })
+    return safe_prompt_validation(notes)
+
+
 def _remote_brain_finalizer_failure_code(exc: Exception) -> str:
     if isinstance(exc, BrainPromptRequestContractInvalid):
         return "request_contract_invalid"
@@ -3439,48 +3476,97 @@ def _merge_exploration_repair(original: dict[str, Any], partial: Any, indices: l
     }
 
 
-def _matches_variation_execution_receipts(
-    candidate: Any,
-    *,
-    expected_count: int,
-    expected_contract: VariationExecutionContract,
-    require_semantic_evidence: bool = False,
-) -> bool:
-    """Require one exact Brain receipt for every frozen General output."""
+def _normalize_bound_prompt(
+    row: dict[str, Any], position: int, aligned: set[int], accepted: Callable[[str, int, str], None],
+) -> None:
+    """Extract redundant metadata only after validating this exact source and slot."""
+    index = row.get("output_index")
+    duplicate = type(index) is int and index != position and index in aligned
+    if index is None or index == str(position) or duplicate:
+        # Source receipts are position-specific, never sort or reassign text.
+        accepted("output_index", position, "missing" if index is None else "duplicate" if duplicate else "mismatch")
+        row["output_index"] = position
+    status = row.get("review_status")
+    if status in (None, "", "pending"):
+        accepted("review_status", position, "pending" if status else "missing")
+        row["review_status"] = status or None
+    # The verified source already declares complete coverage. Never override
+    # an explicit negative, nor infer compression from text or edit its bytes.
+    for field in ("prompt_status", "semantic_coverage"):
+        if row.get(field) in (None, ""):
+            row[field] = row["source_projection_receipt"]["semantic_coverage"]
+            accepted(field, position, "missing")
+    if row.get("compression_receipt") == {} and row.get("compression_decision") in (None, "", "none"):
+        row.pop("compression_receipt")
+        accepted("compression_receipt", position, "empty")
+    if (row.get("compression_decision") in (None, "") and row.get("compression_receipt") is None
+            and len(row["prompt"]) <= V3_UNIFIED_PROMPT_COMPRESSION_THRESHOLD_CHARS):
+        row["compression_decision"] = "none"
+        accepted("compression_decision", position, "missing")
 
-    if not isinstance(candidate, list) or len(candidate) != expected_count:
-        return False
-    expected_keys = {
-        "contract_version",
-        "contract_digest",
-        "output_index",
-        "status",
-        "owner",
-    }
-    if require_semantic_evidence:
-        expected_keys.update({"semantic_output_purpose", "semantic_variation_axes"})
-    for expected_index, item in enumerate(candidate, start=1):
-        if not isinstance(item, dict):
-            return False
-        receipt = item.get("variation_execution_receipt")
-        if not isinstance(receipt, dict) or set(receipt) != expected_keys:
-            return False
-        if (
-            receipt.get("contract_version") != expected_contract.contract_version
-            or receipt.get("contract_digest") != expected_contract.contract_digest
-            or receipt.get("output_index") != expected_index
-            or receipt.get("status") not in {"approved", "rewritten"}
-            or receipt.get("owner") != "remote_v3_llm_brain"
+
+def _check_prompt_receipt(
+    row: dict[str, Any], field: str, index: int, *, expected: dict[str, Any],
+    statuses: tuple[str, ...], accepted: Callable[[str, int, str], None] | None,
+) -> bool:
+    """Only a verified primary source allows an incomplete secondary receipt.
+
+    Every supplied binding must still match. Never fill in the missing values
+    or report a partial receipt as a signed one.
+    """
+    value = row.get(field)
+    if value is None:
+        value = {}
+    if (
+        not isinstance(value, dict)
+        or ("status" in value and value["status"] not in statuses)
+        or any(k in value and (type(value[k]) is not type(v) or value[k] != v) for k, v in expected.items())
+    ):
+        raise BrainPromptContractInvalid("Conflicting prompt receipt.", issue=field, index=index, reason="mismatch")
+    if "status" in value and expected.keys() <= value.keys():
+        return True
+    reason = "incomplete" if value else "missing"
+    if accepted is None:
+        raise BrainPromptContractInvalid("Missing prompt receipt.", issue=field, index=index, reason=reason)
+    row.pop(field, None)
+    accepted(field, index, reason)
+    return False
+
+
+def _validate_variation_receipts(
+    candidate: list[dict[str, Any]], *, expected_contract: VariationExecutionContract,
+    require_semantic_evidence: bool, accepted: Callable[[str, int, str], None] | None,
+) -> bool:
+    """A source-bound prompt need not echo the server's prose and axis labels."""
+    semantic = {"semantic_output_purpose", "semantic_variation_axes"}
+    signed = True
+    for index, item in enumerate(candidate, 1):
+        binding = {
+            "contract_version": expected_contract.contract_version,
+            "contract_digest": expected_contract.contract_digest,
+            "output_index": index,
+            "owner": "remote_v3_llm_brain",
+        }
+        if not _check_prompt_receipt(
+            item, "variation_execution_receipt", index, expected=binding,
+            statuses=("approved", "rewritten"), accepted=accepted,
         ):
-            return False
-        if require_semantic_evidence:
-            expected_output = expected_contract.outputs[expected_index - 1]
-            if (
-                receipt.get("semantic_output_purpose") != expected_output.output_purpose
-                or receipt.get("semantic_variation_axes") != list(expected_output.variation_axes)
-            ):
-                return False
-    return True
+            signed = False
+            continue
+        receipt = item["variation_execution_receipt"]
+        core = {*binding, "status"}
+        expected = expected_contract.outputs[index - 1]
+        keys = core | semantic if require_semantic_evidence else core
+        echoes_match = (receipt.get("semantic_output_purpose") == expected.output_purpose
+                        and receipt.get("semantic_variation_axes") == list(expected.variation_axes))
+        if set(receipt) != keys or (require_semantic_evidence and not echoes_match):
+            if not accepted:
+                raise BrainPromptContractInvalid("Invalid variation evidence.", issue="variation_execution_receipt",
+                                                 index=index, reason="invalid")
+            # Discard untrusted commentary, never manufacture a matching echo.
+            item["variation_execution_receipt"] = {k: receipt[k] for k in core}
+            accepted("variation_execution_receipt", index, "mismatch" if not echoes_match else "unexpected_fields")
+    return signed
 
 
 def _requires_human_semantic_preflight(request: BrainRunRequest) -> bool:
@@ -3575,23 +3661,28 @@ def _requires_human_naturalness_decision(request: BrainRunRequest) -> bool:
     return True
 
 
-def _matches_human_naturalness_decision_receipts(candidate: Any, *, expected_count: int) -> bool:
-    """Validate the public-safe Doc142 receipt before Pydantic projection."""
-
-    expected_keys = {"contract_version", "status", "owner"}
-    if not isinstance(candidate, list) or len(candidate) != expected_count:
-        return False
-    return all(
-        isinstance(item, dict)
-        and _receipt_output_index_matches(item, index)
-        and isinstance(item.get("human_naturalness_decision"), dict)
-        and set(item["human_naturalness_decision"]) == expected_keys
-        and item["human_naturalness_decision"].get("contract_version") == "v3_human_naturalness_decision_v1"
-        and item["human_naturalness_decision"].get("status") in {"approved", "rewritten"}
-        and item["human_naturalness_decision"].get("owner") == "remote_v3_llm_brain"
-        for index, item in enumerate(candidate, start=1)
-    )
-
+def _require_decisions(
+    rows: list[dict[str, Any]], field: str, error: type[BrainProviderError],
+    expected: Mapping[str, str], accepted: Callable[[str, int, str], None] | None = None,
+) -> None:
+    """Rows are already bound to their output. Check every required value before dropping comments."""
+    keys = {*expected, "status"}
+    for position, row in enumerate(rows, 1):
+        value = row.get(field)
+        if (
+            not isinstance(value, dict)
+            or value.get("status") not in ("approved", "rewritten")
+            or any(value.get(k) != v for k, v in expected.items())
+            or (not accepted and set(value) != keys)
+        ):
+            exc = error(f"Remote Brain did not return the required {field} receipt.")
+            exc.validation_issue = field
+            exc.validation_reason = "missing" if value is None else "invalid"
+            exc.output_index = position
+            raise exc
+        if accepted and set(value) != keys:
+            row[field] = {key: value[key] for key in keys}
+            accepted(field, position, "unexpected_fields")
 
 def _requires_reference_channel_ownership_decision(request: BrainRunRequest) -> bool:
     """Require Brain reconciliation only for an applicable frozen Doc93 package."""
@@ -3620,25 +3711,6 @@ def _requires_reference_channel_ownership_decision(request: BrainRunRequest) -> 
             "The frozen reference-channel ownership requirement is malformed."
         )
     return True
-
-
-def _matches_reference_channel_ownership_receipts(candidate: Any, *, expected_count: int) -> bool:
-    """Validate only the schema receipt; creative interpretation remains remote."""
-
-    expected_keys = {"contract_version", "status", "owner"}
-    if not isinstance(candidate, list) or len(candidate) != expected_count:
-        return False
-    return all(
-        isinstance(item, dict)
-        and _receipt_output_index_matches(item, index)
-        and isinstance(item.get("reference_channel_ownership_decision"), dict)
-        and set(item["reference_channel_ownership_decision"]) == expected_keys
-        and item["reference_channel_ownership_decision"].get("contract_version")
-        == "v3_reference_channel_ownership_decision_v1"
-        and item["reference_channel_ownership_decision"].get("status") in {"approved", "rewritten"}
-        and item["reference_channel_ownership_decision"].get("owner") == "remote_v3_llm_brain"
-        for index, item in enumerate(candidate, start=1)
-    )
 
 
 def _required_human_developmental_age_requirement(request: BrainRunRequest) -> dict[str, str]:
@@ -3673,31 +3745,6 @@ def _required_human_developmental_age_requirement(request: BrainRunRequest) -> d
     return expected
 
 
-def _matches_human_developmental_age_receipts(
-    candidate: Any,
-    *,
-    expected_count: int,
-    expected_requirement: dict[str, str],
-) -> bool:
-    """Validate exact ownership parity without reading renderer prose."""
-
-    expected_keys = {*expected_requirement, "status"}
-    if not isinstance(candidate, list) or len(candidate) != expected_count:
-        return False
-    return all(
-        isinstance(item, dict)
-        and _receipt_output_index_matches(item, index)
-        and isinstance(item.get("human_developmental_age_decision"), dict)
-        and set(item["human_developmental_age_decision"]) == expected_keys
-        and all(
-            item["human_developmental_age_decision"].get(key) == value
-            for key, value in expected_requirement.items()
-        )
-        and item["human_developmental_age_decision"].get("status") in {"approved", "rewritten"}
-        for index, item in enumerate(candidate, start=1)
-    )
-
-
 def _required_human_developmental_presence_requirement(
     request: BrainRunRequest,
 ) -> dict[str, str]:
@@ -3730,32 +3777,6 @@ def _required_human_developmental_presence_requirement(
             "The frozen developmental-presence requirement is malformed."
         )
     return expected
-
-
-def _matches_human_developmental_presence_receipts(
-    candidate: Any,
-    *,
-    expected_count: int,
-    expected_requirement: dict[str, str],
-) -> bool:
-    """Validate exact semantic-signoff parity without inspecting prompt words."""
-
-    expected_keys = {*expected_requirement, "status"}
-    if not isinstance(candidate, list) or len(candidate) != expected_count:
-        return False
-    return all(
-        isinstance(item, dict)
-        and _receipt_output_index_matches(item, index)
-        and isinstance(item.get("human_developmental_presence_decision"), dict)
-        and set(item["human_developmental_presence_decision"]) == expected_keys
-        and all(
-            item["human_developmental_presence_decision"].get(key) == value
-            for key, value in expected_requirement.items()
-        )
-        and item["human_developmental_presence_decision"].get("status")
-        in {"approved", "rewritten"}
-        for index, item in enumerate(candidate, start=1)
-    )
 
 
 def _required_professional_anchor_view_requirement(request: BrainRunRequest) -> dict[str, str]:
@@ -4453,31 +4474,6 @@ def _required_provider_admission_requirement(request: BrainRunRequest) -> dict[s
     return expected
 
 
-def _matches_provider_admission_receipts(
-    candidate: Any,
-    *,
-    expected_count: int,
-    expected_requirement: dict[str, str],
-) -> bool:
-    """Validate admission parity without inspecting or rewriting prompt text."""
-
-    expected_keys = {*expected_requirement, "status"}
-    if not isinstance(candidate, list) or len(candidate) != expected_count:
-        return False
-    return all(
-        isinstance(item, dict)
-        and _receipt_output_index_matches(item, index)
-        and isinstance(item.get("provider_admission_decision"), dict)
-        and set(item["provider_admission_decision"]) == expected_keys
-        and all(
-            item["provider_admission_decision"].get(key) == value
-            for key, value in expected_requirement.items()
-        )
-        and item["provider_admission_decision"].get("status") in {"approved", "rewritten"}
-        for index, item in enumerate(candidate, start=1)
-    )
-
-
 def _required_reference_led_slot_delta_requirement(request: BrainRunRequest) -> dict[str, str]:
     """Return the exact Doc186 slot-delta contract when required."""
 
@@ -4510,31 +4506,6 @@ def _required_reference_led_slot_delta_requirement(request: BrainRunRequest) -> 
             "The frozen reference-led slot-delta requirement is malformed."
         )
     return expected
-
-
-def _matches_reference_led_slot_delta_receipts(
-    candidate: Any,
-    *,
-    expected_count: int,
-    expected_requirement: dict[str, str],
-) -> bool:
-    """Validate Doc186 slot-delta parity without inspecting prompt prose."""
-
-    expected_keys = {*expected_requirement, "status"}
-    if not isinstance(candidate, list) or len(candidate) != expected_count:
-        return False
-    return all(
-        isinstance(item, dict)
-        and _receipt_output_index_matches(item, index)
-        and isinstance(item.get("reference_led_slot_delta_decision"), dict)
-        and set(item["reference_led_slot_delta_decision"]) == expected_keys
-        and all(
-            item["reference_led_slot_delta_decision"].get(key) == value
-            for key, value in expected_requirement.items()
-        )
-        and item["reference_led_slot_delta_decision"].get("status") in {"approved", "rewritten"}
-        for index, item in enumerate(candidate, start=1)
-    )
 
 
 def _character_card_stage_prompt_scope_violations(

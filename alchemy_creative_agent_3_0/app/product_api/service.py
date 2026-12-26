@@ -52,6 +52,7 @@ from ..llm_brain.contracts import BRAIN_TRANSPORT_TIMEOUT_PHASES
 from ..llm_brain.model_routing_receipts import safe_model_identifier, sanitize_model_attempts
 from ..llm_brain.finalizer_lifecycle import (
     remote_brain_receipts_are_monotonic,
+    safe_prompt_validation,
     safe_remote_brain_finalizer_lifecycle,
 )
 from ..platform_adapters import V3BalanceAdapter, V3BalanceEstimate
@@ -15725,6 +15726,9 @@ class V3ProductApiService:
                     "schema_version": "v3_remote_contract_validation_audit_v1",
                     "sections": safe_sections,
                 }
+        validation = safe_prompt_validation(outcome.get("prompt_validation"))
+        if validation:
+            projected["prompt_validation"] = validation
         finalizer_lifecycle = safe_remote_brain_finalizer_lifecycle(
             outcome.get("remote_brain_finalizer_lifecycle")
         )

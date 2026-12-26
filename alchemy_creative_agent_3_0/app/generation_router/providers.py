@@ -67,6 +67,7 @@ from ..visual_assets.body_proportion_evidence_profile import (
     BodyRefreshAnalysisContext,
     require_current_body_refresh_analysis_context,
 )
+from ..llm_brain.finalizer_lifecycle import safe_prompt_validation
 from ..llm_brain.prompt_policy import (
     V3_BRAIN_SOURCE_PROJECTION_CONTRACT_REV,
     V3_UNIFIED_PROMPT_COMPRESSION_POLICY_REV,
@@ -6587,7 +6588,7 @@ class ProductionImageGenerationProvider(GenerationProvider):
 
     @staticmethod
     def _brain_canonical_provider_record(request: GenerationRequest) -> dict[str, Any] | None:
-        """Select one approved Brain record for the current output lane.
+        """Select the verified Brain record for the current output lane.
 
         Prompt text and its integrity receipt must come from the same
         output-index binding. Keeping this selector shared prevents the
@@ -6619,11 +6620,11 @@ class ProductionImageGenerationProvider(GenerationProvider):
         audit = llm_brain.get("audit") or {}
         if not isinstance(audit, dict):
             return None
-        if "suite_source_digest" in audit or (
+        if "suite_source_digest" in audit or "prompt_source_digest" in audit or (
             integrity_required and audit.get("variation_execution_contract_required") is True
             and audit.get("variation_execution_receipts_signed") is False
         ):
-            return ProductionImageGenerationProvider._suite_source_record(
+            return ProductionImageGenerationProvider._source_bound_record(
                 request, llm_brain, audit, records, output_index,
             )
         matches = [
@@ -6646,11 +6647,11 @@ class ProductionImageGenerationProvider(GenerationProvider):
         return matches[0]
 
     @staticmethod
-    def _suite_source_record(
+    def _source_bound_record(
         request: GenerationRequest, brain: dict[str, Any], audit: dict[str, Any],
         records: list[Any], output_index: int,
     ) -> dict[str, Any] | None:
-        """Use the same frozen source and lane order accepted by the suite finalizer."""
+        """Verify the whole frozen batch, including any source-backed omissions."""
         metadata = ProductionImageGenerationProvider._generation_request_metadata(request)
         count = metadata.get("requested_image_count")
         if (
@@ -6663,18 +6664,27 @@ class ProductionImageGenerationProvider(GenerationProvider):
             or audit.get("brain_source_projection_receipts") != ["valid"] * count
         ):
             return None
+        suite = "prompt_source_digest" not in audit
+        allowed = {
+            (note.get("output_index"), note["field"])
+            for note in safe_prompt_validation(audit.get("prompt_validation"))
+            if note["action"] == "accepted"
+        }
+        if not suite and (not allowed or "suite_source_digest" in audit):
+            return None
         binding = metadata.get("variation_mode_binding")
-        if count > 1 or binding:
+        if count > 1 or (suite and binding) or audit.get("variation_execution_contract_required") is True:
+            mode = "delivery_suite" if suite else audit.get("prompt_source_mode")
             if (
-                not isinstance(binding, dict) or binding.get("effective_mode") != "delivery_suite"
+                not mode or not isinstance(binding, dict) or binding.get("effective_mode") != mode
                 or not binding.get("contract_digest")
                 or binding["contract_digest"] != audit.get("variation_execution_contract_digest")
                 or audit.get("variation_execution_contract_required") is not True
-                or audit.get("variation_execution_receipts_signed") is not False
+                or (suite and audit.get("variation_execution_receipts_signed") is not False)
             ):
                 return None
-        digest = audit.get("suite_source_digest")
-        if "suite_source_digest" not in audit:
+        digest = audit.get("suite_source_digest" if suite else "prompt_source_digest")
+        if suite and "suite_source_digest" not in audit:
             # Earlier frozen suites stored per-row validity plus a mode binding,
             # but no separate copy of the common source digest in the audit.
             if count < 2:
@@ -6684,10 +6694,33 @@ class ProductionImageGenerationProvider(GenerationProvider):
         for position, row in enumerate(records, 1):
             if (
                 not isinstance(row, dict) or type(row.get("output_index")) is not int
-                or row["output_index"] != position or row.get("review_status") != "approved"
+                or row["output_index"] != position
                 or not isinstance(row.get("prompt"), str) or not row["prompt"].strip()
             ):
                 return None
+            if row.get("review_status") != "approved" and not (
+                (position, "review_status") in allowed and row.get("review_status") in (None, "pending")
+            ):
+                return None
+            if not suite:
+                direction = row.get("user_direction_integrity")
+                if not (direction is None and (position, "user_direction_integrity") in allowed):
+                    if not ProductionImageGenerationProvider._valid_user_direction_integrity(direction):
+                        return None
+                if audit.get("variation_execution_contract_required") is True:
+                    receipt = row.get("variation_execution_receipt")
+                    if receipt is None and (position, "variation_execution_receipt") in allowed:
+                        if audit.get("variation_execution_receipts_signed") is not False:
+                            return None
+                    elif not (
+                        isinstance(receipt, dict) and type(receipt.get("output_index")) is int
+                        and receipt["output_index"] == position
+                        and receipt.get("contract_version") == binding.get("contract_version")
+                        and receipt.get("contract_digest") == audit["variation_execution_contract_digest"]
+                        and receipt.get("status") in ("approved", "rewritten")
+                        and receipt.get("owner") == "remote_v3_llm_brain"
+                    ):
+                        return None
             valid, _ = validate_brain_source_projection_receipt(
                 row, required=True, expected_digest=digest,
                 expected_output_index=position, expected_requested_image_count=count,
@@ -6705,7 +6738,7 @@ class ProductionImageGenerationProvider(GenerationProvider):
         if (
             value.get("contract_version") != "v3_user_direction_integrity_v1"
             or value.get("owner") != "remote_v3_llm_brain"
-            or value.get("status") not in {"preserved", "rewritten"}
+            or value.get("status") not in ("preserved", "rewritten")
         ):
             return None
         return dict(value)

@@ -15,6 +15,59 @@ REMOTE_BRAIN_FINALIZER_LIFECYCLE_SCHEMA_VERSION = "v3_remote_brain_finalizer_lif
 REMOTE_BRAIN_FINALIZER_STAGE = "provider_prompt_finalize"
 REMOTE_BRAIN_FINALIZER_FAILURE_FAMILY = "remote_brain_signoff"
 
+# Only closed, locally defined categories can leave the finalizer. In
+# particular a validation location may itself contain model-supplied text.
+PROMPT_VALIDATION_FIELDS = frozenset({
+    "canonical_provider_prompts", "output_count", "output_index", "prompt", "review_status",
+    "unified_prompt", "prompt_status", "semantic_coverage", "compression_decision", "compression_receipt",
+    "source_projection_receipt", "variation_execution_receipt", "user_direction_integrity",
+    "retained_variation_elements", "first_continuation_shot", "creative_exploration_contrasts",
+    "semantic_preflight_status", "human_naturalness_decision", "reference_channel_ownership_decision",
+    "human_developmental_age_decision", "human_developmental_presence_decision",
+    "professional_anchor_view_decision", "provider_admission_decision", "reference_led_slot_delta_decision",
+    "frozen_request", "finalizer_response",
+})
+_PROMPT_REASONS = frozenset({
+    "missing", "invalid", "empty", "duplicate", "incomplete", "pending", "rejected", "mismatch",
+    "unexpected_fields", "source_projection_receipt_missing", "source_projection_receipt_schema_invalid",
+    "source_projection_receipt_binding_invalid", "prompt_status_incomplete", "semantic_coverage_incomplete",
+    "over_threshold_without_compression", "unexpected_compression_receipt", "compression_decision_missing",
+    "compressed_prompt_exceeds_target", "compression_receipt_missing", "compression_receipt_schema_invalid",
+    "compression_receipt_binding_invalid",
+})
+
+
+def safe_prompt_validation(value: Any) -> list[dict[str, Any]]:
+    """Project at most one bounded batch of field diagnostics, without any prose."""
+    if not isinstance(value, list):
+        return []
+    result = []
+    for item in value[:256]:
+        if not isinstance(item, dict):
+            continue
+        field, action, attempt = item.get("field"), item.get("action"), item.get("attempt")
+        if (
+            not isinstance(field, str) or field not in PROMPT_VALIDATION_FIELDS
+            or action not in ("accepted", "retry", "blocked")
+            or type(attempt) is not int or attempt not in (1, 2)
+        ):
+            continue
+        note = {"attempt": attempt, "field": field, "action": action}
+        reason = item.get("reason")
+        if isinstance(reason, str) and reason in _PROMPT_REASONS:
+            note["reason"] = reason
+        index = item.get("output_index")
+        if type(index) is int and 1 <= index <= 16:
+            note["output_index"] = index
+        if field == "output_count":
+            for key in ("expected_count", "actual_count"):
+                count = item.get(key)
+                if type(count) is int and 0 <= count <= 65535:
+                    note[key] = count
+        result.append(note)
+    return result
+
+
 REMOTE_BRAIN_FINALIZER_LIFECYCLE_FAILURE_CODES = {
     "canceled",
     "content_policy",

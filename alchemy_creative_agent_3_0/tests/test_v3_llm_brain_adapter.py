@@ -2873,14 +2873,16 @@ def test_openai_brain_availability_and_chat_transport_share_unified_gateway_base
     monkeypatch.setenv("LLM_GATEWAY_API_KEY", "unified-test-key")
     monkeypatch.setenv("LLM_GATEWAY_BASE_URL", "https://gateway.example.test/v1")
     monkeypatch.setenv("V3_LLM_BRAIN_BASE_URL", "")
-    monkeypatch.setenv("V3_LLM_BRAIN_TRANSPORT", "chat")
+    monkeypatch.setenv("V3_LLM_BRAIN_TRANSPORT", "chat_stream")
     monkeypatch.setattr(settings, "openai_base_url", None)
     monkeypatch.setattr(settings, "lab_openai_base_url", None)
     monkeypatch.setattr(brain_providers, "_collect_openai_chat_completion_stream", fake_stream)
 
-    provider = V3LLMBrainProvider()
+    # Exercise the mocked chat adapter. The default Astra route always uses
+    # Responses and would bypass this test's offline transport entirely.
+    provider = _openai_transport("gpt-6.1-sol")
     assert provider.availability(force=True)["available"] is True
-    result = provider.run(BrainRunRequest(user_input="Create one direction."))
+    result = provider._run_openai_compatible(BrainRunRequest(user_input="Create one direction."))
     assert result["remote"] is True
     assert calls[0]["url"] == "https://gateway.example.test/v1/chat/completions"
 
@@ -3329,6 +3331,10 @@ def test_claude_diagnostics_record_each_attempt_without_content(
     monkeypatch.setenv("V3_LLM_BRAIN_MODEL", "claude-sonnet-5-5")
     monkeypatch.setenv("LLM_GATEWAY_API_KEY", "private-api-key-marker")
     monkeypatch.setenv("LLM_GATEWAY_BASE_URL", "https://gateway.example.test/v1")
+    # This fixture implements Claude's wire format only. A model environment
+    # variable alone no longer selects the first provider.
+    monkeypatch.setattr(brain_providers, "build_v3_model_candidates",
+                        lambda *_: (("anthropic", "claude-sonnet-5-5"),))
     monkeypatch.setattr(httpx, "Client", FakeClient)
     caplog.set_level("INFO", logger="uvicorn.error")
     request = BrainRunRequest(

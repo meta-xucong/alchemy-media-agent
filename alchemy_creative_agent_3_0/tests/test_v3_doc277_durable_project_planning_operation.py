@@ -628,6 +628,12 @@ def test_doc277_background_brain_failure_preserves_job_bound_terminal_projection
                         "remote_brain_stage": "plan",
                         "remote_http_status_code": 503,
                         "remote_provider_transport_kind": "timeout",
+                        "prompt_validation": [
+                            {"attempt": 1, "action": "retry", "output_index": 2, "field": "prompt",
+                             "reason": "empty", "detail": "must-not-be-persisted"},
+                            {"attempt": 2, "action": "blocked", "field": "finalizer_response"},
+                            {"attempt": 2, "action": "blocked", "field": "must-not-be-persisted"},
+                        ],
                         "provider_api_key": "must-not-be-persisted",
                         "raw_provider_body": "must-not-be-persisted",
                         "user_prompt": "must-not-be-persisted",
@@ -667,8 +673,13 @@ def test_doc277_background_brain_failure_preserves_job_bound_terminal_projection
         f"/api/v3/creative-agent/projects/{project_id}/planning-operations/{operation['operation_id']}"
     ).json()
     assert "failure_diagnostics" not in operation_detail
+    assert "prompt_validation" not in operation_detail
     expected_diagnostics = {
         "schema_version": "v3_project_planning_failure_diagnostics_v1",
+        "prompt_validation": [
+            {"attempt": 1, "action": "retry", "output_index": 2, "field": "prompt", "reason": "empty"},
+            {"attempt": 2, "action": "blocked", "field": "finalizer_response"},
+        ],
         "outcome_class": "remote_provider_error",
         "llm_used": False,
         "fallback_used": True,
