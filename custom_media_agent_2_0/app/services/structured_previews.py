@@ -14,10 +14,13 @@ from app.services.structured_templates import CASE_PREFIX
 
 logger = logging.getLogger(__name__)
 
+# One exact ID per decoded tile in the browser's bounded search cache.
+_CARD_HINT = re.compile(r"card-v1(?:,case_[A-Za-z0-9_-]{1,123}){0,32}")
+
 
 def search_lead_card(result: EvolinkCaseSearchResponse, storage_dir: Path, hint: str) -> dict | None:
     """Only the authorized first row selects bytes. Client IDs can only suppress transmission."""
-    if not hint or not re.fullmatch(r"card-v1(?:,case_[A-Za-z0-9_-]{1,123}){0,8}", hint):
+    if not hint or not _CARD_HINT.fullmatch(hint):
         return None
     rows = result.cases or result.related_cases
     if not rows or rows[0].case_id in hint.split(",")[1:]:

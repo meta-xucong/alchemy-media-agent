@@ -1151,6 +1151,7 @@ function bindControls() {
   if (els.v2RemoteSyncBtn) els.v2RemoteSyncBtn.addEventListener("click", () => syncV2Provider("remote"));
   v2StructuredLibrary = globalThis.mountV2StructuredLibrary?.(document.querySelector("[data-v2-library]"), {
     searchPage: (body, signal, headers) => v2Request("/prompt-cases/search", { method: "POST", body, signal, headers }),
+    thumbnailEndpoint: v2CaseThumbnailEndpoint,
     load: () => loadV2RequestWithTimeout("/structured-templates", v2TemplateBootstrapTimeoutMs),
     loadReferences: () => loadV2RequestWithTimeout("/structured-templates/references", v2TemplateBootstrapTimeoutMs),
     resolveMedia: (path, options) => resolveAuthenticatedMediaSource(v2MediaUrl(path), options),

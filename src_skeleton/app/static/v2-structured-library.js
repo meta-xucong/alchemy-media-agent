@@ -305,6 +305,9 @@
 
   function mountV2StructuredLibrary(root, {
     load, loadReferences, searchPage, resolveMedia, select, getSelected, onLegacy, onLeaveLegacy, openSource, onSearchDemand,
+    // Web and H5 use the same versioned URLs as the ordinary catalog. The
+    // local MCP reader accepts only unqualified, allowlisted asset paths.
+    thumbnailEndpoint = (asset, variant) => "/api/v2/case-thumbnails/" + variant + "/" + asset,
     mediaEpoch = () => 0,
     thumbnailConcurrency = 2,
   }) {
@@ -364,9 +367,13 @@
 
     function cardHeaders() {
       const epoch = mediaEpoch(), now = performance.now();
-      const ids = Array.from(recentTiles.values())
-        .filter(tile => tile.epoch === epoch && tile.expires > now && /^case_[A-Za-z0-9_-]{1,123}$/.test(tile.caseId))
-        .slice(-8).map(tile => tile.caseId);
+      // The cache already bounds this list. A shorter window resends live
+      // cards when the user cycles between several similarity searches.
+      const ids = new Set();
+      for (const [path, tile] of recentTiles) {
+        if (tile.epoch !== epoch || tile.expires <= now) recentTiles.delete(path);
+        else if (/^case_[A-Za-z0-9_-]{1,123}$/.test(tile.caseId)) ids.add(tile.caseId);
+      }
       return { "X-Alchemy-Search-Card": ["card-v1", ...ids].join(",") };
     }
 
@@ -1164,7 +1171,7 @@
         image.alt = title;
         image.hidden = true;
         const asset = /^\/api\/v2\/case-thumbnails\/(?:(?:grid|preview)\/)?(images\/[a-zA-Z0-9_-]+\/[a-zA-Z0-9_.-]+\.[a-zA-Z0-9]+)$/.exec(row.preview_url || "");
-        const path = variant => asset && "/api/v2/case-thumbnails/" + variant + "/" + asset[1];
+        const path = variant => asset && thumbnailEndpoint(asset[1], variant, row.index_version);
         const use = discoveryChoice(row, signal);
         const preview = button("", "sv2-visual", async () => {
           if (isStructured) {

@@ -82,7 +82,13 @@ def test_ranked_lead_uses_only_an_authorized_warm_card(tmp_path, monkeypatch, st
     assert query().json() == before
     assert client.get(url, headers={"X-Alchemy-Grid": "card-v1", "Authorization": "Bearer example"}).content == normal.content
     assert cached.read_bytes() == normal.content
-    assert query("card-v1," + ",".join([seed] * 9)).json() == before
+    # A full hint must still allow a new lead, and an older hit must omit only the card.
+    others = [f"case_cached_{i}" for i in range(32)]
+    full = "card-v1," + ",".join(others)
+    assert query(full).json() == {**before, "lead_card": card}
+    assert query("card-v1," + ",".join([seed, *others[1:]])).json() == before
+    for invalid in (full + ",case_extra", "card-v1,case_bad/path", "card-v1,case_" + "x" * 124):
+        assert query(invalid).json() == before
     # Similarity search is single-page. Only keyword search accepts a cursor.
     page_two = client.post(
         "/api/v2/prompt-cases/search", json={"library": "all", "query_text": "coffee", "cursor": "second"},

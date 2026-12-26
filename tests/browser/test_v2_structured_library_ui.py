@@ -662,6 +662,60 @@ def test_only_matching_search_card_saves_the_first_read(browser, mode):
         page.close()
 
 
+def test_search_card_hints_follow_the_whole_live_tile_cache(browser):
+    pixels = BytesIO()
+    Image.new("RGB", (9, 6), "blue").save(pixels, format="WEBP")
+    page = browser.new_page(offline=True)
+    try:
+        page.set_content("""<main><div data-v2-library-tabs></div><div data-v2-legacy-library></div>
+            <div data-v2-structured-library></div></main>""")
+        page.add_script_tag(path=APP / "static/v2-structured-library.js")
+        page.evaluate("""webp => {
+            window.IntersectionObserver = undefined;
+            window.epoch = 1;
+            window.fetched = 0;
+            window.version = "v1";
+            window.now = 0;
+            performance.now = () => now;
+            window.lib = mountV2StructuredLibrary(document.querySelector("main"), {
+                getSelected: () => null, mediaEpoch: () => epoch,
+                thumbnailEndpoint: (asset, kind, rev) => "/api/v2/case-thumbnails/" + kind + "/" + asset + "?v=" + rev,
+                resolveMedia: async () => { fetched++; return {url:"data:image/webp;base64," + webp}; },
+                searchPage: async ({query_text: id}, signal, headers) => {
+                    window.hint = headers["X-Alchemy-Search-Card"].split(",");
+                    return {cases:[{case_id:"case_" + id, index_version:version,
+                        preview_url:"/api/v2/case-thumbnails/images/poster/" + id + ".jpg"}]};
+                }
+            });
+            document.querySelector("#v2-library-tab-all").click();
+        }""", base64.b64encode(pixels.getvalue()).decode())
+
+        def search(i):
+            page.evaluate("id => lib.search(String(id))", i)
+            expect(page.locator(".sv2-discovery article img")).to_be_visible(timeout=3000)
+            return page.evaluate("hint")
+
+        for i in range(32):
+            search(i)
+        assert search(0) == ["card-v1", *(f"case_{i}" for i in range(32))]
+        assert page.evaluate("fetched") == 32
+        search(32)
+        hints = search(1)
+        assert len(hints) == 33 and "case_1" not in hints and {"case_0", "case_32"} <= set(hints)
+        assert page.evaluate("fetched") == 34
+        page.evaluate("version = 'v2'")
+        search(1)  # Same ordinary asset path, but the underlying asset changed.
+        assert page.evaluate("fetched") == 35
+        assert search(1).count("case_1") == 1
+        page.evaluate("epoch++")
+        assert search(1) == ["card-v1"]
+        page.evaluate("now += 60000")
+        assert search(1) == ["card-v1"]
+        assert page.evaluate("fetched") == 37
+    finally:
+        page.close()
+
+
 @pytest.mark.parametrize("action", ["recover", "clear", "auth", "hidden", "http", "manual"])
 def test_recovering_visible_grid_yields_slot_and_respects_owner(browser, action):
     page = browser.new_page(offline=True)
@@ -1249,7 +1303,7 @@ def assert_image_first_card(card):
     assert choice.locator(".v2-gallery-choice-label").bounding_box()["height"] < 28
 
 
-def check_discovery(ui, mobile=False):
+def check_discovery(ui, mobile=False, *, check_preview=False):
     def press(node):
         node.tap() if mobile else node.click()
     press(ui.get_by_role("tab", name="综合搜索"))
@@ -1272,6 +1326,13 @@ def check_discovery(ui, mobile=False):
     expect(panel.locator(".sv2-related h4.sv2-heading")).to_have_text("相似设计")
     expect(panel.locator(".sv2-hits")).to_be_hidden()
     expect(field).to_have_value("")
+    if check_preview:
+        thumb = panel.locator(".sv2-related .v2-gallery-preview")
+        thumb.scroll_into_view_if_needed()
+        expect(thumb.locator("img")).to_be_visible()
+        with ui.expect_request(lambda r: urlsplit(r.url).path == CARD_PREVIEW):
+            press(thumb)
+        ui.locator("dialog[open]").evaluate("node => node.close()")
     panel.locator("input[type=file]").set_input_files(PREVIEW_FIXTURE)
     variants = panel.locator(".sv2-variants")
     press(variants.locator("summary"))
@@ -1370,6 +1431,7 @@ def test_web_and_h5_keep_old_library_and_select_structured_case(browser, catalog
     held_thumbnails = []
     held_searches = []
     searches = []
+    revisions = {}
 
     def route_request(route):
         request = route.request
@@ -1392,7 +1454,8 @@ def test_web_and_h5_keep_old_library_and_select_structured_case(browser, catalog
                     assert body["similar_case_id"] == "case_structured_340"
                 if image or body.get("similar_case_id"):
                     assert not body["query_text"] and not body["visual_filters"]
-                    route.fulfill(json={"cases": [], "related_cases": [new_case if image else LEGACY],
+                    similar = dict(LEGACY, index_version="catalog:revision-2")
+                    route.fulfill(json={"cases": [], "related_cases": [new_case if image else similar],
                                         "first_match_variants": [LEGACY] if image else [], "total": 0})
                 else:
                     assert body["query_text"] == "#340"
@@ -1453,6 +1516,7 @@ def test_web_and_h5_keep_old_library_and_select_structured_case(browser, catalog
             route.fulfill(json=references)
         elif url.path in {CARD_GRID, CARD_PREVIEW}:
             assert request.headers.get("authorization") == f"Bearer {KEY}"
+            revisions[url.path] = url.query
             route.fulfill(path=PREVIEW_FIXTURE, content_type="image/jpeg")
         elif url.path in gallery_paths:
             assert request.headers.get("authorization") == f"Bearer {KEY}"
@@ -1648,7 +1712,8 @@ def test_web_and_h5_keep_old_library_and_select_structured_case(browser, catalog
         new.click()
         expect(search).to_have_value("#340")
         expect(page.locator("[data-structured-case-id='case_structured_340']")).to_have_text("已选用")
-        check_discovery(page, mobile)
+        check_discovery(page, mobile, check_preview=True)
+        assert revisions == {CARD_GRID: "v=catalog%3Arevision-2", CARD_PREVIEW: "v=catalog%3Arevision-2"}
         expect(subject).to_have_value("Herbal soda")
         expect(page.locator("#v2SelectedTemplateLabel")).to_contain_text(new_case["title"])
         assert errors == []
