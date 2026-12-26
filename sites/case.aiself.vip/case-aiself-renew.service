@@ -1,0 +1,12 @@
+[Unit]
+Description=Renew the certificate for case.aiself.vip on the shared Nginx edge
+Wants=network-online.target
+After=network-online.target docker.service
+
+[Service]
+Type=oneshot
+ExecStartPre=/bin/sh /etc/case-aiself/ensure-edge.sh
+ExecStart=/usr/bin/certbot renew --non-interactive --no-directory-hooks --no-random-sleep-on-renew \
+    --cert-name case.aiself.vip --config-dir /opt/alchemy-video/infrastructure/deploy/certbot/conf \
+    --work-dir /var/lib/case-aiself --logs-dir /var/log/case-aiself \
+    --deploy-hook "/usr/bin/docker exec deploy_edge_1 nginx -t && /usr/bin/docker exec deploy_edge_1 nginx -s reload"
