@@ -1708,6 +1708,7 @@ for (const shell of shells) {
       h.install(["switchTab"]);
       h.context.ensureV1Module = async () => {};
       const dismissed = [];
+      h.context.v2StructuredLibrary = { suspend: () => dismissed.push("catalog") };
       h.els.imageLightbox.hidden = false;
       h.els.sampleGuideModal.hidden = false;
       h.context.closeImageLightbox = () => { dismissed.push("image"); h.els.imageLightbox.hidden = true; };
@@ -1716,6 +1717,7 @@ for (const shell of shells) {
       assert.deepEqual(dismissed, ["image", "sample"]);
       h.context.switchTab("image");
       await h.settle();
+      assert.deepEqual(dismissed, ["image", "sample", "catalog"]);
       assert.equal(h.context.document.body.dataset.activeModule, "image");
       assert.equal(h.context.document.body.dataset.mobileActiveSurface, "");
       assert.equal(h.surfaces.get("v2-history").hidden, true);

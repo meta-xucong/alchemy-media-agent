@@ -12941,6 +12941,7 @@ const protectedMediaQueue = [];
 const protectedMediaInflight = new Map();
 const authenticatedImageLoadControllers = new WeakMap();
 let protectedMediaActive = 0;
+let v2ActiveNeighborReads = 0;
 let protectedMediaPreviewActive = false;
 const protectedMediaConcurrency = 2;
 const deferredAuthenticatedImages = new Map();
@@ -12968,12 +12969,16 @@ function scheduleProtectedMediaFetches() {
     // Keep the last slot available during the handoff from old cards to a
     // new result. The other slot continues to serve normal media in order.
     const reserved = v2SearchSlotReserved && protectedMediaActive === protectedMediaConcurrency - 1;
+    // Keep one lane free for the next lead while a reusable neighbor finishes.
     const visibleIndex = leadIndex >= 0 ? leadIndex : protectedMediaQueue.findIndex(
-      (entry) => !entry.preview && (!reserved || (v2SearchSlotReserved === "tile" && entry.tileWaiters > 0)),
+      (entry) => !entry.preview && !(v2ActiveNeighborReads && entry.gridRead) &&
+        (!reserved || (v2SearchSlotReserved === "tile" && entry.tileWaiters > 0)),
     );
     if (reserved && visibleIndex < 0) return;
     if (visibleIndex < 0 && protectedMediaPreviewActive) return;
-    const [entry] = protectedMediaQueue.splice(Math.max(0, visibleIndex), 1);
+    const next = visibleIndex >= 0 ? visibleIndex : protectedMediaQueue.findIndex(entry => entry.preview);
+    if (next < 0) return;
+    const [entry] = protectedMediaQueue.splice(next, 1);
     if (!entry || entry.waiters <= 0) {
       if (entry) {
         if (protectedMediaInflight.get(entry.key) === entry) protectedMediaInflight.delete(entry.key);
@@ -12983,6 +12988,7 @@ function scheduleProtectedMediaFetches() {
     }
     entry.started = true;
     protectedMediaActive += 1;
+    if (entry.gridRead) v2ActiveNeighborReads += 1;
     if (entry.preview) protectedMediaPreviewActive = true;
     const mediaDeadline = setTimeout(() => entry.controller.abort(), entry.timeoutMs);
     void (async () => {
@@ -12996,7 +13002,8 @@ function scheduleProtectedMediaFetches() {
       };
       const response = entry.epoch !== undefined && globalThis.fetchV2CatalogRead
         ? await globalThis.fetchV2CatalogRead(entry.url, init,
-          () => entry.token === getVeyraToken() && entry.epoch === (state.historyAuthEpoch || 0), entry.recovering)
+          () => entry.token === getVeyraToken() && entry.epoch === (state.historyAuthEpoch || 0), entry.recovering,
+          () => entry.waiters > 1 || !entry.gridRead?.detached)
         : await fetch(entry.url, init);
       if (!response.ok) throw Object.assign(new Error(`Media request failed (${response.status})`), { status: response.status });
       const blob = await response.blob();
@@ -13005,6 +13012,7 @@ function scheduleProtectedMediaFetches() {
     })().then(entry.resolve, entry.reject).finally(() => {
       clearTimeout(mediaDeadline);
       protectedMediaActive = Math.max(0, protectedMediaActive - 1);
+      if (entry.gridRead) v2ActiveNeighborReads -= 1;
       if (entry.preview) protectedMediaPreviewActive = false;
       if (protectedMediaInflight.get(entry.key) === entry) protectedMediaInflight.delete(entry.key);
       scheduleProtectedMediaFetches();
@@ -13012,7 +13020,7 @@ function scheduleProtectedMediaFetches() {
   }
 }
 
-function fetchProtectedMediaBlob(url, signal, { preview = false, searchLead = false, searchTile = false, recovering = false, timeoutMs = 30000 } = {}) {
+function fetchProtectedMediaBlob(url, signal, { preview = false, searchLead = false, searchTile = false, recovering = false, gridRead, timeoutMs = 30000 } = {}) {
   if (signal?.aborted) return Promise.reject(protectedMediaAbortError());
   const token = getVeyraToken();
   const epoch = globalThis.isV2CardGrid?.(url) ? (state.historyAuthEpoch || 0) : undefined;
@@ -13024,10 +13032,11 @@ function fetchProtectedMediaBlob(url, signal, { preview = false, searchLead = fa
     const promise = new Promise((resolve, reject) => { resolveEntry = resolve; rejectEntry = reject; });
     promise.catch(() => {});
     entry = { key, url, token, epoch, controller: new AbortController(), promise, resolve: resolveEntry, reject: rejectEntry,
-      waiters: 0, leadWaiters: 0, tileWaiters: 0, started: false, preview, timeoutMs };
+      waiters: 0, leadWaiters: 0, tileWaiters: 0, started: false, preview, gridRead, timeoutMs };
     protectedMediaInflight.set(key, entry);
     protectedMediaQueue.push(entry);
   }
+  if (gridRead) gridRead.started = () => entry.started;
   if (!preview && !entry.started) entry.preview = false;
   if (recovering && !entry.started) entry.recovering = true;
   if (!entry.started) entry.timeoutMs = Math.max(entry.timeoutMs, timeoutMs);
@@ -13093,11 +13102,11 @@ function deferAuthenticatedImageUntilVisible(image, start, signal) {
   deferredAuthenticatedImageObserver.observe(image);
 }
 
-async function resolveAuthenticatedMediaSource(url, { signal = null, preview = false, searchLead = false, searchTile = false, recovering = false, timeoutMs = 30000 } = {}) {
+async function resolveAuthenticatedMediaSource(url, { signal = null, preview = false, searchLead = false, searchTile = false, recovering = false, gridRead, timeoutMs = 30000 } = {}) {
   const source = String(url || "").trim();
   if (!mediaUrlNeedsAuthenticatedFetch(source)) return { url: source, objectUrl: false };
   const value = globalThis.v2ThumbnailTransportUrl?.(source) ?? source;
-  const blob = await fetchProtectedMediaBlob(value, signal, { preview, searchLead, searchTile, recovering, timeoutMs });
+  const blob = await fetchProtectedMediaBlob(value, signal, { preview, searchLead, searchTile, recovering, gridRead, timeoutMs });
   if (!blob.size || !String(blob.type || "").toLowerCase().startsWith("image/")) {
     throw new Error("Media response did not contain an image.");
   }

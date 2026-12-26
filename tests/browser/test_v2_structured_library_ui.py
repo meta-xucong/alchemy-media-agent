@@ -677,8 +677,10 @@ def test_v2_result_alignment_does_not_download_discarded_neighbors(browser, mobi
             window.epoch = 1;
             window.lib = mountV2StructuredLibrary(document.querySelector('main'), {
                 getSelected: () => null, mediaEpoch: () => epoch, onSearchDemand: () => {},
-                searchPage: async ({query_text}) => {
-                    const cases = [query_text, 'side'].map(id => ({case_id:'case_'+id,
+                searchPage: async ({query_text, similar_case_id}) => {
+                    if (similar_case_id) await new Promise(done => setTimeout(done, 900));
+                    const names = similar_case_id ? ['follow', 'neighbor'] : [query_text, 'side'];
+                    const cases = names.map(id => ({case_id:'case_'+id,
                         preview_url:grid.replace('/grid/','/').replace('fixture',id)}));
                     return {cases, lead_card:{...cases[0],webp:raw}};
                 },
@@ -701,6 +703,16 @@ def test_v2_result_alignment_does_not_download_discarded_neighbors(browser, mobi
         page.evaluate("lib.search('second')")
         expect(cards.nth(1)).to_be_visible()
         assert page.evaluate("reads.length") == 1
+        # A slow visual response needs more than the text search grace period.
+        # Intentional browsing immediately wakes the list on either surface.
+        page.locator(".sv2-discovery .sv2-similar").first.evaluate("button => button.click()")
+        page.clock.run_for(930)
+        expect(cards.first).to_be_visible()
+        page.clock.run_for(330)
+        assert page.evaluate("reads.length") == 1
+        page.evaluate("type => document.dispatchEvent(new Event(type))", "touchmove" if mobile else "wheel")
+        expect(cards.nth(1)).to_be_visible()
+        assert page.evaluate("reads.at(-1)") == GRID.replace("fixture", "neighbor")
     finally:
         page.close()
 
@@ -768,6 +780,96 @@ def test_only_inflight_visible_grid_can_finish_during_a_new_search(browser, stop
             assert page.evaluate("reads.length") == 2
         else:
             assert not page.locator('[data-discovery-choice="case_next"]').count()
+    finally:
+        page.close()
+
+
+@pytest.mark.parametrize("mobile", [False, True])
+@pytest.mark.parametrize("outcome", ["reuse", "promote", "abandon", "version", "retry", "timeout"])
+def test_search_grid_single_flight_across_slow_searches(browser, mobile, outcome):
+    """Run the actual shared media queue. A stalled neighbor must not own the next lead."""
+    page = browser.new_page(offline=True, viewport={"width": 360 if mobile else 1366, "height": 760},
+                            is_mobile=mobile, has_touch=mobile)
+    page.set_default_timeout(5000)
+    try:
+        page.clock.install()
+        page.set_content("""<main><div data-v2-library-tabs></div><div data-v2-legacy-library></div>
+                          <div data-v2-structured-library></div></main>""")
+        page.add_script_tag(path=APP / "static/v2-structured-library.js")
+        src = (APP / ("mobile_static/mobile.js" if mobile else "static/app.js")).read_text(encoding="utf-8")
+        start = src.index("const protectedMediaQueue" if mobile else "const v3ProtectedMediaQueue")
+        end = src.index("\n}", src.index("async function resolveAuthenticatedMediaSource(", start)) + 2
+        page.add_script_tag(content=src[start:end] + """
+            const state = {historyAuthEpoch: 1};
+            function getVeyraToken() { return 'fixture'; }
+            function mediaUrlNeedsAuthenticatedFetch() { return true; }
+        """)
+        page.evaluate("""([raw, mode]) => {
+            window.IntersectionObserver = undefined;
+            window.reads = []; window.hints = []; window.chosen = null;
+            const tile = name => ({case_id:'case_'+name, index_version:'v1',
+                preview_url:'/api/v2/case-thumbnails/images/poster/'+name+'.jpg'});
+            const bytes = Uint8Array.from(atob(raw), c => c.charCodeAt(0));
+            window.fetch = async (url, args) => {
+                const name = atob(url.split('/id/')[1].split('?')[0]).split('/')[1].split('.')[0];
+                const req = {name,url,signal:args.signal};
+                reads.push(req);
+                const body = new ReadableStream({start(c) {
+                    c.enqueue(bytes.slice(0, 8));
+                    req.done = () => { c.enqueue(bytes.slice(8)); c.close(); };
+                    req.fail = () => c.error(new TypeError('connection lost'));
+                    if (name !== 'side' || reads.filter(x=>x.name==='side').length>1) req.done();
+                }});
+                return new Response(body,{headers:{'Content-Type':'image/webp'}});
+            };
+            window.lib = mountV2StructuredLibrary(document.querySelector('main'), {
+                getSelected:()=>chosen, select:r=>{chosen=r.case_id},
+                mediaEpoch:()=>state.historyAuthEpoch, onSearchDemand:reserveV2SearchSlot,
+                thumbnailEndpoint:(path, kind, version)=>'/api/v2/case-thumbnails/'+kind+'/'+path+'?v='+version,
+                resolveMedia:resolveAuthenticatedMediaSource,
+                searchPage:async({query_text:q}, signal, headers)=>{
+                    const hint=headers['X-Alchemy-Search-Card'].split(',');
+                    hints.push(hint);
+                    if(q==='first')return {cases:['first','side','queued'].map(tile),lead_card:{...tile('first'),webp:raw}};
+                    if(q==='other')return {cases:[tile('other')]};
+                    if(mode==='promote')return {cases:[tile('side')],
+                        lead_card:hint.includes('case_side')?null:{...tile('side'),webp:raw}};
+                    return {cases:[tile('next'),{...tile('side'),index_version:mode==='version'?'v2':'v1'}]};
+                },
+            });
+            document.querySelector('#v2-library-tab-all').click();
+            return lib.search('first');
+        }""", [_tile_webp(), outcome])
+        page.wait_for_function("reads.length > 0")
+        page.evaluate("lib.search('other')")
+        images = page.locator(".sv2-discovery article img")
+        expect(images.first).to_be_visible()
+        page.clock.run_for(800)
+        assert page.evaluate("reads.map(r=>r.name)") == ["side", "other"]
+        assert not page.evaluate("reads[0].signal.aborted")
+        if outcome == "abandon":
+            page.clock.run_for(5000)
+            assert page.evaluate("reads[0].signal.aborted && reads.length === 2")
+            return
+        page.evaluate("lib.search('next')")
+        page.clock.run_for(900)
+        if outcome == "version":
+            page.evaluate("reads[0].done()")
+            expect(images.nth(1)).to_be_visible()
+            assert page.evaluate("reads.filter(r=>r.name==='side').map(r=>r.url.split('?')[1])") == ["v=v1", "v=v2"]
+            return
+        if outcome == "promote":
+            assert page.evaluate("hints.at(-1).includes('case_side')")
+        assert page.evaluate("reads.filter(x=>x.name==='side').length") == 1
+        if outcome == "timeout":
+            page.clock.run_for(2000)
+            assert page.evaluate("reads[0].signal.aborted")
+        else:
+            page.evaluate("reads[0].fail()" if outcome == "retry" else "reads[0].done()")
+        expect(images.last).to_be_visible()
+        assert page.evaluate("reads.filter(x=>x.name==='side').length") == (2 if outcome in ("retry", "timeout") else 1)
+        page.locator('[data-discovery-choice="case_side"]').click()
+        assert page.evaluate("chosen") == "case_side"
     finally:
         page.close()
 

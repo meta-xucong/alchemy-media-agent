@@ -52,7 +52,7 @@
     });
   }
 
-  globalThis.fetchV2CatalogRead = async (url, init = {}, current = () => true, recovering = false) => {
+  globalThis.fetchV2CatalogRead = async (url, init = {}, current = () => true, recovering = false, mayRetry = () => true) => {
     const method = init.method || "GET";
     const grid = method === "GET" && globalThis.isV2CardGrid(url);
     if (!grid && !globalThis.isV2CatalogQuery(url, method)) return fetch(url, init);
@@ -71,7 +71,7 @@
       return await catalogAttempt(url, request, check, grid, 0);
     } catch (error) {
       check();
-      if (!interruptedRead(error)) throw error;
+      if (!interruptedRead(error) || !mayRetry()) throw error;
       // Let a disconnected device regain connectivity without holding a slot
       // indefinitely. An obsolete query must release its slot immediately.
       await new Promise(resolve => {
@@ -88,6 +88,7 @@
         globalThis.addEventListener("online", wake);
         init.signal?.addEventListener("abort", wake);
       });
+      if (!mayRetry()) throw error;
     }
     // If a bundled response stalls, retry the very same search without the
     // optional image. Its independent grid read can then recover on its own.
@@ -386,12 +387,16 @@
     function cardHeaders() {
       const epoch = mediaEpoch();
       const ids = new Set();
-      for (const path of recentTiles.keys()) {
-        const tile = liveTile(path, epoch);
-        if (tile && /^case_[A-Za-z0-9_-]{1,123}$/.test(tile.caseId)) {
-          ids.delete(tile.caseId);
-          ids.add(tile.caseId);
-        }
+      const include = id => {
+        if (!/^case_[A-Za-z0-9_-]{1,123}$/.test(id)) return;
+        ids.delete(id);
+        ids.add(id);
+      };
+      for (const path of recentTiles.keys()) include(liveTile(path, epoch)?.caseId);
+      // An adjacent card can become the new lead. Don't send its bytes a
+      // second time inside the search response while its grid GET is live.
+      for (const task of finishing.values()) {
+        if (task.gridRead.epoch === epoch && !task.controller.signal.aborted) include(task.caseId);
       }
       return { "X-Alchemy-Search-Card": ["card-v1", ...[...ids].slice(-hintLimit)].join(",") };
     }
@@ -399,7 +404,7 @@
     let loadingThumbnails = 0;
     // Measure the opportunity to choose "similar" from the visible lead.
     // Only user browsing, not scrollIntoView or layout shifts, ends it early.
-    const handoffMs = 220;
+    const leadGraceMs = 220;
     let settlingLead = null;
     let refillTimer;
     let refillFrame;
@@ -421,10 +426,14 @@
     function allowFollowUp(target) {
       cancelLeadWindow();
       settlingLead = target;
+      // On slow visual searches give the next user action up to one observed
+      // round trip before starting speculative reads. Scrolling always wins.
+      const delay = active === "all" && current?.reference
+        ? Math.min(600, Math.max(leadGraceMs, current.elapsed)) : leadGraceMs;
       document.addEventListener("wheel", finishLeadWindow, { capture: true, passive: true });
       document.addEventListener("touchmove", finishLeadWindow, { capture: true, passive: true });
       refillFrame = requestAnimationFrame(() => {
-        refillTimer = setTimeout(finishLeadWindow, handoffMs);
+        refillTimer = setTimeout(finishLeadWindow, delay);
       });
     }
 
@@ -458,9 +467,11 @@
         thumbnailObserver?.unobserve(target);
         // Let an already dispatched adjacent grid finish while the new search
         // travels. It still occupies its original slot and cannot start retries.
-        if (replacing && task.gridRead && !task.controller.signal.aborted && !finishing.has(task.gridRead)) {
-          finishing.set(task.gridRead, task);
-          task.expiry = setTimeout(() => task.controller?.abort(), handoffMs);
+        const read = task.gridRead;
+        if (replacing && read?.started() && read.epoch === mediaEpoch() &&
+            !task.controller.signal.aborted && !finishing.has(read.path)) {
+          read.detached = true;
+          finishing.set(read.path, task);
           // The object URL must survive until decode() settles. The task's
           // finally block releases it even if the old card has been removed.
           decoding.add(task.image);
@@ -516,10 +527,7 @@
         if (loadingThumbnails >= thumbnailConcurrency) {
           if (!task.searchLead || !finishing.size) continue;
           // An attached or cached lead can decode without a network slot.
-          if (!task.inline && !liveTile(path, mediaEpoch())) {
-            finishing.values().next().value.controller.abort();
-            continue;
-          }
+          if (!task.inline && !liveTile(path, mediaEpoch())) continue;
         }
         // Don't split the first image's bandwidth with later results. Decode,
         // failure, scrolling out, or cancellation all repump the queue.
@@ -555,11 +563,13 @@
         const path = typeof task.path === "function" ? references && task.path(references) : task.path;
         if (onSearchDemand && task.searchTile && task.caseId && !task.searchLead && !task.round &&
             globalThis.isV2CardGrid(path) && !liveTile(path, epoch)) {
-          task.gridRead = path;
+          // Direct adapters dispatch immediately. Queued adapters report when
+          // the transfer really starts, so abandoned queue entries can leave.
+          task.gridRead = { path, epoch, started: () => true, detached: false };
         }
         const options = {
           signal, shouldContinue: task.shouldContinue, searchLead: task.searchLead, searchTile: task.searchTile,
-          recovering: Boolean(task.round), caseId: task.caseId,
+          recovering: Boolean(task.round), caseId: task.caseId, gridRead: task.gridRead,
           onFailure: error => {
             interrupted = globalThis.isV2CardGrid(path) && ![404, 410].includes(error.status);
             recoverable = interrupted && interruptedRead(error);
@@ -576,7 +586,7 @@
           loaded = await loadPhoto(task.image, task.fallback, options);
         }
         if (signal.aborted || !target.isConnected || epoch !== mediaEpoch() || task.shouldContinue?.() === false) return;
-        if (loaded && task.searchLead && onSearchDemand && (task.caseId || inline || performance.now() - started >= handoffMs)) {
+        if (loaded && task.searchLead && onSearchDemand && (task.caseId || inline || performance.now() - started >= leadGraceMs)) {
           allowFollowUp(target);
         }
         const card = target.closest(".v2-gallery-card");
@@ -608,9 +618,8 @@
         task.onResult?.(Boolean(loaded));
       } finally {
         loadingThumbnails -= 1;
-        if (finishing.get(task.gridRead) === task) {
-          finishing.delete(task.gridRead);
-          clearTimeout(task.expiry);
+        if (finishing.get(task.gridRead?.path) === task) {
+          finishing.delete(task.gridRead.path);
           releasePhoto(task.image);
         }
         task.gridRead = null;
@@ -623,7 +632,7 @@
       }
     }
 
-    async function loadPhoto(image, path, { signal, preview = false, shouldContinue, searchLead = false, searchTile = false, recovering = false, caseId, onFailure }, inline = null) {
+    async function loadPhoto(image, path, { signal, preview = false, shouldContinue, searchLead = false, searchTile = false, recovering = false, caseId, gridRead, onFailure }, inline = null) {
       const epoch = mediaEpoch();
       const expired = () => signal.aborted || epoch !== mediaEpoch() || shouldContinue?.() === false ||
         (!image.isConnected && finishing.get(path)?.controller.signal !== signal);
@@ -632,7 +641,9 @@
       let cached;
       try {
         cached = cacheable && reuseTile(path, epoch);
-        const source = cached || inline || await resolveMedia(path, { signal, preview, searchLead, searchTile, recovering });
+        const source = cached || inline || await resolveMedia(path, {
+          signal, preview, searchLead, searchTile, recovering, gridRead: gridRead?.path === path ? gridRead : undefined,
+        });
         if (expired()) {
           if (source.objectUrl) URL.revokeObjectURL(source.url);
           return false;
@@ -1314,6 +1325,7 @@
       pumpThumbnails();
       feedback.textContent = "搜索中";
       try {
+        const started = performance.now();
         let page;
         try { page = await searchPage(body, state.controller.signal, body.cursor ? undefined : cardHeaders()); }
         catch (error) {
@@ -1322,6 +1334,7 @@
           page = await searchPage(body, state.controller.signal);
         }
         if (current !== state) return;
+        state.elapsed = performance.now() - started;
         state.rows = body.cursor ? [...previous.rows, ...page.cases] : page.cases;
         state.cursor = page.next_cursor;
         const related = page.related_cases || [];
