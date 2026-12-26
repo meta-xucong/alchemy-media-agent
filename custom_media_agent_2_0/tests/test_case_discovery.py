@@ -39,6 +39,39 @@ def ids(rows):
     return [row.case_id for row in rows]
 
 
+def test_prewarm_populates_display_on_the_active_browse_index(index, monkeypatch):
+    monkeypatch.setattr(search, "_current_index", lambda: index)
+    monkeypatch.setattr(search, "_combined_index", lambda ordinary: index)
+    monkeypatch.setattr(discovery, "prewarm", lambda: None)
+    assert search.prewarm_evolink_search_index() == len(index.cases)
+    monkeypatch.setattr(search, "_case_summary", lambda case: pytest.fail("cold display on first search"))
+    request = Request(similar_case_id="case_drink", library="all")
+    first = search.search_evolink_cases(request).related_cases
+    assert first
+    first[0].profile_tags.append("client-only")
+    assert "client-only" not in search.search_evolink_cases(request).related_cases[0].profile_tags
+
+
+def test_catalog_neighbor_order_reuses_only_public_work_and_checks_filters_lazily(index):
+    gallery = index.discovery
+    request = Request(similar_case_id="case_drink", related_limit=1)
+    checked = []
+
+    def visible(key):
+        checked.append(key)
+        return True
+
+    first = gallery.neighbors(request, visible)
+    assert len(first) == len(checked) == 1
+    assert checked[0] == first[0][0] and checked[0] != "case_drink"
+    # A cached ordering is not an authorization decision or a cached result page.
+    second = gallery.neighbors(request, lambda key: key != checked[0])
+    assert len(second) == 1 and second != first
+    assert not gallery.neighbors(request, lambda key: False)
+    assert gallery.neighbors(request, lambda key: True) == first
+    assert gallery._catalog_order.cache_info().hits == 3
+
+
 def test_no_weak_matches_in_catalog_totals_or_cursors(index):
     for query in ("抹茶拿铁海报", "matcha latte poster"):
         page = index.search(Request(query_text=query, related_limit=6))

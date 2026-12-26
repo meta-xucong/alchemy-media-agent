@@ -318,6 +318,12 @@ class Discovery:
             if not any(min(cases[x].weights.get(t, 0) for x in (key, other)) >= 4 for t in row.subjects):
                 self.conflicts.add(key)
         self.positions = {key: i for i, key in enumerate(self.ids)}
+        # One ordering per published anchor in this index only. Never retain
+        # upload vectors, visibility predicates or a user's filtered page.
+        self._tie_order = np.array(sorted(range(len(self.ids)), key=lambda i: (
+            self.ids[i] in self.conflicts, self.ids[i]
+        )), dtype=np.intp)
+        self._catalog_order = lru_cache(maxsize=64)(self._order_for_anchor)
         if self.ids:
             self.text = np.stack([row.text for row in self.assets.values()])
             self.vision = np.stack([row.vision for row in self.assets.values()])
@@ -366,11 +372,8 @@ class Discovery:
 
     def variants(self, first, eligible):
         """Keep the alternative template IDs for the leading image without duplicating cards."""
-        i = self.positions[first]
-        near = self._same_design(self.spatial @ self.spatial[i], self.vision @ self.vision[i])
-        digest = self.assets[first].digest
-        return sorted(k for j, k in enumerate(self.ids) if k != first
-                      and (near[j] or self.assets[k].digest == digest) and eligible(k))
+        _, variants = self._catalog_order(first)
+        return [key for key in variants if eligible(key)]
 
     def _distinct(self, ranked, omitted, limit):
         seen = {self.assets[k].digest for k in omitted if k in self.assets}
@@ -414,7 +417,26 @@ class Discovery:
             if other.digest != row.digest and not self._same_design(
                     other.appearance @ row.appearance, other.vision @ row.vision):
                 return None
-        return row
+        return self.ids[best]
+
+    def _order_for_anchor(self, key):
+        row = self.assets[key]
+        order, near = self._visual_order(row.appearance, row.vision)
+        variants = tuple(sorted(k for j, k in enumerate(self.ids)
+                                if k != key and (near[j] or self.assets[k].digest == row.digest)))
+        return order, variants
+
+    def _visual_order(self, spatial, visual):
+        scores = self.spatial @ spatial
+        near = np.zeros(len(self.ids), dtype=bool)
+        if visual is not None and visual.any():
+            content = self.vision @ visual
+            near = self._same_design(scores, content)
+            # When retrieving a resized original, prefer fidelity of the
+            # complete frame to minor differences in the model's center crop.
+            scores = np.where(near, 1 + scores, .72 * content + .28 * scores)
+        # Stable sorting preserves the original conflict flag and ID tiebreaks.
+        return self._tie_order[np.argsort(-scores[self._tie_order], kind="stable")], near
 
     def neighbors(self, request, eligible):
         anchor = request.similar_case_id
@@ -425,8 +447,7 @@ class Discovery:
         if anchor:
             if anchor not in self.assets:
                 return []
-            row = self.assets[anchor]
-            visual, spatial = row.vision, row.appearance
+            order, _ = self._catalog_order(anchor)
         else:
             # Neither the request bitmap nor its vector enters any cache.
             image = vectors.query_image(request.image_base64)
@@ -436,20 +457,14 @@ class Discovery:
             mark("reuse" if copy is not None else "features")
             if copy is not None:
                 # Unlike an ID search, the matched card remains selectable.
-                visual, spatial = copy.vision, copy.appearance
+                order, _ = self._catalog_order(copy)
             else:
                 visual = _encode(vectors.encode_vision, image)
                 mark("vision" if visual is not None else "novision")
-        scores = self.spatial @ spatial
-        if visual is not None and visual.any():
-            content = self.vision @ visual
-            # When retrieving a resized original, prefer fidelity of the
-            # complete frame to minor differences in the model's center crop.
-            scores = np.where(self._same_design(scores, content), 1 + scores,
-                              .72 * content + .28 * scores)
-        ranked = sorted((key for key in self.ids if key != anchor and eligible(key)),
-                        key=lambda k: (-scores[self.positions[k]], k in self.conflicts, k))
-        return self._distinct(((key, "相似设计") for key in ranked), {anchor},
+                order, _ = self._visual_order(spatial, visual)
+        ranked = (self.ids[i] for i in order)
+        visible = ((key, "相似设计") for key in ranked if key != anchor and eligible(key))
+        return self._distinct(visible, {anchor},
                               request.related_limit or min(request.limit, 24))
 
     def suggest(self, query, terms, importance, excluded, limit, eligible):

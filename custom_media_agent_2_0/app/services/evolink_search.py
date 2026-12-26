@@ -367,8 +367,13 @@ def _current_index() -> EvolinkCaseIndex:
 
 def prewarm_evolink_search_index() -> int:
     index = _current_index()
-    _combined_index(index)
+    combined = _combined_index(index)
     case_discovery.prewarm()
+    # The legacy profile cache is smaller than the combined catalog. Materialize
+    # the public summaries once on the very snapshot that serves image searches,
+    # off the request path. Scores, selection reasons and filters stay per request.
+    for item in combined.cases.values():
+        _ = item.display
     return len(index.cases)
 
 
