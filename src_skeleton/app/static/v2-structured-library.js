@@ -29,7 +29,30 @@
       || (method === "GET" && /\/api\/v2\/(?:templates\/(?:index|page)|structured-templates(?:\/references)?)$/.test(path));
   };
 
-  globalThis.fetchV2CatalogRead = async (url, init = {}, current = () => true) => {
+  const interruptedRead = error => !error?.status &&
+    ["TimeoutError", "TypeError", "NetworkError"].includes(error?.name);
+
+  // Back off only while there is a live consumer. Going online can wake a
+  // pending read early. A hidden tab or an offline browser must not poll.
+  function waitForCatalogRetry(signal, round) {
+    return new Promise(resolve => {
+      const wake = () => {
+        if (!signal.aborted && (document.hidden || navigator.onLine === false)) return;
+        clearTimeout(timer);
+        signal.removeEventListener("abort", wake);
+        globalThis.removeEventListener("online", wake);
+        document.removeEventListener("visibilitychange", wake);
+        resolve();
+      };
+      const timer = setTimeout(wake, Math.min(60000, 1000 * 2 ** Math.min(round, 6)));
+      signal.addEventListener("abort", wake, { once: true });
+      globalThis.addEventListener("online", wake);
+      document.addEventListener("visibilitychange", wake);
+      if (signal.aborted) wake();
+    });
+  }
+
+  globalThis.fetchV2CatalogRead = async (url, init = {}, current = () => true, recovering = false) => {
     const method = init.method || "GET";
     const grid = method === "GET" && globalThis.isV2CardGrid(url);
     if (!grid && !globalThis.isV2CatalogQuery(url, method)) return fetch(url, init);
@@ -40,11 +63,15 @@
       if (init.signal?.aborted || !current()) throw new DOMException("Read cancelled", "AbortError");
     };
     check();
+    const fresh = { ...request, cache: "no-store" };
+    // A deferred grid already used both fast attempts. Allow one slower read
+    // per wakeup, still inside the media queue's 30 s deadline.
+    if (grid && recovering) return catalogAttempt(url, fresh, check, true, 2);
     try {
-      return await catalogAttempt(url, request, check, grid, false);
+      return await catalogAttempt(url, request, check, grid, 0);
     } catch (error) {
       check();
-      if (!["TimeoutError", "TypeError", "NetworkError"].includes(error?.name)) throw error;
+      if (!interruptedRead(error)) throw error;
       // Let a disconnected device regain connectivity without holding a slot
       // indefinitely. An obsolete query must release its slot immediately.
       await new Promise(resolve => {
@@ -61,12 +88,22 @@
         globalThis.addEventListener("online", wake);
         init.signal?.addEventListener("abort", wake);
       });
+    }
+    // A search controller owns one immutable request until the user replaces
+    // it. Grids must leave the shared download slot before any longer wait.
+    for (let attempt = 1; ; attempt++) {
       check();
-      return catalogAttempt(url, { ...request, cache: "no-store" }, check, grid, true);
+      try {
+        return await catalogAttempt(url, fresh, check, grid, attempt);
+      } catch (error) {
+        check();
+        if (method !== "POST" || !init.signal || !interruptedRead(error) || error.invalidPayload) throw error;
+        await waitForCatalogRetry(init.signal, attempt - 1);
+      }
     }
   };
 
-  async function catalogAttempt(url, init, check, grid, retry) {
+  async function catalogAttempt(url, init, check, grid, attempt) {
     const controller = new AbortController();
     const { signal } = controller;
     // Older WebViews abort fetch but discard AbortSignal.reason. Keep the
@@ -80,7 +117,9 @@
     const cancel = () => stop(new DOMException("Read cancelled", "AbortError"));
     const timeout = () => stop(new DOMException("Catalog read timed out", "TimeoutError"));
     const offline = () => stop(new TypeError("Connection interrupted"));
-    const deadline = setTimeout(timeout, retry ? 9500 : 6500);
+    const recovering = attempt > 1;
+    const deadline = setTimeout(timeout, recovering ? 24000 : attempt ? 9500 : 6500);
+    const idleMs = recovering ? 10000 : 3000;
     let idle, reader, response;
     const arm = ms => {
       clearTimeout(idle);
@@ -93,7 +132,7 @@
       reader?.cancel().catch(() => {});
     }, { once: true }));
     try {
-      arm(retry ? 7000 : grid ? 3000 : 4000);
+      arm(recovering ? 20000 : attempt ? 7000 : grid ? 3000 : 4000);
       response = await Promise.race([fetch(url, { ...init, signal }), stopped]);
       check();
       // Fetch resolves on headers. Keep the idle watchdog until the final
@@ -101,13 +140,13 @@
       if (!response.body?.getReader) return response;
       reader = response.body.getReader();
       const chunks = [];
-      arm(3000);
+      arm(idleMs);
       while (true) {
         const { value, done } = await Promise.race([reader.read(), stopped]);
         if (done) break;
         if (value.byteLength) {
           chunks.push(value);
-          arm(3000);
+          arm(idleMs);
         }
       }
       check();
@@ -122,7 +161,9 @@
           const text = await blob.text();
           check();
           let data;
-          try { data = JSON.parse(text); } catch { throw new TypeError("Incomplete catalog JSON"); }
+          try { data = JSON.parse(text); } catch {
+            throw Object.assign(new TypeError("Incomplete catalog JSON"), { invalidPayload: true });
+          }
           return { ok: true, status: response.status, headers: response.headers, json: async () => data };
         }
       }
@@ -358,6 +399,7 @@
         thumbnails.delete(target);
         thumbnailObserver?.unobserve(target);
         task.controller?.abort();
+        task.backoff?.abort();
       }
       for (const image of container.querySelectorAll("[data-gallery-object]")) releasePhoto(image);
     }
@@ -384,12 +426,13 @@
       let waitingForLead = Boolean(demand);
       let loadingLead = false;
       for (const [target, task] of thumbnails) {
+        if (task.backoff) continue;
         const eligible = available && target.isConnected && !target.closest("[hidden]")
           && !(legacyLoading && legacy.contains(target));
         if (eligible && task.visible !== false && task.searchTile) {
           demand = true;
           if (task.searchLead && !task.controller) waitingForLead = true;
-          if (task.searchLead && task.controller && !task.controller.signal.aborted) loadingLead = true;
+          if (task.searchLead && !task.round && task.controller && !task.controller.signal.aborted) loadingLead = true;
         }
         if (!eligible || !task.visible) {
           task.controller?.abort();
@@ -415,7 +458,7 @@
         void fetchThumbnail(target, task);
         // resolveMedia has now enqueued the lead with its own priority.
         if (task.searchLead) {
-          loadingLead = true;
+          if (!task.round) loadingLead = true;
           waitingForLead = false;
           if (reserve) onSearchDemand?.(true, false);
         }
@@ -429,34 +472,56 @@
       loadingThumbnails += 1;
       try {
         let interrupted = task.indexFailed;
+        let recoverable = false;
+        const epoch = mediaEpoch();
         const path = typeof task.path === "function" ? references && task.path(references) : task.path;
         const options = {
           signal, shouldContinue: task.shouldContinue, searchLead: task.searchLead, searchTile: task.searchTile,
+          recovering: Boolean(task.round),
           onFailure: error => {
             interrupted = globalThis.isV2CardGrid(path) && ![404, 410].includes(error.status);
+            recoverable = interrupted && interruptedRead(error);
           },
         };
         let loaded = await loadPhoto(task.image, path, options);
         if (!loaded && !interrupted && task.fallback && task.fallback !== path) {
           loaded = await loadPhoto(task.image, task.fallback, options);
         }
-        if (signal.aborted || !target.isConnected || task.shouldContinue?.() === false) return;
+        if (signal.aborted || !target.isConnected || epoch !== mediaEpoch() || task.shouldContinue?.() === false) return;
         if (loaded && task.searchLead && onSearchDemand && performance.now() - started >= handoffMs) {
           allowFollowUp(target);
         }
         const card = target.closest(".v2-gallery-card");
         if (!loaded && interrupted && card) {
-          const retry = button("重新加载", "sv2-control sv2-reload-grid", () => {
+          const resume = () => {
+            task.backoff?.abort();
+            // A target kept under observation while sleeping will not get
+            // another first intersection event unless it is detached first.
+            if (thumbnails.get(target) === task) {
+              thumbnails.delete(target);
+              thumbnailObserver?.unobserve(target);
+            }
             retry.remove();
-            observeThumbnail(target, task.image, task.path, { ...task, indexFailed: false });
-          });
+            if (!target.isConnected || epoch !== mediaEpoch() || task.shouldContinue?.() === false) return;
+            observeThumbnail(target, task.image, task.path, { ...task, backoff: null, indexFailed: false });
+          };
+          const retry = button("重新加载", "sv2-control sv2-reload-grid", resume);
           card.append(retry);
+          if (recoverable) {
+            const backoff = task.backoff = new AbortController();
+            const round = task.round || 0;
+            task.round = round + 1;
+            void waitForCatalogRetry(backoff.signal, round).then(() => {
+              if (backoff.signal.aborted || thumbnails.get(target) !== task) return;
+              resume();
+            });
+          }
         }
         task.onResult?.(Boolean(loaded));
       } finally {
         loadingThumbnails -= 1;
         task.controller = null;
-        if (!signal.aborted && thumbnails.get(target) === task) {
+        if (!signal.aborted && !task.backoff && thumbnails.get(target) === task) {
           thumbnails.delete(target);
           thumbnailObserver?.unobserve(target);
         }
@@ -464,14 +529,14 @@
       }
     }
 
-    async function loadPhoto(image, path, { signal, preview = false, shouldContinue, searchLead = false, searchTile = false, onFailure }) {
+    async function loadPhoto(image, path, { signal, preview = false, shouldContinue, searchLead = false, searchTile = false, recovering = false, onFailure }) {
       const epoch = mediaEpoch();
       const expired = () => signal.aborted || !image.isConnected || shouldContinue?.() === false || epoch !== mediaEpoch();
       if (!path || expired()) return false;
       const cacheable = !preview && searchTile && globalThis.isV2CardGrid(path);
       try {
         const cached = cacheable && reuseTile(path, epoch);
-        const source = cached || await resolveMedia(path, { signal, preview, searchLead, searchTile });
+        const source = cached || await resolveMedia(path, { signal, preview, searchLead, searchTile, recovering });
         if (expired()) {
           if (source.objectUrl) URL.revokeObjectURL(source.url);
           return false;
@@ -1181,6 +1246,13 @@
       },
       clearTileCache() {
         recentTiles.clear();
+        for (const [target, task] of thumbnails) {
+          if (!task.backoff) continue;
+          task.backoff.abort();
+          thumbnails.delete(target);
+          thumbnailObserver?.unobserve(target);
+          target.closest(".v2-gallery-card")?.querySelector(".sv2-reload-grid")?.remove();
+        }
         stopSearch();
         pumpThumbnails();
       },

@@ -12992,7 +12992,7 @@ function scheduleProtectedMediaFetches() {
       };
       const response = entry.epoch !== undefined && globalThis.fetchV2CatalogRead
         ? await globalThis.fetchV2CatalogRead(entry.url, init,
-          () => entry.token === getVeyraToken() && entry.epoch === (state.historyAuthEpoch || 0))
+          () => entry.token === getVeyraToken() && entry.epoch === (state.historyAuthEpoch || 0), entry.recovering)
         : await fetch(entry.url, init);
       if (!response.ok) throw Object.assign(new Error(`Media request failed (${response.status})`), { status: response.status });
       const blob = await response.blob();
@@ -13008,7 +13008,7 @@ function scheduleProtectedMediaFetches() {
   }
 }
 
-function fetchProtectedMediaBlob(url, signal, { preview = false, searchLead = false, searchTile = false, timeoutMs = 30000 } = {}) {
+function fetchProtectedMediaBlob(url, signal, { preview = false, searchLead = false, searchTile = false, recovering = false, timeoutMs = 30000 } = {}) {
   if (signal?.aborted) return Promise.reject(protectedMediaAbortError());
   const token = getVeyraToken();
   const epoch = globalThis.isV2CardGrid?.(url) ? (state.historyAuthEpoch || 0) : undefined;
@@ -13025,6 +13025,7 @@ function fetchProtectedMediaBlob(url, signal, { preview = false, searchLead = fa
     protectedMediaQueue.push(entry);
   }
   if (!preview && !entry.started) entry.preview = false;
+  if (recovering && !entry.started) entry.recovering = true;
   if (!entry.started) entry.timeoutMs = Math.max(entry.timeoutMs, timeoutMs);
   if (searchLead && !preview) entry.leadWaiters += 1;
   if (searchTile && !preview) entry.tileWaiters += 1;
@@ -13088,11 +13089,11 @@ function deferAuthenticatedImageUntilVisible(image, start, signal) {
   deferredAuthenticatedImageObserver.observe(image);
 }
 
-async function resolveAuthenticatedMediaSource(url, { signal = null, preview = false, searchLead = false, searchTile = false, timeoutMs = 30000 } = {}) {
+async function resolveAuthenticatedMediaSource(url, { signal = null, preview = false, searchLead = false, searchTile = false, recovering = false, timeoutMs = 30000 } = {}) {
   const source = String(url || "").trim();
   if (!mediaUrlNeedsAuthenticatedFetch(source)) return { url: source, objectUrl: false };
   const value = globalThis.v2ThumbnailTransportUrl?.(source) ?? source;
-  const blob = await fetchProtectedMediaBlob(value, signal, { preview, searchLead, searchTile, timeoutMs });
+  const blob = await fetchProtectedMediaBlob(value, signal, { preview, searchLead, searchTile, recovering, timeoutMs });
   if (!blob.size || !String(blob.type || "").toLowerCase().startsWith("image/")) {
     throw new Error("Media response did not contain an image.");
   }

@@ -17812,7 +17812,7 @@ function scheduleV3ProtectedMediaFetches() {
       };
       const response = entry.epoch !== undefined && globalThis.fetchV2CatalogRead
         ? await globalThis.fetchV2CatalogRead(entry.url, init,
-          () => entry.token === getVeyraToken() && entry.epoch === (state.historyAuthEpoch || 0))
+          () => entry.token === getVeyraToken() && entry.epoch === (state.historyAuthEpoch || 0), entry.recovering)
         : await fetch(entry.url, init);
       if (!response.ok) {
         const error = new Error(`Media request failed (${response.status})`);
@@ -17836,7 +17836,7 @@ function scheduleV3ProtectedMediaFetches() {
   }
 }
 
-function fetchV3ProtectedMediaBlob(url, signal, { preview = false, searchLead = false, searchTile = false, timeoutMs = 30000 } = {}) {
+function fetchV3ProtectedMediaBlob(url, signal, { preview = false, searchLead = false, searchTile = false, recovering = false, timeoutMs = 30000 } = {}) {
   if (signal?.aborted) return Promise.reject(v3AbortError());
   const token = getVeyraToken();
   const epoch = globalThis.isV2CardGrid?.(url) ? (state.historyAuthEpoch || 0) : undefined;
@@ -17870,6 +17870,7 @@ function fetchV3ProtectedMediaBlob(url, signal, { preview = false, searchLead = 
     v3ProtectedMediaQueue.push(entry);
   }
   if (!preview && !entry.started) entry.preview = false;
+  if (recovering && !entry.started) entry.recovering = true;
   if (!entry.started) entry.timeoutMs = Math.max(entry.timeoutMs, timeoutMs);
   if (searchLead && !preview) entry.leadWaiters += 1;
   if (searchTile && !preview) entry.tileWaiters += 1;
@@ -17909,7 +17910,7 @@ function fetchV3ProtectedMediaBlob(url, signal, { preview = false, searchLead = 
   });
 }
 
-async function resolveAuthenticatedMediaSource(url, { signal = null, v3Queued = true, preview = false, searchLead = false, searchTile = false, timeoutMs = 30000 } = {}) {
+async function resolveAuthenticatedMediaSource(url, { signal = null, v3Queued = true, preview = false, searchLead = false, searchTile = false, recovering = false, timeoutMs = 30000 } = {}) {
   const source = String(url || "").trim();
   if (!mediaUrlNeedsAuthenticatedFetch(source)) return { url: source, objectUrl: false };
   const value = globalThis.v2ThumbnailTransportUrl?.(source) ?? source;
@@ -17917,7 +17918,7 @@ async function resolveAuthenticatedMediaSource(url, { signal = null, v3Queued = 
   const headers = token ? { Authorization: `Bearer ${token}` } : undefined;
   let blob;
   if (v3Queued) {
-    blob = await fetchV3ProtectedMediaBlob(value, signal, { preview, searchLead, searchTile, timeoutMs });
+    blob = await fetchV3ProtectedMediaBlob(value, signal, { preview, searchLead, searchTile, recovering, timeoutMs });
   } else {
     const response = await fetch(value, { credentials: "include", headers, signal: signal || undefined });
     if (!response.ok) {

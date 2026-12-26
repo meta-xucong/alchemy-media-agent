@@ -343,7 +343,7 @@ def test_catalog_recovers_stalled_headers_and_body_once_without_replaying_writes
     try:
         page.evaluate("""grid => {
             window.read = window.fetchV2CatalogRead || fetch;
-            window.run = (mode, url = '/api/v2/prompt-cases/search', method = 'POST') => {
+            window.run = (mode, url = '/api/v2/prompt-cases/search', method = 'POST', owned = true) => {
                 window.calls = []; window.ended = null; window.active = true;
                 window.parentRead = new AbortController();
                 Object.defineProperty(navigator, 'onLine', {configurable:true, value:mode !== 'offline'});
@@ -368,7 +368,7 @@ def test_catalog_recovers_stalled_headers_and_body_once_without_replaying_writes
                     return path === grid ? new Response('data', {headers:{'Content-Type':'image/webp'}})
                         : Response.json({cases:[1]});
                 };
-                read(url, {method, signal:parentRead.signal, headers:{Authorization:'test-only'},
+                read(url, {method, signal:owned ? parentRead.signal : undefined, headers:{Authorization:'test-only'},
                     body:method === 'POST' ? '{"query_text":"one"}' : undefined}, () => active)
                     .then(async r => {window.ended = !r.ok ? r.status :
                         url === grid ? (await r.blob()).size : (await r.json()).cases[0]})
@@ -410,10 +410,14 @@ def test_catalog_recovers_stalled_headers_and_body_once_without_replaying_writes
             page.evaluate("args => run('reset', ...args)", [path, method])
             page.clock.run_for(1000)
             assert page.evaluate("[ended, calls.length]") == ["TypeError", 1]
-        page.evaluate("run('twice')")
+        # Reads without a UI owner and shared grid slots remain bounded.
+        page.evaluate("run('twice', undefined, 'POST', false)")
         page.clock.run_for(30000)
         assert page.evaluate("[ended, calls.length]") == ["TypeError", 2]
-        page.evaluate("run('hang')")
+        page.evaluate("run('hang', undefined, 'POST', false)")
+        page.clock.run_for(30000)
+        assert page.evaluate("[ended, calls.length]") == ["TimeoutError", 2]
+        page.evaluate("grid => run('hang', grid, 'GET')", GRID)
         page.clock.run_for(30000)
         assert page.evaluate("[ended, calls.length]") == ["TimeoutError", 2]
         page.evaluate("grid => run('partial', grid, 'GET')", GRID)
@@ -523,6 +527,122 @@ def test_v2_stalled_grid_releases_slot_and_retries_in_place(browser, mobile):
         expect(again).to_have_count(0)
         page.locator(".v2-gallery-preview").click()
         assert page.evaluate("[attempts, clicked]") == [[GRID, GRID], ["choice", "preview"]]
+    finally:
+        page.close()
+
+
+@pytest.mark.parametrize("legacy", [False, True])
+def test_active_catalog_search_recovers_after_consecutive_timeouts(browser, legacy):
+    page = browser.new_page(offline=True)
+    try:
+        page.clock.install()
+        if legacy:
+            page.evaluate(LEGACY_BROWSER)
+        page.add_script_tag(path=APP / "static/v2-structured-library.js")
+        page.evaluate("""() => {
+            window.online = true;
+            Object.defineProperty(navigator, "onLine", {get:()=>online});
+            window.start = (stopAt) => {
+                window.calls=[]; window.result=null; window.controller=new AbortController();
+                window.fetch = async (url, init) => {
+                    calls.push([url,init.body,init.cache]);
+                    if(calls.length<stopAt) return new Promise(()=>{});
+                    return Response.json({cases:[7]});
+                };
+                fetchV2CatalogRead("/api/v2/prompt-cases/search", {
+                    method:"POST",body:'{"similar_case_id":"case_test"}',signal:controller.signal,
+                }).then(r=>r.json()).then(x=>window.result=x.cases[0], e=>window.result=e.name);
+            };
+            start(4);
+        }""")
+        page.clock.run_for(12000)
+        assert page.evaluate("[calls.length,result]") == [2, None]
+        page.evaluate("window.online=false")
+        page.clock.run_for(30000)
+        assert page.evaluate("calls.length") == 2
+        page.evaluate("window.online=true; dispatchEvent(new Event('online'))")
+        page.clock.run_for(23000)
+        assert page.evaluate("[calls.length,result,new Set(calls.map(c=>c[1])).size,calls[3][2]]") == [4, 7, 1, "no-store"]
+        page.evaluate("start(8)")
+        page.clock.run_for(11500)
+        page.evaluate("controller.abort(); dispatchEvent(new Event('online'))")
+        page.clock.run_for(65000)
+        assert page.evaluate("[calls.length,result]") == [2, "AbortError"]
+    finally:
+        page.close()
+
+
+def test_deferred_grid_can_complete_on_a_consistently_slow_connection(browser):
+    page = browser.new_page(offline=True)
+    try:
+        page.clock.install()
+        page.add_script_tag(path=APP / "static/v2-structured-library.js")
+        page.evaluate("""grid=>{
+            window.calls=[]; window.size=0;
+            Object.defineProperty(navigator,'onLine',{value:true});
+            window.fetch = async (url, init)=>{
+                calls.push(init.cache);
+                await new Promise(resolve=>setTimeout(resolve,9000));
+                return new Response('slow', {headers:{'content-type':'image/webp'}});
+            };
+            fetchV2CatalogRead(grid,{signal:new AbortController().signal},()=>true,true)
+              .then(r=>r.blob()).then(b=>window.size=b.size,()=>window.size=-1);
+        }""", GRID)
+        page.clock.run_for(11500)
+        assert page.evaluate("[calls,size]") == [["no-store"], 4]
+    finally:
+        page.close()
+
+
+@pytest.mark.parametrize("action", ["recover", "clear", "auth", "hidden", "http", "manual"])
+def test_recovering_visible_grid_yields_slot_and_respects_owner(browser, action):
+    page = browser.new_page(offline=True)
+    try:
+        page.clock.install()
+        page.set_content("""<main><div data-v2-library-tabs></div><div data-v2-legacy-library>
+            <article class="v2-gallery-card"><button><img hidden></button></article>
+            <article class="v2-gallery-card"><button><img hidden></button></article></div>
+            <div data-v2-structured-library></div></main>""")
+        page.add_script_tag(path=APP / "static/v2-structured-library.js")
+        page.evaluate("""([grid,data,action])=>{
+            Object.defineProperty(navigator,'onLine',{value:true});
+            window.IntersectionObserver=undefined;
+            window.epoch=1; window.calls=[]; window.done=[];
+            window.root=document.querySelector('main');
+            window.lib=mountV2StructuredLibrary(root, {
+                getSelected:()=>null, mediaEpoch:()=>epoch, thumbnailConcurrency:1,
+                resolveMedia:async path=>{
+                    calls.push(path);
+                    if(calls.length===1){
+                        if(action==="http") throw Object.assign(new Error("denied"),{status:403});
+                        throw new DOMException("timeout","TimeoutError");
+                    }
+                    return {url:data};
+                },
+            });
+            document.querySelectorAll("article button").forEach((el,i)=>{
+                lib.observeThumbnail(el,el.firstChild,grid+"?i="+i,{
+                    searchLead:i===0, searchTile:true, onResult:ok=>done.push([i,ok]),
+                });
+            });
+        }""", [GRID, "data:image/jpeg;base64," + base64.b64encode(PREVIEW_FIXTURE.read_bytes()).decode(), action])
+        page.wait_for_function("done.some(([i,ok])=>i===1 && ok)", polling=50, timeout=3000)
+        assert page.evaluate("calls.length") == 2
+        page.evaluate({
+            "clear": "lib.clearThumbnails(root)",
+            "auth": "epoch++",
+            "manual": "document.querySelector('.sv2-reload-grid').click()",
+            "hidden": "root.hidden=true",
+            "http": "dispatchEvent(new Event('online'))",
+            "recover": "void 0",
+        }[action])
+        page.clock.run_for(20000)
+        if action in ("recover", "manual"):
+            assert page.evaluate("calls") == [GRID+"?i=0", GRID+"?i=1", GRID+"?i=0"]
+            page.wait_for_function("done.some(([i,ok])=>i===0 && ok)", timeout=3000)
+            expect(page.locator(".sv2-reload-grid")).to_have_count(0)
+        else:
+            assert page.evaluate("calls.length") == 2
     finally:
         page.close()
 
