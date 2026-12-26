@@ -1,4 +1,4 @@
-from base64 import urlsafe_b64encode
+from base64 import b64decode, urlsafe_b64encode
 from io import BytesIO
 from types import SimpleNamespace
 
@@ -7,7 +7,8 @@ from PIL import Image
 import pytest
 
 import app.main as main
-from app.services import case_assets
+from app.services import case_assets, structured_previews
+from app.schemas import EvolinkCaseSearchResponse
 from app.services import case_thumbnail_prewarm as warm
 from app.services.case_preview_urls import case_preview_asset_path
 from app.workers import resource_sync_worker as worker
@@ -21,6 +22,83 @@ def webp(size):
 
 def thumb_id(name):
     return urlsafe_b64encode(name.encode()).decode().rstrip("=")
+
+
+@pytest.mark.parametrize("structured", [False, True])
+def test_ranked_lead_uses_only_an_authorized_warm_card(tmp_path, monkeypatch, structured):
+    version = "github-aabbccddeeff"
+    seed = "case_structured_31" if structured else "case_example"
+    asset = "images/set/cover.jpg"
+    url = ("/api/v2/structured-templates/media/0123456789abcdef/31/sample-grid" if structured
+           else "/api/v2/case-thumbnails/" + asset)
+    result = EvolinkCaseSearchResponse(
+        cases=[], ranking_explanation="", index_version=version, total=0, next_cursor=None,
+        has_more=False, facets=[], related_cases=[
+            dict(case_id=seed, title="First", category="poster", preview_url=url),
+            dict(case_id="case_other", title="Other", category="poster"),
+        ],
+    )
+    calls = []
+    monkeypatch.setattr(main, "_require_veyra_user_if_enabled", lambda _, auth: calls.append(auth))
+    monkeypatch.setattr(main, "search_evolink_cases", lambda _: result)
+    monkeypatch.setattr(structured_previews, "grid_urls", lambda *_: {seed: url})
+    monkeypatch.setattr(case_assets, "settings", SimpleNamespace(case_thumbnail_dir=tmp_path, remote_snapshot_dir=tmp_path))
+    monkeypatch.setattr(case_assets.repository, "get_active_index_version", lambda: version)
+    monkeypatch.setattr(case_assets, "_read_asset_bytes", lambda *a, **kw: pytest.fail("no cold lookup"))
+    grid = case_assets._thumbnail_cache_path(asset, tmp_path / (version + ".zip"), "grid")
+    monkeypatch.setattr(structured_previews, "media_file", lambda *a: grid, raising=False)
+    monkeypatch.setattr(main, "media_file", lambda *a: grid)
+    client = TestClient(main.app)
+    body = {"library": "all", "similar_case_id": "case_input", "related_limit": 18}
+
+    def query(hint="card-v1"):
+        headers = {"Authorization": "Bearer example"}
+        if hint:
+            headers["X-Alchemy-Search-Card"] = hint
+        res = client.post("/api/v2/prompt-cases/search", json=body, headers=headers)
+        assert res.status_code == 200 and "v2_total" in res.headers["server-timing"]
+        return res
+
+    before = query(None).json()
+    assert query().json() == before  # no cached grid
+    grid.parent.mkdir(parents=True, exist_ok=True)
+    grid.write_bytes(webp((560, 410)))
+    assert query().json() == before  # no warmed card
+    assert not (tmp_path / "cards-v1").exists()
+    normal = client.get(url, headers={"X-Alchemy-Grid": "card-v1", "Authorization": "Bearer example"})
+    assert normal.status_code == 200 and len(normal.content) < grid.stat().st_size
+    hit = query()
+    enhanced = hit.json()
+    card = enhanced.pop("lead_card")
+    assert enhanced == before == result.model_dump(mode="json")
+    assert card["case_id"] == seed and card["preview_url"] == url
+    assert b64decode(card["webp"], validate=True) == normal.content
+    assert "private" in hit.headers["cache-control"] and "no-store" in hit.headers["cache-control"]
+    assert query("card-v1," + seed).json() == before
+    assert query("bad").json() == query(None).json() == before
+    assert calls == ["Bearer example"] * 8
+    cached = case_assets._card_path(grid.read_bytes())
+    cached.write_bytes(normal.content[:24])
+    assert query().json() == before
+    assert client.get(url, headers={"X-Alchemy-Grid": "card-v1", "Authorization": "Bearer example"}).content == normal.content
+    assert cached.read_bytes() == normal.content
+    assert query("card-v1," + ",".join([seed] * 9)).json() == before
+    # Similarity search is single-page. Only keyword search accepts a cursor.
+    page_two = client.post(
+        "/api/v2/prompt-cases/search", json={"library": "all", "query_text": "coffee", "cursor": "second"},
+        headers={"Authorization": "Bearer example", "X-Alchemy-Search-Card": "card-v1"},
+    )
+    assert page_two.status_code == 200 and page_two.json() == before
+    result.related_cases[0].preview_url = "https://outside.invalid/images/set/cover.jpg"
+    monkeypatch.setattr(structured_previews, "grid_urls", lambda *_: {})
+    assert "lead_card" not in query().json()
+
+    def deny(*_):
+        raise main.HTTPException(status_code=403)
+
+    monkeypatch.setattr(main, "_require_veyra_user_if_enabled", deny)
+    monkeypatch.setattr(main, "search_evolink_cases", lambda _: pytest.fail("unauthorized search"))
+    assert client.post("/api/v2/prompt-cases/search", json=body, headers={"X-Alchemy-Search-Card": "card-v1"}).status_code == 403
 
 
 @pytest.mark.parametrize("variant", ["grid", "preview"])

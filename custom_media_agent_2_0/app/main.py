@@ -74,7 +74,7 @@ from app.services.revision import RevisionSourceError, build_revision_request
 from app.services.resource_sync import get_sync_run, list_resource_providers, sync_resource_provider
 from app.services.resource_sync_scheduler import ResourceSyncScheduler
 from app.services.structured_case_gallery import media_file, reference_payload
-from app.services.structured_previews import catalog_previews, gallery_revision, grid_urls, search_previews
+from app.services.structured_previews import catalog_previews, gallery_revision, grid_urls, search_lead_card, search_previews
 from app.services.structured_templates import structured_case_references, structured_template_catalog
 from app.services.runtime_model_settings import (
     apply_persisted_runtime_model_settings,
@@ -1287,7 +1287,21 @@ def search_cases(body: EvolinkCaseSearchRequest, request: Request, response: Res
             mark("auth")
             result = search_evolink_cases(body)
             mark("rank")
-            return search_previews(result, settings.storage_dir)
+            page = search_previews(result, settings.storage_dir)
+            hint = request.headers.get("X-Alchemy-Search-Card")
+            if not hint or body.cursor:
+                return page
+            card = search_lead_card(page, settings.storage_dir, hint)
+            mark("card")
+        if not card:
+            return page
+        # Opt-in browser projection only. Keep standard clients, pagination and
+        # the response model used by integrations unchanged.
+        return JSONResponse(
+            {**page.model_dump(mode="json"), "lead_card": card},
+            headers={"Cache-Control": "private, no-store", "Vary": "X-Alchemy-Search-Card",
+                     "Server-Timing": response.headers["Server-Timing"]},
+        )
     except InvalidSearchImage as exc:
         raise HTTPException(status_code=422, detail={
             "error_code": "invalid_case_search_image",

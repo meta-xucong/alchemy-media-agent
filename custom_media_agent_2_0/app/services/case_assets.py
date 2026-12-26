@@ -177,7 +177,10 @@ def verify_local_case_media(
 
 
 def _thumbnail_cache_path(asset_path: str, snapshot_path: Path, variant: str) -> Path:
-    index_version = repository.get_active_index_version() or snapshot_path.stem
+    return _versioned_thumbnail_path(asset_path, repository.get_active_index_version() or snapshot_path.stem, variant)
+
+
+def _versioned_thumbnail_path(asset_path: str, index_version: str, variant: str) -> Path:
     spec = CASE_THUMBNAIL_VARIANTS[variant]
     digest = hashlib.sha1(
         f"{CASE_THUMBNAIL_VERSION}:{index_version}:{asset_path}:{variant}:{spec['size']}:{spec['quality']}".encode("utf-8")
@@ -185,13 +188,45 @@ def _thumbnail_cache_path(asset_path: str, snapshot_path: Path, variant: str) ->
     return settings.case_thumbnail_dir / digest[:2] / f"{digest}.webp"
 
 
+def _card_path(grid: bytes) -> Path:
+    digest = hashlib.sha256(grid).hexdigest()
+    return settings.case_thumbnail_dir / "cards-v1" / digest[:2] / f"{digest}.webp"
+
+
+def cached_case_grid(asset_path: str, version: str | None) -> Path | None:
+    """The same cache key as a grid GET, without a cold snapshot read or source recovery."""
+    active = repository.get_active_index_version()
+    if not active or (version and version != active):
+        return None
+    return _versioned_thumbnail_path(asset_path, active, "grid")
+
+
+def _complete_card(card: bytes, grid_size: int) -> bool:
+    # A truncated cached file can still have a valid WebP signature. Check the
+    # RIFF length without decoding the pixels on the search path.
+    return (20 <= len(card) < grid_size and card[:4] == b"RIFF" and card[8:12] == b"WEBP"
+            and int.from_bytes(card[4:8], "little") + 8 == len(card))
+
+
+def warmed_card(grid_path: Path) -> bytes | None:
+    """Search must not pay for thumbnail generation, including on a cache miss."""
+    with grid_path.open("rb") as source:
+        grid = source.read(512 * 1024 + 1)
+    if not grid or len(grid) > 512 * 1024:
+        return None
+    with _card_path(grid).open("rb") as cached:
+        card = cached.read(96 * 1024 + 1)
+    if len(card) > 96 * 1024 or not _complete_card(card, len(grid)):
+        return None
+    return card
+
+
 def card_thumbnail(grid: bytes) -> bytes:
     """Derive a two-density list card only from an already authorized grid."""
-    digest = hashlib.sha256(grid).hexdigest()
-    path = settings.case_thumbnail_dir / "cards-v1" / digest[:2] / f"{digest}.webp"
+    path = _card_path(grid)
     try:
         cached = path.read_bytes()
-        if cached and len(cached) < len(grid):
+        if _complete_card(cached, len(grid)):
             return cached
     except OSError:
         pass

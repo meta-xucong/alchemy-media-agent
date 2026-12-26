@@ -89,6 +89,15 @@
         init.signal?.addEventListener("abort", wake);
       });
     }
+    // If a bundled response stalls, retry the very same search without the
+    // optional image. Its independent grid read can then recover on its own.
+    if (method === "POST" && request.headers) {
+      const headers = new Headers(request.headers);
+      if (headers.has("X-Alchemy-Search-Card")) {
+        headers.delete("X-Alchemy-Search-Card");
+        fresh.headers = headers;
+      }
+    }
     // A search controller owns one immutable request until the user replaces
     // it. Grids must leave the shared download slot before any longer wait.
     for (let attempt = 1; ; attempt++) {
@@ -340,8 +349,8 @@
         : { url: hit.data, objectUrl: false };
     }
 
-    function rememberTile(path, epoch, source) {
-      const value = { epoch, expires: performance.now() + tileLifetime };
+    function rememberTile(path, epoch, source, caseId) {
+      const value = { epoch, caseId, expires: performance.now() + tileLifetime };
       if (source.blob instanceof Blob && source.blob.size <= tileMaxBytes) {
         value.blob = source.blob;
       } else if (!source.objectUrl && source.url.length <= tileMaxBytes * 4 / 3 &&
@@ -351,6 +360,14 @@
       recentTiles.delete(path);
       if (recentTiles.size >= tileLimit) recentTiles.delete(recentTiles.keys().next().value);
       recentTiles.set(path, value);
+    }
+
+    function cardHeaders() {
+      const epoch = mediaEpoch(), now = performance.now();
+      const ids = Array.from(recentTiles.values())
+        .filter(tile => tile.epoch === epoch && tile.expires > now && /^case_[A-Za-z0-9_-]{1,123}$/.test(tile.caseId))
+        .slice(-8).map(tile => tile.caseId);
+      return { "X-Alchemy-Search-Card": ["card-v1", ...ids].join(",") };
     }
 
     let loadingThumbnails = 0;
@@ -477,18 +494,24 @@
         const path = typeof task.path === "function" ? references && task.path(references) : task.path;
         const options = {
           signal, shouldContinue: task.shouldContinue, searchLead: task.searchLead, searchTile: task.searchTile,
-          recovering: Boolean(task.round),
+          recovering: Boolean(task.round), caseId: task.caseId,
           onFailure: error => {
             interrupted = globalThis.isV2CardGrid(path) && ![404, 410].includes(error.status);
             recoverable = interrupted && interruptedRead(error);
           },
         };
-        let loaded = await loadPhoto(task.image, path, options);
+        // Decode only after the normal viewport and owner checks. A corrupt
+        // attachment is a cache miss, not a failed search or a different card.
+        const inline = task.inline;
+        task.inline = null;
+        let loaded = inline && inline.epoch === epoch && globalThis.isV2CardGrid(path) &&
+          await loadPhoto(task.image, path, { ...options, onFailure: null }, inline);
+        if (!loaded) loaded = await loadPhoto(task.image, path, options);
         if (!loaded && !interrupted && task.fallback && task.fallback !== path) {
           loaded = await loadPhoto(task.image, task.fallback, options);
         }
         if (signal.aborted || !target.isConnected || epoch !== mediaEpoch() || task.shouldContinue?.() === false) return;
-        if (loaded && task.searchLead && onSearchDemand && performance.now() - started >= handoffMs) {
+        if (loaded && task.searchLead && onSearchDemand && (inline || performance.now() - started >= handoffMs)) {
           allowFollowUp(target);
         }
         const card = target.closest(".v2-gallery-card");
@@ -529,14 +552,14 @@
       }
     }
 
-    async function loadPhoto(image, path, { signal, preview = false, shouldContinue, searchLead = false, searchTile = false, recovering = false, onFailure }) {
+    async function loadPhoto(image, path, { signal, preview = false, shouldContinue, searchLead = false, searchTile = false, recovering = false, caseId, onFailure }, inline = null) {
       const epoch = mediaEpoch();
       const expired = () => signal.aborted || !image.isConnected || shouldContinue?.() === false || epoch !== mediaEpoch();
       if (!path || expired()) return false;
       const cacheable = !preview && searchTile && globalThis.isV2CardGrid(path);
       try {
         const cached = cacheable && reuseTile(path, epoch);
-        const source = cached || await resolveMedia(path, { signal, preview, searchLead, searchTile, recovering });
+        const source = cached || inline || await resolveMedia(path, { signal, preview, searchLead, searchTile, recovering });
         if (expired()) {
           if (source.objectUrl) URL.revokeObjectURL(source.url);
           return false;
@@ -549,7 +572,7 @@
           image.removeAttribute("src");
           return false;
         }
-        if (cacheable && !cached) rememberTile(path, epoch, source);
+        if (cacheable && !cached) rememberTile(path, epoch, source, caseId);
         image.hidden = false;
         return true;
       } catch (error) {
@@ -1111,7 +1134,7 @@
       return use;
     }
 
-    function drawGroup(group, rows, label, variants = [], primary = true) {
+    function drawGroup(group, rows, label, variants = [], primary = true, leadCard = null) {
       clearGroup(group);
       if (!rows.length) return;
       group.hidden = false;
@@ -1170,9 +1193,15 @@
           const media = sources.get(Number(key.slice("case_structured_".length)))?.media;
           return media?.sample?.grid_url || media?.grid_url;
         };
+        const searchLead = primary && grid.firstElementChild === card;
+        const attached = searchLead && leadCard?.case_id === key && leadCard.preview_url === row.preview_url
+          && typeof leadCard.webp === "string" && leadCard.webp.length <= 128 * 1024
+          && /^UklGR[A-Za-z0-9+/]+={0,2}$/.test(leadCard.webp);
         observeThumbnail(preview, image, isStructured ? structuredGrid(row) || samplePath : path("grid"), {
+          caseId: key,
+          inline: attached ? { epoch: mediaEpoch(), url: "data:image/webp;base64," + leadCard.webp, objectUrl: false } : null,
           searchTile: true,
-          searchLead: primary && grid.firstElementChild === card,
+          searchLead,
           onResult: loaded => {
             preview.querySelector(".sv2-unavailable")?.remove();
             if (!loaded) preview.append(element("span", "sv2-unavailable", "预览暂不可用"));
@@ -1209,7 +1238,7 @@
       feedback.textContent = "搜索中";
       try {
         let page;
-        try { page = await searchPage(body, state.controller.signal); }
+        try { page = await searchPage(body, state.controller.signal, body.cursor ? undefined : cardHeaders()); }
         catch (error) {
           if (current !== state || !body.cursor || (error.status !== 409 && !String(error.message).includes("case_search_index_changed"))) throw error;
           delete body.cursor;
@@ -1219,8 +1248,8 @@
         state.rows = body.cursor ? [...previous.rows, ...page.cases] : page.cases;
         state.cursor = page.next_cursor;
         const related = page.related_cases || [];
-        drawGroup(hits, state.rows, "精确匹配");
-        drawGroup(referencesPanel, related, state.reference ? "相似设计" : "相关参考", page.first_match_variants, !state.rows.length);
+        drawGroup(hits, state.rows, "精确匹配", [], true, page.lead_card);
+        drawGroup(referencesPanel, related, state.reference ? "相似设计" : "相关参考", page.first_match_variants, !state.rows.length, page.lead_card);
         feedback.textContent = state.rows.length || (state.reference && related.length) ? ""
           : related.length ? "没有完全匹配的案例，以下设计可供参考。" : "没有匹配结果。";
         next.hidden = !state.cursor;
@@ -1247,6 +1276,7 @@
       clearTileCache() {
         recentTiles.clear();
         for (const [target, task] of thumbnails) {
+          task.inline = null;
           if (!task.backoff) continue;
           task.backoff.abort();
           thumbnails.delete(target);

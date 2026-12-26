@@ -432,6 +432,7 @@ def test_catalog_reopens_after_real_socket_closes_mid_response(browser):
     """Send headers and half a body over loopback, then close the connection."""
     path = "/api/v2/prompt-cases/search"
     bodies = []
+    hints = []
     downloads = []
     pixels = PREVIEW_FIXTURE.read_bytes()
 
@@ -456,7 +457,11 @@ def test_catalog_reopens_after_real_socket_closes_mid_response(browser):
             if self.path != path:
                 return self.send_error(404)
             bodies.append(self.rfile.read(int(self.headers["Content-Length"])))
-            self.reply(b'{"cases":[123]}', "application/json", len(bodies) == 1)
+            hints.append((self.headers.get("X-Alchemy-Search-Card"), self.headers.get("Authorization")))
+            if hints[-1][0]:
+                self.reply(b'{"cases":[123],"lead_card":{"webp":"' + b'x' * 1024 + b'"}}', "application/json", True)
+            else:
+                self.reply(b'{"cases":[123]}', "application/json")
 
         def log_message(self, *_args):
             pass
@@ -469,7 +474,9 @@ def test_catalog_reopens_after_real_socket_closes_mid_response(browser):
             page.goto(f"http://127.0.0.1:{server.server_port}")
             page.add_script_tag(path=APP / "static/v2-structured-library.js")
             result = page.evaluate("""async ([path, grid]) => {
-                const page = await fetchV2CatalogRead(path, {method:"POST", body:'{"query_text":"coffee"}'});
+                const headers = new Headers({"X-Alchemy-Search-Card":"card-v1",Authorization:"Bearer local"});
+                const page = await fetchV2CatalogRead(path, {method:"POST", body:'{"query_text":"coffee"}',headers});
+                if (!headers.has("X-Alchemy-Search-Card")) throw Error("mutated caller headers");
                 const image = await fetchV2CatalogRead(grid, {headers:{"X-Alchemy-Grid":"card-v1"}});
                 const bitmap = await createImageBitmap(await image.blob());
                 return [(await page.json()).cases,bitmap.width,bitmap.height];
@@ -477,6 +484,7 @@ def test_catalog_reopens_after_real_socket_closes_mid_response(browser):
             with Image.open(BytesIO(pixels)) as photo:
                 assert result == [[123], *photo.size]
             assert bodies == [b'{"query_text":"coffee"}'] * 2
+            assert hints == [("card-v1", "Bearer local"), (None, "Bearer local")]
             assert downloads == ["card-v1"] * 2
         finally:
             page.close()
@@ -590,6 +598,66 @@ def test_deferred_grid_can_complete_on_a_consistently_slow_connection(browser):
         }""", GRID)
         page.clock.run_for(11500)
         assert page.evaluate("[calls,size]") == [["no-store"], 4]
+    finally:
+        page.close()
+
+
+@pytest.mark.parametrize("mode", ["warm", "other-id", "other-path", "broken", "old-api", "clear-pending"])
+def test_only_matching_search_card_saves_the_first_read(browser, mode):
+    pixels = BytesIO()
+    Image.new("RGB", (13, 9), "blue").save(pixels, format="WEBP")
+    page = browser.new_page(offline=True)
+    try:
+        page.set_content("""<main><div data-v2-library-tabs></div><div data-v2-legacy-library></div>
+            <div data-v2-structured-library></div></main>""")
+        page.add_script_tag(path=APP / "static/v2-structured-library.js")
+        page.evaluate("""([grid,webp,mode])=>{
+            const url=grid.replace('/grid/','/');
+            const first={case_id:'case_first',title:'Alpha',preview_url:url};
+            window.reads=[];window.queries=[];window.picked=null;
+            const lib=window.lib=mountV2StructuredLibrary(document.querySelector('main'), {
+                getSelected:()=>picked, select:row=>{picked=row.case_id},
+                resolveMedia:async path=>{
+                    reads.push(path); return {url:'data:image/webp;base64,'+webp};
+                },
+                searchPage:async (body,signal,headers)=>{
+                    queries.push([body,headers]);
+                    const response={cases:[],related_cases:[first],total:0};
+                    if(mode!=='old-api'&&queries.length===1)response.lead_card={
+                        case_id:mode==='other-id'?'case_second':first.case_id,
+                        preview_url:mode==='other-path'?url+'0':url,
+                        webp:mode==='broken'?webp.slice(0,24):webp,
+                    };
+                    return response;
+                }
+            });
+            document.querySelector('#v2-library-tab-all').click();
+        }""", [GRID, base64.b64encode(pixels.getvalue()).decode(), mode])
+        card = page.locator(".sv2-discovery article")
+        for i in range(3):
+            if i == 2:
+                page.evaluate("lib.clearTileCache()")
+            if mode == "clear-pending" and i == 0:
+                page.evaluate("""async () => {
+                    const root = document.querySelector("main");
+                    root.hidden = true;
+                    await lib.search('example');
+                    lib.clearTileCache();
+                    root.hidden = false;
+                }""")
+            else:
+                page.evaluate("lib.search('example')")
+            expect(card.locator("img")).to_be_visible(timeout=3000)
+            assert card.locator("img").evaluate("img=>img.naturalWidth") == 13
+            assert page.evaluate("reads.length") == (0 if mode == "warm" else 1) + (i == 2)
+            hint = page.evaluate("queries[queries.length-1][1]?.['X-Alchemy-Search-Card']")
+            assert hint == ("card-v1,case_first" if i == 1 else "card-v1")
+            assert page.evaluate("queries.every(([b])=>b.query_text==='example'&&!('lead_card' in b))")
+        card.locator(".v2-gallery-select").click()
+        assert page.evaluate("picked") == "case_first"
+        card.locator(".v2-gallery-preview").click()
+        expect(page.locator("dialog img")).to_be_visible()
+        assert page.evaluate("reads.at(-1)") == PREVIEW
     finally:
         page.close()
 
