@@ -1253,32 +1253,30 @@ class V3LLMBrainAdapter:
                     {axis_for(axis) for axis in output.variation_axes}
                     for output in variation_execution_contract.outputs
                 ]
-            try:
-                fixed_set = bool(
+            def discard_annotation(position: int, reason: str) -> None:
+                # Labels describe history. They cannot invalidate an otherwise
+                # executable prompt or stand in for its signed source receipt.
+                prompts_raw[position - 1].pop("retained_variation_elements", None)
+                accepted("retained_variation_elements", position, reason)
+
+            validate_variation_elements(
+                prompts_raw,
+                history,
+                fixed_set=bool(
                     continuation_axes and history.get("delivered_shots")
                     and baseline_text and baseline_text in " ".join(request.user_input.casefold().split())
                     and all(item.get("retained_variation_elements") == [] for item in prompts_raw)
-                )
-                validate_variation_elements(
-                    prompts_raw,
-                    history,
-                    fixed_set=fixed_set,
-                    required_axes=required_axes,
-                    fixed_shots=[
-                        fixed_shot_element(delivered_anchor_shot_key(item.get("prompt")))
-                        for item in prompts_raw
-                    ] if history.get("mode") == "delivery_suite" else None,
-                )
-            except ValueError as exc:
-                raise BrainPromptContractInvalid(
-                    f"General variation history rejected the plan: {exc}.", issue="retained_variation_elements",
-                    index=getattr(exc, "output_index", None),
-                ) from exc
+                ),
+                required_axes=required_axes,
+                fixed_shots=[
+                    fixed_shot_element(delivered_anchor_shot_key(item.get("prompt")))
+                    for item in prompts_raw
+                ] if history.get("mode") == "delivery_suite" else None,
+                on_invalid=discard_annotation,
+            )
         # A malformed, unsolicited decision must not veto a valid prompt.
         # Active decisions and the bindings above never enter this set.
         inactive = {field for field, active in {
-            "retained_variation_elements": isinstance(finalizer_context, Mapping)
-            and finalizer_context.get("retained_variation_history"),
             "variation_execution_receipt": require_variation,
             "semantic_preflight_status": semantic_preflight_required,
             "human_naturalness_decision": naturalness_decision_required,
@@ -1296,13 +1294,17 @@ class V3LLMBrainAdapter:
             except ValidationError as exc:
                 errors = exc.errors(include_input=False, include_context=False, include_url=False)
                 fields = {entry["loc"][0] for entry in errors if entry["loc"]}
-                if source_bound and fields and fields <= inactive:
+                # Even unsolicited legacy history labels have no signing authority.
+                discardable = {"retained_variation_elements"}
+                if source_bound:
+                    discardable.update(inactive)
+                if fields and fields <= discardable:
                     for field in sorted(fields):
                         item.pop(field, None)
                         accepted(field, index, "invalid")
                     prompts.append(BrainCanonicalProviderPrompt.model_validate(item))
                     continue
-                field = next((k for k in BrainCanonicalProviderPrompt.model_fields if k in fields - inactive),
+                field = next((k for k in BrainCanonicalProviderPrompt.model_fields if k in fields - discardable),
                              "canonical_provider_prompts")
                 raise BrainPromptContractInvalid("Invalid prompt record.", issue=field, index=index) from exc
         record_stage_event(

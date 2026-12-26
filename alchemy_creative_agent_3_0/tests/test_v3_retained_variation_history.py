@@ -104,11 +104,43 @@ def test_finalizer_checks_history_and_claude_wire_keeps_typed_elements(mode):
     adapter = V3LLMBrainAdapter(provider=SimpleNamespace(provider="anthropic", model="test"))
     output = {"output_index": 1, "prompt": "Photograph a person in a courtyard.",
               "review_status": "approved", **row(context="Maple garden")}
-    with pytest.raises(BrainPromptContractInvalid, match="context=maple_garden"):
-        adapter._validate_finalizer_response(request, {"canonical_provider_prompts": [output]}, {}, 1)
+    prompts, audit = adapter._validate_finalizer_response(request, {"canonical_provider_prompts": [output]}, {}, 1)
+    assert prompts[0].prompt == output["prompt"]
+    assert not prompts[0].retained_variation_elements
+    assert audit["prompt_validation"] == [{
+        "field": "retained_variation_elements", "output_index": 1,
+        "action": "accepted", "reason": "duplicate", "attempt": 1,
+    }]
     output.update(row(context="bamboo courtyard"))
     prompts, _ = adapter._validate_finalizer_response(request, {"canonical_provider_prompts": [output]}, {}, 1)
     assert prompts[0].retained_variation_elements[0].value == "bamboo courtyard"
+
+
+@pytest.mark.parametrize("bad", [
+    {}, {"retained_variation_elements": None}, {"retained_variation_elements": []},
+    {"retained_variation_elements": [{"axis": "context", "value": "garden"}, {}]},
+    {"retained_variation_elements": [{"axis": "context", "value": "garden"}] * 9},
+    row(context="garden", viewpoint="north"),
+])
+def test_bad_annotation_does_not_reserve_a_direction_for_another_output(bad):
+    request = BrainRunRequest(
+        user_input="Show two possible venues.", stage="provider_prompt_finalize",
+        scenario_id="general_creative", template_id="general_template", requested_image_count=2,
+        metadata={"canonical_prompt_context": {"retained_variation_history": {
+            "mode": "selection_candidates", "used": {"viewpoint": ["north"]},
+        }}},
+    )
+    adapter = V3LLMBrainAdapter(provider=SimpleNamespace(provider="anthropic", model="test"))
+    rows = [
+        {"output_index": 1, "prompt": "A stone terrace.", "review_status": "approved", **bad},
+        {"output_index": 2, "prompt": "A shaded garden.", "review_status": "approved", **row(context="garden")},
+    ]
+    prompts, audit = adapter._validate_finalizer_response(request, {"canonical_provider_prompts": rows}, {}, 1)
+    assert not prompts[0].retained_variation_elements
+    assert prompts[1].retained_variation_elements[0].value == "garden"
+    assert [x.prompt for x in prompts] == [x["prompt"] for x in rows]
+    assert [note["output_index"] for note in audit["prompt_validation"]] == [1]
+    assert rows[0].get("retained_variation_elements") == bad.get("retained_variation_elements")
 
 
 

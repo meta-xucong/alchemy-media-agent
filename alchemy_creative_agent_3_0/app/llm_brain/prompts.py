@@ -3016,8 +3016,10 @@ def _canonical_provider_prompt_finalization_payload(request: BrainRunRequest) ->
             )
     elif isinstance(retained_history, dict):
         payload["remote_response_contract"] += (
-            " For every output write retained_variation_elements for the concrete varying traits in that prompt. "
-            "Cover every actually varied axis from the assigned axes, at least one (use layout for any format "
+            " For each output record only actually varied traits in retained_variation_elements. "
+            "User requirements and the current output's purpose take priority. If no unlocked trait can be "
+            "reported confidently, return [] and keep the complete image prompt. "
+            "Use only the assigned axes (use layout for any format "
             "axis; do not change the fixed canvas). Do not add unassigned axes except the angle of an assigned viewpoint. "
             "Specify new values for each axis separately, not a new combination of reused values. Compare all "
             "outputs against frozen_render_context.retained_variation_history.used and each other. Use the same "

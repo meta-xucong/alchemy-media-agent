@@ -2,7 +2,7 @@
 
 import re
 import unicodedata
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -51,13 +51,56 @@ def retained_elements_from_output(metadata: Mapping, *, known_shot: str | None) 
     return [legacy] if legacy else []
 
 
+class _InvalidAnnotation(ValueError):
+    def __init__(self, reason: str, message: str):
+        super().__init__(message)
+        self.reason = reason
+
+
+def _variation_keys(
+    raw: object, required: set[str], fixed: VariationElement | None,
+    used: Mapping[str, set[str]], continuing: bool,
+) -> dict[str, str]:
+    """Stage all axes for one image; an invalid annotation reserves nothing."""
+    if not isinstance(raw, list) or not 1 <= len(raw) <= 8:
+        raise _InvalidAnnotation("missing" if raw is None else "invalid", "missing per-image variation elements")
+    keys: dict[str, str] = {}
+    for row in raw:
+        element = VariationElement.model_validate(row)
+        axis, value = element.axis, element_key(element.value)
+        if not value or axis in keys:
+            raise _InvalidAnnotation("duplicate" if value else "empty", "invalid or repeated variation element axis")
+        if value in used.get(axis, ()):
+            raise _InvalidAnnotation("duplicate", f"reused variation element: {axis}={value}")
+        keys[axis] = value
+    if fixed and keys.get(fixed.axis) != fixed.value:
+        raise _InvalidAnnotation("mismatch", "variation receipt does not match the known shot in the renderer prompt")
+    if required:
+        # Protected choices may hold one axis steady. Never invent a change to fill it.
+        allowed = required | ({"camera_angle"} if "viewpoint" in required else set())
+        if not required.intersection(keys):
+            raise _InvalidAnnotation("incomplete", "missing assigned variation element axis")
+        if keys.keys() - allowed:
+            raise _InvalidAnnotation("mismatch", "unassigned variation element axis")
+        physical = required & {"viewpoint", "pose", "gesture", "context"}
+        if continuing and physical and not physical.intersection(keys):
+            raise _InvalidAnnotation("incomplete", "continuation needs an unlocked shot change beyond framing")
+    return keys
+
+
 def validate_variation_elements(
     rows: list, history: Mapping, *, required_axes: list[set[str]],
     fixed_shots: list[VariationElement | None] | None = None,
     fixed_set: bool = False,
+    on_invalid: Callable[[int, str], None] | None = None,
 ) -> None:
-    """Check one value per assigned dimension, against prior images and this batch."""
-    used = {axis: set(values) for axis, values in (history.get("used") or {}).items()}
+    """Check retained labels strictly, or report invalid rows to a non-blocking consumer."""
+    prior = history.get("used")
+    used = {
+        axis: {v for v in values if isinstance(v, str)}
+        for axis, values in (prior.items() if isinstance(prior, Mapping) else ())
+        if isinstance(values, (list, tuple, set, frozenset))
+    }
     if len(rows) != len(required_axes):
         raise ValueError("invalid output count")
     for index, (item, required) in enumerate(zip(rows, required_axes, strict=True)):
@@ -65,31 +108,12 @@ def validate_variation_elements(
         raw = item.get("retained_variation_elements") if isinstance(item, dict) else None
         if raw == [] and fixed_set:
             continue
-        if not isinstance(raw, list) or not 1 <= len(raw) <= 8:
-            raise ValueError("missing per-image variation elements")
-        axes = set()
-        matched_fixed = fixed is None
-        for row in raw:
-            element = VariationElement.model_validate(row)
-            axis, value = element.axis, element_key(element.value)
-            if not value or axis in axes:
-                raise ValueError("invalid or repeated variation element axis")
-            if fixed and axis == fixed.axis:
-                matched_fixed = value == fixed.value
-            if value in used.setdefault(axis, set()):
-                raise ValueError(f"reused variation element: {axis}={value}")
-            used[axis].add(value)
-            axes.add(axis)
-        if not matched_fixed:
-            raise ValueError("variation receipt does not match the known shot in the renderer prompt")
-        if required:
-            # The original contract authorizes several possible axes. A protected
-            # user choice may hold one steady; do not invent a change to fill it.
-            allowed = required | ({"camera_angle"} if "viewpoint" in required else set())
-            if not required.intersection(axes):
-                raise ValueError("missing assigned variation element axis")
-            if axes - allowed:
-                raise ValueError("unassigned variation element axis")
-            physical = required & {"viewpoint", "pose", "gesture", "context"}
-            if history.get("delivered_shots") and physical and not axes.intersection(physical):
-                raise ValueError("continuation needs an unlocked shot change beyond framing")
+        try:
+            keys = _variation_keys(raw, required, fixed, used, bool(history.get("delivered_shots")))
+        except ValueError as exc:
+            if on_invalid is None:
+                raise
+            on_invalid(index + 1, exc.reason if isinstance(exc, _InvalidAnnotation) else "invalid")
+            continue
+        for axis, value in keys.items():
+            used.setdefault(axis, set()).add(value)

@@ -41,7 +41,7 @@ class OfflineBrain(EcommerceRemoteBrainTestProvider):
         return data
 
 
-def plan(monkeypatch, *changes, mode="selection_candidates", count=2, brief=BRIEF):
+def plan(monkeypatch, *changes, mode="selection_candidates", count=2, brief=BRIEF, history=None):
     monkeypatch.setenv("V3_CAPABILITY_ACTIVATION_MODE", "enforced")
     model = OfflineBrain(changes)
     result = ScenarioRuntime(llm_brain_adapter=V3LLMBrainAdapter(provider=model)).plan_job({
@@ -49,6 +49,9 @@ def plan(monkeypatch, *changes, mode="selection_candidates", count=2, brief=BRIE
         "metadata": {
             "requested_image_count": count, "require_real_images": True,
             "effective_variation_mode": mode, "continuation_mode": mode,
+            **({"project_context_snapshot": {"general_suite_role_plan": {
+                "metadata": {"retained_variation_history": history},
+            }}} if history is not None else {}),
             "reference_assets": [{"source_id": "offline_reference", "source_type": "project_output",
                                   "asset_id": "asset_offline", "role": "subject_reference"}],
         },
@@ -79,6 +82,28 @@ def check_outlet(model, result, monkeypatch):
             assert packet.prompt_source == "remote_brain_canonical"
             assert packet.generation_prompt == model.responses[-1][n]["prompt"]
     return provider, request
+
+
+@pytest.mark.parametrize("mode", ["selection_candidates", "delivery_suite"])
+def test_invalid_history_annotation_preserves_kitten_prompts_on_first_signoff(monkeypatch, mode):
+    def corrupt_history(rows):
+        rows[0]["retained_variation_elements"] = [{"axis": "viewpoint", "value": "eye_level_character_sheet"}]
+        rows[1]["retained_variation_elements"] = [{"axis": "irrelevant", "value": "raw untrusted label"}]
+
+    model, result = plan(monkeypatch, corrupt_history, mode=mode, history={
+        "mode": mode, "used": {"viewpoint": ["eye_level_character_sheet"]},
+    })
+    assert len(model.responses) == 1
+    check_outlet(model, result, monkeypatch)
+    brain = result.planning_result.metadata["llm_brain"]
+    assert all(not item.get("retained_variation_elements") for item in brain["canonical_provider_prompts"])
+    if mode == "selection_candidates":
+        notes = brain["audit"]["prompt_validation"]
+        assert [(n["output_index"], n["action"], n["field"]) for n in notes] == [
+            (i, "accepted", "retained_variation_elements") for i in [1, 2]
+        ]
+        assert "raw untrusted" not in str(notes)
+    assert brain["audit"]["brain_source_projection_receipts"] == ["valid", "valid"]
 
 
 @pytest.mark.parametrize("mode,count,brief", [
