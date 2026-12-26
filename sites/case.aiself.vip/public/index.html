@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#f7f7f5">
+  <title>案例展厅 · 许聪的 AI 作品集 | AISELF</title>
+  <meta name="description" content="许聪的 AI 作品集。在线体验交互演讲、浏览案例，或扫码分享到手机。">
+  <meta property="og:title" content="案例展厅 · 许聪的 AI 作品集">
+  <meta property="og:description" content="浏览许聪的 AI 实战案例，打开作品在线体验。">
+  <meta property="og:url" content="https://case.aiself.vip/">
+  <meta property="og:image" content="https://case.aiself.vip/ai-business/cover.webp">
+  <link rel="canonical" href="https://case.aiself.vip/">
+  <link rel="icon" href="mark.svg">
+  <link rel="stylesheet" href="gallery.css">
+  <script defer src="gallery.js"></script>
+</head>
+<body>
+  <header class="masthead">
+    <div class="wrap bar">
+      <a class="brand" href="./" aria-label="AISELF 案例展厅首页">
+        <img src="mark.svg" alt="" width="36" height="34">AISELF
+      </a>
+      <span class="signature">许聪的 AI 作品集</span>
+      <button class="share-site" type="button" data-share aria-haspopup="dialog" hidden>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8.7 10.5 15.4 6.6m-6.7 7 6.7 3.8"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="5" r="3"/><circle cx="18" cy="19" r="3"/></svg>
+        分享展厅
+      </button>
+    </div>
+  </header>
+
+  <main class="wrap">
+    <div class="heading">
+      <h1>案例展厅</h1>
+      <sup id="total" hidden></sup>
+      <div class="views" role="group" aria-label="展示方式" hidden>
+        <button type="button" data-view="cards" aria-label="卡片视图" title="卡片视图" aria-pressed="true">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
+        </button>
+        <button type="button" data-view="list" aria-label="列表视图" title="列表视图" aria-pressed="false">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5h13M8 12h13M8 19h13M3 5h.6M3 12h.6M3 19h.6"/></svg>
+        </button>
+      </div>
+    </div>
+
+    <section class="gallery" aria-label="全部案例">
+      <article class="case">
+        <div class="art" aria-hidden="true">
+          <img src="ai-business/cover.webp" fetchpriority="high" alt="" width="1137" height="640">
+        </div>
+        <div class="copy">
+          <p class="eyebrow"><span class="number">CASE 01</span><span>交互演讲</span></p>
+          <h2>AI 时代的企业竞争力</h2>
+          <p class="summary">AI 如何改变商业竞争？从业务自动化、品牌视觉到独立建站，看企业怎样降低成本、开拓新业务。</p>
+          <p class="meta"><span>许聪 主讲</span><span>2 篇</span><span>12 个模块</span><span>48 个主题</span></p>
+          <div class="actions">
+            <a class="open" href="ai-business/" aria-label="进入案例，AI 时代的企业竞争力">
+              <span>进入案例</span>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg>
+            </a>
+            <button type="button" class="share-case" data-share aria-haspopup="dialog" aria-label="扫码分享，AI 时代的企业竞争力" hidden>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><path d="M14 14h2.5v2.5H14zM21 14v3m0 4h-3m-4 0h.5"/></svg>
+              <span>扫码分享</span>
+            </button>
+          </div>
+        </div>
+      </article>
+    </section>
+  </main>
+
+  <footer class="wrap">
+    <span>© 2026 AISELF</span>
+    <a href="https://github.com/meta-xucong" target="_blank" rel="noopener">
+      GitHub <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19 19 5M6 5h13v13"/></svg>
+    </a>
+  </footer>
+
+  <dialog aria-labelledby="share-title" aria-describedby="share-tip">
+    <form method="dialog">
+      <button type="submit" aria-label="关闭" autofocus><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 5 14 14M19 5 5 19"/></svg></button>
+    </form>
+    <h2 id="share-title"></h2>
+    <p id="share-tip">微信扫码，或长按二维码识别</p>
+    <img id="qr" width="224" height="224" alt="分享二维码">
+    <input type="text" aria-label="分享链接" readonly>
+    <button id="copy" type="button" aria-live="polite">复制链接</button>
+    <a id="save" download>保存二维码</a>
+  </dialog>
+</body>
+</html>
