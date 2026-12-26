@@ -463,6 +463,7 @@ VISUAL_AUTO_RETRY_RETRYABLE_ISSUES = {
     "brand_asset_drift",
     "lighting_mismatch",
     "composition_mismatch",
+    "required_content_missing",
     "scene_identity_drift",
     "background_space_drift",
     "camera_mood_drift",
@@ -9364,6 +9365,10 @@ class V3ProductApiService:
         targets = [signal for signal in signals if signal.get("recommended_action") == "retry"
                    and set(signal.get("retryable_issue_codes") or []) & set(reason_codes)]
         if not targets:
+            # Missing content is always a per-image finding. None would
+            # authorize another render of every asset in the batch.
+            if "required_content_missing" in reason_codes:
+                return []
             # Existing non-pixel, set-level/legacy retry behavior is unchanged.
             return None
         planned = {asset.asset_id for asset in result.series_plan.assets}
@@ -9399,7 +9404,7 @@ class V3ProductApiService:
         # Server-issued continuations can still request a concrete repair.
         # A generic observation must never force a fresh render.
         explicit_codes = [code for code in self._metadata_issue_codes(request_metadata)
-                          if not advisory_review_issue(code, "warning")]
+                          if code != "required_content_missing" and not advisory_review_issue(code, "warning")]
         if explicit_codes:
             if brain_signed:
                 codes, _patch, source = self._activation_filtered_retry_signal(

@@ -347,10 +347,15 @@ class OutputQualityReviewMerger:
     def _candidate_signal(self, inspection: VisualInspectionReport) -> RealReviewCandidateSignal:
         issue_codes = _dedupe(issue.get("code") for issue in inspection.detected_issues if issue.get("code"))
         retry_eligible = self._retry_eligible(inspection)
+        missing = (inspection.evidence or {}).get("required_content")
+        has_content_evidence = isinstance(missing, dict) and all(
+            isinstance(missing.get(key), str) and missing[key].strip() for key in ("expected_excerpt", "observed")
+        )
         retryable_issue_codes = _dedupe(
             issue.get("code")
             for issue in inspection.detected_issues
             if retry_eligible and issue.get("code") and bool(issue.get("retryable"))
+            and (issue["code"] != "required_content_missing" or has_content_evidence)
         )
         if retry_eligible and retryable_issue_codes:
             action = "retry"
@@ -373,6 +378,11 @@ class OutputQualityReviewMerger:
             observations[:0] = [
                 f"Lighting at {lighting['region']}: {lighting['observed']}",
                 f"Signed lighting requirement for the same region: {lighting['expected_excerpt']}",
+            ]
+        if "required_content_missing" in retryable_issue_codes:
+            observations[:0] = [
+                f"Required by user: {missing['expected_excerpt']}",
+                f"Observed in this image: {missing['observed']}",
             ]
         return RealReviewCandidateSignal(
             candidate_id=inspection.candidate_id,

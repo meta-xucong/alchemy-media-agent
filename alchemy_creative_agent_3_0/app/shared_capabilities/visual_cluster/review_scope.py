@@ -42,6 +42,7 @@ UNIVERSAL_REVIEW_ISSUE_CODES = (
     "collage_or_split_panel",
     "lighting_mismatch",
     "composition_mismatch",
+    "required_content_missing",
     "weak_aesthetic_finish",
     "overexposed_washout",
     "underexposed_muddy_frame",

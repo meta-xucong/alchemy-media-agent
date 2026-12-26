@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from copy import copy
+import math
 import os
 from pathlib import Path
 import threading
@@ -217,6 +218,7 @@ RETRYABLE_ISSUE_CODES = {
     "product_label_unreadable",
     "product_logo_or_label_obscured",
     "brand_asset_drift",
+    "required_content_missing",
     "deliverable_intent_mismatch",
     "delivery_set_role_mismatch",
     "delivery_evidence_dimension_mismatch",
@@ -661,6 +663,11 @@ class VisionOutputInspector:
             for code in _provider_issue_codes(payload)
         )
         review_contract = active_review_contract(metadata)
+        # An ungrounded code or a prose warning alone must never spend a retry.
+        issue_codes = [code for code in issue_codes if code != "required_content_missing"]
+        content_finding = _required_content_finding(payload, metadata, resolution.output_id)
+        if content_finding and "required_content_missing" in review_contract["issue_codes"]:
+            issue_codes.append("required_content_missing")
         professional_review = review_contract.get("professional_identity_quality")
         body_review = (
             professional_review.get("body_silhouette_review")
@@ -791,6 +798,10 @@ class VisionOutputInspector:
                 issue["message"] = f"与已交付镜头重复。{comparison['shared']}。未实现的变化为{comparison['unmet']}"
             elif issue["code"] == "suite_comparison_unverified":
                 issue["message"] = "未能确认与历史镜头的差异，请对照查看。"
+        if "required_content_missing" in repair_codes:
+            for issue in detected_issues:
+                if issue["code"] == "required_content_missing":
+                    issue.update(severity="high", message=content_finding["observed"])
         if lighting_finding:
             for issue in detected_issues:
                 if issue["code"] == "lighting_mismatch":
@@ -805,6 +816,8 @@ class VisionOutputInspector:
             user_summary = [f"{comparison['shared']} / {comparison['unmet']}", *user_summary]
         if lighting_unverified:
             user_summary = [issue["message"] for issue in detected_issues]
+        if "required_content_missing" in repair_codes:
+            user_summary = _dedupe([content_finding["observed"], *user_summary])
         return VisualInspectionReport(
             inspection_id=stable_id("visual_inspection", resolution.job_id, resolution.candidate_id, resolution.output_id, mode, ",".join(issue_codes)),
             project_id=resolution.project_id,
@@ -838,6 +851,7 @@ class VisionOutputInspector:
                 "provider_timeout_recovery_succeeded": bool(provider_timeout_recovery_succeeded),
                 "provider_issue_codes": issue_codes,
                 **({"signed_lighting_mismatch": lighting_finding} if lighting_finding else {}),
+                **({"required_content": content_finding} if "required_content_missing" in repair_codes else {}),
                 "identity_deltas": _string_list(payload.get("identity_deltas")),
                 "identity_metric": identity_metric,
                 "identity_review_fusion": identity_fusion,
@@ -1304,6 +1318,32 @@ def _local_image_quality_issue_codes(image: Any, width: int | None, height: int 
     return _dedupe(issue_codes), evidence
 
 
+def _required_content_finding(
+    payload: dict[str, Any], metadata: dict[str, Any], output_id: str | None,
+) -> dict[str, str]:
+    """Accept a pixel finding for this output only when grounded in the current user's words."""
+    raw = payload.get("required_content")
+    goal = metadata.get("user_input") or metadata.get("original_user_input")
+    if not output_id or not isinstance(goal, str) or not isinstance(raw, dict) or raw.get("status") != "missing":
+        return {}
+    direction = signed_output_direction(metadata)
+    if direction and direction.get("output_id") != output_id:
+        return {}
+    fields = {}
+    for key, maximum in (("expected_excerpt", 200), ("observed", 190)):
+        value = raw.get(key)
+        text = " ".join(value.split()) if isinstance(value, str) else ""
+        if not text or len(text) > maximum or "\x00" in text:
+            return {}
+        fields[key] = text
+    expected = fields["expected_excerpt"]
+    if expected not in " ".join(goal.split()) or not any(char.isalnum() for char in expected):
+        return {}
+    if fields["observed"].casefold().rstrip(".。") == expected.casefold().rstrip(".。"):
+        return {}
+    return fields
+
+
 def _grounded_lighting_finding(
     payload: dict[str, Any], metadata: dict[str, Any], output_id: str | None,
 ) -> dict[str, str]:
@@ -1360,6 +1400,7 @@ def _issue_message(code: str) -> str:
         "nonhuman_reference_used_as_style": "The reference habitat, lighting, or whole-image style may have been copied unexpectedly.",
         "hair_or_outfit_drift": "Hair or outfit direction may have drifted.",
         "composition_mismatch": "Composition may not match the intended direction.",
+        "required_content_missing": "The image omits content explicitly required by the user.",
         "lighting_mismatch": "Lighting may not match the intended direction.",
         "review_evidence_lighting_unverified": "光线需人工复核。自动审核未指出与该图签核要求冲突的具体光影。",
         "unrelated_object": "An unrelated object may have appeared.",
@@ -1953,6 +1994,8 @@ def _retry_patch_for_issues(
                     "beauty-app glow",
                 ]
             )
+        elif code == "required_content_missing":
+            prompt_additions.append("restore the missing content required for this output while preserving the approved elements")
         elif code in {"deliverable_intent_mismatch", "delivery_set_role_mismatch", "delivery_evidence_dimension_mismatch"}:
             prompt_additions.append("preserve this output's requested delivery intent and do not substitute a different image role")
             composition_repair.append("make the assigned evidence visibly distinct across the delivery set without substituting a static role recipe")
@@ -2217,8 +2260,9 @@ def _string_list(value: Any) -> list[str]:
 
 def _safe_float(value: Any, default: float) -> float:
     try:
-        return max(0.0, min(1.0, float(value)))
-    except (TypeError, ValueError):
+        number = float(value)
+        return max(0.0, min(1.0, number)) if math.isfinite(number) else default
+    except (TypeError, ValueError, OverflowError):
         return default
 
 
