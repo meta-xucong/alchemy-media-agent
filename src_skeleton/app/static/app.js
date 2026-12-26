@@ -5539,7 +5539,10 @@ function v3PlanningFailureMessage(operation) {
   if (code === "remote_brain_unauthorized") {
     return "共享创意大脑连接未通过认证，图像请求尚未发送。请检查运行配置后再试。";
   }
-  if (code === "remote_contract_invalid" || code === "remote_prompt_signoff_unavailable" || code === "remote_creative_brain_prompt_signoff_invalid") {
+  if (code === "remote_creative_brain_prompt_signoff_unavailable" || code === "remote_prompt_signoff_unavailable") {
+    return "规划服务未能完成生图提示词。尚未发送生图请求，项目已保留，请稍后重试。";
+  }
+  if (code === "remote_contract_invalid" || code === "remote_creative_brain_prompt_signoff_invalid") {
     return "共享创意规划没有返回可用的正式方案，图像请求尚未发送。项目已保留，请稍后重试。";
   }
   if (code === "planning_job_blocked") {

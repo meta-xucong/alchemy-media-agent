@@ -6227,6 +6227,7 @@ window.AlchemyUiEnglish = Object.freeze({
   "参考图分析服务暂时不可用，请稍后重试。尚未发送生图请求。": "Reference analysis is temporarily unavailable. Try again later. No image request was sent.",
   "当前参考图无法满足这次要求，请检查所选原图与需求是否一致。尚未发送生图请求。": "The available references do not meet this request. Check the selected originals against your brief. No image request was sent.",
   "项目历史已保留，不会自动重新提交。": "Your project history is saved. Nothing will be resubmitted automatically.",
+  "规划服务未能完成生图提示词。尚未发送生图请求，项目已保留，请稍后重试。": "The planning service could not finalize the image prompt. No image request was sent. Your project is saved. Please try again later.",
   "规划已在图像请求发送前停止，尚未发送图像请求。": "Planning stopped before any image request was sent.",
   "规则版本待确认": "Rule version unconfirmed",
   "规格": "Specifications",

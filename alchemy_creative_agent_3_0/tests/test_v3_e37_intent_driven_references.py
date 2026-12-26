@@ -247,12 +247,17 @@ def test_terminal_failure_in_both_clients_is_specific_localized_and_read_only():
                     return ['source_analysis_request_rejected','source_analysis_unauthorized',
                         'source_analysis_rate_limited','source_analysis_timeout','source_analysis_invalid_response',
                         'source_analysis_unavailable','source_input_required','source_image_required',
+                        'remote_creative_brain_prompt_signoff_unavailable',
                         '<b>secret</b>'].map(failure_code => {
                             const text = msg({failure_code});
                             return [text, window.AlchemyUiEnglish[text]];
                         });
                 }""", mobile)
                 assert "secret" not in str(messages)
+                assert "提示词" in messages[-2][0] and "尚未发送" in messages[-2][0]
+                assert "prompt" in messages[-2][1] and "No image request" in messages[-2][1]
+                assert page.evaluate("""mobile => (mobile ? mobileV3PlanningFailureMessage : v3PlanningFailureMessage)(
+                    {failure_code:'remote_prompt_signoff_unavailable'})""", mobile) == messages[-2][0]
                 assert len({english for _, english in messages if english}) == len(messages)
                 assert not page.evaluate("window.__doc263Requests.some(item => item.method === 'POST')")
                 page.close()
