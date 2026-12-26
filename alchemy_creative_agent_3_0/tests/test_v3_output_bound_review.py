@@ -85,7 +85,8 @@ def test_requirement_from_a_different_output_cannot_trigger_retry(tmp_path):
     assert not report.retryable
 
 
-def test_signed_retry_carries_the_user_requirement_and_observation_only_to_affected_slot(tmp_path, monkeypatch):
+@pytest.mark.parametrize("mirror", ["current", "absent", "stale"])
+def test_signed_retry_carries_the_user_requirement_and_observation_only_to_affected_slot(tmp_path, monkeypatch, mirror):
     from alchemy_creative_agent_3_0.tests.test_v3_post_generation_vision_review import _service
     from alchemy_creative_agent_3_0.tests.test_v3_prompt_validation_recovery import plan
 
@@ -110,7 +111,15 @@ def test_signed_retry_carries_the_user_requirement_and_observation_only_to_affec
     package = {"real_review_signal_package": signals, "resolutions": [resolution.model_dump(mode="json")],
                "inspections": [report.model_dump(mode="json")]}
     result.metadata["post_generation_review_package"] = package
-    result.metadata["shared_capabilities"]["visual_cluster"]["real_review_signal_package"] = signals
+    cluster = result.metadata["shared_capabilities"]["visual_cluster"]
+    if mirror == "absent":
+        cluster.clear()
+    else:
+        cluster["real_review_signal_package"] = deepcopy(signals)
+        if mirror == "stale":
+            cluster["real_review_signal_package"]["candidate_signals"][0]["observed_review_evidence"] = [
+                "Obsolete feedback from another attempt.",
+            ]
     codes, patch, source = service._visual_retry_signal(result, {})
     assert (codes, patch, source) == (["required_content_missing"], {}, "real_review_signal_package")
     targets = service._visual_retry_target_asset_ids(result, codes)
@@ -121,6 +130,24 @@ def test_signed_retry_carries_the_user_requirement_and_observation_only_to_affec
     assert all(line.startswith(f"Output {second.priority}: ") for line in observations)
     assert any(VIEWS in line for line in observations) and any(OBSERVED in line for line in observations)
     assert not service._brain_retry_review_observations(result, [first.asset_id])
+
+
+def test_retry_observations_do_not_mix_candidates_or_revive_an_empty_current_review():
+    service = object.__new__(V3ProductApiService)
+    stale = {"output_id": "out", "candidate_id": "old", "recommended_action": "retry",
+             "observed_review_evidence": ["stale"]}
+    current = {**stale, "candidate_id": "new", "observed_review_evidence": ["current"]}
+    review = {"inspections": [{"output_id": "out", "candidate_id": "new", "asset_id": "asset"}],
+              "real_review_signal_package": {"candidate_signals": [stale, current]}}
+    result = SimpleNamespace(
+        metadata={"post_generation_review_package": review, "visual_cluster": deepcopy(review)},
+        series_plan=SimpleNamespace(assets=[SimpleNamespace(asset_id="asset", priority=2)]),
+    )
+    assert service._brain_retry_review_observations(result, ["asset"]) == ["Output 2: current"]
+    review["real_review_signal_package"] = {}
+    assert service._brain_retry_review_observations(result, ["asset"]) == []
+    result.metadata.pop("post_generation_review_package")
+    assert service._brain_retry_review_observations(result, ["asset"]) == []
 
 
 @pytest.mark.parametrize("status,confidence", [

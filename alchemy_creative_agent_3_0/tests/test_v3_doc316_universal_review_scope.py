@@ -166,6 +166,43 @@ def test_lighting_refinement_uses_only_the_targeted_output_evidence() -> None:
     assert "relative strength and color" in contract
 
 
+@pytest.mark.parametrize("count", [3, 5, 16])
+def test_each_affected_output_keeps_the_requirement_and_observation_through_final_signoff(monkeypatch, count):
+    from alchemy_creative_agent_3_0.app.llm_brain import V3LLMBrainAdapter
+    from alchemy_creative_agent_3_0.app.scenario_runtime import ScenarioRuntime
+    from alchemy_creative_agent_3_0.tests.ecommerce_test_support import EcommerceRemoteBrainTestProvider
+
+    assets = [SimpleNamespace(asset_id=f"a{n}", priority=n) for n in range(1, count + 1)]
+    inspections = [{"asset_id": a.asset_id, "output_id": f"o{a.priority}", "candidate_id": f"c{a.priority}"}
+                   for a in assets]
+    signals = [{**row, "recommended_action": "retry", "retryable_issue_codes": ["required_content_missing"],
+                "observed_review_evidence": ["Required by user: blue marker", "Observed in this image: absent",
+                                             "Minor framing note", "Minor lighting note"]}
+               for row in reversed(inspections)]
+    review = {"inspections": inspections, "real_review_signal_package": {"candidate_signals": signals}}
+    result = SimpleNamespace(metadata={"post_generation_review_package": review, "visual_cluster": review},
+                             series_plan=SimpleNamespace(assets=assets))
+    service = object.__new__(V3ProductApiService)
+    observations = service._brain_retry_review_observations(result, [a.asset_id for a in assets])
+    monkeypatch.setenv("V3_CAPABILITY_ACTIVATION_MODE", "enforced")
+    model = EcommerceRemoteBrainTestProvider()
+    run = ScenarioRuntime(llm_brain_adapter=V3LLMBrainAdapter(provider=model)).plan_job({
+        "user_input": "Show a blue marker on each desk.",
+        "scenario_selection": {"scenario_id": "general_creative"},
+        "metadata": {"requested_image_count": count, "require_real_images": True,
+                     "visual_auto_retry_active": True, "visual_retry_reason_codes": ["required_content_missing"],
+                     "resolved_retry_provenance": {"observed_review_evidence": observations}},
+    })
+    assert run.status.value == "planned" and run.generation_result is None
+    request = next(item for item in model.requests if item["stage"] == "provider_prompt_finalize")
+    payload = json.loads(build_remote_payload(BrainRunRequest.model_validate(request)))
+    evidence = payload["frozen_render_context"]["retry_evidence"]["observed_review_evidence"]
+    assert len(evidence) <= max(8, 2 * count)
+    for asset in assets:
+        assert f"Output {asset.priority}: Required by user: blue marker" in evidence
+        assert f"Output {asset.priority}: Observed in this image: absent" in evidence
+
+
 def test_review_card_uses_its_own_lighting_reason_and_keeps_history() -> None:
     issue = {"code": "lighting_mismatch", "message": "Lighting may not match the intended direction."}
     original = {

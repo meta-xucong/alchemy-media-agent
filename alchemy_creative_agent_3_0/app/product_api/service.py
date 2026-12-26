@@ -132,6 +132,7 @@ from ..suite_evidence import comparison_images, comparison_rows, has_shots, is_s
 from ..shared_capabilities.visual_cluster.review_scope import (
     aggregate_review_outcomes,
     classify_review_outcome,
+    retry_observation_limit,
     universal_review_scope,
 )
 from ..shared_capabilities.visual_cluster.vision_provider import (
@@ -11000,30 +11001,38 @@ class V3ProductApiService:
         only; the Remote Brain must interpret it and author a complete prompt.
         """
 
-        cluster = self._visual_cluster_metadata_from_result(result)
-        package = self._real_review_signal_package_from_cluster(cluster)
-        signals = package.get("candidate_signals") if isinstance(package, dict) else None
+        # Use the same attempt that elected the target, even if a cached
+        # projection still describes a previous attempt.
+        review = result.metadata.get("post_generation_review_package")
+        if not isinstance(review, dict):
+            if target_asset_ids is not None or "post_generation_review_package" in result.metadata:
+                return []
+            # Legacy, set-level reviews only stored a cluster.
+            review = self._visual_cluster_metadata_from_result(result)
+        signals = self._real_review_signal_package_from_cluster(review).get("candidate_signals")
         if not isinstance(signals, list):
             return []
-        positions: dict[str, int] = {}
+        positions: dict[tuple[str, str | None], int] = {}
         if target_asset_ids is not None:
             slots = {
                 asset.asset_id: asset.priority for asset in result.series_plan.assets
                 if asset.asset_id in target_asset_ids
             }
-            for inspection in result.metadata["post_generation_review_package"]["inspections"]:
-                if inspection.get("asset_id") in slots and inspection.get("output_id"):
-                    positions[inspection["output_id"]] = slots[inspection["asset_id"]]
-        observations: list[str] = []
+            for inspection in review.get("inspections") or []:
+                if isinstance(inspection, dict) and inspection.get("asset_id") in slots and inspection.get("output_id"):
+                    key = (inspection["output_id"], inspection.get("candidate_id"))
+                    positions[key] = slots[inspection["asset_id"]]
+        by_position: dict[int | None, list[str]] = {}
         for signal in signals:
             if not isinstance(signal, dict) or signal.get("recommended_action") != "retry":
                 continue
-            position = positions.get(signal.get("output_id"))
+            position = positions.get((signal.get("output_id"), signal.get("candidate_id")))
             if target_asset_ids is not None and position is None:
                 continue
             raw = signal.get("observed_review_evidence")
             if not isinstance(raw, list):
                 continue
+            observations = by_position.setdefault(position, [])
             for item in raw:
                 text = " ".join(str(item or "").replace("\x00", " ").split())
                 if text and position is not None:
@@ -11031,9 +11040,11 @@ class V3ProductApiService:
                 text = text[:240].strip()
                 if text and text not in observations:
                     observations.append(text)
-                if len(observations) >= 8:
-                    return observations
-        return observations
+        # The merger puts concrete evidence first. Preserve each pair before
+        # spending the remaining space on additional reviewer observations.
+        primary = [text for group in by_position.values() for text in group[:2]]
+        extra = [text for group in by_position.values() for text in group[2:]]
+        return (primary + extra)[:retry_observation_limit(len(by_position))]
 
     @staticmethod
     def _uses_brain_signed_provider_prompts(result: PlanningResult) -> bool:

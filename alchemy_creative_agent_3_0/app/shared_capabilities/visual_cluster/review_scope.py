@@ -10,6 +10,13 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any, Iterable
 
+from .contracts import GENERAL_VARIATION_MAX_OUTPUTS
+
+
+def retry_observation_limit(output_count: int) -> int:
+    """Keep the small-batch budget, reserving a requirement and a finding per output."""
+    return max(8, 2 * min(output_count, GENERAL_VARIATION_MAX_OUTPUTS))
+
 
 UNIVERSAL_REVIEW_SCHEMA_VERSION = "v3_universal_visual_quality_review_v1"
 UNIVERSAL_REVIEW_AUTHORITY = "shared_visual_inspection"

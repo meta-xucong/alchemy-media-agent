@@ -121,6 +121,7 @@ from ..shared_capabilities.visual_cluster.expression_review import (
     laugh_expression_materialization_directive,
 )
 from ..shared_capabilities.visual_cluster.review_repair import shared_review_repair_prompt_delta
+from ..shared_capabilities.visual_cluster.review_scope import retry_observation_limit
 from ..shared_capabilities.visual_cluster.contracts import (
     GENERAL_VARIATION_MAX_OUTPUTS,
     GeneralVariationModeBinding,
@@ -3590,7 +3591,8 @@ class ScenarioRuntime:
                     for item in observed
                     if str(item or "").strip()
                 ]
-                bounded_observed = list(dict.fromkeys(item for item in bounded_observed if item))[:8]
+                limit = retry_observation_limit(effective_image_count)
+                bounded_observed = list(dict.fromkeys(item for item in bounded_observed if item))[:limit]
                 if bounded_observed:
                     retry_evidence["observed_review_evidence"] = bounded_observed
         references = []
