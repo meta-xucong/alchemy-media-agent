@@ -7,13 +7,13 @@
 ## 让 Codex 帮你安装
 
 1. 打开 [Alchemy MCP 下载与安装](https://alchemy.aiself.vip/mcp-download)，点击「复制给 Codex 安装」，粘贴到 Codex 会话。账户的「开放平台」中新建密钥时也有这个按钮。
-2. Codex 可以打开安装指南和 [主站 ZIP](https://alchemy.aiself.vip/static/downloads/alchemy-api-mcp-v1.zip?v=1.1.11)，解压并配置本机 STDIO 服务 `alchemy_api`。
+2. Codex 可以打开安装指南和 [主站 ZIP](https://alchemy.aiself.vip/static/downloads/alchemy-api-mcp-v1.zip?v=1.1.12)，解压并配置本机 STDIO 服务 `alchemy_api`。
 3. 登录 [Alchemy API 密钥](https://alchemy.aiself.vip/api-access)，创建并保存一把 API 密钥。完整密钥只显示一次，请将它填在 Codex 的本机 MCP 设置内。
 4. 保存配置并重新打开 Codex 会话。请 Codex 调用 `alchemy_list_capabilities` 查看账户权限。这个调用只查询信息。
 
 ## 手动安装
 
-1. 从 [Alchemy 主站下载 ZIP](https://alchemy.aiself.vip/static/downloads/alchemy-api-mcp-v1.zip?v=1.1.11)，解压到固定用户目录。工作目录应当直接包含 `alchemy_api_mcp` 文件夹。若是自建站，使用该站的安装页和下载地址。
+1. 从 [Alchemy 主站下载 ZIP](https://alchemy.aiself.vip/static/downloads/alchemy-api-mcp-v1.zip?v=1.1.12)，解压到固定用户目录。工作目录应当直接包含 `alchemy_api_mcp` 文件夹。若是自建站，使用该站的安装页和下载地址。
 2. 在 Codex 设置中添加名为 `alchemy_api` 的本机 STDIO 服务，或编辑实际生效的 `~/.codex/config.toml`。把以下内容加入现有配置，在 `cwd` 填写解压后的绝对路径。
 
 ```toml
@@ -73,7 +73,11 @@ Codex 使用 `alchemy_get_workbench_run` 查询同一任务。V3 要同时传回
 
 V3 上传用 `alchemy_upload_asset`。通常只传 `file_path`，省略 `role` 让系统判断用途。明确指定时，从工具的 `role.enum` 中选择，例如 `product_reference` 或 `style_reference`。`general` 和 `auto` 都不是角色。收到 `v3_upload_role_invalid` 时请修正上传参数，此时没有创建素材或提交生图。
 
-查询 V3 任务时，MCP 优先读取精简状态。遇到短暂断线、响应截断或网关暂时不可用时，最多再读取同一条只读地址一次。若仍失败，查看 `read_failure` 和 `read_attempts`，用原 `job_id` 调用 `alchemy_get_generation`，或用原 `project_id` 和 `run_id` 调用 `alchemy_get_workbench_run`。只有提交凭据时用原来的 `selection_id` 找回。查询失败无法证明生图失败，请勿重提交。
+从 1.1.12 起，V1、V2、V3 和 Lab 的原任务和回执查询支持压缩传输。遇到短暂断线、响应截断或网关暂时不可用时，MCP 会在原超时预算内换连接，最多再读同一条只读地址一次。该机制不重发生成、续跑或取消请求。V3 仍优先读取精简状态。
+
+若查询仍失败，查看 `read_failure` 和 `read_attempts`，用原编号重复原查询。V3 可用原 `job_id` 调用 `alchemy_get_generation`，或用原 `project_id` 和 `run_id` 调用 `alchemy_get_workbench_run`。只有提交凭据时用原来的 `selection_id` 找回。旧版客户端若提示读取超时，也请只查询原任务，不要重提交。
+
+Lab 历史列表的 `session_id` 可直接用于 `alchemy_lab_get_session`，也可以作为 `alchemy_get_workbench_run` 的 `run_id`。服务端仍接受保存过的 `ses_lab_…`，统一返回 `lab_…`。旧版工作台若提示编号不匹配，重新读取历史列表，使用返回的会话编号。
 
 排查时记录 `read_stage` 和可用的 `request_id`。若在接收正文时中断，可对比 `received_bytes` 和 `expected_bytes`。有 `retry_after_seconds` 时请等够指定秒数再查。无需分享密钥或图片内容。
 

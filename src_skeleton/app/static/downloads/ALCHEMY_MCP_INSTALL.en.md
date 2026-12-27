@@ -7,13 +7,13 @@ Your Alchemy API key determines which tools are available across V1, V2, V3, and
 ## Set up with Codex
 
 1. Open [Alchemy MCP setup](https://alchemy.aiself.vip/mcp-download), select English if needed, and choose **Copy Codex setup instructions**. Paste them into a Codex chat. You can also copy the instructions from **Open Platform** when you create a key.
-2. Codex can read this guide, download and extract the [ZIP package](https://alchemy.aiself.vip/static/downloads/alchemy-api-mcp-v1.zip?v=1.1.11), and configure the local STDIO server `alchemy_api`.
+2. Codex can read this guide, download and extract the [ZIP package](https://alchemy.aiself.vip/static/downloads/alchemy-api-mcp-v1.zip?v=1.1.12), and configure the local STDIO server `alchemy_api`.
 3. Sign in to [Alchemy API keys](https://alchemy.aiself.vip/api-access) and create an API key. Alchemy shows the full key once. Enter it in your local Codex MCP settings.
 4. Save the settings and open a new Codex chat. Ask Codex to run `alchemy_list_capabilities` to verify access. This check is read-only.
 
 ## Manual setup
 
-1. [Download the ZIP](https://alchemy.aiself.vip/static/downloads/alchemy-api-mcp-v1.zip?v=1.1.11) and extract it into a permanent folder. The working directory should directly contain the `alchemy_api_mcp` folder. For a self-hosted deployment, use its setup page and download URL.
+1. [Download the ZIP](https://alchemy.aiself.vip/static/downloads/alchemy-api-mcp-v1.zip?v=1.1.12) and extract it into a permanent folder. The working directory should directly contain the `alchemy_api_mcp` folder. For a self-hosted deployment, use its setup page and download URL.
 2. Add a local STDIO server named `alchemy_api` in Codex settings, or add the following to the active `~/.codex/config.toml`. Set `cwd` to the absolute path to the extracted folder.
 
 ```toml
@@ -75,7 +75,11 @@ Try telling Codex “Use image one as the menu. Keep every item paired with its 
 
 For V3, call `alchemy_upload_asset` with just `file_path` to let Alchemy determine the reference role. For an explicit role, choose a value in the tool's `role.enum`, such as `product_reference` or `style_reference`. Avoid `general` and `auto`. If you get `v3_upload_role_invalid`, fix the upload arguments. No asset or generation was created.
 
-The MCP requests a compact V3 status. After a transient disconnect, incomplete transfer or temporary gateway outage, it may repeat the same read-only lookup once. If it still fails, check `read_failure` and `read_attempts`. Use `alchemy_get_generation` with the original `job_id`, or `alchemy_get_workbench_run` with the original `project_id` and `run_id`. If you have only the submission receipt, recover it with the original `selection_id`. A failed lookup tells you nothing about generation success. Do not resubmit.
+Starting with 1.1.12, the MCP accepts compressed task and receipt responses for V1, V2, V3 and Lab. After a transient disconnect, incomplete transfer or temporary gateway outage, it may repeat the same read-only lookup once on a fresh connection within the original timeout. This mechanism never resends generation, resume or cancellation requests. V3 still requests compact status first.
+
+If the lookup still fails, check `read_failure` and `read_attempts`, then repeat the lookup with the original identifiers. For V3, use `alchemy_get_generation` with the original `job_id`, or `alchemy_get_workbench_run` with the original `project_id` and `run_id`. If you have only the submission receipt, recover it with the original `selection_id`. On older clients, repeat only the lookup after a read timeout. Do not resubmit.
+
+Pass the Lab history item's `session_id` directly to `alchemy_lab_get_session` or use it as `run_id` for `alchemy_get_workbench_run`. The server accepts saved `ses_lab_…` identifiers and returns the canonical `lab_…` identifier. If an older workbench reports an ID mismatch, refresh the history list and use the session ID it returns.
 
 For support, record `read_stage` and the `request_id` if present. If the transfer stopped during the body, compare `received_bytes` and `expected_bytes` when available. Wait for `retry_after_seconds` before another lookup when provided. Keep keys and image contents private.
 

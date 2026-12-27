@@ -20,7 +20,7 @@ from urllib.parse import urlencode, urlsplit
 from uuid import uuid4
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
-from .mcp_http import CATALOG_POOL, request_json
+from .mcp_http import CATALOG_POOL, TASK_POOL, request_json
 
 if __package__ == "alchemy_api_mcp":
     from .alchemy_settlement import with_settlement
@@ -258,11 +258,10 @@ class VersionedToolError(ValueError):
                                      "output_id and rendition=original. Do not generate again.")
         elif self.http_status == 401:
             result["instruction"] = "Use a valid Alchemy API key or existing account session."
-        elif "retry_after_seconds" in self.context:
-            result["instruction"] = "Wait retry_after_seconds, then use alchemy_get_workbench_run with the same identifiers."
-        elif self.context.get("read_failure") and self.context["read_failure"] != "http_error":
-            result["instruction"] = ("Retry alchemy_get_workbench_run with the original project_id and run_id "
-                                     "or the original selection_id. Do not submit a new generation.")
+        elif "retry_after_seconds" in self.context or self.context.get("read_failure") not in (None, "http_error"):
+            wait = "Wait retry_after_seconds, then " if "retry_after_seconds" in self.context else ""
+            tool = self.context.get("read_tool", "alchemy_get_workbench_run")
+            result["instruction"] = f"{wait}Repeat {tool} with the same identifiers. Do not submit a new generation."
         return result
 
 
@@ -372,6 +371,7 @@ class VersionedTools:
         self._token = session_token
         self._opener = opener or build_opener(ProxyHandler({}), _NoRedirect())
         self._catalog_opener = opener or CATALOG_POOL
+        self._task_opener = opener or TASK_POOL
         self._output_directory = output_directory
 
     @classmethod
@@ -387,7 +387,8 @@ class VersionedTools:
             request.add_header("Idempotency-Key", submission_id)
         return request_json(self._opener, request, timeout=timeout, limit=MAX_RESPONSE_BYTES,
                             error_type=VersionedToolError, token=self._token,
-                            invalid_code="product_api_unavailable", catalog_opener=self._catalog_opener)
+                            invalid_code="product_api_unavailable", catalog_opener=self._catalog_opener,
+                            task_opener=self._task_opener)
 
     def _read_workbench_image(self, args: dict[str, Any]) -> dict[str, Any]:
         if args.get("rendition") == "both":
@@ -979,6 +980,10 @@ class VersionedTools:
             raise VersionedToolError("versioned_tool_unknown")
         _validate(arguments, schema)
         args = dict(arguments)
+        if name == "alchemy_lab_get_session" or (name == "alchemy_get_workbench_run" and args.get("product") == "lab"):
+            field = "session_id" if name == "alchemy_lab_get_session" else "run_id"
+            if re.fullmatch(r"ses_lab_[A-Za-z0-9_-]+", args.get(field, "")):
+                args[field] = args[field].removeprefix("ses_")
         v1_key = args.get("selection_id", "").lower() if name.startswith("alchemy_v1_") else ""
         if args.get("size") and args.get("aspect_ratio"):
             raise VersionedToolError("ambiguous_canvas_request")
@@ -1053,6 +1058,8 @@ class VersionedTools:
                     result = self._submit_with_receipt("v2", "/api/v2/creative/runs", body, None)
             elif name == "alchemy_v2_get_creative_run":
                 result = self._read_v2_run(args["run_id"])
+                if result.get("run_id") != args["run_id"]:
+                    raise VersionedToolError("workbench_run_id_mismatch")
             elif name == "alchemy_v2_upload_asset":
                 result = self._upload(path="/api/v2/uploads", args=args)
             elif name == "alchemy_v2_create_image_job":
@@ -1068,6 +1075,8 @@ class VersionedTools:
                 result = self._submit_with_receipt("v2", "/api/v2/image/jobs", body, args.get("selection_id"))
             elif name == "alchemy_v2_get_image_job":
                 result = self._request("GET", f"/api/v2/image/jobs/{args['job_id']}")
+                if result.get("job_id") != args["job_id"]:
+                    raise VersionedToolError("workbench_run_id_mismatch")
             elif name == "alchemy_v2_list_history":
                 result = self._request("GET", "/api/v2/image/history?" + urlencode({key: args[key] for key in ("limit", "offset") if key in args}))
             elif name == "alchemy_v2_search_cases":
@@ -1097,6 +1106,11 @@ class VersionedTools:
                 resource = ("submissions/" + args["selection_id"].lower() if "selection_id" in args
                             else "sessions/" + args["session_id"])
                 result = self._request("GET", "/api/lab/rare-style-explorer/" + resource)
+                if "session_id" in args:
+                    session, board = result.get("session"), result.get("board", {})
+                    if (not isinstance(session, dict) or session.get("id") != args["session_id"]
+                            or not isinstance(board, dict) or board.get("session_id") not in (None, args["session_id"])):
+                        raise VersionedToolError("workbench_run_id_mismatch")
             elif name == "alchemy_lab_list_history":
                 query = {"limit": args.get("limit", 50)}
                 if "offset" in args:
@@ -1108,8 +1122,13 @@ class VersionedTools:
                 self._receipt_id(result.get("id"))
                 result = {**result, "selection_id": v1_key}
         except VersionedToolError as exc:
-            if name == "alchemy_get_workbench_run" and args["product"] == "v3":
-                exc.context.update(product="v3", **{k: args[k] for k in ("project_id", "selection_id") if k in args})
+            if "read_failure" in exc.context and (name == "alchemy_get_workbench_run"
+                    or re.fullmatch(r"alchemy_(?:v1|v2|lab)_(?:get|list)_\w+", name)):
+                exc.context["read_tool"] = name
+            if name == "alchemy_get_workbench_run":
+                exc.context.update(product=args["product"], **{k: args[k] for k in ("project_id", "selection_id") if k in args})
+            elif name == "alchemy_lab_get_session" and "selection_id" in args:
+                exc.context.update(product="lab", selection_id=args["selection_id"])
             if v1_key:
                 field = "session_selection_id" if name == "alchemy_v1_create_session" else "selection_id"
                 exc.context.update(product="v1", **{field:v1_key})

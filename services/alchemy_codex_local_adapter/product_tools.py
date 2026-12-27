@@ -13,7 +13,7 @@ from typing import Any
 from urllib.parse import urlencode, urlsplit
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
-from .mcp_http import request_json
+from .mcp_http import TASK_POOL, request_json
 
 if __package__ == "alchemy_api_mcp":
     from .alchemy_settlement import with_settlement
@@ -133,6 +133,7 @@ class ProductTools:
             raise ProductToolError("product_session_required")
         self.base_url, self._token = base_url.rstrip("/"), session_token
         self._opener = opener or build_opener(ProxyHandler({}), _NoRedirect())
+        self._task_opener = opener or TASK_POOL
 
     @classmethod
     def from_environment(cls) -> ProductTools:
@@ -150,7 +151,7 @@ class ProductTools:
             request.add_header("Idempotency-Key", submission_id)
         return request_json(self._opener, request, timeout=30, limit=MAX_RESPONSE_BYTES,
                             error_type=ProductToolError, token=self._token,
-                            invalid_code="product_api_response_invalid")
+                            invalid_code="product_api_response_invalid", task_opener=self._task_opener)
 
     def call(self, name: str, arguments: Any) -> dict:
         schema = next((s["inputSchema"] for s in PRODUCT_TOOL_SCHEMAS if s["name"] == name), None)

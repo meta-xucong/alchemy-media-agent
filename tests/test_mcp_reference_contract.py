@@ -270,7 +270,7 @@ def test_direct_v2_transport_loss_follows_original_with_get_only(tool, arguments
 
 def test_direct_v2_unavailable_receipt_preserves_original_key_and_does_not_repost():
     opener = Mock()
-    opener.open.side_effect = [TimeoutError(), TimeoutError()]
+    opener.open.side_effect = [TimeoutError(), TimeoutError(), TimeoutError()]
     client = VersionedTools("https://offline.invalid", "fixture", opener=opener)
     with pytest.raises(VersionedToolError) as exc:
         client.call("alchemy_v2_create_creative_run", {"user_prompt": PROMPT})
@@ -278,9 +278,10 @@ def test_direct_v2_unavailable_receipt_preserves_original_key_and_does_not_repos
     assert error["outcome_unknown"] and not error["automatic_retry"]
     key = error["selection_id"]
     assert UUID(key).version == 4
-    first, lookup = [entry.args[0] for entry in opener.open.call_args_list]
+    first, lookup, again = [entry.args[0] for entry in opener.open.call_args_list]
     assert first.get_header("Idempotency-key") == key
     assert lookup.get_method() == "GET" and lookup.full_url.endswith("/creative/submissions/" + key)
+    assert again.get_method() == "GET" and again.full_url == lookup.full_url
 
 
 @pytest.mark.parametrize("reply", [{"job_id":"other"}, {"run_id":"one", "job_id":"two"}])

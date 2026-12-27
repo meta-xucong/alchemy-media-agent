@@ -9,6 +9,7 @@ import socket
 import ssl
 import threading
 import time
+import zlib
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 
@@ -17,7 +18,12 @@ from urllib.parse import urlsplit
 # explicitly passive lookups may repeat, never another step of the workflow.
 _ID = r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}"
 _PASSIVE = re.compile(
-    rf"/api/v3/creative-agent/(?:jobs/{_ID}\?read_only=true(?:&view=compact)?"
+    rf"/v1/(?:image/jobs/{_ID}\?read_only=true|session-submissions/{_ID}|sessions/{_ID}/image-submissions/{_ID})"
+    rf"|/api/v2/(?:creative/runs/{_ID}(?:\?view=(?:compact|full))?|creative/submissions/{_ID}|image/jobs/{_ID})"
+    rf"|/api/lab/rare-style-explorer/(?:sessions|submissions)/{_ID}"
+    r"|/(?:v1/image|api/v2/image|api/lab(?:/rare-style-explorer)?)/history"
+    r"(?:\?(?:limit=[0-9]+(?:&offset=[0-9]+)?|offset=[0-9]+))?"
+    rf"|/api/v3/creative-agent/(?:jobs/{_ID}\?read_only=true(?:&view=compact)?"
     rf"|projects/{_ID}\?read_only=true|project-submissions/{_ID}"
     rf"|projects/{_ID}/(?:job-submissions|planning-operations)/{_ID}"
     rf"|jobs/{_ID}/export\?include_review=true)"
@@ -28,15 +34,13 @@ CASE_SEARCH = "/api/v2/prompt-cases/search"
 # A lost grid response can go into multi-second TCP backoff after HTTP 200.
 # Limit consecutive silence, not the duration of a progressing download.
 _FIRST_GRID_IDLE_SECONDS = 3.0
+_FIRST_TASK_IDLE_SECONDS = 5.0
 
 
-class _CatalogPool:
-    """Lease connections exclusively across short-lived tool instances.
-
-    Only the serial catalog reader and its two grid workers use this pool.
-    A broken read is never retried by the pool itself.
-    """
-    def __init__(self):
+class _ReadPool:
+    """Lease connections by origin and credential. Only the caller can retry."""
+    def __init__(self, *, tasks=False):
+        self.tasks = tasks
         self.lock = threading.Lock()
         self.idle = []
 
@@ -59,7 +63,10 @@ class _CatalogPool:
         url = urlsplit(request.full_url)
         key = (url.scheme, url.netloc, sha256(request.get_header("Authorization").encode()).digest())
         deadline = time.monotonic() + timeout
-        conn = self._take(key, timeout, fresh)
+        # A lost response can stall before the first header, too. Apply the same
+        # inactivity guard to connect, headers and body, even on a reused socket.
+        idle = min(timeout, _FIRST_TASK_IDLE_SECONDS) if self.tasks and not fresh else timeout
+        conn = self._take(key, idle, fresh)
         timer = None
         reuse = False
         try:
@@ -67,7 +74,7 @@ class _CatalogPool:
                 conn.connect()
             sock = conn.sock
             remaining = max(.001, deadline - time.monotonic())
-            sock.settimeout(remaining)
+            sock.settimeout(min(idle, remaining))
 
             # Socket timeouts alone reset for every chunk. Bound slow streams too.
             def expire():
@@ -81,9 +88,14 @@ class _CatalogPool:
             timer.start()
             conn.request(request.get_method(), request.selector, request.data, dict(request.header_items()))
             with conn.getresponse() as response:
-                if response.status != 200:
+                if response.status != 200 and not (self.tasks and 200 <= response.status < 300):
+                    try:
+                        detail = response.read(65536)
+                    except (OSError, HTTPException):
+                        # A broken error body must not turn a known 401/429 into a transport retry.
+                        detail = b""
                     raise HTTPError(request.full_url, response.status, response.reason,
-                                    response.headers, BytesIO(response.read(65536)))
+                                    response.headers, BytesIO(detail))
                 if grid and not fresh:
                     sock.settimeout(min(_FIRST_GRID_IDLE_SECONDS, max(.1, deadline - time.monotonic())))
                 yield response
@@ -101,13 +113,16 @@ class _CatalogPool:
                 conn.close()
 
 
-CATALOG_POOL = _CatalogPool()
+CATALOG_POOL = _ReadPool()
+TASK_POOL = _ReadPool(tasks=True)
 
 
 def _http_error(exc, error_type, write, token):
     code = "product_api_http_error"
     try:
-        body = json.loads(exc.read(65536).decode("utf-8"))
+        encoding = (exc.headers or {}).get("Content-Encoding", "identity").strip().lower()
+        raw = _decode_json_body(exc.read(65536), encoding, 65536)
+        body = json.loads(raw.decode("utf-8"))
         detail = body.get("detail", body) if isinstance(body, dict) else {}
         original = detail.get("code", detail.get("error_code")) if isinstance(detail, dict) else None
         if isinstance(original, str) and re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{0,95}", original) and token not in original:
@@ -144,13 +159,18 @@ def _read_context(headers, token):
     return facts
 
 
-def request_json(opener, request, *, timeout, limit, error_type, token, invalid_code, catalog_opener=None):
+def request_json(opener, request, *, timeout, limit, error_type, token, invalid_code, catalog_opener=None,
+                 task_opener=None):
     url = urlsplit(request.full_url)
     resource = url.path + ("?" + url.query if url.query else "")
     search = (catalog_opener is not None and request.get_method() == "POST" and resource == CASE_SEARCH
               and not request.has_header("Idempotency-key"))
     write = request.get_method() != "GET" and not search
-    passive = not write and request.data is None and _PASSIVE.fullmatch(resource) is not None
+    passive = (request.get_method() == "GET" and request.data is None
+               and not request.has_header("Idempotency-key") and _PASSIVE.fullmatch(resource) is not None)
+    if passive:
+        request.add_header("Accept-Encoding", "gzip")
+        opener = task_opener or opener
     return _request(catalog_opener if search else opener, request, timeout=timeout, limit=limit,
                     error_type=error_type, token=token, invalid_code=invalid_code, write=write,
                     passive=passive or search, catalog=search, grid=False)
@@ -165,6 +185,24 @@ def read_grid(opener, request, *, limit, error_type, token):
                     invalid_code="workbench_thumbnail_invalid", write=False, passive=True, catalog=True, grid=True)
 
 
+def _decode_json_body(raw, encoding, limit):
+    if encoding in ("", "identity"):
+        return raw
+    if encoding != "gzip":
+        raise ValueError("unsupported response encoding")
+    # Bound the decoded size too. A complete JSON prefix without its gzip trailer is not a receipt.
+    decoder = zlib.decompressobj(16 + zlib.MAX_WBITS)
+    try:
+        data = decoder.decompress(raw, limit + 1)
+    except zlib.error:
+        raise ValueError("invalid gzip data") from None
+    if len(data) > limit or decoder.unused_data:
+        raise ValueError("invalid response size or trailing data")
+    if not decoder.eof:
+        raise IncompleteRead(b"")
+    return data
+
+
 def _request(opener, request, *, timeout, limit, error_type, token, invalid_code, write, passive, catalog, grid):
     if catalog:
         timeout = min(timeout, 18)  # keep both attempts inside the host's 25 s RPC
@@ -177,7 +215,7 @@ def _request(opener, request, *, timeout, limit, error_type, token, invalid_code
         retry = False
         stage, facts = "connect_or_headers", {}
         try:
-            options = {"fresh": attempt > 1, "grid": grid} if opener is CATALOG_POOL else {}
+            options = {"fresh": attempt > 1, "grid": grid} if isinstance(opener, _ReadPool) else {}
             with opener.open(request, timeout=seconds, **options) as response:
                 headers = getattr(response, "headers", None) or {}
                 if passive:
@@ -196,6 +234,9 @@ def _request(opener, request, *, timeout, limit, error_type, token, invalid_code
                     raise IncompleteRead(b"")
                 if grid:
                     return headers.get_content_type(), raw
+                if passive and not catalog:
+                    encoding = headers.get("Content-Encoding", "identity").strip().lower()
+                    raw = _decode_json_body(raw, encoding, limit)
             stage = "decode"
             result = json.loads(raw.decode("utf-8"))
             if not isinstance(result, dict):
