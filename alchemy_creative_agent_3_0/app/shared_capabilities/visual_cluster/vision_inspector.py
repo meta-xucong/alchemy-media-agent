@@ -46,6 +46,7 @@ from .vision_provider import (
     active_review_contract,
     inspection_reference_paths,
     review_feedback_contract,
+    review_timeout_seconds as _vision_provider_timeout_seconds,
     signed_output_direction,
 )
 from .identity_metric import create_default_identity_metric_provider
@@ -360,19 +361,6 @@ MANUAL_REVIEW_ISSUE_CODES = {
 }
 
 
-def _vision_provider_timeout_seconds(metadata: dict[str, Any]) -> float:
-    raw = metadata.get("vision_inspection_timeout_seconds")
-    if raw is None and str(metadata.get("professional_anchor_capture_scope") or "") == "character_card_face_identity":
-        raw = os.getenv("V3_CHARACTER_CARD_VISION_TIMEOUT_SECONDS")
-    if raw is None:
-        raw = os.getenv("V3_VISION_INSPECTION_TIMEOUT_SECONDS", "300")
-    try:
-        value = float(raw)
-    except (TypeError, ValueError):
-        value = 300.0
-    return max(0.05, min(300.0, value))
-
-
 class VisionInspectionTimeoutError(TimeoutError):
     """Timeout outcome that records whether its provider worker has stopped."""
 
@@ -576,10 +564,9 @@ class VisionOutputInspector:
         provider = self._provider()
         if provider is None or not provider.available(force=True):
             return self._manual_report(resolution, "vision_provider_unavailable", metadata, mode=mode)
-        timeout_seconds = _vision_provider_timeout_seconds(metadata)
-        provider_request_timeout_seconds = timeout_seconds
-        provider_attempts = max(1, int(getattr(provider, "max_request_attempts", 1) or 1))
-        chain_timeout_seconds = min(300.0 * provider_attempts, timeout_seconds * provider_attempts)
+        timeout_seconds = _vision_provider_timeout_seconds(
+            metadata, provider.timeout_seconds if isinstance(provider, OpenAIVisionInspectionProvider) else None,
+        )
         try:
             # One provider call per inspection. Batch recovery is restricted
             # to confirmed HTTP outages after peer inspections finish.
@@ -587,8 +574,8 @@ class VisionOutputInspector:
                 provider,
                 resolution,
                 metadata=dict(metadata),
-                timeout_seconds=chain_timeout_seconds,
-                provider_request_timeout_seconds=provider_request_timeout_seconds,
+                timeout_seconds=timeout_seconds,
+                provider_request_timeout_seconds=timeout_seconds,
             )
         except TimeoutError as exc:
             return self._manual_report(
@@ -599,8 +586,8 @@ class VisionOutputInspector:
                 evidence_extra={
                     "provider_error": str(exc)[:240],
                     "provider_review_attempts": 1,
-                    "provider_timeout_seconds": chain_timeout_seconds,
-                    "provider_request_timeout_seconds": provider_request_timeout_seconds,
+                    "provider_timeout_seconds": timeout_seconds,
+                    "provider_request_timeout_seconds": timeout_seconds,
                     **_vision_route_evidence(exc),
                     "provider_timeout_recovery_attempted": False,
                     "provider_timeout_recovery_succeeded": False,

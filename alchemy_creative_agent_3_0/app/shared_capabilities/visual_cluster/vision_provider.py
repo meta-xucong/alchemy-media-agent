@@ -4,11 +4,14 @@ from __future__ import annotations
 
 import document_copy as dc
 
+import asyncio
 import base64
+from concurrent.futures import ThreadPoolExecutor
 from copy import copy
 import hashlib
 from io import BytesIO
 import json
+import math
 import os
 from pathlib import Path
 import time
@@ -155,12 +158,35 @@ class VisionInspectionProvider(Protocol):
         """Inspect a generated output and return a provider-neutral payload."""
 
 
+_DEFAULT_REVIEW_SECONDS = 90.0
+
+
+def review_timeout_seconds(metadata: dict[str, Any], configured: float | None = None) -> float:
+    """One budget per reviewed output. Explicit job/resume limits still take precedence."""
+    raw = metadata.get("_inner_timeout_seconds")
+    if raw is None:
+        raw = metadata.get("vision_inspection_timeout_seconds")
+    if raw is None and metadata.get("professional_anchor_capture_scope") == "character_card_face_identity":
+        raw = os.getenv("V3_CHARACTER_CARD_VISION_TIMEOUT_SECONDS")
+    if raw is None:
+        raw = configured
+    try:
+        if raw is None:
+            # Older deployments use 120/300s HTTP timeouts. Respect a tighter
+            # transport ceiling, without inheriting the old long wait.
+            raw = min(_DEFAULT_REVIEW_SECONDS, float(os.getenv("V3_VISION_INSPECTION_TIMEOUT_SECONDS", "90")))
+        value = float(raw)
+    except (TypeError, ValueError, OverflowError):
+        return _DEFAULT_REVIEW_SECONDS
+    return max(.05, min(300., value)) if math.isfinite(value) else _DEFAULT_REVIEW_SECONDS
+
+
 class OpenAIVisionInspectionProvider:
     """Unified-gateway multimodal reviewer with ordered model failover."""
 
     provider_name = "unified_gateway_vision"
-    max_request_attempts = 3
     _expected_input: str | None = None
+    _expires_at: float | None = None
 
     def __init__(
         self,
@@ -171,22 +197,23 @@ class OpenAIVisionInspectionProvider:
         primary_model = str(model or "").strip() or _env("V3_LLM_BRAIN_MODEL") or "claude-sonnet-5-5"
         self.model_candidates = build_v3_model_candidates(primary_model, None)
         self.model_chain = tuple(model_name for _, model_name in self.model_candidates)
-        self.max_request_attempts = len(self.model_candidates)
         self.model = self.model_chain[0]
         self.timeout_seconds = timeout_seconds
 
     def for_batch_recovery(self, receipt: dict, model: str) -> OpenAIVisionInspectionProvider | None:
         """Reopen a verified batch outage within one request budget."""
         attempts = receipt.get("model_attempts") or []
-        if (self._expected_input or not receipt.get("input_sha256") or model not in self.model_chain
+        expires_at = receipt.get("expires_at")
+        if (not isinstance(expires_at, (int, float)) or not time.time() < expires_at < math.inf
+                or self._expected_input or not receipt.get("input_sha256") or model not in self.model_chain
                 or tuple(a["model"] for a in attempts) != self.model_chain
                 or not all(a.get("outcome") == "failed" and a.get("failure_class") in
                            {"http_429", "http_502", "http_503"} for a in attempts)):
             return None
         reviewer = copy(self)
         reviewer._expected_input = receipt["input_sha256"]
-        # Peer success permits a new bounded review, never a jump to its model.
-        reviewer.max_request_attempts = 1
+        reviewer._expires_at = expires_at
+        # Peer success permits only the time left on the same ordered chain.
         return reviewer
 
     def available(self, *, force: bool = False) -> bool:
@@ -200,6 +227,26 @@ class OpenAIVisionInspectionProvider:
         *,
         metadata: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
+        def run():
+            return asyncio.run(self._inspect(resolution, dict(metadata or {})))
+
+        # The product API normally calls from its inspection pool. A synchronous
+        # adapter invoked inside an event loop must also join before releasing
+        # its slot. A timed-out future alone would leave an HTTP request running.
+        try:
+            asyncio.get_running_loop()
+        except RuntimeError:
+            return run()
+        with ThreadPoolExecutor(max_workers=1) as worker:
+            return worker.submit(run).result()
+
+    async def _inspect(self, resolution: GeneratedOutputResolution, metadata: dict[str, Any]) -> dict[str, Any]:
+        budget = self._timeout(metadata)
+        if self._expires_at is not None:
+            budget = min(budget, self._expires_at - time.time())
+        review_start = time.perf_counter()
+        deadline = review_start + budget
+        expires_at = time.time() + budget
         if not resolution.file_path:
             raise VisionInspectionProviderUnavailable("generated output file is not available")
         path = Path(resolution.file_path)
@@ -209,7 +256,6 @@ class OpenAIVisionInspectionProvider:
         base_url = self._base_url()
         if not api_key or not base_url:
             raise VisionInspectionProviderUnavailable("unified vision gateway credentials are not configured")
-        metadata = dict(metadata or {})
         prompt = _inspection_prompt(metadata)
         data_url = _image_data_url(path, resolution.mime_type)
         reference_data_urls = _inspection_reference_data_urls(metadata)
@@ -224,36 +270,45 @@ class OpenAIVisionInspectionProvider:
 
         if self._expected_input and input_digest() != self._expected_input:
             raise VisionInspectionProviderUnavailable("review inputs changed during inspection")
-        timeout = self._timeout(metadata)
-        recovery_deadline = time.perf_counter() + timeout if self._expected_input else None
         attempts: list[dict[str, Any]] = []
+        preparation_ms = int((time.perf_counter() - review_start) * 1000)
+
+        def receipt(selected: str) -> dict[str, Any]:
+            return {
+                "primary_model": self.model_chain[0],
+                "selected_model": selected,
+                "fallback_used": len(attempts) > 1,
+                "model_attempts": list(attempts),
+                "review_budget_ms": max(0, int(budget * 1000)),
+                "preparation_ms": preparation_ms,
+                "review_elapsed_ms": int((time.perf_counter() - review_start) * 1000),
+            }
+
         last_error: Exception | None = None
         for index, (protocol, model) in enumerate(self.model_candidates):
             started = time.perf_counter()
-            if recovery_deadline is not None:
-                if recovery_deadline <= started:
-                    raise TimeoutError("batch recovery deadline reached")
-                timeout = (recovery_deadline - started) / (len(self.model_candidates) - index)
+            remaining = deadline - started
+            if remaining <= 0:
+                expired = TimeoutError("vision review deadline reached")
+                expired.vision_route_receipt = receipt(attempts[-1]["model"] if attempts else "")
+                raise expired
+            # Reserve time for each remaining route. Early failures release
+            # their unused share immediately. Three full waits split 4:2:1.
+            routes = len(self.model_candidates) - index
+            timeout = remaining * (2 ** (routes - 1)) / (2 ** routes - 1)
             if protocol not in {"anthropic", "openai"}:
                 error = VisionInspectionProviderUnavailable(
                     f"vision review model {model!r} has no supported gateway protocol route"
                 )
-                _attach_vision_route_receipt(error, self.model_chain[0], model, attempts)
+                error.vision_route_receipt = receipt(model)
                 raise error
             try:
-                if protocol == "anthropic":
-                    response_text = self._inspect_with_anthropic_messages(
-                        api_key=api_key,
-                        base_url=base_url,
-                        model=model,
-                        prompt=prompt,
-                        data_url=data_url,
-                        reference_data_urls=reference_data_urls,
-                        timeout=timeout,
-                        metadata=metadata,
-                    )
-                else:
-                    response_text = self._inspect_with_chat_completions(
+                transport = (self._inspect_with_anthropic_messages if protocol == "anthropic"
+                             else self._inspect_with_chat_completions)
+                # SDK timeouts apply to individual I/O operations. Bound the
+                # whole exchange, even if the peer keeps sending partial data.
+                async with asyncio.timeout(timeout):
+                    response_text = await transport(
                         api_key=api_key,
                         base_url=base_url,
                         model=model,
@@ -268,26 +323,23 @@ class OpenAIVisionInspectionProvider:
                     {
                         "model": model,
                         "outcome": "accepted",
+                        "timeout_ms": int(timeout * 1000),
                         "elapsed_ms": int((time.perf_counter() - started) * 1000),
                     }
                 )
-                payload["_vision_route_receipt"] = {
-                    "primary_model": self.model_chain[0],
-                    "selected_model": model,
-                    "fallback_used": index > 0,
-                    "model_attempts": attempts,
-                }
+                payload["_vision_route_receipt"] = receipt(model)
                 return payload
             except VisionInspectionProviderPolicyRefusal as exc:
                 attempts.append(
                     {
                         "model": model,
                         "outcome": "refused",
+                        "timeout_ms": int(timeout * 1000),
                         "failure_class": "policy_refusal",
                         "elapsed_ms": int((time.perf_counter() - started) * 1000),
                     }
                 )
-                _attach_vision_route_receipt(exc, self.model_chain[0], model, attempts)
+                exc.vision_route_receipt = receipt(model)
                 raise
             except Exception as exc:
                 last_error = exc
@@ -295,6 +347,7 @@ class OpenAIVisionInspectionProvider:
                     {
                         "model": model,
                         "outcome": "failed",
+                        "timeout_ms": int(timeout * 1000),
                         "failure_class": _vision_failure_class(exc),
                         "elapsed_ms": int((time.perf_counter() - started) * 1000),
                     }
@@ -303,13 +356,13 @@ class OpenAIVisionInspectionProvider:
                     terminal = VisionInspectionProviderError(
                         "vision inspection gateway rejected authentication or permission"
                     )
-                    _attach_vision_route_receipt(terminal, self.model_chain[0], model, attempts)
+                    terminal.vision_route_receipt = receipt(model)
                     raise terminal from exc
                 if index + 1 >= len(self.model_chain) or not retryable(
                     exc, invalid_output=(VisionInspectionProviderMalformedJSON, json.JSONDecodeError),
                 ):
-                    _attach_vision_route_receipt(exc, self.model_chain[0], model, attempts)
                     if isinstance(exc, (TimeoutError, VisionInspectionProviderError)):
+                        exc.vision_route_receipt = receipt(model)
                         raise
                     if _is_timeout_error(exc):
                         wrapped = TimeoutError(f"vision inspection request timed out: {str(exc)[:200]}")
@@ -317,14 +370,15 @@ class OpenAIVisionInspectionProvider:
                         wrapped = VisionInspectionProviderError(
                             f"vision inspection provider failed: {str(exc)[:240]}"
                         )
-                    _attach_vision_route_receipt(wrapped, self.model_chain[0], model, attempts)
+                    wrapped.vision_route_receipt = receipt(model)
                     wrapped.vision_route_receipt["input_sha256"] = input_digest()
+                    wrapped.vision_route_receipt["expires_at"] = expires_at
                     raise wrapped from exc
         if last_error is not None:
             raise last_error
         raise VisionInspectionProviderUnavailable("no vision review model candidates configured")
 
-    def _inspect_with_anthropic_messages(
+    async def _inspect_with_anthropic_messages(
         self,
         *,
         api_key: str,
@@ -359,8 +413,8 @@ class OpenAIVisionInspectionProvider:
             "system": "Perform the requested visual review and return one JSON object only.",
             "messages": [{"role": "user", "content": content}],
         }
-        with httpx.Client(timeout=httpx.Timeout(timeout)) as client:
-            response = client.post(_anthropic_messages_url(base_url), headers=headers, json=payload)
+        async with httpx.AsyncClient(timeout=httpx.Timeout(timeout)) as client:
+            response = await client.post(_anthropic_messages_url(base_url), headers=headers, json=payload)
             response.raise_for_status()
         response_payload = response.json()
         if not isinstance(response_payload, dict):
@@ -372,7 +426,7 @@ class OpenAIVisionInspectionProvider:
             raise VisionInspectionProviderMalformedJSON("vision inspection returned empty output")
         return text
 
-    def _inspect_with_chat_completions(
+    async def _inspect_with_chat_completions(
         self,
         *,
         api_key: str,
@@ -384,30 +438,29 @@ class OpenAIVisionInspectionProvider:
         timeout: float,
         metadata: dict[str, Any],
     ) -> str:
-        from openai import OpenAI
+        from openai import AsyncOpenAI
 
-        client = OpenAI(
-            **_openai_client_kwargs(
-                api_key=api_key,
-                base_url=base_url,
-                max_retries=0,
-            )
-        )
         content = [{"type": "text", "text": prompt}]
         content.extend({"type": "image_url", "image_url": {"url": url}} for url in [data_url, *reference_data_urls])
         limit = _vision_output_token_limit(metadata)
+        options = _openai_client_kwargs(api_key=api_key, base_url=base_url, max_retries=0)
+        async with AsyncOpenAI(**options) as client:
+            if model == GPT:
+                response = await client.responses.create(
+                    timeout=timeout, **json_request(content, base_url=base_url, max_tokens=limit),
+                )
+            else:
+                response = await client.chat.completions.create(
+                    model=model, messages=[{"role": "user", "content": content}],
+                    response_format={"type": "json_object"}, timeout=timeout, max_tokens=limit,
+                )
         if model == GPT:
-            response = client.responses.create(timeout=timeout, **json_request(content, base_url=base_url, max_tokens=limit))
             try:
                 return response_text(response.model_dump())
             except PermissionError as exc:
                 raise VisionInspectionProviderPolicyRefusal("vision inspection model refused the request") from exc
             except ValueError as exc:
                 raise VisionInspectionProviderMalformedJSON("vision inspection returned no complete message") from exc
-        response = client.chat.completions.create(
-            model=model, messages=[{"role": "user", "content": content}],
-            response_format={"type": "json_object"}, timeout=timeout, max_tokens=limit,
-        )
         if not getattr(response, "choices", None) or not getattr(response.choices[0], "message", None):
             raise VisionInspectionProviderMalformedJSON("vision inspection returned no message")
         choice = response.choices[0]
@@ -430,20 +483,7 @@ class OpenAIVisionInspectionProvider:
         return self.model_chain[0]
 
     def _timeout(self, metadata: dict[str, Any] | None = None) -> float:
-        metadata = metadata or {}
-        # Match the SDK request to the inspector's bounded per-request budget.
-        raw_timeout = metadata.get("_inner_timeout_seconds")
-        if raw_timeout is None:
-            raw_timeout = metadata.get("vision_inspection_timeout_seconds")
-        if raw_timeout is None:
-            raw_timeout = self.timeout_seconds
-        if raw_timeout is None:
-            raw_timeout = os.getenv("V3_VISION_INSPECTION_TIMEOUT_SECONDS", "300")
-        try:
-            timeout = float(raw_timeout)
-        except (TypeError, ValueError):
-            timeout = 300.0
-        return max(0.05, min(300.0, timeout))
+        return review_timeout_seconds(metadata or {}, self.timeout_seconds)
 
 
 def _is_timeout_error(exc: Exception) -> bool:
@@ -494,27 +534,6 @@ def _vision_failure_class(exc: Exception) -> str:
     if isinstance(status, int):
         return f"http_{status}"
     return "provider_error"
-
-
-def _attach_vision_route_receipt(
-    error: Exception,
-    primary_model: str,
-    selected_model: str,
-    attempts: list[dict[str, Any]],
-) -> None:
-    try:
-        setattr(
-            error,
-            "vision_route_receipt",
-            {
-                "primary_model": primary_model,
-                "selected_model": selected_model,
-                "fallback_used": selected_model != primary_model,
-                "model_attempts": list(attempts),
-            },
-        )
-    except Exception:
-        pass
 
 
 def _anthropic_messages_url(base_url: str) -> str:

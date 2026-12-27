@@ -15,16 +15,21 @@ from .contracts import GeneratedOutputResolution
 from .review_evidence import _normalize_integrity_digest
 
 
-_NUMBERS = dict(zip("二三四五六七八九", range(2, 10)), 两=2)
+_NUMBERS = dict(zip("二三四五六七八九", range(2, 10)))
+_NUMBERS["两"] = 2
 _NUMBERS.update(zip("two three four five six seven eight nine".split(), range(2, 10)))
 _VIEWS = re.compile(
-    r"(?<!\d)([2-9二两三四五六七八九])\s*(?:视图|个?(?:不同|独立|不同的)(?:角度|视角|视图))"
-    r"|\b(two|three|four|five|six|seven|eight|nine|[2-9])(?:[- ]view\b|\s+(?:distinct|different)\s+views\b)",
+    r"(?<![\d十])([2-9二两三四五六七八九])\s*(?:视图|个?(?:不同|独立)的?(?:角度|视角|视图))"
+    r"|\b(two|three|four|five|six|seven|eight|nine|[2-9])(?:[- ]view\b|\s+(?:distinct|different)\s+(?:views|angles)\b)",
     re.I,
 )
+_SOURCE_OR_NEGATION = re.compile(
+    r"(?:不要|不需要|无需|不做|不用|避免|参考|上传的|给出的)[^，。；、,\n]{0,10}$"
+    r"|\b(?:not|no|without|avoid|from|using|uploaded)(?:\s+[\w-]+){0,3}\s*$", re.I,
+)
 _AMBIGUOUS = re.compile(
-    r"不要|不需要|无需|不做|不用|仅[供作]?参考|允许重复|可以重复|同一视角|分别出图|每张一个|"
-    r"\b(?:not|no|without|optional|reference only|same angle|separate (?:images|files)|one per)\b",
+    r"仅[供作]?参考|允许重复|可以重复|同一视角|分别出图|每张一个|"
+    r"\b(?:optional|reference only|same angle|separate (?:images|files)|one per)\b",
     re.I,
 )
 
@@ -33,7 +38,13 @@ def _request(text: str) -> tuple[int, str] | None:
     matches = list(_VIEWS.finditer(text))
     if not matches or _AMBIGUOUS.search(text):
         return None
-    counts = {int(_NUMBERS.get(word, word)) for m in matches for word in [(m[1] or m[2]).lower()]}
+    counts = set()
+    for match in matches:
+        if (_SOURCE_OR_NEGATION.search(text[:match.start()])
+                or re.match(r"\s*(?:参考|素材|模板|reference\b|optional\b)", text[match.end():], re.I)):
+            return None
+        word = (match[1] or match[2]).lower()
+        counts.add(int(_NUMBERS.get(word, word)))
     return (counts.pop(), matches[0][0]) if len(counts) == 1 else None
 
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextlib import nullcontext
 import threading
 import time
 from types import SimpleNamespace
@@ -23,7 +24,7 @@ from alchemy_creative_agent_3_0.app.shared_capabilities.visual_cluster.vision_pr
 def test_provider_consumes_inner_timeout_budget(monkeypatch):
     monkeypatch.delenv("V3_VISION_INSPECTION_TIMEOUT_SECONDS", raising=False)
     provider = OpenAIVisionInspectionProvider()
-    assert provider._timeout({}) == 300
+    assert provider._timeout({}) == 90
     assert provider._timeout({
         "_inner_timeout_seconds": 0.5,
         "vision_inspection_timeout_seconds": 90,
@@ -74,7 +75,7 @@ def test_provider_preserves_sdk_timeout_as_timeout_error(tmp_path, monkeypatch):
     image_path.write_bytes(b"not-decoded-by-the-fake-provider")
 
     class _Responses:
-        def create(self, **kwargs):
+        async def create(self, **kwargs):
             assert kwargs["model"] == "gpt-6.3-astra"
             raise RuntimeError("Request timed out.")
 
@@ -82,7 +83,8 @@ def test_provider_preserves_sdk_timeout_as_timeout_error(tmp_path, monkeypatch):
         def __init__(self, **_kwargs):
             self.responses = _Responses()
 
-    monkeypatch.setitem(__import__("sys").modules, "openai", SimpleNamespace(OpenAI=_OpenAI))
+    monkeypatch.setitem(__import__("sys").modules, "openai",
+                        SimpleNamespace(AsyncOpenAI=lambda **kw: nullcontext(_OpenAI(**kw))))
     monkeypatch.setenv("V3_VISION_INSPECTION_ENABLED", "true")
     monkeypatch.setenv("LLM_GATEWAY_API_KEY", "test-key")
     monkeypatch.setenv("LLM_GATEWAY_BASE_URL", "https://vision.example/v1")

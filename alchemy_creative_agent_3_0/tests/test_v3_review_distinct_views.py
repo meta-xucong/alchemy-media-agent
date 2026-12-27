@@ -60,9 +60,9 @@ def _inspect(resolution, goal, *, signed=None, confidence=.94, status="warning",
 
 
 @pytest.mark.parametrize("shape,goal,count", [
-    ("boot", "做成左右正面的三视图形式。", 3),
+    ("boot", "做成左右正面的三视图形式，不要文字。", 3),
     ("arrow", "A single sheet showing two distinct views of the marker.", 2),
-    ("bird", "Make a three-view turnaround on one page.", 3),
+    ("bird", "Make a three-view turnaround on one page without text.", 3),
 ])
 def test_duplicate_is_not_a_distinct_view_despite_a_positive_summary(tmp_path, shape, goal, count):
     output = _sheet(tmp_path, shape, count=count, vertical=shape == "arrow")
@@ -81,6 +81,11 @@ def test_duplicate_is_not_a_distinct_view_despite_a_positive_summary(tmp_path, s
 @pytest.mark.parametrize("goal,options", [
     ("同一个角度重复三次，只改配色。", {}),
     ("不要三视图，保留同一视角。", {}),
+    ("不要用三视图。", {}),
+    ("No three-view sheet.", {}),
+    ("Make a poster from the three-view reference.", {}),
+    ("参考这张三视图，画一个新角度。", {}),
+    ("Do not make a three-view sheet.", {}),
     ("三视图仅作参考，允许重复。", {}),
     ("做一张图，三视图仅作参考。", {}),
     ("做两张图，每张一个不同角度。", {}),

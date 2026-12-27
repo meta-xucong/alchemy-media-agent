@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import base64
+from contextlib import nullcontext
 from io import BytesIO
 from pathlib import Path
 import sys
@@ -80,11 +81,11 @@ def test_openai_vision_provider_uses_review_timeout_for_upstream_request(
 
     captured: dict[str, object] = {}
 
-    def _claude_unavailable(self, **kwargs):  # noqa: ANN001, ANN003
+    async def _claude_unavailable(self, **kwargs):  # noqa: ANN001, ANN003
         raise RuntimeError("Claude model unavailable")
 
     class _Responses:
-        def create(self, **kwargs):
+        async def create(self, **kwargs):
             captured.update(kwargs)
             return SimpleNamespace(model_dump=lambda: {
                 "status": "completed",
@@ -95,7 +96,7 @@ def test_openai_vision_provider_uses_review_timeout_for_upstream_request(
         def __init__(self, **kwargs):
             self.responses = _Responses()
 
-    monkeypatch.setitem(sys.modules, "openai", SimpleNamespace(OpenAI=_OpenAI))
+    monkeypatch.setitem(sys.modules, "openai", SimpleNamespace(AsyncOpenAI=lambda **kw: nullcontext(_OpenAI(**kw))))
     monkeypatch.setenv("V3_VISION_INSPECTION_ENABLED", "true")
     monkeypatch.setenv("LLM_GATEWAY_API_KEY", "test-key")
     monkeypatch.setenv("LLM_GATEWAY_BASE_URL", "https://vision.example/v1")
@@ -120,5 +121,5 @@ def test_openai_vision_provider_uses_review_timeout_for_upstream_request(
     )
 
     assert payload["status"] == "pass"
-    assert captured["timeout"] == 180
+    assert 100 < captured["timeout"] <= 180 * 4 / 7
     assert captured["model"] == "gpt-6.3-astra"
