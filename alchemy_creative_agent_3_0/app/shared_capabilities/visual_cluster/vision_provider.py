@@ -812,7 +812,9 @@ def _inspection_prompt(metadata: dict[str, Any]) -> str:
         prompt = _scope_inspection_prompt(prompt, metadata)
     prompt += (
         "\nJudge the usability of this output against its assigned role. Use warning for a usable image "
-        "with a local variation in pose, framing, styling or finish. Reserve fail_retryable for a "
+        "with a local variation in pose, proportions, framing, styling or finish. A requested change "
+        "in degree can be imperfect while identity and all required elements remain intact. "
+        "Reserve fail_retryable for a "
         "clearly visible, material defect that requires replacement. Identify the affected region "
         "and the specific violated requirement in the summary. Use the most specific authorized issue "
         "code for a missing subject, changed identity, broken anatomy, missing required content or "

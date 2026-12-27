@@ -136,6 +136,7 @@ def test_composition_only_is_advisory_across_scenes(tmp_path, provider_status, s
     )
     assert signal.candidate_signals[0].recommended_action == "keep_with_warning"
     service = V3ProductApiService.__new__(V3ProductApiService)
+    assert service._directly_deliverable_inspection(report.model_dump(mode="json"))
     assert service._visual_retry_signal_from_real_review(signal.model_dump(mode="json")) == ([], {})
     decisions = merger._auto_retry_decisions("job_doc354", "project_doc354", [report], max_attempts=1)
     assert decisions and all(not decision.should_retry for decision in decisions)
@@ -2148,14 +2149,14 @@ def test_retry_winner_projection_keeps_old_and_new_role_winners_with_own_receipt
     initial_package = package(
         "initial_package",
         [
-            inspection("old_a", "role_a", "warning", 0.93),
+            inspection("old_a", "role_z", "warning", 0.93),
             inspection("old_b", "role_b", "fail_final", 0.35),
         ],
     )
     retry_package = package(
         "retry_package",
         [
-            inspection("new_a", "role_a", "fail_final", 0.31),
+            inspection("new_a", "role_z", "fail_final", 0.31),
             inspection("new_b", "role_b", "warning", 0.91),
         ],
     )
@@ -2190,7 +2191,7 @@ def test_retry_winner_projection_keeps_old_and_new_role_winners_with_own_receipt
         preferred
     )
 
-    assert set(preferred.metadata["reviewed_delivery_preference"]["preferred_output_ids"]) == {"old_a", "new_b"}
+    assert preferred.metadata["reviewed_delivery_preference"]["preferred_output_ids"] == ["old_a", "new_b"]
     assert eligible_output_ids == {"old_a", "new_b"}, preferred.metadata["post_generation_review_package"]
     assert final_delivery["final_delivery_status"] == "ready"
     review_attempts = preferred.metadata["post_generation_review_package"]["review_attempts"]

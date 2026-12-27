@@ -297,9 +297,13 @@ _DIRECTION_ADVICE = frozenset({
     "repeated_concept_or_prop",
 })
 
-# For stylistic dimensions the pixel review owns the severity. In particular,
-# a warning must survive both the retry planner and the per-output comparison.
-_FINISH_ADVICE = (_AESTHETIC_STABILITY_ISSUES - {"low_resolution_output"}) | {
+# A matter of degree needs a material failure verdict from the pixel reviewer.
+# Actual substitutions, broken identity, missing content and certified
+# contract violations remain independently actionable, even in a mixed report.
+_DEGREE_ISSUES = (_AESTHETIC_STABILITY_ISSUES - {"low_resolution_output"}) | {
+    "nonhuman_subject_proportion_drift", "background_space_drift", "camera_mood_drift",
+    "beautiful_realism_balance_failure", "realism_made_subject_less_attractive",
+    "pretty_but_too_ai_filtered", "real_but_unflattering", "skin_texture_beauty_balance_failure",
     "camera_distance_drift", "hair_or_outfit_drift", "lighting_mismatch",
     "prompt_style_underweighted", "prompt_mood_regression", "prompt_color_tone_regression",
     "flat_catalog_lighting", "weak_lifestyle_context", "low_commercial_finish",
@@ -312,7 +316,7 @@ _FINISH_ADVICE = (_AESTHETIC_STABILITY_ISSUES - {"low_resolution_output"}) | {
 
 def advisory_review_issue(code: str, verdict: str) -> bool:
     return code in _DIRECTION_ADVICE or (
-        verdict in {"pass", "warning"} and code in _FINISH_ADVICE
+        verdict in {"pass", "warning"} and code in _DEGREE_ISSUES
     )
 
 
@@ -321,6 +325,21 @@ FINAL_ISSUE_CODES = {
     "severe_face_artifact",
     "severe_body_artifact",
 }
+
+
+def confirmed_retry_codes(issues: list[dict[str, Any]], evidence: dict[str, Any]) -> list[str]:
+    """Recheck the same output's observations when consuming a persisted retry signal."""
+    verdict = str(evidence.get("provider_status") or "").strip().lower()
+    missing = evidence.get("required_content")
+    has_content_evidence = isinstance(missing, dict) and all(
+        isinstance(missing.get(key), str) and missing[key].strip() for key in ("expected_excerpt", "observed")
+    )
+    return _dedupe(
+        issue["code"] for issue in issues
+        if isinstance(issue, dict) and issue.get("retryable") is True and isinstance(issue.get("code"), str)
+        and not advisory_review_issue(issue["code"], verdict)
+        and (issue["code"] != "required_content_missing" or has_content_evidence)
+    )
 
 MANUAL_REVIEW_ISSUE_CODES = {
     "file_missing",

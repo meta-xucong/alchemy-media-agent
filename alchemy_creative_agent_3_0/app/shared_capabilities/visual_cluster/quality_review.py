@@ -20,6 +20,7 @@ from .review_scope import (
     has_certified_provider_pixels,
     universal_review_scope,
 )
+from .vision_inspector import confirmed_retry_codes
 
 
 class OutputQualityReviewMerger:
@@ -348,15 +349,9 @@ class OutputQualityReviewMerger:
         issue_codes = _dedupe(issue.get("code") for issue in inspection.detected_issues if issue.get("code"))
         retry_eligible = self._retry_eligible(inspection)
         missing = (inspection.evidence or {}).get("required_content")
-        has_content_evidence = isinstance(missing, dict) and all(
-            isinstance(missing.get(key), str) and missing[key].strip() for key in ("expected_excerpt", "observed")
-        )
-        retryable_issue_codes = _dedupe(
-            issue.get("code")
-            for issue in inspection.detected_issues
-            if retry_eligible and issue.get("code") and bool(issue.get("retryable"))
-            and (issue["code"] != "required_content_missing" or has_content_evidence)
-        )
+        retryable_issue_codes = confirmed_retry_codes(
+            inspection.detected_issues, inspection.evidence or {}
+        ) if retry_eligible else []
         if retry_eligible and retryable_issue_codes:
             action = "retry"
         elif inspection.status == "fail_final":

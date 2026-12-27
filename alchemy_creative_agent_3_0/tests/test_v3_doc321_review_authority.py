@@ -45,6 +45,23 @@ def test_missing_face_receipt_only_withholds_its_own_output():
     assert outputs == {"good"}
 
 
+@pytest.mark.parametrize("status", ["pass", "warning"])
+def test_delivery_and_ranking_reject_contradictory_required_or_terminal_findings(status):
+    usable = inspection("usable", "warning", issues=["nonhuman_subject_proportion_drift"])
+    missing = inspection("omitted", status, issues=["required_content_missing"])
+    blocked = inspection("blocked", status, issues=["policy_or_safety_block"])
+    state, outputs, assets = delivery([usable, missing, blocked])
+    assert outputs == {"usable"} and assets == {"asset_usable"}
+    assert state["partial_delivery"] and state["final_delivery_output_count"] == 1
+    withheld, remaining, _ = delivery([missing, blocked])
+    assert not remaining and withheld["final_delivery_status"] == "withheld_review_failure"
+    service = object.__new__(V3ProductApiService)
+    for row in (usable, missing, blocked):
+        assert service._review_inspection_delivery_score(row)[1] == (row is usable)
+        attempt = {"inspections": [row], "statuses": [status], "issue_codes": []}
+        assert service._review_attempt_delivery_score(attempt)[1] == (row is usable)
+
+
 @pytest.mark.parametrize("mode", ["metadata_preflight", "metadata_only"])
 @pytest.mark.parametrize("status", ["fail_retryable", "fail_final", "pass", "warning"])
 def test_metadata_without_pixels_is_never_a_quality_verdict(mode, status):

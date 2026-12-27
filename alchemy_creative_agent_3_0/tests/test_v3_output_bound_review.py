@@ -26,6 +26,31 @@ def missing(excerpt=VIEWS, observed=OBSERVED):
     return {"status": "missing", "expected_excerpt": excerpt, "observed": observed}
 
 
+@pytest.mark.parametrize("code", [
+    "nonhuman_subject_proportion_drift", "background_space_drift", "camera_mood_drift",
+])
+def test_degree_finding_follows_pixel_verdict_without_hiding_a_real_defect(tmp_path, code):
+    for verdict, expected in (("warning", "warning"), ("pass", "warning"), ("fail_retryable", "fail_retryable")):
+        report = VisionOutputInspector(vision_provider=_StaticVisionProvider({
+            "status": verdict, "confidence": 0.95, "issue_codes": [code],
+        })).inspect(_ready_resolution(tmp_path), metadata={"vision_inspection_mode": "vision_model"})
+        assert report.status == expected
+        signal = OutputQualityReviewMerger()._candidate_signal(report)
+        assert signal.retryable_issue_codes == ([code] if verdict == "fail_retryable" else [])
+        if verdict != "fail_retryable":
+            assert not report.retryable and not report.retry_patch
+            assert signal.recommended_action == "keep_with_warning"
+
+    mixed = VisionOutputInspector(vision_provider=_StaticVisionProvider({
+        "status": "warning", "confidence": .98, "issue_codes": [code],
+        "required_content": missing(),
+    })).inspect(_ready_resolution(tmp_path), metadata={"vision_inspection_mode": "vision_model", "user_input": BRIEF})
+    assert OutputQualityReviewMerger()._candidate_signal(mixed).retryable_issue_codes == ["required_content_missing"]
+    service = object.__new__(V3ProductApiService)
+    _, passed, reasons = service._review_inspection_delivery_score(mixed.model_dump(mode="json"))
+    assert not passed and reasons == ["required_content_missing"]
+
+
 @pytest.mark.parametrize("brief,excerpt,observed", [
     (BRIEF, VIEWS, OBSERVED),
     ("Place a ruler and two blue pens on the desk.", "two blue pens", "One pen is visible beside the ruler."),
@@ -72,6 +97,32 @@ def test_missing_content_never_widens_to_batch_or_retries_without_evidence(tmp_p
     report.evidence["required_content"] = {"observed": OBSERVED}
     signal = OutputQualityReviewMerger()._candidate_signal(report)
     assert not signal.retryable_issue_codes and signal.recommended_action != "retry"
+
+
+@pytest.mark.parametrize("code", ["product_label_unreadable", "role_collapse", "required_content_missing"])
+def test_pixel_retry_cannot_fall_back_to_a_batch_or_a_stale_target(code):
+    service = object.__new__(V3ProductApiService)
+    active = SimpleNamespace(metadata={}, creative_job=SimpleNamespace(job_id="job"),
+                             series_plan=SimpleNamespace(assets=[SimpleNamespace(asset_id=a) for a in ("a", "b")]))
+    row = {"job_id": "job", "output_id": "img_b", "candidate_id": "cand_b", "asset_id": "b"}
+    inspection = {**row, "status": "fail_retryable", "mode": "vision_model", "verification_state": "verified",
+                  "evidence": {"provider_pixel_result_certified": True}, "retryable": True,
+                  "detected_issues": [{"code": "unrelated_object", "retryable": True}]}
+    signals = []
+    active.metadata["post_generation_review_package"] = {
+        "resolutions": [{**row, "status": "ready"}], "inspections": [inspection],
+        "real_review_signal_package": {"candidate_signals": signals},
+    }
+    assert service._visual_retry_target_asset_ids(active, [code]) == []
+    signals.append({**row, "recommended_action": "retry", "retryable_issue_codes": [code]})
+    assert service._visual_retry_target_asset_ids(active, [code]) == []
+    inspection["detected_issues"][0]["code"] = code
+    if code == "required_content_missing":
+        assert service._visual_retry_target_asset_ids(active, [code]) == []
+        inspection["evidence"]["required_content"] = missing()
+    assert service._visual_retry_target_asset_ids(active, [code]) == ["b"]
+    inspection["job_id"] = "another"
+    assert service._visual_retry_target_asset_ids(active, [code]) == []
 
 
 def test_requirement_from_a_different_output_cannot_trigger_retry(tmp_path):
@@ -304,6 +355,7 @@ def test_missing_durable_direction_does_not_use_request_override(tmp_path):
 @pytest.mark.parametrize("case", [
     "advisory", "reject", "historical", "defect_repaired", "still_failed", "lost_receipt", "render_error",
     "missing_view", "missing_view_again", "missing_view_lost_receipt", "missing_view_render_error",
+    "proportion_warning", "worse_retry", "worse_retry_lost_receipt",
 ])
 def test_two_output_review_runs_only_required_generation_and_delivers_complete_set(tmp_path, monkeypatch, case):
     from alchemy_creative_agent_3_0.app.generation_router import GenerationRouter
@@ -315,11 +367,23 @@ def test_two_output_review_runs_only_required_generation_and_delivers_complete_s
     from alchemy_creative_agent_3_0.tests.test_v3_post_generation_vision_review import _service
     from alchemy_creative_agent_3_0.tests.test_v3_account_image_billing import Wallet, USER_ID, PRICE
 
-    advisory = case in {"advisory", "historical"}
-    content_case = case.startswith("missing_view")
+    advisory = case in {"advisory", "historical", "proportion_warning"}
+    worse = case.startswith("worse_retry")
+    content_case = case.startswith("missing_view") or case == "proportion_warning" or worse
+    if case == "proportion_warning":
+        # The generic test planner omits the animal capability. Exercise
+        # the actual active code rather than filtering it out of review.
+        from alchemy_creative_agent_3_0.app.shared_capabilities.visual_cluster import vision_inspector
+        original_contract = vision_inspector.active_review_contract
+
+        def with_proportion_contract(metadata):
+            contract = original_contract(metadata)
+            return {**contract, "issue_codes": [*contract["issue_codes"], "nonhuman_subject_proportion_drift"]}
+
+        monkeypatch.setattr(vision_inspector, "active_review_contract", with_proportion_contract)
     render_error = case in {"render_error", "missing_view_render_error"}
     unresolved = case in {"missing_view_again", "missing_view_render_error"}
-    lost_receipt = case in {"lost_receipt", "missing_view_lost_receipt"}
+    lost_receipt = case.endswith("lost_receipt")
     wallet = Wallet(response_lost=lost_receipt)
     phases = []
 
@@ -378,7 +442,20 @@ def test_two_output_review_runs_only_required_generation_and_delivers_complete_s
             # replacement. Replay them before any local issue-code promotion.
             if content_case:
                 payload.update(status="pass", issue_codes=[])
-                if second and (not retry or case == "missing_view_again"):
+                if case == "proportion_warning":
+                    if not second:
+                        payload.update(status="warning", issue_codes=["nonhuman_subject_proportion_drift"],
+                                       summary=["三视图完整，左右侧面方向正确。躯干相对修长，当前设定板仍可使用。"])
+                elif worse:
+                    # The first slot alone needed a repair. The replacement is
+                    # polished but lost an explicit requirement.
+                    if not second and not retry:
+                        payload.update(status="fail_retryable", issue_codes=["visible_text_artifact"],
+                                       scores={"overall": .48})
+                    elif retry:
+                        payload.update(status="fail_retryable", scores={"overall": .99},
+                                       required_content=missing(observed="第三个视图为背面，缺少右侧面。"))
+                elif second and (not retry or case == "missing_view_again"):
                     payload.update(
                         status="warning", confidence=0.94, issue_codes=["composition_mismatch"],
                         summary=["三只猫均清晰可见且完成度较好，但右侧位置仍是朝左的侧面视图；缺少要求的反向侧面角度，三视图内容不完整。"],
@@ -439,7 +516,8 @@ def test_two_output_review_runs_only_required_generation_and_delivers_complete_s
     result = service.job_store.get(created.job_id).generation_result
     assert result is not None
     assert vision.calls, [(row["status"], row["detected_issues"], row.get("evidence")) for row in result.metadata["post_generation_review_package"]["inspections"]]
-    assert [request.metadata["output_index"] for request in renderer.requests] == ([0, 1] if advisory else [0, 1, 1])
+    expected = [0, 1] if advisory else [0, 1, 0 if worse else 1]
+    assert [request.metadata["output_index"] for request in renderer.requests] == expected
     reviewed = 2 if advisory or render_error else 3
     assert len(vision.calls) == reviewed
     assert len(result.asset_pack.assets) == reviewed
@@ -477,13 +555,23 @@ def test_two_output_review_runs_only_required_generation_and_delivers_complete_s
         return [r.output_id for r in vision.calls if r.metadata["output_record"]["metadata"]["output_index"] == index]
 
     first, second = inspected_ids(0), inspected_ids(1)
-    assert len(first) == 1 and first[0] in output_ids
+    assert len(first) == (2 if worse else 1) and first[0] in output_ids
     assert set(second) & output_ids == (set() if unresolved else {second[-1]})
     package = result.metadata["post_generation_review_package"]
+    if case == "proportion_warning":
+        row = next(r for r in package["inspections"] if r["output_id"] == first[0])
+        assert row["status"] == "warning" and not row["retryable"]
+        assert "nonhuman_subject_proportion_drift" in {i["code"] for i in row["detected_issues"]}
     # General retains the bound winner with a visible-text advisory after
     # retry exhaustion. Missing required content cannot use this exception.
-    assert set(package.get("quality_advisory_output_ids") or []) == (
-        {second[-1]} if case in {"still_failed", "render_error"} else set()
-    )
+    retained = {second[-1]} if case in {"still_failed", "render_error"} else set()
+    if worse:
+        retained = {first[0]}
+        ranks = {row["output_id"]: row for row in package["reviewed_delivery_preference"]["ranked_outputs"]}
+        assert ranks[first[0]]["delivery_eligible"]
+        assert not ranks[first[1]]["hard_gate_passed"]
+        assert ranks[first[0]]["score"] < ranks[first[1]]["score"]
+        assert set(package["review_evidence_plans"]) == output_ids == {first[0], second[0]}
+    assert set(package.get("quality_advisory_output_ids") or []) == retained
     if not advisory:
         assert package["review_evidence_receipt_status"] == "complete"

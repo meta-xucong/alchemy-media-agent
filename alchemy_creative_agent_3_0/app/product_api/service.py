@@ -127,7 +127,11 @@ from ..shared_capabilities.visual_cluster.human_photorealism import (
     normalize_human_realism_issue_code,
 )
 from ..shared_capabilities.visual_cluster.review_evidence import ExactReviewEvidenceResolver, review_plan_digest
-from ..shared_capabilities.visual_cluster.vision_inspector import advisory_review_issue
+from ..shared_capabilities.visual_cluster.vision_inspector import (
+    FINAL_ISSUE_CODES,
+    advisory_review_issue,
+    confirmed_retry_codes,
+)
 from ..suite_evidence import comparison_images, comparison_rows, has_shots, is_suite, suite_history, suite_scope
 from ..shared_capabilities.visual_cluster.review_scope import (
     aggregate_review_outcomes,
@@ -9333,7 +9337,9 @@ class V3ProductApiService:
                 ),
             }
 
-        target_asset_ids = self._visual_retry_target_asset_ids(result, retryable_codes)
+        target_asset_ids = self._visual_retry_target_asset_ids(
+            result, retryable_codes, pixel_review=source == "real_review_signal_package",
+        )
         # Trust only server-owned persisted output metadata for the shared
         # per-slot additional-attempt budget, not any prompt or review label.
         recovered_assets = {
@@ -9359,40 +9365,56 @@ class V3ProductApiService:
             "target_asset_ids": target_asset_ids,
         }
 
-    def _visual_retry_target_asset_ids(self, result: PlanningResult, reason_codes: list[str]) -> list[str] | None:
+    def _visual_retry_target_asset_ids(
+        self, result: PlanningResult, reason_codes: list[str], *, pixel_review: bool = False,
+    ) -> list[str] | None:
         """Keep canonical pixel-review scope separate from Brain prompt wording."""
         package = result.metadata.get("post_generation_review_package") or {}
         signals = (package.get("real_review_signal_package") or {}).get("candidate_signals") or []
-        targets = [signal for signal in signals if signal.get("recommended_action") == "retry"
+        targets = [signal for signal in signals if isinstance(signal, dict) and signal.get("recommended_action") == "retry"
                    and set(signal.get("retryable_issue_codes") or []) & set(reason_codes)]
         if not targets:
-            # Missing content is always a per-image finding. None would
-            # authorize another render of every asset in the batch.
-            if "required_content_missing" in reason_codes:
+            # None authorizes the whole plan. Never widen an unbound pixel
+            # finding, including a stale signal from a legacy cluster.
+            if pixel_review or "required_content_missing" in reason_codes:
                 return []
-            # Existing non-pixel, set-level/legacy retry behavior is unchanged.
+            if package.get("inspections"):
+                # An explicit server continuation has a unique target in a
+                # single-image plan. It cannot authorize a whole set.
+                assets = result.series_plan.assets
+                return [assets[0].asset_id] if len(assets) == 1 else []
             return None
         planned = {asset.asset_id for asset in result.series_plan.assets}
         asset_ids = set()
+        bound_codes = set()
         for signal in targets:
             inspections = [item for item in package.get("inspections", [])
-                           if item.get("output_id") == signal.get("output_id")
-                           and item.get("candidate_id") == signal.get("candidate_id")]
+                           if isinstance(item, dict) and item.get("output_id") == signal.get("output_id")]
             resolutions = [item for item in package.get("resolutions", [])
-                           if item.get("output_id") == signal.get("output_id")
-                           and item.get("candidate_id") == signal.get("candidate_id")]
+                           if isinstance(item, dict) and item.get("output_id") == signal.get("output_id")]
             if len(inspections) != 1 or len(resolutions) != 1:
                 return []
             inspection, resolution = inspections[0], resolutions[0]
             asset_id = resolution.get("asset_id")
             if (not signal.get("output_id") or asset_id not in planned
+                    or not signal.get("candidate_id")
+                    or inspection.get("candidate_id") != signal["candidate_id"]
+                    or resolution.get("candidate_id") != signal["candidate_id"]
+                    or inspection.get("job_id") != result.creative_job.job_id
                     or inspection.get("asset_id") != asset_id
                     or resolution.get("job_id") != result.creative_job.job_id
                     or resolution.get("status") != "ready"
                     or inspection.get("status") != "fail_retryable"
+                    or inspection.get("retryable") is not True
                     or not self._is_verified_real_pixel_inspection(inspection)):
                 return []
+            reasons = set(signal["retryable_issue_codes"]).intersection(reason_codes)
+            if not reasons.issubset(confirmed_retry_codes(inspection.get("detected_issues") or [], inspection["evidence"])):
+                return []
+            bound_codes.update(reasons)
             asset_ids.add(asset_id)
+        if bound_codes != set(reason_codes):
+            return []
         return [asset.asset_id for asset in result.series_plan.assets if asset.asset_id in asset_ids]
 
     def _visual_retry_signal(
@@ -9425,15 +9447,16 @@ class V3ProductApiService:
 
         enforced = str(self._activation_plan_from_result(result).get("activation_mode") or "").lower() == "enforced"
         result_metadata = dict(result.metadata or {})
-        if enforced:
-            review_package = result_metadata.get("post_generation_review_package")
+        review_package = result_metadata.get("post_generation_review_package")
+        has_review_signal = isinstance(review_package, dict) and "real_review_signal_package" in review_package
+        if enforced or has_review_signal:
             real_signal = self._real_review_signal_package_from_cluster(
                 dict(review_package) if isinstance(review_package, dict) else {}
             )
             if real_signal:
                 signal_codes, signal_patch = self._visual_retry_signal_from_real_review(
                     real_signal,
-                    allow_legacy_patch=False,
+                    allow_legacy_patch=not enforced and legacy_prompt_compatibility,
                 )
                 if signal_codes:
                     codes, patch, source = self._activation_filtered_retry_signal(
@@ -9443,7 +9466,8 @@ class V3ProductApiService:
                         "real_review_signal_package",
                     )
                     return (codes, {}, source) if brain_signed else (codes, patch, source)
-            return [], {}, "envelope_bound_review"
+            if enforced:
+                return [], {}, "envelope_bound_review"
 
         text_deliveries: list[dict[str, Any]] = []
         single_delivery = result_metadata.get("text_pixel_delivery")
@@ -9464,6 +9488,8 @@ class V3ProductApiService:
                 )
 
         cluster = self._visual_cluster_metadata_from_result(result)
+        if has_review_signal:
+            return [], {}, "real_review_signal_package"
         real_signal = self._real_review_signal_package_from_cluster(cluster)
         if real_signal:
             signal_codes, signal_patch = self._visual_retry_signal_from_real_review(
@@ -12432,9 +12458,11 @@ class V3ProductApiService:
                     or row.get("status") not in {"manual_review", "fail_retryable"}
                     or row.get("mode") not in {"vision_model", "hybrid"}):
                 continue
-            if (row.get("evidence") or {}).get("provider_status") == "fail_final":
+            if (row.get("evidence") or {}).get("provider_status") in {"fail_final", "manual_review"}:
                 continue
             codes = self._review_issue_codes(row)
+            if self._inspection_delivery_failures(row):
+                continue
             if self._is_verified_real_pixel_inspection(row):
                 # An out-of-scope complaint (e.g. duplicate role on a single
                 # image) may leave no applicable issue after capability filtering.
@@ -12516,6 +12544,9 @@ class V3ProductApiService:
         ranked_outputs: list[dict[str, Any]] = []
         for attempt_summary in ranked:
             attempt = attempts_by_key.get((attempt_summary["attempt_index"], attempt_summary["stage"]), {})
+            # A usable original must compete with its own receipt, before a
+            # worse retry can discard it from the final inspection package.
+            advisory_ids = self._general_quality_advisories(result, attempt)
             inspections = [item for item in attempt.get("inspections", []) if isinstance(item, dict)]
             inspections_by_output = {
                 str(item.get("output_id")): item
@@ -12548,8 +12579,7 @@ class V3ProductApiService:
                         output_id
                         and inspection_output_counts.get(output_id) == 1
                         and reviewed_evidence is not None
-                        and str(inspection.get("status") or "").strip().lower() in {"pass", "warning"}
-                        and self._is_verified_real_pixel_inspection(inspection)
+                        and (self._directly_deliverable_inspection(inspection) or output_id in advisory_ids)
                         and self._doc276_face_integrity_delivery_certified(
                             inspection,
                             required=bool(reviewed_evidence["doc276_required"]),
@@ -12574,6 +12604,7 @@ class V3ProductApiService:
                         "hard_gate_passed": hard_gate_passed,
                         "hard_gate_failures": hard_gate_failures,
                         "delivery_eligible": delivery_eligible,
+                        "quality_advisory": output_id in advisory_ids,
                         "identity_score": self._normalized_review_score(
                             score_card.get("same_person_readability", score_card.get("identity_consistency"))
                         ),
@@ -12600,8 +12631,9 @@ class V3ProductApiService:
         )
         if per_role_comparison:
             winners: list[dict[str, Any]] = []
-            for role_key in sorted(role_groups):
-                group = role_groups[role_key]
+            # Initial delivery order owns the slots. Opaque asset identifiers
+            # have no presentation order, and a sparse retry replaces in place.
+            for group in role_groups.values():
                 for item in group:
                     item["identity_local_repair_acceptance_passed"] = self._identity_local_repair_candidate_accepted(
                         item,
@@ -12619,7 +12651,9 @@ class V3ProductApiService:
                     item for item in accepted_group
                     if item["delivery_eligible"] and item["hard_gate_passed"]
                 ] or [item for item in accepted_group if item["hard_gate_passed"]] or accepted_group
-                winners.append(max(eligible, key=lambda item: (item["score"], item["attempt_index"])))
+                winners.append(max(eligible, key=lambda item: (
+                    not item["quality_advisory"], item["score"], -item["attempt_index"],
+                )))
         else:
             delivery_eligible_attempts = {
                 item["attempt_index"]
@@ -12628,7 +12662,7 @@ class V3ProductApiService:
             }
             eligible = [item for item in ranked if item["attempt_index"] in delivery_eligible_attempts]
             eligible = eligible or [item for item in ranked if item["hard_gate_passed"]] or ranked
-            attempt_winner = max(eligible, key=lambda item: (item["score"], item["attempt_index"]))
+            attempt_winner = max(eligible, key=lambda item: (item["score"], -item["attempt_index"]))
             winners = [
                 item
                 for item in ranked_outputs
@@ -12926,17 +12960,51 @@ class V3ProductApiService:
                 return False
         return not candidate.get("hard_gate_failures")
 
+    @staticmethod
+    def _delivery_hard_failures(status: str, codes: set[str], verdict: str) -> list[str]:
+        codes = {code for code in codes if not advisory_review_issue(code, verdict)}
+        failures = []
+        if "fail_final" in {status, verdict} or codes.intersection(FINAL_ISSUE_CODES):
+            failures.append("fail_final")
+        if "required_content_missing" in codes:
+            failures.append("required_content_missing")
+        if codes.intersection(DELIVERY_IDENTITY_HARD_GATE_ISSUES):
+            failures.append("identity_truth_not_respected")
+        if codes.intersection(DELIVERY_PROMPT_CHANNEL_HARD_GATE_ISSUES):
+            failures.append("prompt_owned_channel_not_respected")
+        if codes.intersection(DELIVERY_TEMPLATE_EVIDENCE_HARD_GATE_ISSUES):
+            failures.append("template_delivery_evidence_not_respected")
+        return failures
+
+    def _inspection_delivery_failures(self, inspection: dict[str, Any]) -> list[str]:
+        status = str(inspection.get("status") or "").strip().lower()
+        verdict = status
+        if status == "fail_retryable" and self._is_verified_real_pixel_inspection(inspection):
+            # Older reports promoted degree warnings to failures. Keep the
+            # original verdict for those codes even in a mixed inspection.
+            provider = str(inspection["evidence"].get("provider_status") or "").strip().lower()
+            if provider in {"pass", "warning", "fail_final"}:
+                verdict = provider
+        return self._delivery_hard_failures(status, self._review_issue_codes(inspection), verdict)
+
+    def _directly_deliverable_inspection(self, inspection: dict[str, Any]) -> bool:
+        return (
+            str(inspection.get("status") or "").strip().lower() in {"pass", "warning"}
+            and self._is_verified_real_pixel_inspection(inspection)
+            and not self._inspection_delivery_failures(inspection)
+        )
+
     def _review_attempt_delivery_score(self, attempt: dict[str, Any]) -> tuple[float, bool]:
         inspections = [item for item in attempt.get("inspections", []) if isinstance(item, dict)]
         statuses = set(self._dedupe_strings(attempt.get("statuses")))
         issue_codes = set(self._dedupe_strings(attempt.get("issue_codes")))
-        if statuses and statuses <= {"pass", "warning"}:
-            issue_codes = {code for code in issue_codes if not advisory_review_issue(code, "warning")}
-        hard_gate_passed = not bool(
-            statuses.intersection({"fail_final"})
-            or issue_codes.intersection(DELIVERY_IDENTITY_HARD_GATE_ISSUES)
-            or issue_codes.intersection(DELIVERY_PROMPT_CHANNEL_HARD_GATE_ISSUES)
-            or issue_codes.intersection(DELIVERY_TEMPLATE_EVIDENCE_HARD_GATE_ISSUES)
+        # Attempt summaries are lossy. A sibling's failure cannot change
+        # the meaning of another image's warning.
+        for row in inspections:
+            issue_codes.difference_update(self._review_issue_codes(row))
+        hard_gate_passed = not (
+            "fail_final" in statuses or any(self._inspection_delivery_failures(row) for row in inspections)
+            or self._delivery_hard_failures("", issue_codes, "warning" if statuses and statuses <= {"pass", "warning"} else "")
         )
         status_score = 0.0
         if statuses and statuses <= {"pass"}:
@@ -12972,24 +13040,8 @@ class V3ProductApiService:
 
     def _review_inspection_delivery_score(self, inspection: dict[str, Any]) -> tuple[float, bool, list[str]]:
         status = str(inspection.get("status") or "").strip()
-        detected = [item for item in inspection.get("detected_issues", []) if isinstance(item, dict)]
-        issue_codes = set(
-            self._dedupe_strings(
-                [item.get("code") for item in detected]
-                + list(inspection.get("issue_codes", []) if isinstance(inspection.get("issue_codes"), list) else [])
-            )
-        )
-        if status in {"pass", "warning"}:
-            issue_codes = {code for code in issue_codes if not advisory_review_issue(code, status)}
-        hard_gate_failures: list[str] = []
-        if status == "fail_final":
-            hard_gate_failures.append("fail_final")
-        if issue_codes.intersection(DELIVERY_IDENTITY_HARD_GATE_ISSUES):
-            hard_gate_failures.append("identity_truth_not_respected")
-        if issue_codes.intersection(DELIVERY_PROMPT_CHANNEL_HARD_GATE_ISSUES):
-            hard_gate_failures.append("prompt_owned_channel_not_respected")
-        if issue_codes.intersection(DELIVERY_TEMPLATE_EVIDENCE_HARD_GATE_ISSUES):
-            hard_gate_failures.append("template_delivery_evidence_not_respected")
+        issue_codes = self._review_issue_codes(inspection)
+        hard_gate_failures = self._inspection_delivery_failures(inspection)
         if status == "manual_review" and issue_codes.intersection(
             {"provider_error", "vision_provider_unavailable", "vision_provider_not_configured"}
         ):
@@ -14772,15 +14824,14 @@ class V3ProductApiService:
         eligible_output_ids = {
             str(item.get("output_id") or "").strip()
             for item in real_inspections
-            if str(item.get("status") or "").strip().lower() in {"pass", "warning"}
+            if self._directly_deliverable_inspection(item)
             and str(item.get("output_id") or "").strip()
             and str(item.get("output_id") or "").strip() not in doc276_uncertified
         }
         eligible_asset_ids = {
             str(item.get("asset_id") or "").strip()
             for item in real_inspections
-            if str(item.get("status") or "").strip().lower() in {"pass", "warning"}
-            and str(item.get("asset_id") or "").strip()
+            if str(item.get("asset_id") or "").strip()
             and str(item.get("output_id") or "").strip() in eligible_output_ids
         }
         for item in advisory_rows:
@@ -14797,7 +14848,9 @@ class V3ProductApiService:
             state = "withheld_manual_confirmation"
             automatic_delivery_available = False
             manual_confirmation_required = True
-        elif statuses.intersection({"fail_retryable", "fail_final"}):
+        elif statuses.intersection({"fail_retryable", "fail_final"}) or any(
+            self._inspection_delivery_failures(row) for row in real_inspections
+        ):
             state = "withheld_review_failure"
             automatic_delivery_available = False
             manual_confirmation_required = False
