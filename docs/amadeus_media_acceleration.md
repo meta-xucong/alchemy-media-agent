@@ -8,7 +8,9 @@ The main site authenticates the caller, checks each output's visibility and retu
 
 ## Legacy media hostname
 
-Keep the old hostname and its TLS certificate for signed-link compatibility only. Amadeus must validate the original signature and expiry before redirecting an eligible V1 or V2 path to its canonical HTTPS URL. Never forward the query string or send the signed URL as a referrer. The caller still needs access to the output on the main site. Invalid signatures return 403 and expired links return 410. Use the download action in the signed-in history to get a fresh original.
+The public media DNS record has been retired. Compatibility covers the main site's historical download routes and query parameters. A bookmark pointing directly at the old media hostname may no longer resolve. Open the signed-in history on the main site and use the download action for the same work.
+
+While cached DNS entries still reach Amadeus, its legacy handler validates the signature and expiry before redirecting to the main site. It omits the old query string and suppresses the referrer. The caller still needs access to the output on the main site. Invalid signatures return 403 and expired links return 410. The handler has no file alias and can be retired with the old server.
 
 ## Operations
 

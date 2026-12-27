@@ -42,6 +42,7 @@ LEGACY = {
 }
 KEY = "synthetic-v2-catalog-browser"
 REVIEW_DOWNLOAD = "/api/v2/outputs/review-fixture/download"
+V1_HISTORY_DOWNLOAD = "/v1/outputs/review-fixture/download"
 LEGACY_BROWSER = """delete AbortSignal.timeout; delete AbortSignal.any;
     delete AbortSignal.prototype.reason; delete Array.prototype.at; delete Object.hasOwn;"""
 
@@ -49,22 +50,22 @@ LEGACY_BROWSER = """delete AbortSignal.timeout; delete AbortSignal.any;
 @pytest.fixture
 def native_download_origin():
     pixels = PREVIEW_FIXTURE.read_bytes()
+    media_type = mimetypes.guess_type(PREVIEW_FIXTURE.name)[0]
 
     class DownloadHandler(BaseHTTPRequestHandler):
         def do_GET(self):
             url = urlsplit(self.path)
-            if url.path != REVIEW_DOWNLOAD:
+            if url.path not in {REVIEW_DOWNLOAD, V1_HISTORY_DOWNLOAD}:
                 self.send_error(404)
                 return
-            if parse_qs(url.query).get("direct") != ["true"]:
+            if url.path == REVIEW_DOWNLOAD and parse_qs(url.query).get("direct") != ["true"]:
                 self.send_response(302)
                 self.send_header("Location", "http://media.unreachable.invalid/original")
                 self.end_headers()
                 return
             self.send_response(200)
-            self.send_header("Content-Type", "image/jpeg")
+            self.send_header("Content-Type", media_type)
             self.send_header("Content-Length", str(len(pixels)))
-            self.send_header("Content-Disposition", 'attachment; filename="review-fixture.jpg"')
             self.end_headers()
             self.wfile.write(pixels)
 
@@ -79,6 +80,66 @@ def native_download_origin():
         finally:
             server.shutdown()
             thread.join()
+
+
+@pytest.mark.parametrize("width,height", [(320, 640), (390, 844), (1366, 768)])
+@pytest.mark.parametrize("product", ["v1", "v2"])
+def test_account_history_download_after_media_retirement(browser, native_download_origin, product, width, height):
+    mobile = width < 600
+    folder, script = ("mobile_static", "mobile.js") if mobile else ("static", "app.js")
+    directory = APP / folder
+    html = re.sub(r"<script\b[^>]*\bsrc=[^>]*></script>", "", (directory / "index.html").read_text(encoding="utf-8"))
+    origin = native_download_origin
+    is_v1 = product == "v1"
+    original = V1_HISTORY_DOWNLOAD if is_v1 else REVIEW_DOWNLOAD
+    expected = origin + original + ("" if is_v1 else "?direct=true")
+    old_root = "v1/generated_images" if is_v1 else "v2/outputs"
+    item = {
+        "id" if is_v1 else "output_id": "review-fixture",
+        "account_history_source": product,
+        "prompt": "An old account history entry with a very long prompt. " * 60,
+        "download_url": f"https://media.unreachable.invalid/dl/{old_root}/job/review-fixture.png",
+        "preview_url": "/preview",
+        "thumbnail_url": "/thumbnail",
+        "format": PREVIEW_FIXTURE.suffix.lstrip("."),
+    }
+    outside = []
+
+    def serve(route):
+        url = urlsplit(route.request.url)
+        if url.hostname == "media.unreachable.invalid":
+            outside.append(url.hostname)
+        if f"{url.scheme}://{url.netloc}" != origin or route.request.method != "GET":
+            return route.abort()
+        if url.path == "/":
+            return route.fulfill(body=html, content_type="text/html; charset=utf-8")
+        if url.path == original:
+            return route.continue_()
+        if url.path in {"/preview", "/thumbnail"}:
+            return route.fulfill(path=PREVIEW_FIXTURE)
+        if url.path.startswith(("/static/", "/mobile-static/")) and url.path.endswith(".css"):
+            return route.fulfill(path=APP / url.path.lstrip("/").replace("mobile-static/", "mobile_static/"))
+        return route.abort()
+
+    with browser.new_context(viewport={"width": width, "height": height}, is_mobile=mobile, has_touch=mobile) as ctx:
+        page = ctx.new_page()
+        page.set_default_timeout(6000)
+        page.route("**/*", serve)
+        page.goto(origin)
+        page.evaluate("origin => { window.ALCHEMY_V2_MEDIA_BASE = origin + '/api/v2'; }", origin)
+        page.add_script_tag(content=(directory / script).read_text(encoding="utf-8"))
+        page.evaluate("item => { bindControls(); openAccountHistoryLightbox(item); }", item)
+        expect(page.locator("#lightboxImage")).not_to_have_js_property("naturalWidth", 0)
+        link = page.locator("#lightboxDownload")
+        expect(link).to_have_js_property("href", expected)
+        link.scroll_into_view_if_needed()
+        box = link.bounding_box()
+        assert 0 <= box["x"] and box["x"] + box["width"] <= width + 1
+        assert 0 <= box["y"] and box["y"] + box["height"] <= height + 1
+        with page.expect_download() as download:
+            link.tap() if mobile else link.click()
+        assert download.value.path().read_bytes() == PREVIEW_FIXTURE.read_bytes()
+        assert not outside
 
 
 @pytest.mark.parametrize("width", [320, 390, 1280], ids=["narrow-h5", "h5", "desktop"])
