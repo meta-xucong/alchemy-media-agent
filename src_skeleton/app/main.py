@@ -131,7 +131,6 @@ from app.services.image_service import (
     submit_image_job,
     submit_revise_image_job,
 )
-from app.services.media_acceleration import signed_output_url as signed_v1_output_url
 from app.services.retention_settings import get_retention_settings, save_retention_settings
 from app.services.session_service import create_session, message_image_request, message_response
 from app.developer_messages import wants_english
@@ -3332,10 +3331,10 @@ async def _proxy_v2_request(path: str, request: Request) -> Response:
     api_user_id = getattr(getattr(request, "state", None), "alchemy_api_user_id", None)
     api_surfaces = getattr(getattr(request, "state", None), "alchemy_api_key_surfaces", None)
     v2_key = type(api_user_id) is int and "v2" in set(api_surfaces or ())
-    # Older API clients omit direct. Session-based tools can opt into the same check.
-    verify_download = (request.method == "GET" and re.fullmatch(r"outputs/[^/]+/download", path)
-                       and (v2_key or verification_requested(request)))
-    if verify_download:
+    # Pin all original downloads to the origin, including during a mixed-version rollout.
+    original_download = request.method == "GET" and re.fullmatch(r"outputs/[^/]+/download", path) is not None
+    verify_download = original_download and (v2_key or verification_requested(request))
+    if original_download:
         query = request.url.include_query_params(direct="true").query
     if v2_key:
         if (
@@ -3391,7 +3390,7 @@ async def _proxy_v2_request(path: str, request: Request) -> Response:
             status_code=502,
             detail={"code": "v2_proxy_unavailable", "message": "V2 local API is not reachable."},
         ) from exc
-    if verify_download and upstream.status_code in (301, 302, 303, 307, 308):
+    if original_download and upstream.status_code in (301, 302, 303, 307, 308):
         raise HTTPException(status_code=502, detail={"code": "v2_download_redirect"})
     if verify_download and upstream.is_success:
         size = upstream.headers.get("content-length")
@@ -4387,9 +4386,6 @@ async def download_output(output_id: str, request: Request, authorization: str =
     path, output_format = await _run_sqlite_api_call(_resolve_output_file, output_id)
     if output_format in {"png", "jpg", "jpeg", "webp"} and verification_requested(request):
         return await verified_original(path)
-    accelerated_url = await signed_v1_output_url(output_id=output_id, source_path=path, storage_root=media_store.root)
-    if accelerated_url:
-        return RedirectResponse(accelerated_url, status_code=302, headers={"Cache-Control": "private, no-store"})
     return FileResponse(path, headers=IMMUTABLE_IMAGE_HEADERS)
 
 

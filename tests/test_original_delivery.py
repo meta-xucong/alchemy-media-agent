@@ -29,9 +29,6 @@ def original(native, tmp_path, monkeypatch):
     async def visible(*args, **kwargs):
         pass
 
-    async def redirect(**kwargs):
-        return "https://media.invalid/legacy"
-
     async def read_v2(client, method, url, **kwargs):
         assert method == "GET" and "direct=true" in url
         return httpx.Response(remote["status"], content=path.read_bytes(), headers=remote["headers"])
@@ -41,7 +38,6 @@ def original(native, tmp_path, monkeypatch):
     monkeypatch.setattr(main, "_require_v3_output_read_visible", visible)
     monkeypatch.setattr(main, "_is_lab_output_id", lambda *_: True)
     monkeypatch.setattr(main, "_resolve_output_file", lambda *_: (path, "png"))
-    monkeypatch.setattr(main, "signed_v1_output_url", redirect)
     monkeypatch.setattr(main.v3_output_store, "file_for_variant", lambda *_: (path, "image/png", path.name))
     key = create(native)["secret"]
 
@@ -88,9 +84,12 @@ def test_invalid_original_is_a_read_only_failure(url, original):
     assert_proof(get(url), PNG)
 
 
-def test_browser_keeps_acceleration_and_previews(original):
+def test_browser_original_and_preview_stay_local(original):
     get, path, _ = original
-    assert get(PATHS[0], headers()).status_code == 302
+    for url in PATHS[:2]:
+        result = get(url, headers())
+        assert result.status_code == 200 and result.content == PNG
+        assert "location" not in result.headers
     path.write_bytes(b"preview-stub")
     assert get(PATHS[2], headers()).content == b"preview-stub"
     preview = get(PATHS[2].replace("download", "preview"))

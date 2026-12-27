@@ -85,9 +85,21 @@ def test_key_download_stays_on_origin_even_after_media_sync(native, monkeypatch,
     assert response.headers["x-alchemy-original-bytes"] == str(len(PNG))
     assert response.headers["x-request-id"] and "location" not in response.headers
     assert requests == [{"direct": ["true"], **({"version": ["2"]} if "version" in query else {})}]
-    # Native session requests keep their existing media acceleration contract.
-    browser = native.client.get(path, headers=headers(), follow_redirects=False)
-    assert browser.status_code == 302 and requests[-1] == {}
+    browser = native.client.get(path + query, headers=headers(), follow_redirects=False)
+    assert browser.status_code == 200 and browser.content == PNG
+    assert "location" not in browser.headers
+    assert requests[1:] == requests[:1]
+
+
+def test_browser_original_does_not_forward_a_legacy_redirect(native, monkeypatch):
+    async def redirect(client, verb, url, **opts):
+        assert not client.follow_redirects
+        return httpx.Response(302, headers={"Location": "https://media.invalid/private"})
+
+    monkeypatch.setattr(httpx.AsyncClient, "request", redirect)
+    result = native.client.get("/api/v2/outputs/out_old/download", headers=headers(), follow_redirects=False)
+    assert result.status_code == 502 and "location" not in result.headers
+    assert "media.invalid" not in result.text
 
 
 def test_unexpected_download_redirect_never_exposes_location_or_repeats(proxy):

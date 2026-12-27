@@ -17,7 +17,7 @@ from fastapi.encoders import jsonable_encoder
 from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
+from fastapi.responses import FileResponse, JSONResponse
 
 from app.agents import AGENTS_SDK_AVAILABLE, CreativeManagerRuntime
 from app.agents.runtime import resolve_generation_result
@@ -69,7 +69,6 @@ from app.services.image_history import HistoryIndexNotReadyError, LegacyHistoryI
 from app.services.history_counts import HistoryCountIndexError
 from app.services.history_thumbnails import read_history_preview, read_history_thumbnail
 from app.services.ids import new_id
-from app.services.media_acceleration import signed_output_url as signed_v2_output_url
 from app.services.revision import RevisionSourceError, build_revision_request
 from app.services.resource_sync import get_sync_run, list_resource_providers, sync_resource_provider
 from app.services.resource_sync_scheduler import ResourceSyncScheduler
@@ -1841,13 +1840,11 @@ def get_image_job(job_id: str, request: Request, authorization: str = Header(def
 
 @app.get("/api/v2/outputs/{output_id}/download")
 async def output_download(output_id: str, request: Request, authorization: str = Header(default=""), direct: bool = False):
+    # Keep the legacy direct parameter valid. Originals always come from V2 storage.
     await _require_output_visible(request, output_id, authorization)
     output_file = await _run_sqlite_api_call(resolve_output_file, output_id)
     if output_file:
         path, media_type = output_file
-        accelerated_url = None if direct else await signed_v2_output_url(output_id=output_id, source_path=path)
-        if accelerated_url:
-            return RedirectResponse(accelerated_url, status_code=302, headers={"Cache-Control": "private, no-store"})
         content = await _run_sqlite_api_call(path.read_bytes)
         return Response(content=content, media_type=media_type, headers={"Cache-Control": "private, max-age=3600"})
     output = await _run_sqlite_api_call(read_output_content, output_id)

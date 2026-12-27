@@ -6831,7 +6831,7 @@ def test_image_job_endpoint_and_feedback() -> None:
     assert feedback.json()["output_id"] == output_id
 
 
-def test_v2_media_acceleration_redirects_v2_native_output() -> None:
+def test_v2_original_is_local_with_old_settings() -> None:
     client = fresh_client()
     object.__setattr__(settings, "media_acceleration_enabled", True)
     object.__setattr__(settings, "media_acceleration_base_url", "https://media.example.test")
@@ -6846,26 +6846,17 @@ def test_v2_media_acceleration_redirects_v2_native_output() -> None:
     job = client.post("/api/v2/image/jobs", json={"run_id": run["run_id"], "prompt_plan": prompt_plan}).json()
     output_id = job["outputs"][0]["output_id"]
 
-    response = client.get(f"/api/v2/outputs/{output_id}/download", follow_redirects=False)
-
-    assert response.status_code == 302
-    location = response.headers["location"]
-    assert location.startswith("https://media.example.test/dl/v2/outputs/")
-    assert f"/{output_id}.png?" in location
-    assert "expires=" in location
-    assert "md5=" in location
-
     from app.services.output_storage import read_output_content
-
-    direct_response = client.get(f"/api/v2/outputs/{output_id}/download?direct=true", follow_redirects=False)
-    assert direct_response.status_code == 200
-    assert "location" not in direct_response.headers
     original, media_type = read_output_content(output_id)
-    assert direct_response.headers["content-type"] == media_type
-    assert direct_response.content == original
+    for query in ("", "?direct=true", "?direct=false", "?direct=1&direct=0&version=2"):
+        response = client.get(f"/api/v2/outputs/{output_id}/download{query}", follow_redirects=False)
+        assert response.status_code == 200
+        assert "location" not in response.headers
+        assert response.headers["content-type"] == media_type
+        assert response.content == original
 
 
-def test_v2_media_acceleration_falls_back_when_remote_file_missing(monkeypatch) -> None:
+def test_v2_original_never_probes_media_host(monkeypatch) -> None:
     client = fresh_client()
     object.__setattr__(settings, "media_acceleration_enabled", True)
     object.__setattr__(settings, "media_acceleration_base_url", "https://media.example.test")
@@ -6873,10 +6864,10 @@ def test_v2_media_acceleration_falls_back_when_remote_file_missing(monkeypatch) 
     object.__setattr__(settings, "media_acceleration_url_ttl_seconds", 120)
     object.__setattr__(settings, "media_acceleration_verify_remote", True)
 
-    async def fake_remote_missing(url: str) -> bool:
-        return False
+    async def unexpected_probe(*args, **kwargs):
+        pytest.fail("Original downloads must not depend on a media host")
 
-    monkeypatch.setattr("app.services.media_acceleration._remote_exists", fake_remote_missing)
+    monkeypatch.setattr(httpx.AsyncClient, "head", unexpected_probe)
     run = client.post(
         "/api/v2/creative/runs",
         json={"user_prompt": "Minimal clean ecommerce product listing image.", "output": {"count": 1}},

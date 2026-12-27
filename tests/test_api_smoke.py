@@ -4218,7 +4218,7 @@ def test_v1_history_owner_overrides_stale_job_projection_consistently(tmp_path, 
         settings.veyra_session_secret = original_session_secret
 
 
-def test_v1_media_acceleration_redirects_only_after_account_visibility(tmp_path, monkeypatch):
+def test_v1_original_is_local_and_keeps_account_visibility_with_old_settings(tmp_path, monkeypatch):
     monkeypatch.setattr(media_store, "root", tmp_path)
     repository.reset()
     original_auth_enabled = settings.veyra_auth_enabled
@@ -4274,11 +4274,9 @@ def test_v1_media_acceleration_redirects_only_after_account_visibility(tmp_path,
             follow_redirects=False,
         )
 
-        assert owner_download.status_code == 302
-        location = owner_download.headers["location"]
-        assert location.startswith("https://media.example.test/dl/v1/generated_images/job_accelerated_owner/out_accelerated_owner.png?")
-        assert "expires=" in location
-        assert "md5=" in location
+        assert owner_download.status_code == 200
+        assert owner_download.content == path.read_bytes()
+        assert "location" not in owner_download.headers
         assert other_download.status_code == 403
     finally:
         settings.veyra_auth_enabled = original_auth_enabled
@@ -4286,7 +4284,9 @@ def test_v1_media_acceleration_redirects_only_after_account_visibility(tmp_path,
         settings.veyra_session_secret = original_session_secret
 
 
-def test_v1_media_acceleration_falls_back_when_remote_file_missing(tmp_path, monkeypatch):
+def test_v1_original_never_probes_media_host(tmp_path, monkeypatch):
+    import httpx
+
     monkeypatch.setattr(media_store, "root", tmp_path)
     repository.reset()
     settings.media_acceleration_enabled = True
@@ -4295,10 +4295,10 @@ def test_v1_media_acceleration_falls_back_when_remote_file_missing(tmp_path, mon
     settings.media_acceleration_url_ttl_seconds = 120
     settings.media_acceleration_verify_remote = True
 
-    async def fake_remote_missing(url: str) -> bool:
-        return False
+    async def unexpected_probe(*args, **kwargs):
+        pytest.fail("Original downloads must not depend on a media host")
 
-    monkeypatch.setattr("app.services.media_acceleration._remote_exists", fake_remote_missing)
+    monkeypatch.setattr(httpx.AsyncClient, "head", unexpected_probe)
 
     client = TestClient(app)
     output_id = "out_accelerated_missing_remote"
