@@ -13605,7 +13605,7 @@ function redirectToVeyraLogin(target = "alchemy-mobile") {
 }
 
 function persistPendingModuleRouteForLogin() {
-  const requestedRoute = initialModuleRoute() || activeTabName;
+  const requestedRoute = initialModuleRoute() || activePanelName();
   if (normalizeModuleRouteToken(requestedRoute) !== "v2") return;
   try {
     window.sessionStorage.setItem(pendingModuleRouteStorageKey, "v2");

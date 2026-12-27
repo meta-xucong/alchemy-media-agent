@@ -1038,6 +1038,42 @@ def test_v2_hidden_catalog_does_not_restart_a_pending_search(browser):
         page.close()
 
 
+@pytest.mark.parametrize("entry,pending", [("/h5", None), ("/mobile", None), ("/h5?module=v2", "v2")])
+def test_h5_signed_out_entry_reaches_login(browser, entry, pending):
+    """Load the actual H5 shell without a session. No production requests."""
+    with browser.new_context(is_mobile=True, has_touch=True, offline=True, service_workers="block") as ctx:
+        writes = []
+
+        def serve(route):
+            request = route.request
+            path = urlsplit(request.url).path
+            if request.method != "GET":
+                writes.append((request.method, path))
+                return route.abort()
+            if not request.url.startswith(ORIGIN + "/"):
+                return route.abort()
+            if path in ("/h5", "/mobile"):
+                return route.fulfill(path=APP / "mobile_static/index.html", content_type="text/html; charset=utf-8")
+            if path.startswith(("/mobile-static/", "/static/")):
+                file = APP / path.lstrip("/").replace("mobile-static/", "mobile_static/")
+                return route.fulfill(path=file) if file.is_file() else route.fulfill(status=404)
+            if path.endswith("/veyra/auth-policy"):
+                return route.fulfill(json={"enabled": True, "require_ui_auth": True, "login_base_url": ORIGIN})
+            if path.endswith("/veyra/me"):
+                return route.fulfill(status=401, json={"detail": "not signed in"})
+            if path == "/login":
+                return route.fulfill(content_type="text/html", body="<title>Login</title>")
+            return route.fulfill(status=404)
+
+        ctx.route("**/*", serve)
+        page = ctx.new_page()
+        page.goto(ORIGIN + entry, wait_until="domcontentloaded")
+        page.wait_for_url(ORIGIN + "/login?**", timeout=5000)
+        assert "target%3Dalchemy-mobile" in page.url
+        assert page.evaluate("sessionStorage.getItem('alchemy_pending_module_route_v1')") == pending
+        assert not writes
+
+
 @pytest.mark.parametrize("width,phase", [(320, "pending"), (374, "release"), (430, "retry")])
 def test_h5_first_touch_during_v2_bootstrap(browser, width, phase):
     """Exercise real hit testing, including a response between touchstart and touchend."""
