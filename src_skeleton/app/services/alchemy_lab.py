@@ -23,7 +23,7 @@ from app.repositories import repository
 from app.services.asset_planning import document_sources
 from app.repositories.sqlite_json import SQLiteJsonMap, connect
 from app.schemas import GenerationJob, JobStatus
-from app.generation_inputs import image_count
+from app.generation_inputs import check_count_location, image_count
 from app.services.alchemy_lab_quality import (
     QUALITY_ENHANCEMENT_OPTIONS,
     enhance_lab_prompt,
@@ -174,6 +174,7 @@ class ExplorationRequest(BaseModel):
     @model_validator(mode="before")
     @classmethod
     def accept_legacy_quality_mode(cls, data: Any) -> Any:
+        check_count_location(data, "lab_count_location", allowed=("target_count", "images_per_style"))
         if isinstance(data, dict) and "quality_enhancement" not in data and "quality_enhancement_mode" in data:
             return {**data, "quality_enhancement": data.get("quality_enhancement_mode")}
         return data

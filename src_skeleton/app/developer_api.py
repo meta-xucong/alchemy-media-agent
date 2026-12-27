@@ -140,6 +140,9 @@ _HTTP = {
     504: ("gateway_timeout", "网关等待上游超时。"),
 }
 _FIELD_RULES = {
+    "v1_count_location": "请在请求体顶层使用 count 指定张数",
+    "message_count_location": "发送生图消息时请在 preferences.count 指定张数",
+    "lab_count_location": "请用 target_count 指定总张数，images_per_style 指定每种风格的张数",
     "v2_image_count": "生图数量应为 1 至 8 的整数",
     "positive_count": "生图数量必须是正整数",
     "misplaced_output": "请将参数放在 output 里，底层任务用 prompt_plan.provider_parameters，画幅字段为 aspect_ratio",

@@ -94,6 +94,8 @@ Show the product, image count and aspect ratio before running one paid command. 
 | V3 | 1 to 4 | Set both `metadata` and `auto_generate.metadata` to `{"require_real_images":true,"requested_image_count":1,"requested_image_size":"1152x1536"}` |
 | Lab | 1 to 4 per style | `{"images_per_style":1,"target_count":1,"aspect_ratio":"3:4"}` |
 
+Use the count field for the endpoint you call. V1 image jobs use top-level `count`. For image messages use `target: "image"` and `preferences.count`. Lab uses `target_count` and `images_per_style`. Copying quantity fields between products can return 422. Always specify the intended quantity in the correct location.
+
 These are partial bodies. The multi-style Lab API accepts up to 12 images in total, at most 4 per style. A V2 creative request needs a prompt, a template or an asset. Use `output` for creative runs and revisions, and `prompt_plan.provider_parameters` for low-level image jobs. Avoid top-level `aspect_ratio` and `output.ratio`. Pixel dimensions and aspect ratio must agree. Existing MCP pixel presets remain supported. For exact pixels, use `size_mode: "pixels"` in V1 or `output.size` in V2.
 
 Send positive integers. Zero, negative values, booleans, fractions and counts outside the product range are rejected. Omit the field to keep the product default. Legacy decimal integer strings remain supported. On 422, check `diagnostic.fields[].path`. Confirm that the original task was never accepted. After changing a body, obtain fresh user confirmation and use a new key.

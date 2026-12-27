@@ -177,6 +177,21 @@
             },
             {
               "required": [
+                "target_count"
+              ]
+            },
+            {
+              "required": [
+                "images_per_style"
+              ]
+            },
+            {
+              "required": [
+                "requested_image_count"
+              ]
+            },
+            {
+              "required": [
                 "size"
               ]
             },
@@ -188,6 +203,70 @@
             {
               "required": [
                 "ratio"
+              ]
+            },
+            {
+              "properties": {
+                "preferences": {
+                  "anyOf": [
+                    {
+                      "required": [
+                        "count"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "target_count"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "images_per_style"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "requested_image_count"
+                      ]
+                    }
+                  ],
+                  "type": "object"
+                }
+              },
+              "required": [
+                "preferences"
+              ]
+            },
+            {
+              "properties": {
+                "image_options": {
+                  "anyOf": [
+                    {
+                      "required": [
+                        "count"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "target_count"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "images_per_style"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "requested_image_count"
+                      ]
+                    }
+                  ],
+                  "type": "object"
+                }
+              },
+              "required": [
+                "image_options"
               ]
             }
           ]
@@ -250,6 +329,21 @@
                 {
                   "required": [
                     "ratio"
+                  ]
+                },
+                {
+                  "required": [
+                    "target_count"
+                  ]
+                },
+                {
+                  "required": [
+                    "images_per_style"
+                  ]
+                },
+                {
+                  "required": [
+                    "requested_image_count"
                   ]
                 }
               ]
@@ -344,6 +438,21 @@
             },
             {
               "required": [
+                "target_count"
+              ]
+            },
+            {
+              "required": [
+                "images_per_style"
+              ]
+            },
+            {
+              "required": [
+                "requested_image_count"
+              ]
+            },
+            {
+              "required": [
                 "size"
               ]
             },
@@ -355,6 +464,102 @@
             {
               "required": [
                 "ratio"
+              ]
+            },
+            {
+              "properties": {
+                "preferences": {
+                  "anyOf": [
+                    {
+                      "required": [
+                        "count"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "target_count"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "images_per_style"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "requested_image_count"
+                      ]
+                    }
+                  ],
+                  "type": "object"
+                }
+              },
+              "required": [
+                "preferences"
+              ]
+            },
+            {
+              "properties": {
+                "image_options": {
+                  "anyOf": [
+                    {
+                      "required": [
+                        "count"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "target_count"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "images_per_style"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "requested_image_count"
+                      ]
+                    }
+                  ],
+                  "type": "object"
+                }
+              },
+              "required": [
+                "image_options"
+              ]
+            },
+            {
+              "properties": {
+                "output": {
+                  "anyOf": [
+                    {
+                      "required": [
+                        "count"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "target_count"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "images_per_style"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "requested_image_count"
+                      ]
+                    }
+                  ],
+                  "type": "object"
+                }
+              },
+              "required": [
+                "output"
               ]
             }
           ]
@@ -409,6 +614,21 @@
             },
             {
               "required": [
+                "target_count"
+              ]
+            },
+            {
+              "required": [
+                "images_per_style"
+              ]
+            },
+            {
+              "required": [
+                "requested_image_count"
+              ]
+            },
+            {
+              "required": [
                 "size"
               ]
             },
@@ -420,6 +640,70 @@
             {
               "required": [
                 "ratio"
+              ]
+            },
+            {
+              "properties": {
+                "preferences": {
+                  "anyOf": [
+                    {
+                      "required": [
+                        "count"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "target_count"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "images_per_style"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "requested_image_count"
+                      ]
+                    }
+                  ],
+                  "type": "object"
+                }
+              },
+              "required": [
+                "preferences"
+              ]
+            },
+            {
+              "properties": {
+                "image_options": {
+                  "anyOf": [
+                    {
+                      "required": [
+                        "count"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "target_count"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "images_per_style"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "requested_image_count"
+                      ]
+                    }
+                  ],
+                  "type": "object"
+                }
+              },
+              "required": [
+                "image_options"
               ]
             }
           ]
@@ -444,6 +728,21 @@
                 {
                   "required": [
                     "ratio"
+                  ]
+                },
+                {
+                  "required": [
+                    "target_count"
+                  ]
+                },
+                {
+                  "required": [
+                    "images_per_style"
+                  ]
+                },
+                {
+                  "required": [
+                    "requested_image_count"
                   ]
                 }
               ]
@@ -908,6 +1207,21 @@
                 {
                   "required": [
                     "ratio"
+                  ]
+                },
+                {
+                  "required": [
+                    "target_count"
+                  ]
+                },
+                {
+                  "required": [
+                    "images_per_style"
+                  ]
+                },
+                {
+                  "required": [
+                    "requested_image_count"
                   ]
                 }
               ]
@@ -1432,6 +1746,121 @@
         "type": "object"
       },
       "web_CreateImageJobRequest": {
+        "not": {
+          "anyOf": [
+            {
+              "required": [
+                "target_count"
+              ]
+            },
+            {
+              "required": [
+                "images_per_style"
+              ]
+            },
+            {
+              "required": [
+                "requested_image_count"
+              ]
+            },
+            {
+              "properties": {
+                "output": {
+                  "anyOf": [
+                    {
+                      "required": [
+                        "count"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "target_count"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "images_per_style"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "requested_image_count"
+                      ]
+                    }
+                  ],
+                  "type": "object"
+                }
+              },
+              "required": [
+                "output"
+              ]
+            },
+            {
+              "properties": {
+                "preferences": {
+                  "anyOf": [
+                    {
+                      "required": [
+                        "count"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "target_count"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "images_per_style"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "requested_image_count"
+                      ]
+                    }
+                  ],
+                  "type": "object"
+                }
+              },
+              "required": [
+                "preferences"
+              ]
+            },
+            {
+              "properties": {
+                "image_options": {
+                  "anyOf": [
+                    {
+                      "required": [
+                        "count"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "target_count"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "images_per_style"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "requested_image_count"
+                      ]
+                    }
+                  ],
+                  "type": "object"
+                }
+              },
+              "required": [
+                "image_options"
+              ]
+            }
+          ]
+        },
         "properties": {
           "asset_ids": {
             "items": {
@@ -1689,6 +2118,16 @@
           "anyOf": [
             {
               "required": [
+                "target_count"
+              ]
+            },
+            {
+              "required": [
+                "images_per_style"
+              ]
+            },
+            {
+              "required": [
                 "requested_image_count"
               ]
             },
@@ -1705,6 +2144,102 @@
             {
               "required": [
                 "count"
+              ]
+            },
+            {
+              "properties": {
+                "output": {
+                  "anyOf": [
+                    {
+                      "required": [
+                        "count"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "target_count"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "images_per_style"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "requested_image_count"
+                      ]
+                    }
+                  ],
+                  "type": "object"
+                }
+              },
+              "required": [
+                "output"
+              ]
+            },
+            {
+              "properties": {
+                "preferences": {
+                  "anyOf": [
+                    {
+                      "required": [
+                        "count"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "target_count"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "images_per_style"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "requested_image_count"
+                      ]
+                    }
+                  ],
+                  "type": "object"
+                }
+              },
+              "required": [
+                "preferences"
+              ]
+            },
+            {
+              "properties": {
+                "image_options": {
+                  "anyOf": [
+                    {
+                      "required": [
+                        "count"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "target_count"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "images_per_style"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "requested_image_count"
+                      ]
+                    }
+                  ],
+                  "type": "object"
+                }
+              },
+              "required": [
+                "image_options"
               ]
             }
           ]
@@ -1913,6 +2448,116 @@
         "type": "object"
       },
       "web_ExplorationRequest": {
+        "not": {
+          "anyOf": [
+            {
+              "required": [
+                "count"
+              ]
+            },
+            {
+              "required": [
+                "requested_image_count"
+              ]
+            },
+            {
+              "properties": {
+                "output": {
+                  "anyOf": [
+                    {
+                      "required": [
+                        "count"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "target_count"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "images_per_style"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "requested_image_count"
+                      ]
+                    }
+                  ],
+                  "type": "object"
+                }
+              },
+              "required": [
+                "output"
+              ]
+            },
+            {
+              "properties": {
+                "preferences": {
+                  "anyOf": [
+                    {
+                      "required": [
+                        "count"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "target_count"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "images_per_style"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "requested_image_count"
+                      ]
+                    }
+                  ],
+                  "type": "object"
+                }
+              },
+              "required": [
+                "preferences"
+              ]
+            },
+            {
+              "properties": {
+                "image_options": {
+                  "anyOf": [
+                    {
+                      "required": [
+                        "count"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "target_count"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "images_per_style"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "requested_image_count"
+                      ]
+                    }
+                  ],
+                  "type": "object"
+                }
+              },
+              "required": [
+                "image_options"
+              ]
+            }
+          ]
+        },
         "properties": {
           "aspect_ratio": {
             "anyOf": [
@@ -2080,6 +2725,16 @@
           "anyOf": [
             {
               "required": [
+                "target_count"
+              ]
+            },
+            {
+              "required": [
+                "images_per_style"
+              ]
+            },
+            {
+              "required": [
                 "requested_image_count"
               ]
             },
@@ -2091,6 +2746,102 @@
             {
               "required": [
                 "aspect_ratio"
+              ]
+            },
+            {
+              "properties": {
+                "output": {
+                  "anyOf": [
+                    {
+                      "required": [
+                        "count"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "target_count"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "images_per_style"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "requested_image_count"
+                      ]
+                    }
+                  ],
+                  "type": "object"
+                }
+              },
+              "required": [
+                "output"
+              ]
+            },
+            {
+              "properties": {
+                "preferences": {
+                  "anyOf": [
+                    {
+                      "required": [
+                        "count"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "target_count"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "images_per_style"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "requested_image_count"
+                      ]
+                    }
+                  ],
+                  "type": "object"
+                }
+              },
+              "required": [
+                "preferences"
+              ]
+            },
+            {
+              "properties": {
+                "image_options": {
+                  "anyOf": [
+                    {
+                      "required": [
+                        "count"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "target_count"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "images_per_style"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "requested_image_count"
+                      ]
+                    }
+                  ],
+                  "type": "object"
+                }
+              },
+              "required": [
+                "image_options"
               ]
             }
           ]
@@ -2374,6 +3125,16 @@
         "type": "object"
       },
       "web_MessageRequest": {
+        "if": {
+          "properties": {
+            "target": {
+              "const": "image"
+            }
+          },
+          "required": [
+            "target"
+          ]
+        },
         "properties": {
           "asset_ids": {
             "items": {
@@ -2421,6 +3182,229 @@
         "required": [
           "text"
         ],
+        "then": {
+          "not": {
+            "anyOf": [
+              {
+                "required": [
+                  "count"
+                ]
+              },
+              {
+                "required": [
+                  "target_count"
+                ]
+              },
+              {
+                "required": [
+                  "images_per_style"
+                ]
+              },
+              {
+                "required": [
+                  "requested_image_count"
+                ]
+              },
+              {
+                "properties": {
+                  "output": {
+                    "anyOf": [
+                      {
+                        "required": [
+                          "count"
+                        ]
+                      },
+                      {
+                        "required": [
+                          "target_count"
+                        ]
+                      },
+                      {
+                        "required": [
+                          "images_per_style"
+                        ]
+                      },
+                      {
+                        "required": [
+                          "requested_image_count"
+                        ]
+                      }
+                    ],
+                    "type": "object"
+                  }
+                },
+                "required": [
+                  "output"
+                ]
+              },
+              {
+                "properties": {
+                  "image_options": {
+                    "anyOf": [
+                      {
+                        "required": [
+                          "count"
+                        ]
+                      },
+                      {
+                        "required": [
+                          "target_count"
+                        ]
+                      },
+                      {
+                        "required": [
+                          "images_per_style"
+                        ]
+                      },
+                      {
+                        "required": [
+                          "requested_image_count"
+                        ]
+                      }
+                    ],
+                    "type": "object"
+                  }
+                },
+                "required": [
+                  "image_options"
+                ]
+              }
+            ]
+          },
+          "properties": {
+            "preferences": {
+              "properties": {
+                "background": {
+                  "anyOf": [
+                    {
+                      "enum": [
+                        "transparent",
+                        "opaque",
+                        "auto"
+                      ],
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "title": "Background"
+                },
+                "count": {
+                  "default": 1,
+                  "maximum": 10.0,
+                  "minimum": 1.0,
+                  "title": "Count",
+                  "type": "integer"
+                },
+                "moderation": {
+                  "anyOf": [
+                    {
+                      "enum": [
+                        "auto",
+                        "low"
+                      ],
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "title": "Moderation"
+                },
+                "output_compression": {
+                  "anyOf": [
+                    {
+                      "maximum": 100.0,
+                      "minimum": 0.0,
+                      "type": "integer"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "title": "Output Compression"
+                },
+                "output_format": {
+                  "default": "png",
+                  "enum": [
+                    "png",
+                    "jpeg",
+                    "webp"
+                  ],
+                  "title": "Output Format",
+                  "type": "string"
+                },
+                "provider_preference": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "title": "Provider Preference"
+                },
+                "quality": {
+                  "default": "auto",
+                  "enum": [
+                    "low",
+                    "medium",
+                    "high",
+                    "auto"
+                  ],
+                  "title": "Quality",
+                  "type": "string"
+                },
+                "size": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "description": "Use size_mode=aspect with a pixel preset for native resolution, or pixels for an exact size.",
+                  "examples": [
+                    "1152x1536",
+                    "1024x1024"
+                  ],
+                  "title": "Size"
+                },
+                "size_mode": {
+                  "default": "pixels",
+                  "description": "Use aspect for orientation presets. Explicit pixel sizes use pixels.",
+                  "enum": [
+                    "pixels",
+                    "aspect"
+                  ],
+                  "title": "Size Mode",
+                  "type": "string"
+                },
+                "work_intensity": {
+                  "anyOf": [
+                    {
+                      "enum": [
+                        "swift",
+                        "balanced",
+                        "studio",
+                        "atelier"
+                      ],
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "title": "Work Intensity"
+                }
+              },
+              "type": "object"
+            }
+          }
+        },
         "title": "MessageRequest",
         "type": "object"
       },

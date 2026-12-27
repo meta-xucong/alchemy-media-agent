@@ -185,10 +185,24 @@ def request_body(method, route, product, native):
         return {"required": True, "content": content}
     return native.get("requestBody")
 
+
 def generation_schemas(schemas):
     """Expose billable choices inside the extensible native option dictionaries."""
+    counts = ("count", "target_count", "images_per_style", "requested_image_count")
+
     def exclude(*fields):
         return {"not": {"anyOf": [{"required": [field]} for field in fields]}}
+
+    def placement(*fields, containers=("output", "preferences", "image_options")):
+        # Keep unrelated extensions open. Only reject misplaced quantities.
+        result = exclude(*fields)
+        for key in containers:
+            result["not"]["anyOf"].append({
+                "required": [key], "properties": {key: {"type": "object", "anyOf": [
+                    {"required": [name]} for name in counts
+                ]}},
+            })
+        return result
 
     size = {"type": ["string", "null"], "examples": ["1152x1536", "1024x1024"]}
     ratio = {"type": ["string", "null"], "examples": ["3:4", "9:16", "1152x1536"],
@@ -200,12 +214,14 @@ def generation_schemas(schemas):
         model = schemas["v2_" + name]
         model["properties"][key].update(
             properties={"count": count, "size": size, "aspect_ratio": ratio},
-            **exclude("ratio"),
+            **exclude("ratio", *counts[1:]),
             description="Use size or aspect_ratio. If both are supplied they must agree.",
             examples=[{"count": 1, "aspect_ratio": "3:4"}],
         )
     for name in ("CreateCreativeRunRequest", "CreateRevisionRunRequest", "CreateImageJobRequest"):
-        schemas["v2_" + name].update(exclude("count", "size", "aspect_ratio", "ratio"))
+        containers = ("preferences", "image_options") if name != "CreateImageJobRequest" else (
+            "preferences", "image_options", "output")
+        schemas["v2_" + name].update(placement(*counts, "size", "aspect_ratio", "ratio", containers=containers))
     run = schemas["v2_CreateCreativeRunRequest"]
     run["anyOf"] = [
         {"required": [key], "properties": {key: {"type": "string", "pattern": r"\S"}}}
@@ -213,10 +229,10 @@ def generation_schemas(schemas):
     ] + [{"required": ["assets"], "properties": {"assets": {"type": "array", "minItems": 1}}}]
     for name in ("CreateProjectJobRequest", "GenerateJobRequest"):
         model = schemas["web_" + name]
-        misplaced = ["requested_image_count", "requested_image_size", "aspect_ratio"]
+        misplaced = [*counts[1:], "requested_image_size", "aspect_ratio"]
         if name == "CreateProjectJobRequest":
             misplaced.append("count")
-        model.update(exclude(*misplaced))
+        model.update(placement(*misplaced))
         metadata = model["properties"]["metadata"]
         metadata.update(exclude("count"))
         metadata.update(properties={
@@ -224,10 +240,22 @@ def generation_schemas(schemas):
                                       "description": "Planning and auto_generate counts must agree. The kit offers 1 to 4."},
             "requested_image_size": size, "require_real_images": {"type": "boolean"},
         }, description="Use matching choices for planning and rendering. Preserve the exact request on recovery.")
-    schemas["web_ExplorationRequest"]["properties"]["aspect_ratio"].update(examples=["3:4", "9:16"])
-    schemas["web_CreateImageJobRequest"]["properties"]["size"].update(
+    lab = schemas["web_ExplorationRequest"]
+    lab.update(placement("count", "requested_image_count"))
+    lab["properties"]["aspect_ratio"].update(examples=["3:4", "9:16"])
+    image = schemas["web_CreateImageJobRequest"]
+    image.update(placement(*counts[1:]))
+    image["properties"]["size"].update(
         description="Use size_mode=aspect with a pixel preset for native resolution, or pixels for an exact size.",
         examples=["1152x1536", "1024x1024"])
+    message = schemas["web_MessageRequest"]
+    message["if"] = {"required": ["target"], "properties": {"target": {"const": "image"}}}
+    message["then"] = placement(*counts, containers=("output", "image_options"))
+    message["then"]["properties"] = {"preferences": {"type": "object", "properties": {
+        key: image["properties"][key] for key in ("count", "size", "size_mode", "quality", "output_format",
+                                                  "background", "moderation", "output_compression",
+                                                  "provider_preference", "work_intensity")
+    }}}
 
 
 def response_content(method, product, route):

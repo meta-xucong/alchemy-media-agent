@@ -2,7 +2,34 @@
 from __future__ import annotations
 
 from fastapi import HTTPException
+from pydantic import ValidationError
 from pydantic_core import PydanticCustomError
+
+
+def misplaced_count(data, *, allowed=(), containers=("output", "preferences", "image_options")):
+    """Ignore unrelated extensions, but never discard an explicit billable quantity."""
+    if not isinstance(data, dict):
+        return None
+    fields = ("count", "target_count", "images_per_style", "requested_image_count")
+    for field in fields:
+        if field in data and field not in allowed:
+            return (field,)
+    for container in containers:
+        nested = data.get(container)
+        if isinstance(nested, dict):
+            for field in fields:
+                if field in nested:
+                    return (container, field)
+    return None
+
+
+def check_count_location(data, code, **kwargs):
+    path = misplaced_count(data, **kwargs)
+    if path:
+        raise ValidationError.from_exception_data("Image count", [{
+            "loc": path, "type": PydanticCustomError(code, "Misplaced image count."), "input": None,
+        }])
+    return data
 
 
 def image_count(value):
@@ -33,9 +60,12 @@ def check_v3_request(payload):
             reject((*prefix, "metadata"), "dict_type")
         # Old rendering payloads (including stored idempotent submissions)
         # carry count directly. Compare aliases without re-serializing them.
-        if "count" in metadata or "count" in source and not prefix:
-            reject((*prefix, "metadata", "count") if "count" in metadata else ("count",), "v3_option_location")
-        for field in ("requested_image_count", "requested_image_size", "aspect_ratio"):
+        misplaced = misplaced_count(source, allowed=("count",) if prefix else ())
+        if misplaced:
+            reject((*prefix, *misplaced), "v3_option_location")
+        if "count" in metadata:
+            reject((*prefix, "metadata", "count"), "v3_option_location")
+        for field in ("requested_image_size", "aspect_ratio"):
             if field in source:
                 reject((*prefix, field), "v3_option_location")
         for name, path, record, field in (

@@ -4,8 +4,29 @@ import pytest
 from fastapi import HTTPException
 from pydantic import ValidationError
 
-from app.schemas import CreateImageJobRequest
+from app.schemas import CreateImageJobRequest, MessageRequest
 from app.services.alchemy_lab import ExplorationRequest
+
+
+@pytest.mark.parametrize("count", [0, 2])
+def test_foreign_count_cannot_disappear_into_defaults(count):
+    from app.generation_inputs import check_v3_request
+    for model, body, path in [
+        (CreateImageJobRequest, {"session_id":"s", "prompt":"a", "output":{"count":count}}, ("output","count")),
+        (CreateImageJobRequest, {"session_id":"s", "prompt":"a", "target_count":count}, ("target_count",)),
+        (MessageRequest, {"text":"a", "target":"image", "count":count}, ("count",)),
+        (ExplorationRequest, {"idea":"a", "count":count}, ("count",)),
+        (ExplorationRequest, {"idea":"a", "output":{"count":count}}, ("output","count")),
+    ]:
+        with pytest.raises(ValidationError) as exc:
+            model.model_validate(body)
+        assert exc.value.errors()[0]["loc"] == path
+    for payload in ({"output":{"count":count}}, {"auto_generate":{"image_options":{"count":count}}}):
+        with pytest.raises(HTTPException) as exc:
+            check_v3_request(payload)
+        assert exc.value.status_code == 422
+    assert MessageRequest(text="advice", count=count).target == "auto"
+    assert MessageRequest(text="a", target="image", preferences={"count":2}).preferences["count"] == 2
 
 
 @pytest.mark.parametrize("factory,field,limit", [

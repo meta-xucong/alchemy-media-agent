@@ -2,9 +2,9 @@ from __future__ import annotations
 
 from enum import Enum
 from typing import Any, Literal
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 from app.developer_contract import ID as PUBLIC_ID
-from app.generation_inputs import image_count
+from app.generation_inputs import check_count_location, image_count
 
 
 class JobStatus(str, Enum):
@@ -388,6 +388,13 @@ class MessageRequest(BaseModel):
     )
     preferences: dict[str, Any] = Field(default_factory=dict)
 
+    @model_validator(mode="before")
+    @classmethod
+    def check_image_options(cls, data):
+        if isinstance(data, dict) and data.get("target") == "image":
+            return check_count_location(data, "message_count_location", containers=("output", "image_options"))
+        return data
+
 
 class MessageResponse(BaseModel):
     message_id: str
@@ -419,6 +426,11 @@ class CreateImageJobRequest(BaseModel):
     )
 
     _check_count = field_validator("count", mode="before")(image_count)
+
+    @model_validator(mode="before")
+    @classmethod
+    def check_options(cls, data):
+        return check_count_location(data, "v1_count_location", allowed=("count",))
 
     @field_validator("prompt")
     @classmethod

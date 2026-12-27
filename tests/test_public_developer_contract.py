@@ -29,6 +29,10 @@ def test_public_parameters_and_delivery_fields_are_machine_readable():
                 assert content["application/json"]["schema"].get("properties"), (route, method)
     assert keys == 9
     schemas = spec["components"]["schemas"]
+    assert {"required": ["count"]} in schemas["web_ExplorationRequest"]["not"]["anyOf"]
+    message = schemas["web_MessageRequest"]
+    assert message["if"]["properties"]["target"]["const"] == "image"
+    assert message["then"]["properties"]["preferences"]["properties"]["count"]["maximum"] == 10
     for model in ["v2_CreateCreativeRunRequest", "v2_CreateRevisionRunRequest"]:
         assert {"required": ["aspect_ratio"]} in schemas[model]["not"]["anyOf"]
         options = schemas[model]["properties"]["output"]

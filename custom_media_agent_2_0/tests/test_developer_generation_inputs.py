@@ -41,7 +41,8 @@ def test_defaults_and_mcp_pixel_preset_still_valid():
         assert CreateCreativeRunRequest(user_prompt="test", output={"aspect_ratio":ratio}).output["aspect_ratio"] == ratio
 
 
-@pytest.mark.parametrize("extra", [{"count": 0}, {"aspect_ratio": "3:4"}, {"output": {"ratio": "3:4"}},
+@pytest.mark.parametrize("extra", [{"count": 0}, {"target_count": 2}, {"output": {"requested_image_count": 2}},
+                                    {"aspect_ratio": "3:4"}, {"output": {"ratio": "3:4"}},
                                     {"output": {"size": "1024x1024", "aspect_ratio": "3:4"}}])
 def test_misplaced_or_conflicting_options_are_rejected(extra):
     with pytest.raises(ValidationError):

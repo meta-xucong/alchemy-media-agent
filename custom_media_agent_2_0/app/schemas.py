@@ -604,9 +604,15 @@ def _check_output(data, *, low_level=False):
     if not isinstance(data, dict):
         return data
     path = ("prompt_plan", "provider_parameters") if low_level else ("output",)
-    for field in ("count", "aspect_ratio", "size", "ratio"):
+    foreign_counts = ("target_count", "images_per_style", "requested_image_count")
+    for field in ("count", "aspect_ratio", "size", "ratio", *foreign_counts):
         if field in data:
             _option_error((field,), "misplaced_output", "Use " + ".".join(path) + " for image options.")
+    for container in ("preferences", "image_options", *(("output",) if low_level else ())):
+        if isinstance(data.get(container), dict):
+            for field in ("count", *foreign_counts):
+                if field in data[container]:
+                    _option_error((container, field), "misplaced_output", "Use " + ".".join(path) + ".count.")
     options = data
     for key in path:
         if not isinstance(options, dict):
@@ -616,6 +622,9 @@ def _check_output(data, *, low_level=False):
         return data
     if "count" in options:
         _image_count(options["count"], (*path, "count"))
+    for field in foreign_counts:
+        if field in options:
+            _option_error((*path, field), "misplaced_output", "Use count.")
     if "ratio" in options:
         _option_error((*path, "ratio"), "misplaced_output", "Use aspect_ratio.")
     # Preserve the existing MCP spelling (e.g. 1152x1536) and named presets.

@@ -94,6 +94,8 @@ V2 的 `assets` 可传字符串编号，也可按[公开规范](ALCHEMY_OPENAPI.
 | V3 | 1 至 4 | 在 `metadata` 和 `auto_generate.metadata` 中均使用 `{"require_real_images":true,"requested_image_count":1,"requested_image_size":"1152x1536"}` |
 | Lab | 单风格 1 至 4 | `{"images_per_style":1,"target_count":1,"aspect_ratio":"3:4"}` |
 
+请按接口选择数量字段。V1 的图片任务使用顶层 `count`，通过消息生成时使用 `target: "image"` 和 `preferences.count`。Lab 使用 `target_count` 和 `images_per_style`。把其他产品的数量字段直接复制过来可能收到 422，不能依赖服务器猜测或改写数量。
+
 以上只展示关键字段。Lab 多风格 API 的总量上限为 12，每种风格最多 4 张。V2 创作至少要给提示词、模板或素材中的一项。创作和修改都把数量和画幅放在 `output` 里，底层图片任务使用 `prompt_plan.provider_parameters`。不要写成顶层 `aspect_ratio` 或 `output.ratio`。像素尺寸与画幅不能冲突。旧版 MCP 的像素预设继续可用。需要精确像素时，V1 用 `size_mode: "pixels"`，V2 用 `output.size`。
 
 数量请传正整数。零、负数、布尔值、非整数和超出产品允许范围的数量会被拒绝。省略字段保留产品默认行为。旧版合法的整数字符串仍兼容。收到 422 时按 `diagnostic.fields[].path` 修正参数。先确认原任务未被受理，修改请求体后让用户重新确认并使用新键。
