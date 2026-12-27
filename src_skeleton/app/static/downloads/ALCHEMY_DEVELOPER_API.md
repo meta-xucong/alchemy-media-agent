@@ -1,6 +1,8 @@
 # Alchemy 二开接入指南
 
-从[开放平台](https://alchemy.aiself.vip/open-platform#developer)下载[二次开发资料包](https://alchemy.aiself.vip/static/downloads/alchemy-developer-kit.zip)。只需 Node.js 18 或更高版本，无需 MCP、浏览器登录态或 npm 依赖。[网页示例](https://alchemy.aiself.vip/api-access#developer-guide)和资料包使用同一套请求函数。
+从[开放平台](https://alchemy.aiself.vip/open-platform#developer)下载[最新版二次开发资料包](https://alchemy.aiself.vip/downloads/alchemy-developer-kit.zip)。只需 Node.js 18 或更高版本，无需 MCP、浏览器登录态或 npm 依赖。[网页示例](https://alchemy.aiself.vip/api-access#developer-guide)和资料包使用同一套请求函数。
+
+程序可从 `GET /api/access/capabilities` 读取 `developer_kit`、`developer_guide`、`developer_guide_en` 和 `openapi`。在主站使用返回的完整路径，保留版本参数。下载这些公开文件无需携带密钥。
 
 ## 1. 从零开始，先离线验证
 
@@ -95,6 +97,8 @@ V2 的 `assets` 可传字符串编号，也可按[公开规范](ALCHEMY_OPENAPI.
 | Lab | 单风格 1 至 4 | `{"images_per_style":1,"target_count":1,"aspect_ratio":"3:4"}` |
 
 请按接口选择数量字段。V1 的图片任务使用顶层 `count`，通过消息生成时使用 `target: "image"` 和 `preferences.count`。Lab 使用 `target_count` 和 `images_per_style`。把其他产品的数量字段直接复制过来可能收到 422，不能依赖服务器猜测或改写数量。
+
+V1 生图消息不要把张数写入 `preferences.target_count` 或 `preferences.output.count`。V3 使用 `metadata.requested_image_count`。如需指定画幅，在规划和生成阶段使用一致的尺寸。若还传入 `auto_generate.image_options.size` 或单独生成时的 `image_options.size`，它也必须与规划一致。`3:4` 和 `1152x1536` 可以一起使用。两个明确像素尺寸必须相同。冲突会返回 422，请核对报错字段，勿自动重提。
 
 以上只展示关键字段。Lab 多风格 API 的总量上限为 12，每种风格最多 4 张。V2 创作至少要给提示词、模板或素材中的一项。创作和修改都把数量和画幅放在 `output` 里，底层图片任务使用 `prompt_plan.provider_parameters`。不要写成顶层 `aspect_ratio` 或 `output.ratio`。像素尺寸与画幅不能冲突。旧版 MCP 的像素预设继续可用。需要精确像素时，V1 用 `size_mode: "pixels"`，V2 用 `output.size`。
 

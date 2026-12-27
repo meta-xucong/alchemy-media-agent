@@ -6,9 +6,10 @@ import json
 from pathlib import Path
 import re
 
+from app.static_versions import download_url
+
 ROOTS = {"v1": "/v1", "v2": "/api/v2", "v3": "/api/v3/creative-agent", "lab": "/api/lab", "access": "/api/access"}
 SPEC_NAME = "ALCHEMY_OPENAPI.json"
-SPEC_URL = "/static/downloads/" + SPEC_NAME
 ID = r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}"
 PARAMETERS = {
     "asset_path": r"(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_-][A-Za-z0-9_.-]*",
@@ -178,7 +179,10 @@ def capabilities_for(surfaces):
         "api": {k: ROOTS[k] for k in surfaces},
         "mcp": {k: tools[k] for k in surfaces},
         "shared_mcp": tools["shared"],
-        "openapi": SPEC_URL,
+        "openapi": download_url(SPEC_NAME),
+        "developer_guide": download_url("ALCHEMY_DEVELOPER_API.md"),
+        "developer_guide_en": download_url("ALCHEMY_DEVELOPER_API.en.md"),
+        "developer_kit": download_url("alchemy-developer-kit.zip"),
         "operations": [f"{m} {p}" for (m, p), product in OPERATIONS.items()
                        if product == "access" or product in surfaces],
     }

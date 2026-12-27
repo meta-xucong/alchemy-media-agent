@@ -149,7 +149,7 @@ _FIELD_RULES = {
     "invalid_canvas": "请使用有效的画幅或像素尺寸",
     "canvas_conflict": "像素尺寸和画幅不一致，请只指定一项或使两者一致",
     "v3_option_location": "请使用 metadata.requested_image_count 和 metadata.requested_image_size",
-    "v3_option_conflict": "规划和生图参数必须一致，请检查 auto_generate.metadata",
+    "v3_option_conflict": "规划和生图参数必须一致，请核对 metadata、auto_generate.metadata 和 image_options.size",
     **{name: _CODES[name] for name in ("asset_not_ready", "asset_not_found", "veyra_asset_forbidden",
                                         "lab_asset_forbidden", "lab_asset_not_found", "template_requires_creative_run",
                                         "lab_reference_not_found", "lab_reference_not_ready", "lab_reference_forbidden",

@@ -32,7 +32,13 @@ def test_public_parameters_and_delivery_fields_are_machine_readable():
     assert {"required": ["count"]} in schemas["web_ExplorationRequest"]["not"]["anyOf"]
     message = schemas["web_MessageRequest"]
     assert message["if"]["properties"]["target"]["const"] == "image"
-    assert message["then"]["properties"]["preferences"]["properties"]["count"]["maximum"] == 10
+    preferences = message["then"]["properties"]["preferences"]
+    assert preferences["properties"]["count"]["maximum"] == 10
+    assert {"required":["target_count"]} in preferences["not"]["anyOf"]
+    for name in ("web_CreateProjectJobRequest", "web_GenerateJobRequest"):
+        metadata = schemas[name]["properties"]["metadata"]
+        assert {"required":["target_count"]} in metadata["not"]["anyOf"]
+    assert "422" in schemas["web_ImageOutputOptions"]["properties"]["size"]["description"]
     for model in ["v2_CreateCreativeRunRequest", "v2_CreateRevisionRunRequest"]:
         assert {"required": ["aspect_ratio"]} in schemas[model]["not"]["anyOf"]
         options = schemas[model]["properties"]["output"]
@@ -98,13 +104,26 @@ def test_private_or_missing_routes_are_never_offered(method,path):
     assert not key_allows(method, path, ["lab","v1","v2","v3"])
 
 
+def test_only_content_versioned_developer_files_are_cached_long_term():
+    nginx = (Path(__file__).resolve().parents[1] / "alchemy-media-agent.nginx.conf").read_text(encoding="utf-8")
+    rules = nginx.split("map $arg_v $alchemy_developer_cache {", 1)[1].split("\n}", 1)[0]
+    assert 'default "no-store";' in rules
+    assert '"~^[a-f0-9]{16}$" "public, max-age=2592000, immutable";' in rules
+    pattern, location = next((pattern, block) for pattern, block in
+        re.findall(r"location ~ (\S+) \{([^}]+)\}", nginx) if "$alchemy_developer_cache" in block)
+    assert "add_header Cache-Control $alchemy_developer_cache;" in location
+    for name in ("ALCHEMY_DEVELOPER_API.en.md","ALCHEMY_DEVELOPER_API.md",SPEC.name,"alchemy-developer-kit.zip"):
+        assert re.fullmatch(pattern, "/static/downloads/" + name)
+    assert not re.fullmatch(pattern, "/static/downloads/alchemy-api-mcp-v1.zip")
+
+
 def test_capabilities_are_projected_by_product(native):
     secret = native.store.create(101,"one",["v2"])["secret"]
     caps = native.client.get("/api/access/capabilities",headers=headers(secret)).json()
     assert set(caps["api"]) == set(caps["mcp"]) == {"v2"}
     assert "alchemy_v2_create_creative_run" in caps["mcp"]["v2"]
     assert "alchemy_get_workbench_run" in caps["shared_mcp"]
-    assert caps["openapi"] == "/static/downloads/" + SPEC.name
+    assert re.fullmatch("/static/downloads/" + re.escape(SPEC.name) + r"\?v=[a-f0-9]{16}", caps["openapi"])
     assert "GET /api/v2/creative/submissions/{submission_id}" in caps["operations"]
     assert all(url.split(" ")[1].startswith(("/api/v2/","/api/access/")) for url in caps["operations"])
 

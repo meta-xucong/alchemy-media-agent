@@ -2268,12 +2268,118 @@
           },
           "metadata": {
             "additionalProperties": true,
-            "description": "Use matching choices for planning and rendering. Preserve the exact request on recovery.",
+            "description": "Use requested_image_count for quantity. Keep planning and render sizes consistent, including image_options.size. Preserve the exact request on recovery.",
             "not": {
               "anyOf": [
                 {
                   "required": [
                     "count"
+                  ]
+                },
+                {
+                  "required": [
+                    "target_count"
+                  ]
+                },
+                {
+                  "required": [
+                    "images_per_style"
+                  ]
+                },
+                {
+                  "properties": {
+                    "output": {
+                      "anyOf": [
+                        {
+                          "required": [
+                            "count"
+                          ]
+                        },
+                        {
+                          "required": [
+                            "target_count"
+                          ]
+                        },
+                        {
+                          "required": [
+                            "images_per_style"
+                          ]
+                        },
+                        {
+                          "required": [
+                            "requested_image_count"
+                          ]
+                        }
+                      ],
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "output"
+                  ]
+                },
+                {
+                  "properties": {
+                    "preferences": {
+                      "anyOf": [
+                        {
+                          "required": [
+                            "count"
+                          ]
+                        },
+                        {
+                          "required": [
+                            "target_count"
+                          ]
+                        },
+                        {
+                          "required": [
+                            "images_per_style"
+                          ]
+                        },
+                        {
+                          "required": [
+                            "requested_image_count"
+                          ]
+                        }
+                      ],
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "preferences"
+                  ]
+                },
+                {
+                  "properties": {
+                    "image_options": {
+                      "anyOf": [
+                        {
+                          "required": [
+                            "count"
+                          ]
+                        },
+                        {
+                          "required": [
+                            "target_count"
+                          ]
+                        },
+                        {
+                          "required": [
+                            "images_per_style"
+                          ]
+                        },
+                        {
+                          "required": [
+                            "requested_image_count"
+                          ]
+                        }
+                      ],
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "image_options"
                   ]
                 }
               ]
@@ -2860,12 +2966,118 @@
           },
           "metadata": {
             "additionalProperties": true,
-            "description": "Use matching choices for planning and rendering. Preserve the exact request on recovery.",
+            "description": "Use requested_image_count for quantity. Keep planning and render sizes consistent, including image_options.size. Preserve the exact request on recovery.",
             "not": {
               "anyOf": [
                 {
                   "required": [
                     "count"
+                  ]
+                },
+                {
+                  "required": [
+                    "target_count"
+                  ]
+                },
+                {
+                  "required": [
+                    "images_per_style"
+                  ]
+                },
+                {
+                  "properties": {
+                    "output": {
+                      "anyOf": [
+                        {
+                          "required": [
+                            "count"
+                          ]
+                        },
+                        {
+                          "required": [
+                            "target_count"
+                          ]
+                        },
+                        {
+                          "required": [
+                            "images_per_style"
+                          ]
+                        },
+                        {
+                          "required": [
+                            "requested_image_count"
+                          ]
+                        }
+                      ],
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "output"
+                  ]
+                },
+                {
+                  "properties": {
+                    "preferences": {
+                      "anyOf": [
+                        {
+                          "required": [
+                            "count"
+                          ]
+                        },
+                        {
+                          "required": [
+                            "target_count"
+                          ]
+                        },
+                        {
+                          "required": [
+                            "images_per_style"
+                          ]
+                        },
+                        {
+                          "required": [
+                            "requested_image_count"
+                          ]
+                        }
+                      ],
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "preferences"
+                  ]
+                },
+                {
+                  "properties": {
+                    "image_options": {
+                      "anyOf": [
+                        {
+                          "required": [
+                            "count"
+                          ]
+                        },
+                        {
+                          "required": [
+                            "target_count"
+                          ]
+                        },
+                        {
+                          "required": [
+                            "images_per_style"
+                          ]
+                        },
+                        {
+                          "required": [
+                            "requested_image_count"
+                          ]
+                        }
+                      ],
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "image_options"
                   ]
                 }
               ]
@@ -2998,6 +3210,7 @@
               }
             ],
             "default": null,
+            "description": "Must agree with the planned metadata.requested_image_size. A ratio may match a pixel preset. Two explicit pixel pairs must be equal. A conflict returns 422.",
             "title": "Size"
           }
         },
@@ -3273,6 +3486,121 @@
           },
           "properties": {
             "preferences": {
+              "not": {
+                "anyOf": [
+                  {
+                    "required": [
+                      "target_count"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "images_per_style"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "requested_image_count"
+                    ]
+                  },
+                  {
+                    "properties": {
+                      "output": {
+                        "anyOf": [
+                          {
+                            "required": [
+                              "count"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "target_count"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "images_per_style"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "requested_image_count"
+                            ]
+                          }
+                        ],
+                        "type": "object"
+                      }
+                    },
+                    "required": [
+                      "output"
+                    ]
+                  },
+                  {
+                    "properties": {
+                      "preferences": {
+                        "anyOf": [
+                          {
+                            "required": [
+                              "count"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "target_count"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "images_per_style"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "requested_image_count"
+                            ]
+                          }
+                        ],
+                        "type": "object"
+                      }
+                    },
+                    "required": [
+                      "preferences"
+                    ]
+                  },
+                  {
+                    "properties": {
+                      "image_options": {
+                        "anyOf": [
+                          {
+                            "required": [
+                              "count"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "target_count"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "images_per_style"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "requested_image_count"
+                            ]
+                          }
+                        ],
+                        "type": "object"
+                      }
+                    },
+                    "required": [
+                      "image_options"
+                    ]
+                  }
+                ]
+              },
               "properties": {
                 "background": {
                   "anyOf": [
@@ -3831,6 +4159,12 @@
                       "type": "object"
                     },
                     "developer_guide": {
+                      "type": "string"
+                    },
+                    "developer_guide_en": {
+                      "type": "string"
+                    },
+                    "developer_kit": {
                       "type": "string"
                     },
                     "mcp": {

@@ -298,6 +298,54 @@ def test_non_key_browser_keeps_native_shape(native, monkeypatch):
     assert "x-request-id" not in res.headers
 
 
+@pytest.mark.parametrize("lang", ["zh-CN","en"])
+@pytest.mark.parametrize("path,body,field,hint", [
+    ("/v1/sessions/session1/messages",
+     {"target":"image", "text":"demo", "preferences":{"target_count":0}},
+     "body.preferences.target_count", "preferences.count"),
+    ("/api/v3/creative-agent/projects/project1/jobs",
+     {"user_input":"demo","metadata":{"requested_image_size":"1152x1536"},
+      "auto_generate":{"metadata":{"require_real_images":True},"image_options":{"size":"1024x1024"}}},
+     "body.auto_generate.image_options.size", "image_options.size"),
+])
+def test_misplaced_and_conflicting_choices_stop_before_admission(native, monkeypatch, lang, path, body, field, hint):
+    def forbidden(*args, **kwargs):
+        pytest.fail("An invalid request must not open a job, queue work or reach settlement")
+    monkeypatch.setattr(native.main, "_require_v3_project_visible", lambda *_: 101)
+    monkeypatch.setattr(native.main, "_admit_v1_image", forbidden)
+    monkeypatch.setattr(native.main.v3_route_handlers, "begin_project_planning_operation", forbidden)
+    monkeypatch.setattr(native.main, "_start_v3_project_planning_background", forbidden)
+    key = native.store.create(101, "rejections", ["v1", "v3"])["secret"]
+    res = native.client.post(path, headers={**headers(key), "Accept-Language":lang}, json=body)
+    assert res.status_code == 422
+    diagnostic = res.json()["diagnostic"]
+    assert diagnostic["action"] == "fix_request"
+    assert diagnostic["fields"][0]["path"] == field
+    assert hint in diagnostic["fields"][0]["reason"]
+
+
+def test_public_resources_track_the_actual_downloads(native):
+    import hashlib
+    import re
+    auth = headers(create(native)["secret"])
+    resources = native.client.get("/api/access/capabilities", headers=auth).json()
+    files = {"developer_guide":"ALCHEMY_DEVELOPER_API.md","developer_guide_en":"ALCHEMY_DEVELOPER_API.en.md",
+             "openapi":"ALCHEMY_OPENAPI.json", "developer_kit":"alchemy-developer-kit.zip"}
+    for field, name in files.items():
+        version = hashlib.sha256((native.main.STATIC_DIR / "downloads" / name).read_bytes()).hexdigest()[:16]
+        assert resources[field] == f"/static/downloads/{name}?v={version}"
+        assert native.client.get(resources[field]).status_code == 200
+    for field in ("developer_guide","developer_guide_en"):
+        text = native.client.get(resources[field]).text
+        links = re.findall(r"https://alchemy\.aiself\.vip(/[^)\s]+alchemy-developer-kit\.zip)", text)
+        assert links and "/static/downloads/alchemy-developer-kit.zip" not in links
+        for url in links:
+            res = native.client.get(url, follow_redirects=False)
+            assert res.status_code == 307 and res.headers["location"] == resources["developer_kit"]
+            assert "no-store" in res.headers["cache-control"]
+    assert native.client.get("/static/downloads/alchemy-developer-kit.zip").status_code == 200
+
+
 def test_public_guide_and_recovery_spec_are_reachable(native):
     from pathlib import Path
     import yaml

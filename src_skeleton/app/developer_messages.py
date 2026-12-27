@@ -155,7 +155,7 @@ FIELDS = {
     "v1_count_location": "Set count at the top level of the image job request",
     "message_count_location": "For image messages set preferences.count",
     "lab_count_location": "Use target_count for the total and images_per_style for each style",
-    "v3_option_conflict": "Planning and generation must agree. Check auto_generate.metadata",
+    "v3_option_conflict": "Planning and generation must agree. Check metadata, auto_generate.metadata and image_options.size",
     "missing": "Required field", "extra_forbidden": "Unsupported field",
     "json_invalid": "Invalid JSON. Check punctuation and quotes.",
     "literal_error": "Choose a supported value", "enum": "Choose a supported value",

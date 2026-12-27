@@ -23,11 +23,11 @@ def misplaced_count(data, *, allowed=(), containers=("output", "preferences", "i
     return None
 
 
-def check_count_location(data, code, **kwargs):
+def check_count_location(data, code, *, prefix=(), **kwargs):
     path = misplaced_count(data, **kwargs)
     if path:
         raise ValidationError.from_exception_data("Image count", [{
-            "loc": path, "type": PydanticCustomError(code, "Misplaced image count."), "input": None,
+            "loc": (*prefix, *path), "type": PydanticCustomError(code, "Misplaced image count."), "input": None,
         }])
     return data
 
@@ -45,6 +45,8 @@ def image_count(value):
 
 def check_v3_request(payload):
     """Compare the planning and rendering requests without changing stored request hashes."""
+    from alchemy_creative_agent_3_0.app.general_canvas import image_sizes_agree
+
     def reject(path, code):
         raise HTTPException(422, detail=[{"loc": ["body", *path], "type": code}])
 
@@ -63,8 +65,12 @@ def check_v3_request(payload):
         misplaced = misplaced_count(source, allowed=("count",) if prefix else ())
         if misplaced:
             reject((*prefix, *misplaced), "v3_option_location")
-        if "count" in metadata:
-            reject((*prefix, "metadata", "count"), "v3_option_location")
+        misplaced = misplaced_count(metadata, allowed=("requested_image_count",))
+        if misplaced:
+            reject((*prefix, "metadata", *misplaced), "v3_option_location")
+        options = source.get("image_options")
+        if options is not None and not isinstance(options, dict):
+            reject((*prefix, "image_options"), "dict_type")
         for field in ("requested_image_size", "aspect_ratio"):
             if field in source:
                 reject((*prefix, field), "v3_option_location")
@@ -72,6 +78,7 @@ def check_v3_request(payload):
             ("requested_image_count", (*prefix, "count"), source, "count"),
             ("requested_image_count", (*prefix, "metadata", "requested_image_count"), metadata, "requested_image_count"),
             ("requested_image_size", (*prefix, "metadata", "requested_image_size"), metadata, "requested_image_size"),
+            ("requested_image_size", (*prefix, "image_options", "size"), options or {}, "size"),
         ):
             if field not in record:
                 continue
@@ -84,11 +91,17 @@ def check_v3_request(payload):
                 if value < 1:
                     reject(path, "positive_count")
             else:
-                if value is None or value == "":
+                if value is None or isinstance(value, str) and not value.strip():
                     continue
                 if not isinstance(value, str):
                     reject(path, "string_type")
-                value = value.lower().replace("×", "x").replace(" by ", "x").replace(" ", "")
+                if not image_sizes_agree(explicit.get(name), value):
+                    reject(path, "v3_option_conflict")
+                # Keep an explicit pixel pair for subsequent comparisons even
+                # when a later field expresses only the same aspect ratio.
+                if name not in explicit or not any(sep in value for sep in (":", "：")):
+                    explicit[name] = value
+                continue
             if name in explicit and explicit[name] != value:
                 reject(path, "v3_option_conflict")
             explicit[name] = value

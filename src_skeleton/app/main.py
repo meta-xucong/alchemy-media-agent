@@ -70,6 +70,7 @@ from app.repositories import repository
 from app.repositories.sqlite_calls import SQLiteStorageBusy, sqlite_calls
 from app.repositories.sqlite_json import connect
 from app.generation_inputs import check_v3_request
+from app.static_versions import asset_version as _shell_asset_version, download_url, version_cache as _shell_asset_version_cache
 from app.schemas import (
     AssetContentUploadRequest,
     AssetIntent,
@@ -312,9 +313,7 @@ STATIC_DIR = Path(__file__).resolve().parent / "static"
 MOBILE_STATIC_DIR = Path(__file__).resolve().parent / "mobile_static"
 IMMUTABLE_IMAGE_HEADERS = {"Cache-Control": "private, no-store"}
 APP_SHELL_HEADERS = {"Cache-Control": "no-store"}
-SHELL_ASSET_VERSION_LENGTH = 16
 _shell_asset_workers = ThreadPoolExecutor(max_workers=4, thread_name_prefix="asset-version")
-_shell_asset_version_cache: dict[Path, tuple[int, int, str]] = {}
 V2_BRIDGE_PROJECT_ID = "alchemy_v2_bridge"
 V2_IDEMPOTENCY_PREFIX = "v2:"
 V3_VISUAL_ASSET_CATALOG_ROOT = resolve_runtime_storage_path(
@@ -439,16 +438,6 @@ def _write_v3_local_runtime_descriptor() -> None:
             temporary_path.unlink(missing_ok=True)
         except OSError:
             pass
-
-
-def _shell_asset_version(path: Path) -> str:
-    stat = path.stat()
-    cached = _shell_asset_version_cache.get(path)
-    if cached and cached[0] == stat.st_mtime_ns and cached[1] == stat.st_size:
-        return cached[2]
-    version = hashlib.sha256(path.read_bytes()).hexdigest()[:SHELL_ASSET_VERSION_LENGTH]
-    _shell_asset_version_cache[path] = (stat.st_mtime_ns, stat.st_size, version)
-    return version
 
 
 def _shell_versioned_assets() -> dict[str, Path]:
@@ -882,6 +871,10 @@ def _run_v3_handler(handler, *args, **kwargs):
     except TemplateActivationError as exc:
         raise HTTPException(status_code=400, detail=exc.to_detail())
     except ValueError as exc:
+        if str(exc) == "image_size_conflict":
+            raise HTTPException(status_code=422, detail=[
+                {"loc": ["body", "image_options", "size"], "type": "v3_option_conflict"},
+            ]) from exc
         if str(exc) in {"workbench_project_planning_in_progress", "workbench_submission_conflict"}:
             raise HTTPException(status_code=409, detail={"code": str(exc)}) from exc
         code = getattr(exc, "code", None)
@@ -1727,7 +1720,7 @@ def _start_v3_project_generation_background(
             options = dict(worker_payload.get("metadata") or {}, require_real_images=True)
             if "disable_visual_auto_retry" in metadata:
                 options["disable_visual_auto_retry"] = continuation.disable_visual_auto_retry
-            if admit(project_id, job_id, {**worker_payload, "metadata": options}) is False:
+            if _run_v3_handler(admit, project_id, job_id, {**worker_payload, "metadata": options}) is False:
                 return False
         _v3_background_generation_jobs[key] = background_attempt_id
         _v3_background_generation_live_attempts[key] = background_attempt_id
@@ -5100,6 +5093,13 @@ def api_access_page():
     response.headers["Referrer-Policy"] = "no-referrer"
     response.headers["Content-Security-Policy"] = "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
     return response
+
+
+@app.api_route("/downloads/alchemy-developer-kit.zip", methods=["GET", "HEAD"], include_in_schema=False)
+def latest_developer_kit():
+    # Both guides are inside the archive, so they cannot embed its final digest.
+    return RedirectResponse(download_url("alchemy-developer-kit.zip"), status_code=307,
+                            headers={"Cache-Control": "no-store"})
 
 
 @app.get("/open-platform", include_in_schema=False)

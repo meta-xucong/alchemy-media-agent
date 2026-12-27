@@ -1,6 +1,8 @@
 # Alchemy developer quickstart
 
-Get the [starter kit](https://alchemy.aiself.vip/static/downloads/alchemy-developer-kit.zip) from the [Open Platform](https://alchemy.aiself.vip/open-platform#developer). You need Node.js 18 or later. No MCP, browser session or npm packages are required. The [online examples](https://alchemy.aiself.vip/api-access#developer-guide) and the kit share the same request functions.
+Get the [latest starter kit](https://alchemy.aiself.vip/downloads/alchemy-developer-kit.zip) from the [Open Platform](https://alchemy.aiself.vip/open-platform#developer). You need Node.js 18 or later. No MCP, browser session or npm packages are required. The [online examples](https://alchemy.aiself.vip/api-access#developer-guide) and the kit share the same request functions.
+
+For programmatic access, read `developer_kit`, `developer_guide`, `developer_guide_en` and `openapi` from `GET /api/access/capabilities`. Use each complete path on the main Alchemy origin, including the version parameter. Omit credentials when downloading these public files.
 
 ## 1. Start offline
 
@@ -95,6 +97,8 @@ Show the product, image count and aspect ratio before running one paid command. 
 | Lab | 1 to 4 per style | `{"images_per_style":1,"target_count":1,"aspect_ratio":"3:4"}` |
 
 Use the count field for the endpoint you call. V1 image jobs use top-level `count`. For image messages use `target: "image"` and `preferences.count`. Lab uses `target_count` and `images_per_style`. Copying quantity fields between products can return 422. Always specify the intended quantity in the correct location.
+
+V1 image messages reject `preferences.target_count` and `preferences.output.count`. V3 uses `metadata.requested_image_count`. Keep the planned and rendered sizes consistent, including any `auto_generate.image_options.size` or separate render request's `image_options.size`. A ratio of `3:4` matches `1152x1536`. Two explicit pixel sizes must match exactly. On 422, check the reported field and stop automatic resubmission.
 
 These are partial bodies. The multi-style Lab API accepts up to 12 images in total, at most 4 per style. A V2 creative request needs a prompt, a template or an asset. Use `output` for creative runs and revisions, and `prompt_plan.provider_parameters` for low-level image jobs. Avoid top-level `aspect_ratio` and `output.ratio`. Pixel dimensions and aspect ratio must agree. Existing MCP pixel presets remain supported. For exact pixels, use `size_mode: "pixels"` in V1 or `output.size` in V2.
 

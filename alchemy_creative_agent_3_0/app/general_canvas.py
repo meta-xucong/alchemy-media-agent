@@ -124,6 +124,21 @@ def canvas_for(value: object, *, pixels: bool = False, preferred: object = None)
     return GeneralCanvas(key, wire, exact)
 
 
+def image_sizes_agree(first: object, second: object) -> bool:
+    """Compare explicit public choices without reinterpreting a prompt or changing the wire request."""
+    def normalize(value):
+        text = " ".join(str(value or "").lower().split())
+        return text.replace("×", "x").replace(" by ", "x").replace("：", ":").replace(" ", "")
+
+    a, b = normalize(first), normalize(second)
+    if not a or not b or a == b:
+        return True
+    if ":" not in a and ":" not in b:
+        return False
+    left, right = canvas_for(a), canvas_for(b)
+    return left is not None and right is not None and left.ratio == right.ratio
+
+
 def prompt_canvas(text: str | None, *, preferred: object = None, count: int = 1) -> GeneralCanvas | None:
     """Find the common frame. Numeric user intent takes priority over direction names."""
     if count > 1:

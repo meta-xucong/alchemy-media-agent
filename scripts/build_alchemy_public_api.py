@@ -234,12 +234,14 @@ def generation_schemas(schemas):
             misplaced.append("count")
         model.update(placement(*misplaced))
         metadata = model["properties"]["metadata"]
-        metadata.update(exclude("count"))
+        metadata.update(placement("count", "target_count", "images_per_style"))
         metadata.update(properties={
             "requested_image_count": {"type": "integer", "minimum": 1,
                                       "description": "Planning and auto_generate counts must agree. The kit offers 1 to 4."},
             "requested_image_size": size, "require_real_images": {"type": "boolean"},
-        }, description="Use matching choices for planning and rendering. Preserve the exact request on recovery.")
+        }, description="Use requested_image_count for quantity. Keep planning and render sizes consistent, including image_options.size. Preserve the exact request on recovery.")
+    schemas["web_ImageOutputOptions"]["properties"]["size"].update(
+        description="Must agree with the planned metadata.requested_image_size. A ratio may match a pixel preset. Two explicit pixel pairs must be equal. A conflict returns 422.")
     lab = schemas["web_ExplorationRequest"]
     lab.update(placement("count", "requested_image_count"))
     lab["properties"]["aspect_ratio"].update(examples=["3:4", "9:16"])
@@ -251,7 +253,7 @@ def generation_schemas(schemas):
     message = schemas["web_MessageRequest"]
     message["if"] = {"required": ["target"], "properties": {"target": {"const": "image"}}}
     message["then"] = placement(*counts, containers=("output", "image_options"))
-    message["then"]["properties"] = {"preferences": {"type": "object", "properties": {
+    message["then"]["properties"] = {"preferences": {"type": "object", **placement(*counts[1:]), "properties": {
         key: image["properties"][key] for key in ("count", "size", "size_mode", "quality", "output_format",
                                                   "background", "moderation", "output_compression",
                                                   "provider_preference", "work_intensity")
@@ -295,7 +297,8 @@ def response_content(method, product, route):
             return json_content(operation)
     if product == "access":
         if route == "capabilities":
-            return json_content(record("openapi", "developer_guide", user_id=integer, operations=strings,
+            return json_content(record("openapi", "developer_guide", "developer_guide_en", "developer_kit",
+                                       user_id=integer, operations=strings,
                                        surfaces=strings, api={"type": "object"}, mcp={"type": "object"}, shared_mcp=strings))
         if route == "workbench/open":
             return json_content(record("open_path"))

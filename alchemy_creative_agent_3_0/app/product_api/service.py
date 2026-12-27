@@ -35,6 +35,7 @@ from .account_billing import V3AccountImageBilling, V3AccountImageBillingCheckpo
 from ..app_shell.navigation import get_navigation_entry
 from ..app_shell.routes import API_NAMESPACE, get_route_contracts
 from ..brand_memory.profile_service import BrandProfileService
+from ..general_canvas import image_sizes_agree
 from ..creative_core.rules import RULE_VERSION, stable_id
 from ..creative_core.doc281_output_plan_binding import (
     DOC73_AUTO_IDENTITY_ANCHOR_BINDING_KEY,
@@ -880,6 +881,12 @@ class ProductApiEcommerceAuthoritySnapshot:
             "physical_plans": [item.model_dump(mode="json") for item in self.physical_plans],
             "authority_digest": self.authority_digest,
         }
+
+
+def _check_render_size(metadata: dict, size: str | None) -> None:
+    """A later render request cannot silently change the accepted plan's canvas."""
+    if size and not image_sizes_agree((metadata or {}).get("requested_image_size"), size):
+        raise ValueError("image_size_conflict")
 
 
 @dataclass
@@ -3579,6 +3586,10 @@ class V3ProductApiService:
         record = self.job_store.get(job_id)
         if record is None or self._blocked_planning_reentry_requires_explicit_resume(record):
             return False
+        if (record.status == ProductJobStatusValue.PLANNED and record.generation_result is None
+                and record.request.metadata.get("project_id") == project_id
+                and record.request.metadata.get("veyra_user_id") == (payload.get("metadata") or {}).get("veyra_user_id")):
+            _check_render_size(record.request.metadata, (payload.get("image_options") or {}).get("size"))
         if (record.status != ProductJobStatusValue.PLANNED or record.generation_result is not None
                 or not self._is_primary_project_batch(record, project_id)):
             return True
@@ -19755,6 +19766,7 @@ class V3ProductApiService:
         current = dict(request.metadata or {}).get("provider_image_options")
         if current is not None and current != payload:
             raise ValueError("image_options_immutable")
+        _check_render_size(request.metadata, options.size)
         metadata = {**dict(request.metadata or {}), "provider_image_options": payload}
         if options.size:
             metadata["requested_image_size"] = options.size
@@ -19774,6 +19786,7 @@ class V3ProductApiService:
             raise ValueError("image_options_immutable")
         if record.generation_result is not None and current != payload:
             raise ValueError("image_options_locked_after_generation")
+        _check_render_size(metadata, options.size)
         updated = {**metadata, "provider_image_options": payload}
         if options.size:
             updated["requested_image_size"] = options.size

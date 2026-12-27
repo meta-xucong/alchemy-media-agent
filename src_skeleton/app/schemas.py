@@ -392,7 +392,9 @@ class MessageRequest(BaseModel):
     @classmethod
     def check_image_options(cls, data):
         if isinstance(data, dict) and data.get("target") == "image":
-            return check_count_location(data, "message_count_location", containers=("output", "image_options"))
+            check_count_location(data, "message_count_location", containers=("output", "image_options"))
+            check_count_location(data.get("preferences"), "message_count_location",
+                                 allowed=("count",), prefix=("preferences",))
         return data
 
 
