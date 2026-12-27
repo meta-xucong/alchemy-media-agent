@@ -83,6 +83,29 @@ Check the task status even on HTTP 200 or 202. For a failed run, read `diagnosti
 
 **Each line below is a separate paid example. Do not run them as a batch.** Use a new folder name under a writable parent. Pick one product and replace paths and IDs first. Keep one folder per order. If it exists, stop and check the original task in section 5. Each example requests one image. Account billing rules apply.
 
+### Confirm quantity, aspect ratio and charges
+
+Show the product, image count and aspect ratio before running one paid command. The kit defaults to one image and automatic framing. Append `--count 1 --aspect-ratio 3:4` only to a new order. Never pass these flags to `--resume`. Presets are `1:1`, `2:3`, `3:2`, `3:4`, `4:3`, `4:5`, `5:4`, `9:16` and `16:9`. A preset allows the native resolution at that ratio.
+
+| Product | Kit count | Request fragment for one portrait at 3:4 |
+| --- | --- | --- |
+| V1 | 1 to 10 | `{"count":1,"size":"1152x1536","size_mode":"aspect"}` |
+| V2 | 1 to 8 | `{"output":{"count":1,"aspect_ratio":"3:4"}}` |
+| V3 | 1 to 4 | Set both `metadata` and `auto_generate.metadata` to `{"require_real_images":true,"requested_image_count":1,"requested_image_size":"1152x1536"}` |
+| Lab | 1 to 4 per style | `{"images_per_style":1,"target_count":1,"aspect_ratio":"3:4"}` |
+
+These are partial bodies. The multi-style Lab API accepts up to 12 images in total, at most 4 per style. A V2 creative request needs a prompt, a template or an asset. Use `output` for creative runs and revisions, and `prompt_plan.provider_parameters` for low-level image jobs. Avoid top-level `aspect_ratio` and `output.ratio`. Pixel dimensions and aspect ratio must agree. Existing MCP pixel presets remain supported. For exact pixels, use `size_mode: "pixels"` in V1 or `output.size` in V2.
+
+Send positive integers. Zero, negative values, booleans, fractions and counts outside the product range are rejected. Omit the field to keep the product default. Legacy decimal integer strings remain supported. On 422, check `diagnostic.fields[].path`. Confirm that the original task was never accepted. After changing a body, obtain fresh user confirmation and use a new key.
+
+To inspect V2 settings offline, run this inside the extracted kit. It only prepares the request and incurs no charge.
+
+```mjs
+import { prepareV2Task } from "./v2.mjs";
+const task = prepareV2Task(null, "A coffee menu", [], {count: 1, aspectRatio: "3:4"});
+console.log(JSON.parse(task.body).output);
+```
+
 ### V1 · Single image
 
 ```text
@@ -172,6 +195,13 @@ node run.mjs lab --resume order-lab
 - Use `--resume` on the original directory to recover and save missing receipts with GET only. Reopening a directory never submits another task. If the receipt is missing, check the account and original key and look up the task later. Older keyed projects without a creation digest allow lookup but reject replay with 409. After an upload interruption, check the asset ID in `upload.json` and its status. Never recreate a missing request automatically.
 - For the standalone V3 copy, save as `v3.mjs`. Running it alone stays offline. The paid command is `node v3.mjs --generate task.json`. Read only with `node v3.mjs --resume task.json`. The default file is `alchemy-v3-task.json` next to the script. Keep the original name and do not mix standalone files with kit task directories.
 
+
+### What recovers automatically
+
+- The kit saves the request and key before submitting. If the acknowledgement is lost, it looks up that key with GET and follows only the original task. It never repeats the POST. Check business state and `diagnostic` even on HTTP 200. For example, `bridge_canvas_mismatch` is a delivery failure. Do not resend.
+- GET requests for permissions, receipts, status, exports and downloads retry transient disconnects, timeouts and gateway errors up to four times. Delays are 0.25, 0.5, 1 and 2 seconds. The client honors longer `Retry-After` values and stops if the delay exceeds 30 seconds. A receipt 404 immediately after a lost acknowledgement is also retried briefly. After a longer outage or a process restart, use `--resume` with the original directory.
+- There is no automatic resubmission on 401, 403, 409, 422, terminal task errors or paused settlement. Recovery only reads and downloads. It cannot upload, submit or authorize payment.
+- The kit checks the entire set before downloading. It checks the session, job and outputs for V1, the run, completed jobs and outputs for V2, the project, operation, job and manifest for V3, and the session, variants and assets for Lab. Legacy responses may omit optional fields. Present identifiers must agree. On `invalid_schema` or `invalid_download_url`, keep the original folder and request ID, stop downloading and check the original receipt.
 
 ### Verify and save originals
 

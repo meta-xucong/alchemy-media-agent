@@ -109,7 +109,7 @@ test("V3 desktop startup leaves the catalog to the normal login flow when cookie
   assert.equal(requests.length, 2);
 });
 
-test("official V2 API example reuses the saved UUID and body after a lost response", async () => {
+test("official V2 API example recovers a lost response by UUID without replaying the saved POST", async () => {
   const { prepareV2Task, submitV2Task } = await loadGuideExample("v2-api-submit-example");
   const task = prepareV2Task("case_example", "Example prompt");
   assert.match(task.key, /^[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/);
@@ -123,11 +123,14 @@ test("official V2 API example reuses the saved UUID and body after a lost respon
     return Response.json({ run_id: "original-run" });
   };
   try {
-    await assert.rejects(submitV2Task("https://alchemy.example", "test-key", task), /network_error/);
     const saved = JSON.parse(JSON.stringify(task));
-    assert.equal(await submitV2Task("https://alchemy.example", "test-key", saved), "original-run");
+    assert.equal(await submitV2Task("https://alchemy.example", "test-key", task), "original-run");
+    assert.deepEqual(task, saved);
     assert.equal(requests.length, 2);
-    assert.deepEqual(requests[0], requests[1]);
+    assert.equal(requests[0].options.method, "POST");
+    assert.equal(requests[1].options.method, "GET");
+    assert.equal(requests[1].url, "https://alchemy.example/api/v2/creative/submissions/" + saved.key);
+    assert.equal(requests[1].options.body, undefined);
     assert.equal(requests[0].url, "https://alchemy.example/api/v2/creative/runs/async");
     assert.equal(requests[0].options.headers["Idempotency-Key"], task.key);
     assert.equal(requests[0].options.body, task.body);
@@ -180,6 +183,7 @@ test("copied V3 script restarts with the saved project and job keys after losing
   const requests = [];
   const projects = new Set();
   const jobs = new Set();
+  const lookups = [];
   let loseReceipt = true;
   try {
     writeFileSync(script, apiGenerationExample("https://alchemy.example"));
@@ -203,6 +207,8 @@ test("copied V3 script restarts with the saved project and job keys after losing
         return json({ job_id: "original_job" });
       }
       if (path.includes("/job-submissions/")) {
+        assert.equal(options.method, "GET");
+        lookups.push(path.split("/").at(-1));
         assert.ok(jobs.has(path.split("/").at(-1)));
         return json({ project_id: "original_project", operation_id: "original_op", job_id: "original_job" });
       }
@@ -220,7 +226,9 @@ test("copied V3 script restarts with the saved project and job keys after losing
       const { runV3 } = await import(moduleUrl + "?" + name);
       return runV3({ mode, taskFile, apiKey: "test-key" });
     };
-    await assert.rejects(run("first", "--generate"), /network_error/);
+    assert.deepEqual(await run("first", "--generate"), [taskFile + ".image-1.png"]);
+    assert.deepEqual(lookups, [requests[1].key]);
+    assert.equal(requests.length, 2);
     const saved = readFileSync(taskFile, "utf8");
     assert.equal(saved.includes("test-key"), false);
     assert.deepEqual(await run("lookup", "--resume"), [taskFile + ".image-1.png"]);

@@ -73,12 +73,14 @@ node run.mjs v3
 node run.mjs lab</code></pre>
       <p>只有显式添加 --generate 才允许真实提交并产生费用。查询已有任务用 --resume 和原任务目录。带图示例和各产品参数见教程。</p>
       <p>下载失败时，请保留原任务目录。查看 download 阶段的错误码、任务编号、原图编号和请求编号。修正问题后用 --resume 恢复，切勿重新提交。</p>
-      <a data-alchemy-lang-only="zh-CN" href="/static/downloads/ALCHEMY_DEVELOPER_API.md" download>下载 API 接入和故障排查指南</a>
-      <a data-alchemy-lang-only="en" href="/static/downloads/ALCHEMY_DEVELOPER_API.en.md" download>Download the API and troubleshooting guide</a>
+      <p data-alchemy-lang-only="zh-CN">新任务可用 <code>--count 1 --aspect-ratio 3:4</code> 指定张数和画幅。断线后自动查询原任务，下载前核对整组图片编号。若仍失败，保留原目录执行 <code>--resume</code>。</p>
+      <p data-alchemy-lang-only="en">For new orders, set the count and framing with <code>--count 1 --aspect-ratio 3:4</code>. The kit looks up interrupted tasks and checks the entire set before downloading. If interrupted again, use <code>--resume</code> with the original directory.</p>
+      <a data-alchemy-lang-only="zh-CN" href="/static/downloads/ALCHEMY_DEVELOPER_API.md?v=__DEVELOPER_GUIDE_VERSION__" download>下载 API 接入和故障排查指南</a>
+      <a data-alchemy-lang-only="en" href="/static/downloads/ALCHEMY_DEVELOPER_API.en.md?v=__DEVELOPER_GUIDE_EN_VERSION__" download>Download the API and troubleshooting guide</a>
     </details>
     <details id="v2-template-guide" class="access-card access-help">
       <summary>V2 API 指定案例模板</summary>
-      <p>需要 V2 权限。YOUR_API_KEY 代表服务端保存的密钥。 <a href="/static/downloads/ALCHEMY_OPENAPI.json" download>Alchemy OpenAPI 3.1</a></p>
+      <p>需要 V2 权限。YOUR_API_KEY 代表服务端保存的密钥。 <a href="/static/downloads/ALCHEMY_OPENAPI.json?v=__PUBLIC_SPEC_VERSION__" download>Alchemy OpenAPI 3.1</a></p>
       <ol>
         <li>搜索 EvolinkAI 案例，从 cases 数组读取所选案例的 case_id。
           <pre class="access-code"><code>POST /api/v2/prompt-cases/search
@@ -103,14 +105,15 @@ import { pathToFileURL } from "node:url";
 if (process.argv[1] &amp;&amp; import.meta.url === pathToFileURL(process.argv[1]).href)
   console.log("No request sent. In the ZIP, run node run.mjs v2 for the offline example.");
 
-export function prepareV2Task(caseId, prompt, assets = []) {
+export function prepareV2Task(caseId, prompt, assets = [], options = {}) {
+  const {count, aspectRatio} = imageChoices("v2", options);
   return {
     key: randomUUID(),
     body: JSON.stringify({
       user_prompt: prompt,
       template_case_id: caseId,
       ...(assets.length ? { assets } : {}),
-      output: { count: 1 },
+      output: { count, ...(aspectRatio ? {aspect_ratio:aspectRatio} : {}) },
     }),
   };
 }
@@ -119,47 +122,22 @@ const v2Id = id => typeof id === "string" &amp;&amp; /^[A-Za-z0-9_-]{1,160}$/.te
 const v2Receipt = d => v2Id(d.run_id) &amp;&amp; !d.job_id ? "" : "run_id";
 const pauseV2 = ms => new Promise(resolve => setTimeout(resolve, ms));
 
-function interruptedV2(error) {
-  const d = error.diagnostic;
-  if (!d || error.result || d.action === "check_settlement") return false;
-  return [408, 502, 503, 504].includes(d.http_status) ||
-    ["timeout", "network_error", "body_interrupted", "empty_response", "invalid_json", "html_response"].includes(d.code)
-      &amp;&amp; (!d.http_status || d.http_status &lt; 400);
-}
-
-async function retryV2Read(read, receipt = false) {
-  for (let n = 0; ; n++) {
-    try { return await read(); }
-    catch (error) {
-      const d = error.diagnostic;
-      if (n >= 4 || !(interruptedV2(error) || d?.http_status === 429 ||
-          (receipt &amp;&amp; d?.http_status === 404))) throw error;
-      const delay = Math.max(1000 * 2 ** n, Number(d.retry_after_seconds || 0) * 1000);
-      if (!(delay &lt;= 30000)) throw error;
-      await pauseV2(delay);
-    }
-  }
-}
-
 export async function submitV2Task(baseUrl, apiKey, task, {direct = false} = {}) {
+  requireHeaderKey(task.key);
   const path = direct ? "/api/v2/creative/runs" : "/api/v2/creative/runs/async";
-  try {
+  return submitOnce(async () => {
     const result = await alchemyJson(baseUrl, apiKey, path, {
       method: "POST",
       headers: { "Idempotency-Key": task.key },
       body: task.body,
     }, v2Receipt);
     return result.run_id;
-  } catch (error) {
-    if (!direct || !interruptedV2(error)) throw error;
-    // The admission may have committed even if we never received its ID.
-    return retryV2Read(() => recoverV2Task(baseUrl, apiKey, task), true);
-  }
+  }, () => recoverV2Task(baseUrl, apiKey, task, true));
 }
 
-export async function recoverV2Task(baseUrl, apiKey, task) {
+export async function recoverV2Task(baseUrl, apiKey, task, pendingReceipt = false) {
   const receipt = await alchemyJson(baseUrl, apiKey,
-    "/api/v2/creative/submissions/" + encodeURIComponent(task.key), { stage: "receipt" },
+    "/api/v2/creative/submissions/" + encodeURIComponent(task.key), { stage: "receipt", pendingReceipt },
     v2Receipt);
   return receipt.run_id;
 }
@@ -169,14 +147,13 @@ export async function readV2Task(baseUrl, apiKey, runId) {
   return alchemyJson(baseUrl, apiKey,
     "/api/v2/creative/runs/" + encodeURIComponent(runId) + "?view=compact", { taskId: runId },
     d => d.run_id !== runId ? "run_id" : !d.status ? "status" :
-      d.status === "completed" &amp;&amp; !d.generation_jobs?.some(j => j.outputs?.some(o => o.url))
-        ? "generation_jobs[].outputs[].url" : "");
+      d.status === "completed" ? outputMismatch(baseUrl, "v2", runId, d.generation_jobs) : "");
 }
 
 export async function waitV2Task(baseUrl, apiKey, runId) {
   const deadline = Date.now() + 1200000;
   while (Date.now() &lt; deadline) {
-    const run = await retryV2Read(() => readV2Task(baseUrl, apiKey, runId));
+    const run = await readV2Task(baseUrl, apiKey, runId);
     if (run.status === "pending_confirmation")
       throw new Error("Execution unconfirmed. Keep the original ID for manual verification. Do not resubmit.");
     if (run.status === "completed") return run;
@@ -186,7 +163,8 @@ export async function waitV2Task(baseUrl, apiKey, runId) {
 }
 
 export async function downloadV2Original(baseUrl, apiKey, outputUrl, runId) {
-  return downloadOriginal(apiKey, originalRequest(baseUrl, outputUrl, "v2", runId));
+  const request = originalRequest(baseUrl, outputUrl, "v2", runId);
+  return retryRead(() => downloadOriginal(apiKey, request));
 }</code></pre>
         </li>
         <li>用 run_id 查询进度。若指定了模板，完成后核对 selected_cases[0].case_id 与 template_case_id 一致。
@@ -244,42 +222,61 @@ export function prepareV1Session(projectId = randomUUID()) {
   return prepareWithHeader("/v1/sessions", { project_id: projectId });
 }
 
-export function prepareV1Image(sessionId, prompt, assetIds = []) {
+export function prepareV1Image(sessionId, prompt, assetIds = [], options = {}) {
+  const {count, size} = imageChoices("v1", options);
   return {
     path: "/v1/image/jobs",
     body: JSON.stringify({
       session_id: sessionId,
       prompt,
+      ...(options.count !== undefined ? {count} : {}),
+      ...(size ? {size, size_mode:"aspect"} : {}),
       ...(assetIds.length ? { asset_ids: assetIds } : {}),
       idempotency_key: randomUUID(),
     }),
   };
 }
 
-export function prepareLabSession(idea, styleId, referenceAssets = []) {
+export function prepareLabSession(idea, styleId, referenceAssets = [], options = {}) {
   if (!styleId) throw new Error("Choose styles[].id from GET /api/lab/rare-style-explorer/styles");
+  const {count, aspectRatio} = imageChoices("lab", options);
   return prepareWithHeader("/api/lab/rare-style-explorer/sessions", {
     idea,
     selected_style_ids: [styleId],
     ...(referenceAssets.length ? { reference_mode: "guided", reference_assets: referenceAssets } : {}),
-    images_per_style: 1,
-    target_count: 1,
+    images_per_style: count, target_count: count,
+    ...(aspectRatio ? {aspect_ratio:aspectRatio} : {}),
   });
 }
 
 export async function submitSavedTask(baseUrl, apiKey, task) {
   const lab = task.path === "/api/lab/rare-style-explorer/sessions";
   if (!lab &amp;&amp; !["/v1/sessions", "/v1/image/jobs"].includes(task.path)) throw new Error("Unexpected task path");
-  return alchemyJson(baseUrl, apiKey, task.path, {
+  let sessionId;
+  if (task.path === "/v1/image/jobs") {
+    const body = JSON.parse(task.body);
+    if (typeof body?.idempotency_key !== "string" || !body.idempotency_key.trim() || !body.session_id)
+      throw new Error("Check the original session_id and idempotency_key.");
+    sessionId = body.session_id;
+  } else requireHeaderKey(task.headers?.["Idempotency-Key"]);
+  return submitOnce(() => alchemyJson(baseUrl, apiKey, task.path, {
     method: "POST", headers: task.headers, body: task.body,
-  }, d => lab ? (d.session?.id ? "" : "session.id") : (d.id ? "" : "id"));
+  }, d => {
+    if (lab) return d.session?.id ? "" : "session.id";
+    if (sessionId &amp;&amp; d.session_id != null &amp;&amp; d.session_id !== sessionId) return "session_id";
+    return d.id ? "" : "id";
+  }), async () => {
+    if (lab) return recoverLabTask(baseUrl, apiKey, task, true);
+    const ack = await recoverV1Task(baseUrl, apiKey, task, true);
+    return {...ack, id: task.path === "/v1/sessions" ? ack.session_id : ack.job_id};
+  });
 }
 
-export async function recoverV1Task(baseUrl, apiKey, task) {
+export async function recoverV1Task(baseUrl, apiKey, task, pendingReceipt = false) {
   const valid = value => typeof value === "string" &amp;&amp; /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(value);
   if (task.path === "/v1/sessions" &amp;&amp; valid(task.headers?.["Idempotency-Key"])) {
     return alchemyJson(baseUrl, apiKey, "/v1/session-submissions/" + task.headers["Idempotency-Key"],
-      { stage: "receipt" }, d => valid(d.session_id) ? "" : "session_id");
+      { stage: "receipt", pendingReceipt }, d => valid(d.session_id) ? "" : "session_id");
   }
   const { session_id, idempotency_key } = JSON.parse(task.body);
   if (task.path !== "/v1/image/jobs" || !valid(session_id) || typeof idempotency_key !== "string" || !idempotency_key)
@@ -288,12 +285,12 @@ export async function recoverV1Task(baseUrl, apiKey, task) {
   const suffix = plain ? "/" + idempotency_key : "";
   const headers = plain ? {} : { "X-Alchemy-Image-Key": Buffer.from(idempotency_key, "utf8").toString("base64url") };
   return alchemyJson(baseUrl, apiKey, "/v1/sessions/" + session_id + "/image-submissions" + suffix,
-    { stage: "receipt", headers }, d => d.session_id === session_id &amp;&amp; valid(d.job_id) ? "" : "session_id / job_id");
+    { stage: "receipt", headers, pendingReceipt }, d => d.session_id === session_id &amp;&amp; valid(d.job_id) ? "" : "session_id / job_id");
 }
 
-export async function recoverLabTask(baseUrl, apiKey, task) {
+export async function recoverLabTask(baseUrl, apiKey, task, pendingReceipt = false) {
   return alchemyJson(baseUrl, apiKey, "/api/lab/rare-style-explorer/submissions/" +
-    encodeURIComponent(task.headers["Idempotency-Key"]), { stage: "receipt" },
+    encodeURIComponent(task.headers["Idempotency-Key"]), { stage: "receipt", pendingReceipt },
     d => d.session?.id ? "" : "session.id");
 }</code></pre>
     </details>

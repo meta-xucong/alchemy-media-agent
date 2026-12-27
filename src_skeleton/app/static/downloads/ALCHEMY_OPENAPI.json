@@ -80,7 +80,118 @@
       }
     },
     "schemas": {
+      "DeveloperDiagnostic": {
+        "properties": {
+          "action": {
+            "type": "string"
+          },
+          "code": {
+            "type": "string"
+          },
+          "fields": {
+            "items": {
+              "properties": {
+                "path": {
+                  "type": "string"
+                },
+                "reason": {
+                  "type": "string"
+                },
+                "type": {
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "hint": {
+            "type": "string"
+          },
+          "http_status": {
+            "type": "integer"
+          },
+          "message": {
+            "type": "string"
+          },
+          "product": {
+            "type": "string"
+          },
+          "request_id": {
+            "type": "string"
+          },
+          "retry_after_seconds": {
+            "type": "integer"
+          },
+          "stage": {
+            "type": "string"
+          },
+          "task_id": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
       "v2_CreateCreativeRunRequest": {
+        "anyOf": [
+          {
+            "properties": {
+              "user_prompt": {
+                "pattern": "\\S",
+                "type": "string"
+              }
+            },
+            "required": [
+              "user_prompt"
+            ]
+          },
+          {
+            "properties": {
+              "template_case_id": {
+                "pattern": "\\S",
+                "type": "string"
+              }
+            },
+            "required": [
+              "template_case_id"
+            ]
+          },
+          {
+            "properties": {
+              "assets": {
+                "minItems": 1,
+                "type": "array"
+              }
+            },
+            "required": [
+              "assets"
+            ]
+          }
+        ],
+        "not": {
+          "anyOf": [
+            {
+              "required": [
+                "count"
+              ]
+            },
+            {
+              "required": [
+                "size"
+              ]
+            },
+            {
+              "required": [
+                "aspect_ratio"
+              ]
+            },
+            {
+              "required": [
+                "ratio"
+              ]
+            }
+          ]
+        },
         "properties": {
           "assets": {
             "items": {
@@ -127,6 +238,53 @@
           },
           "output": {
             "additionalProperties": true,
+            "description": "Use size or aspect_ratio. If both are supplied they must agree.",
+            "examples": [
+              {
+                "aspect_ratio": "3:4",
+                "count": 1
+              }
+            ],
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "ratio"
+                  ]
+                }
+              ]
+            },
+            "properties": {
+              "aspect_ratio": {
+                "description": "Aspect preset. Legacy MCP pixel presets are accepted. Omit for automatic layout.",
+                "examples": [
+                  "3:4",
+                  "9:16",
+                  "1152x1536"
+                ],
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "count": {
+                "default": 1,
+                "description": "Omit for one. Decimal integer strings are accepted for legacy callers.",
+                "maximum": 8,
+                "minimum": 1,
+                "type": "integer"
+              },
+              "size": {
+                "examples": [
+                  "1152x1536",
+                  "1024x1024"
+                ],
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
             "title": "Output",
             "type": "object"
           },
@@ -177,6 +335,30 @@
         "type": "object"
       },
       "v2_CreateImageJobRequest": {
+        "not": {
+          "anyOf": [
+            {
+              "required": [
+                "count"
+              ]
+            },
+            {
+              "required": [
+                "size"
+              ]
+            },
+            {
+              "required": [
+                "aspect_ratio"
+              ]
+            },
+            {
+              "required": [
+                "ratio"
+              ]
+            }
+          ]
+        },
         "properties": {
           "input_images": {
             "items": {
@@ -218,6 +400,30 @@
         "type": "object"
       },
       "v2_CreateRevisionRunRequest": {
+        "not": {
+          "anyOf": [
+            {
+              "required": [
+                "count"
+              ]
+            },
+            {
+              "required": [
+                "size"
+              ]
+            },
+            {
+              "required": [
+                "aspect_ratio"
+              ]
+            },
+            {
+              "required": [
+                "ratio"
+              ]
+            }
+          ]
+        },
         "properties": {
           "feedback": {
             "default": "",
@@ -226,6 +432,53 @@
           },
           "output": {
             "additionalProperties": true,
+            "description": "Use size or aspect_ratio. If both are supplied they must agree.",
+            "examples": [
+              {
+                "aspect_ratio": "3:4",
+                "count": 1
+              }
+            ],
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "ratio"
+                  ]
+                }
+              ]
+            },
+            "properties": {
+              "aspect_ratio": {
+                "description": "Aspect preset. Legacy MCP pixel presets are accepted. Omit for automatic layout.",
+                "examples": [
+                  "3:4",
+                  "9:16",
+                  "1152x1536"
+                ],
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "count": {
+                "default": 1,
+                "description": "Omit for one. Decimal integer strings are accepted for legacy callers.",
+                "maximum": 8,
+                "minimum": 1,
+                "type": "integer"
+              },
+              "size": {
+                "examples": [
+                  "1152x1536",
+                  "1024x1024"
+                ],
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
             "title": "Output",
             "type": "object"
           },
@@ -643,6 +896,53 @@
           },
           "provider_parameters": {
             "additionalProperties": true,
+            "description": "Use size or aspect_ratio. If both are supplied they must agree.",
+            "examples": [
+              {
+                "aspect_ratio": "3:4",
+                "count": 1
+              }
+            ],
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "ratio"
+                  ]
+                }
+              ]
+            },
+            "properties": {
+              "aspect_ratio": {
+                "description": "Aspect preset. Legacy MCP pixel presets are accepted. Omit for automatic layout.",
+                "examples": [
+                  "3:4",
+                  "9:16",
+                  "1152x1536"
+                ],
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "count": {
+                "default": 1,
+                "description": "Omit for one. Decimal integer strings are accepted for legacy callers.",
+                "maximum": 8,
+                "minimum": 1,
+                "type": "integer"
+              },
+              "size": {
+                "examples": [
+                  "1152x1536",
+                  "1024x1024"
+                ],
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
             "title": "Provider Parameters",
             "type": "object"
           },
@@ -1269,6 +1569,11 @@
                 "type": "null"
               }
             ],
+            "description": "Use size_mode=aspect with a pixel preset for native resolution, or pixels for an exact size.",
+            "examples": [
+              "1152x1536",
+              "1024x1024"
+            ],
             "title": "Size"
           },
           "size_mode": {
@@ -1380,6 +1685,30 @@
       },
       "web_CreateProjectJobRequest": {
         "additionalProperties": false,
+        "not": {
+          "anyOf": [
+            {
+              "required": [
+                "requested_image_count"
+              ]
+            },
+            {
+              "required": [
+                "requested_image_size"
+              ]
+            },
+            {
+              "required": [
+                "aspect_ratio"
+              ]
+            },
+            {
+              "required": [
+                "count"
+              ]
+            }
+          ]
+        },
         "properties": {
           "advanced_reference_controls": {
             "additionalProperties": {
@@ -1404,6 +1733,36 @@
           },
           "metadata": {
             "additionalProperties": true,
+            "description": "Use matching choices for planning and rendering. Preserve the exact request on recovery.",
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "count"
+                  ]
+                }
+              ]
+            },
+            "properties": {
+              "requested_image_count": {
+                "description": "Planning and auto_generate counts must agree. The kit offers 1 to 4.",
+                "minimum": 1,
+                "type": "integer"
+              },
+              "requested_image_size": {
+                "examples": [
+                  "1152x1536",
+                  "1024x1024"
+                ],
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "require_real_images": {
+                "type": "boolean"
+              }
+            },
             "title": "Metadata",
             "type": "object"
           },
@@ -1564,6 +1923,10 @@
                 "type": "null"
               }
             ],
+            "examples": [
+              "3:4",
+              "9:16"
+            ],
             "title": "Aspect Ratio"
           },
           "avoid_generic": {
@@ -1713,6 +2076,25 @@
       },
       "web_GenerateJobRequest": {
         "additionalProperties": false,
+        "not": {
+          "anyOf": [
+            {
+              "required": [
+                "requested_image_count"
+              ]
+            },
+            {
+              "required": [
+                "requested_image_size"
+              ]
+            },
+            {
+              "required": [
+                "aspect_ratio"
+              ]
+            }
+          ]
+        },
         "properties": {
           "image_options": {
             "anyOf": [
@@ -1727,6 +2109,36 @@
           },
           "metadata": {
             "additionalProperties": true,
+            "description": "Use matching choices for planning and rendering. Preserve the exact request on recovery.",
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "count"
+                  ]
+                }
+              ]
+            },
+            "properties": {
+              "requested_image_count": {
+                "description": "Planning and auto_generate counts must agree. The kit offers 1 to 4.",
+                "minimum": 1,
+                "type": "integer"
+              },
+              "requested_image_size": {
+                "examples": [
+                  "1152x1536",
+                  "1024x1024"
+                ],
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "require_real_images": {
+                "type": "boolean"
+              }
+            },
             "title": "Metadata",
             "type": "object"
           },
@@ -2429,7 +2841,44 @@
           "2XX": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "properties": {
+                    "api": {
+                      "type": "object"
+                    },
+                    "developer_guide": {
+                      "type": "string"
+                    },
+                    "mcp": {
+                      "type": "object"
+                    },
+                    "openapi": {
+                      "type": "string"
+                    },
+                    "operations": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
+                    "shared_mcp": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
+                    "surfaces": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
+                    "user_id": {
+                      "type": "integer"
+                    }
+                  },
+                  "type": "object"
+                }
               }
             },
             "description": "Check task status and diagnostic even on HTTP success."
@@ -2459,7 +2908,14 @@
           "2XX": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "properties": {
+                    "open_path": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                }
               }
             },
             "description": "Check task status and diagnostic even on HTTP success."
@@ -2523,7 +2979,20 @@
           "2XX": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "properties": {
+                    "items": {
+                      "items": {
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "total": {
+                      "type": "integer"
+                    }
+                  },
+                  "type": "object"
+                }
               }
             },
             "description": "Check task status and diagnostic even on HTTP success."
@@ -2552,7 +3021,28 @@
           "2XX": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "properties": {
+                    "modules": {
+                      "items": {
+                        "properties": {
+                          "description": {
+                            "type": "string"
+                          },
+                          "id": {
+                            "type": "string"
+                          },
+                          "title": {
+                            "type": "string"
+                          }
+                        },
+                        "type": "object"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "type": "object"
+                }
               }
             },
             "description": "Check task status and diagnostic even on HTTP success."
@@ -2702,7 +3192,20 @@
           "2XX": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "properties": {
+                    "items": {
+                      "items": {
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "total": {
+                      "type": "integer"
+                    }
+                  },
+                  "type": "object"
+                }
               }
             },
             "description": "Check task status and diagnostic even on HTTP success."
@@ -2736,6 +3239,7 @@
             "required": false,
             "schema": {
               "format": "uuid",
+              "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89aAbB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$",
               "type": "string"
             }
           }
@@ -2758,11 +3262,42 @@
                   "properties": {
                     "board": {
                       "properties": {
+                        "groups": {
+                          "items": {
+                            "properties": {
+                              "cards": {
+                                "items": {
+                                  "properties": {
+                                    "image_url": {
+                                      "type": [
+                                        "string",
+                                        "null"
+                                      ]
+                                    },
+                                    "variant_id": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "type": "object"
+                                },
+                                "type": "array"
+                              }
+                            },
+                            "type": "object"
+                          },
+                          "type": "array"
+                        },
                         "session_id": {
+                          "type": "string"
+                        },
+                        "status": {
                           "type": "string"
                         }
                       },
                       "type": "object"
+                    },
+                    "diagnostic": {
+                      "$ref": "#/components/schemas/DeveloperDiagnostic"
                     },
                     "session": {
                       "properties": {
@@ -2771,6 +3306,44 @@
                         },
                         "status": {
                           "type": "string"
+                        },
+                        "variants": {
+                          "items": {
+                            "properties": {
+                              "asset": {
+                                "anyOf": [
+                                  {
+                                    "properties": {
+                                      "job_id": {
+                                        "type": "string"
+                                      },
+                                      "output_id": {
+                                        "type": "string"
+                                      },
+                                      "url": {
+                                        "type": "string"
+                                      }
+                                    },
+                                    "type": "object"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
+                              "id": {
+                                "type": "string"
+                              },
+                              "session_id": {
+                                "type": "string"
+                              },
+                              "status": {
+                                "type": "string"
+                              }
+                            },
+                            "type": "object"
+                          },
+                          "type": "array"
                         }
                       },
                       "type": "object"
@@ -2821,11 +3394,42 @@
                   "properties": {
                     "board": {
                       "properties": {
+                        "groups": {
+                          "items": {
+                            "properties": {
+                              "cards": {
+                                "items": {
+                                  "properties": {
+                                    "image_url": {
+                                      "type": [
+                                        "string",
+                                        "null"
+                                      ]
+                                    },
+                                    "variant_id": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "type": "object"
+                                },
+                                "type": "array"
+                              }
+                            },
+                            "type": "object"
+                          },
+                          "type": "array"
+                        },
                         "session_id": {
+                          "type": "string"
+                        },
+                        "status": {
                           "type": "string"
                         }
                       },
                       "type": "object"
+                    },
+                    "diagnostic": {
+                      "$ref": "#/components/schemas/DeveloperDiagnostic"
                     },
                     "session": {
                       "properties": {
@@ -2834,6 +3438,44 @@
                         },
                         "status": {
                           "type": "string"
+                        },
+                        "variants": {
+                          "items": {
+                            "properties": {
+                              "asset": {
+                                "anyOf": [
+                                  {
+                                    "properties": {
+                                      "job_id": {
+                                        "type": "string"
+                                      },
+                                      "output_id": {
+                                        "type": "string"
+                                      },
+                                      "url": {
+                                        "type": "string"
+                                      }
+                                    },
+                                    "type": "object"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
+                              "id": {
+                                "type": "string"
+                              },
+                              "session_id": {
+                                "type": "string"
+                              },
+                              "status": {
+                                "type": "string"
+                              }
+                            },
+                            "type": "object"
+                          },
+                          "type": "array"
                         }
                       },
                       "type": "object"
@@ -2884,11 +3526,42 @@
                   "properties": {
                     "board": {
                       "properties": {
+                        "groups": {
+                          "items": {
+                            "properties": {
+                              "cards": {
+                                "items": {
+                                  "properties": {
+                                    "image_url": {
+                                      "type": [
+                                        "string",
+                                        "null"
+                                      ]
+                                    },
+                                    "variant_id": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "type": "object"
+                                },
+                                "type": "array"
+                              }
+                            },
+                            "type": "object"
+                          },
+                          "type": "array"
+                        },
                         "session_id": {
+                          "type": "string"
+                        },
+                        "status": {
                           "type": "string"
                         }
                       },
                       "type": "object"
+                    },
+                    "diagnostic": {
+                      "$ref": "#/components/schemas/DeveloperDiagnostic"
                     },
                     "session": {
                       "properties": {
@@ -2897,6 +3570,44 @@
                         },
                         "status": {
                           "type": "string"
+                        },
+                        "variants": {
+                          "items": {
+                            "properties": {
+                              "asset": {
+                                "anyOf": [
+                                  {
+                                    "properties": {
+                                      "job_id": {
+                                        "type": "string"
+                                      },
+                                      "output_id": {
+                                        "type": "string"
+                                      },
+                                      "url": {
+                                        "type": "string"
+                                      }
+                                    },
+                                    "type": "object"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
+                              "id": {
+                                "type": "string"
+                              },
+                              "session_id": {
+                                "type": "string"
+                              },
+                              "status": {
+                                "type": "string"
+                              }
+                            },
+                            "type": "object"
+                          },
+                          "type": "array"
                         }
                       },
                       "type": "object"
@@ -2957,11 +3668,42 @@
                   "properties": {
                     "board": {
                       "properties": {
+                        "groups": {
+                          "items": {
+                            "properties": {
+                              "cards": {
+                                "items": {
+                                  "properties": {
+                                    "image_url": {
+                                      "type": [
+                                        "string",
+                                        "null"
+                                      ]
+                                    },
+                                    "variant_id": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "type": "object"
+                                },
+                                "type": "array"
+                              }
+                            },
+                            "type": "object"
+                          },
+                          "type": "array"
+                        },
                         "session_id": {
+                          "type": "string"
+                        },
+                        "status": {
                           "type": "string"
                         }
                       },
                       "type": "object"
+                    },
+                    "diagnostic": {
+                      "$ref": "#/components/schemas/DeveloperDiagnostic"
                     },
                     "session": {
                       "properties": {
@@ -2970,6 +3712,44 @@
                         },
                         "status": {
                           "type": "string"
+                        },
+                        "variants": {
+                          "items": {
+                            "properties": {
+                              "asset": {
+                                "anyOf": [
+                                  {
+                                    "properties": {
+                                      "job_id": {
+                                        "type": "string"
+                                      },
+                                      "output_id": {
+                                        "type": "string"
+                                      },
+                                      "url": {
+                                        "type": "string"
+                                      }
+                                    },
+                                    "type": "object"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
+                              "id": {
+                                "type": "string"
+                              },
+                              "session_id": {
+                                "type": "string"
+                              },
+                              "status": {
+                                "type": "string"
+                              }
+                            },
+                            "type": "object"
+                          },
+                          "type": "array"
                         }
                       },
                       "type": "object"
@@ -3039,11 +3819,42 @@
                   "properties": {
                     "board": {
                       "properties": {
+                        "groups": {
+                          "items": {
+                            "properties": {
+                              "cards": {
+                                "items": {
+                                  "properties": {
+                                    "image_url": {
+                                      "type": [
+                                        "string",
+                                        "null"
+                                      ]
+                                    },
+                                    "variant_id": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "type": "object"
+                                },
+                                "type": "array"
+                              }
+                            },
+                            "type": "object"
+                          },
+                          "type": "array"
+                        },
                         "session_id": {
+                          "type": "string"
+                        },
+                        "status": {
                           "type": "string"
                         }
                       },
                       "type": "object"
+                    },
+                    "diagnostic": {
+                      "$ref": "#/components/schemas/DeveloperDiagnostic"
                     },
                     "session": {
                       "properties": {
@@ -3052,6 +3863,44 @@
                         },
                         "status": {
                           "type": "string"
+                        },
+                        "variants": {
+                          "items": {
+                            "properties": {
+                              "asset": {
+                                "anyOf": [
+                                  {
+                                    "properties": {
+                                      "job_id": {
+                                        "type": "string"
+                                      },
+                                      "output_id": {
+                                        "type": "string"
+                                      },
+                                      "url": {
+                                        "type": "string"
+                                      }
+                                    },
+                                    "type": "object"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
+                              "id": {
+                                "type": "string"
+                              },
+                              "session_id": {
+                                "type": "string"
+                              },
+                              "status": {
+                                "type": "string"
+                              }
+                            },
+                            "type": "object"
+                          },
+                          "type": "array"
                         }
                       },
                       "type": "object"
@@ -3087,7 +3936,37 @@
           "2XX": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "properties": {
+                    "styles": {
+                      "items": {
+                        "properties": {
+                          "display_name": {
+                            "type": "string"
+                          },
+                          "family": {
+                            "type": "string"
+                          },
+                          "id": {
+                            "type": "string"
+                          },
+                          "is_enabled": {
+                            "type": "boolean"
+                          },
+                          "tags": {
+                            "items": {
+                              "type": "string"
+                            },
+                            "type": "array"
+                          }
+                        },
+                        "type": "object"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "type": "object"
+                }
               }
             },
             "description": "Check task status and diagnostic even on HTTP success."
@@ -3126,7 +4005,37 @@
           "2XX": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "properties": {
+                    "styles": {
+                      "items": {
+                        "properties": {
+                          "display_name": {
+                            "type": "string"
+                          },
+                          "family": {
+                            "type": "string"
+                          },
+                          "id": {
+                            "type": "string"
+                          },
+                          "is_enabled": {
+                            "type": "boolean"
+                          },
+                          "tags": {
+                            "items": {
+                              "type": "string"
+                            },
+                            "type": "array"
+                          }
+                        },
+                        "type": "object"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "type": "object"
+                }
               }
             },
             "description": "Check task status and diagnostic even on HTTP success."
@@ -3170,11 +4079,42 @@
                   "properties": {
                     "board": {
                       "properties": {
+                        "groups": {
+                          "items": {
+                            "properties": {
+                              "cards": {
+                                "items": {
+                                  "properties": {
+                                    "image_url": {
+                                      "type": [
+                                        "string",
+                                        "null"
+                                      ]
+                                    },
+                                    "variant_id": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "type": "object"
+                                },
+                                "type": "array"
+                              }
+                            },
+                            "type": "object"
+                          },
+                          "type": "array"
+                        },
                         "session_id": {
+                          "type": "string"
+                        },
+                        "status": {
                           "type": "string"
                         }
                       },
                       "type": "object"
+                    },
+                    "diagnostic": {
+                      "$ref": "#/components/schemas/DeveloperDiagnostic"
                     },
                     "session": {
                       "properties": {
@@ -3183,6 +4123,44 @@
                         },
                         "status": {
                           "type": "string"
+                        },
+                        "variants": {
+                          "items": {
+                            "properties": {
+                              "asset": {
+                                "anyOf": [
+                                  {
+                                    "properties": {
+                                      "job_id": {
+                                        "type": "string"
+                                      },
+                                      "output_id": {
+                                        "type": "string"
+                                      },
+                                      "url": {
+                                        "type": "string"
+                                      }
+                                    },
+                                    "type": "object"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
+                              "id": {
+                                "type": "string"
+                              },
+                              "session_id": {
+                                "type": "string"
+                              },
+                              "status": {
+                                "type": "string"
+                              }
+                            },
+                            "type": "object"
+                          },
+                          "type": "array"
                         }
                       },
                       "type": "object"
@@ -3228,7 +4206,23 @@
           "2XX": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "properties": {
+                    "asset_id": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "string"
+                    },
+                    "upload_url": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "type": "object"
+                }
               }
             },
             "description": "Check task status and diagnostic even on HTTP success."
@@ -3268,7 +4262,20 @@
           "2XX": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "properties": {
+                    "asset_id": {
+                      "type": "string"
+                    },
+                    "mime_type": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                }
               }
             },
             "description": "Check task status and diagnostic even on HTTP success."
@@ -3308,7 +4315,20 @@
           "2XX": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "properties": {
+                    "asset_id": {
+                      "type": "string"
+                    },
+                    "mime_type": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                }
               }
             },
             "description": "Check task status and diagnostic even on HTTP success."
@@ -3399,7 +4419,20 @@
           "2XX": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "properties": {
+                    "asset_id": {
+                      "type": "string"
+                    },
+                    "mime_type": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                }
               }
             },
             "description": "Check task status and diagnostic even on HTTP success."
@@ -3482,7 +4515,17 @@
           "2XX": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "properties": {
+                    "case_id": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                }
               }
             },
             "description": "Check task status and diagnostic even on HTTP success."
@@ -3559,6 +4602,7 @@
             "required": false,
             "schema": {
               "format": "uuid",
+              "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89aAbB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$",
               "type": "string"
             }
           },
@@ -3591,6 +4635,9 @@
               "application/json": {
                 "schema": {
                   "properties": {
+                    "diagnostic": {
+                      "$ref": "#/components/schemas/DeveloperDiagnostic"
+                    },
                     "failure_code": {
                       "description": "Known planning or delivery failure, when available. Check diagnostic.stage and x-alchemy-errors before taking action.",
                       "type": [
@@ -3603,6 +4650,29 @@
                         "properties": {
                           "job_id": {
                             "type": "string"
+                          },
+                          "outputs": {
+                            "items": {
+                              "properties": {
+                                "job_id": {
+                                  "type": "string"
+                                },
+                                "output_id": {
+                                  "type": "string"
+                                },
+                                "url": {
+                                  "type": "string"
+                                }
+                              },
+                              "type": "object"
+                            },
+                            "type": "array"
+                          },
+                          "run_id": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
                           },
                           "status": {
                             "type": "string"
@@ -3650,6 +4720,9 @@
               "application/json": {
                 "schema": {
                   "properties": {
+                    "diagnostic": {
+                      "$ref": "#/components/schemas/DeveloperDiagnostic"
+                    },
                     "failure_code": {
                       "description": "Known planning or delivery failure, when available. Check diagnostic.stage and x-alchemy-errors before taking action.",
                       "type": [
@@ -3662,6 +4735,29 @@
                         "properties": {
                           "job_id": {
                             "type": "string"
+                          },
+                          "outputs": {
+                            "items": {
+                              "properties": {
+                                "job_id": {
+                                  "type": "string"
+                                },
+                                "output_id": {
+                                  "type": "string"
+                                },
+                                "url": {
+                                  "type": "string"
+                                }
+                              },
+                              "type": "object"
+                            },
+                            "type": "array"
+                          },
+                          "run_id": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
                           },
                           "status": {
                             "type": "string"
@@ -3719,6 +4815,7 @@
             "required": false,
             "schema": {
               "format": "uuid",
+              "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89aAbB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$",
               "type": "string"
             }
           },
@@ -3751,6 +4848,9 @@
               "application/json": {
                 "schema": {
                   "properties": {
+                    "diagnostic": {
+                      "$ref": "#/components/schemas/DeveloperDiagnostic"
+                    },
                     "failure_code": {
                       "description": "Known planning or delivery failure, when available. Check diagnostic.stage and x-alchemy-errors before taking action.",
                       "type": [
@@ -3763,6 +4863,29 @@
                         "properties": {
                           "job_id": {
                             "type": "string"
+                          },
+                          "outputs": {
+                            "items": {
+                              "properties": {
+                                "job_id": {
+                                  "type": "string"
+                                },
+                                "output_id": {
+                                  "type": "string"
+                                },
+                                "url": {
+                                  "type": "string"
+                                }
+                              },
+                              "type": "object"
+                            },
+                            "type": "array"
+                          },
+                          "run_id": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
                           },
                           "status": {
                             "type": "string"
@@ -3841,6 +4964,9 @@
               "application/json": {
                 "schema": {
                   "properties": {
+                    "diagnostic": {
+                      "$ref": "#/components/schemas/DeveloperDiagnostic"
+                    },
                     "failure_code": {
                       "description": "Known planning or delivery failure, when available. Check diagnostic.stage and x-alchemy-errors before taking action.",
                       "type": [
@@ -3853,6 +4979,29 @@
                         "properties": {
                           "job_id": {
                             "type": "string"
+                          },
+                          "outputs": {
+                            "items": {
+                              "properties": {
+                                "job_id": {
+                                  "type": "string"
+                                },
+                                "output_id": {
+                                  "type": "string"
+                                },
+                                "url": {
+                                  "type": "string"
+                                }
+                              },
+                              "type": "object"
+                            },
+                            "type": "array"
+                          },
+                          "run_id": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
                           },
                           "status": {
                             "type": "string"
@@ -3919,28 +5068,25 @@
                 "schema": {
                   "oneOf": [
                     {
-                      "properties": {
-                        "run_id": {
-                          "type": "string"
-                        }
-                      },
                       "required": [
                         "run_id"
-                      ],
-                      "type": "object"
+                      ]
                     },
                     {
-                      "properties": {
-                        "job_id": {
-                          "type": "string"
-                        }
-                      },
                       "required": [
                         "job_id"
-                      ],
-                      "type": "object"
+                      ]
                     }
-                  ]
+                  ],
+                  "properties": {
+                    "job_id": {
+                      "type": "string"
+                    },
+                    "run_id": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
                 }
               }
             },
@@ -3970,7 +5116,20 @@
           "2XX": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "properties": {
+                    "service": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "string"
+                    },
+                    "version": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                }
               }
             },
             "description": "Check task status and diagnostic even on HTTP success."
@@ -4030,7 +5189,20 @@
           "2XX": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "properties": {
+                    "items": {
+                      "items": {
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "total": {
+                      "type": "integer"
+                    }
+                  },
+                  "type": "object"
+                }
               }
             },
             "description": "Check task status and diagnostic even on HTTP success."
@@ -4070,7 +5242,17 @@
           "2XX": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "output_id": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                }
               }
             },
             "description": "Check task status and diagnostic even on HTTP success."
@@ -4120,7 +5302,20 @@
           "2XX": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "properties": {
+                    "changed": {
+                      "type": "boolean"
+                    },
+                    "favorite": {
+                      "type": "boolean"
+                    },
+                    "output_id": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                }
               }
             },
             "description": "Check task status and diagnostic even on HTTP success."
@@ -4213,7 +5408,20 @@
           "2XX": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "properties": {
+                    "asset_id": {
+                      "type": "string"
+                    },
+                    "mime_type": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                }
               }
             },
             "description": "Check task status and diagnostic even on HTTP success."
@@ -4290,6 +5498,7 @@
             "required": false,
             "schema": {
               "format": "uuid",
+              "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89aAbB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$",
               "type": "string"
             }
           }
@@ -4310,8 +5519,34 @@
               "application/json": {
                 "schema": {
                   "properties": {
+                    "diagnostic": {
+                      "$ref": "#/components/schemas/DeveloperDiagnostic"
+                    },
                     "job_id": {
                       "type": "string"
+                    },
+                    "outputs": {
+                      "items": {
+                        "properties": {
+                          "job_id": {
+                            "type": "string"
+                          },
+                          "output_id": {
+                            "type": "string"
+                          },
+                          "url": {
+                            "type": "string"
+                          }
+                        },
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "run_id": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
                     },
                     "status": {
                       "type": "string"
@@ -4342,8 +5577,34 @@
               "application/json": {
                 "schema": {
                   "properties": {
+                    "diagnostic": {
+                      "$ref": "#/components/schemas/DeveloperDiagnostic"
+                    },
                     "job_id": {
                       "type": "string"
+                    },
+                    "outputs": {
+                      "items": {
+                        "properties": {
+                          "job_id": {
+                            "type": "string"
+                          },
+                          "output_id": {
+                            "type": "string"
+                          },
+                          "url": {
+                            "type": "string"
+                          }
+                        },
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "run_id": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
                     },
                     "status": {
                       "type": "string"
@@ -4392,8 +5653,34 @@
               "application/json": {
                 "schema": {
                   "properties": {
+                    "diagnostic": {
+                      "$ref": "#/components/schemas/DeveloperDiagnostic"
+                    },
                     "job_id": {
                       "type": "string"
+                    },
+                    "outputs": {
+                      "items": {
+                        "properties": {
+                          "job_id": {
+                            "type": "string"
+                          },
+                          "output_id": {
+                            "type": "string"
+                          },
+                          "url": {
+                            "type": "string"
+                          }
+                        },
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "run_id": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
                     },
                     "status": {
                       "type": "string"
@@ -4442,8 +5729,34 @@
               "application/json": {
                 "schema": {
                   "properties": {
+                    "diagnostic": {
+                      "$ref": "#/components/schemas/DeveloperDiagnostic"
+                    },
                     "job_id": {
                       "type": "string"
+                    },
+                    "outputs": {
+                      "items": {
+                        "properties": {
+                          "job_id": {
+                            "type": "string"
+                          },
+                          "output_id": {
+                            "type": "string"
+                          },
+                          "url": {
+                            "type": "string"
+                          }
+                        },
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "run_id": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
                     },
                     "status": {
                       "type": "string"
@@ -4503,8 +5816,34 @@
               "application/json": {
                 "schema": {
                   "properties": {
+                    "diagnostic": {
+                      "$ref": "#/components/schemas/DeveloperDiagnostic"
+                    },
                     "job_id": {
                       "type": "string"
+                    },
+                    "outputs": {
+                      "items": {
+                        "properties": {
+                          "job_id": {
+                            "type": "string"
+                          },
+                          "output_id": {
+                            "type": "string"
+                          },
+                          "url": {
+                            "type": "string"
+                          }
+                        },
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "run_id": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
                     },
                     "status": {
                       "type": "string"
@@ -4615,7 +5954,20 @@
           "2XX": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "properties": {
+                    "feedback_id": {
+                      "type": "string"
+                    },
+                    "feedback_type": {
+                      "type": "string"
+                    },
+                    "output_id": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                }
               }
             },
             "description": "Check task status and diagnostic even on HTTP success."
@@ -4649,6 +6001,7 @@
             "required": false,
             "schema": {
               "format": "uuid",
+              "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89aAbB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$",
               "type": "string"
             }
           },
@@ -4690,6 +6043,9 @@
               "application/json": {
                 "schema": {
                   "properties": {
+                    "diagnostic": {
+                      "$ref": "#/components/schemas/DeveloperDiagnostic"
+                    },
                     "failure_code": {
                       "description": "Known planning or delivery failure, when available. Check diagnostic.stage and x-alchemy-errors before taking action.",
                       "type": [
@@ -4702,6 +6058,29 @@
                         "properties": {
                           "job_id": {
                             "type": "string"
+                          },
+                          "outputs": {
+                            "items": {
+                              "properties": {
+                                "job_id": {
+                                  "type": "string"
+                                },
+                                "output_id": {
+                                  "type": "string"
+                                },
+                                "url": {
+                                  "type": "string"
+                                }
+                              },
+                              "type": "object"
+                            },
+                            "type": "array"
+                          },
+                          "run_id": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
                           },
                           "status": {
                             "type": "string"
@@ -4749,6 +6128,9 @@
               "application/json": {
                 "schema": {
                   "properties": {
+                    "diagnostic": {
+                      "$ref": "#/components/schemas/DeveloperDiagnostic"
+                    },
                     "failure_code": {
                       "description": "Known planning or delivery failure, when available. Check diagnostic.stage and x-alchemy-errors before taking action.",
                       "type": [
@@ -4761,6 +6143,29 @@
                         "properties": {
                           "job_id": {
                             "type": "string"
+                          },
+                          "outputs": {
+                            "items": {
+                              "properties": {
+                                "job_id": {
+                                  "type": "string"
+                                },
+                                "output_id": {
+                                  "type": "string"
+                                },
+                                "url": {
+                                  "type": "string"
+                                }
+                              },
+                              "type": "object"
+                            },
+                            "type": "array"
+                          },
+                          "run_id": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
                           },
                           "status": {
                             "type": "string"
@@ -4818,6 +6223,7 @@
             "required": false,
             "schema": {
               "format": "uuid",
+              "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89aAbB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$",
               "type": "string"
             }
           },
@@ -4859,6 +6265,9 @@
               "application/json": {
                 "schema": {
                   "properties": {
+                    "diagnostic": {
+                      "$ref": "#/components/schemas/DeveloperDiagnostic"
+                    },
                     "failure_code": {
                       "description": "Known planning or delivery failure, when available. Check diagnostic.stage and x-alchemy-errors before taking action.",
                       "type": [
@@ -4871,6 +6280,29 @@
                         "properties": {
                           "job_id": {
                             "type": "string"
+                          },
+                          "outputs": {
+                            "items": {
+                              "properties": {
+                                "job_id": {
+                                  "type": "string"
+                                },
+                                "output_id": {
+                                  "type": "string"
+                                },
+                                "url": {
+                                  "type": "string"
+                                }
+                              },
+                              "type": "object"
+                            },
+                            "type": "array"
+                          },
+                          "run_id": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
                           },
                           "status": {
                             "type": "string"
@@ -4933,7 +6365,51 @@
           "2XX": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "properties": {
+                    "cases": {
+                      "items": {
+                        "properties": {
+                          "case_id": {
+                            "type": "string"
+                          },
+                          "title": {
+                            "type": "string"
+                          }
+                        },
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "has_more": {
+                      "type": "boolean"
+                    },
+                    "next_cursor": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "related_cases": {
+                      "items": {
+                        "properties": {
+                          "case_id": {
+                            "type": "string"
+                          },
+                          "title": {
+                            "type": "string"
+                          }
+                        },
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "total": {
+                      "type": "integer"
+                    }
+                  },
+                  "type": "object"
+                }
               }
             },
             "description": "Check task status and diagnostic even on HTTP success."
@@ -4973,7 +6449,17 @@
           "2XX": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "properties": {
+                    "case_id": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                }
               }
             },
             "description": "Check task status and diagnostic even on HTTP success."
@@ -5002,7 +6488,17 @@
           "2XX": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "properties": {
+                    "providers": {
+                      "items": {
+                        "type": "object"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "type": "object"
+                }
               }
             },
             "description": "Check task status and diagnostic even on HTTP success."
@@ -5043,7 +6539,26 @@
           "2XX": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "properties": {
+                    "groups": {
+                      "items": {
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "index_version": {
+                      "type": "string"
+                    },
+                    "reference_total": {
+                      "type": "integer"
+                    },
+                    "total": {
+                      "type": "integer"
+                    }
+                  },
+                  "type": "object"
+                }
               }
             },
             "description": "Check task status and diagnostic even on HTTP success."
@@ -5145,7 +6660,31 @@
           "2XX": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "properties": {
+                    "cases": {
+                      "items": {
+                        "properties": {
+                          "case_id": {
+                            "type": "string"
+                          },
+                          "title": {
+                            "type": "string"
+                          }
+                        },
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "index_version": {
+                      "type": "string"
+                    },
+                    "total": {
+                      "type": "integer"
+                    }
+                  },
+                  "type": "object"
+                }
               }
             },
             "description": "Check task status and diagnostic even on HTTP success."
@@ -5220,7 +6759,25 @@
           "2XX": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "properties": {
+                    "templates": {
+                      "items": {
+                        "properties": {
+                          "case_id": {
+                            "type": "string"
+                          },
+                          "title": {
+                            "type": "string"
+                          }
+                        },
+                        "type": "object"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "type": "object"
+                }
               }
             },
             "description": "Check task status and diagnostic even on HTTP success."
@@ -5261,7 +6818,17 @@
           "2XX": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "properties": {
+                    "index_version": {
+                      "type": "string"
+                    },
+                    "total": {
+                      "type": "integer"
+                    }
+                  },
+                  "type": "object"
+                }
               }
             },
             "description": "Check task status and diagnostic even on HTTP success."
@@ -5378,7 +6945,40 @@
           "2XX": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "properties": {
+                    "has_more": {
+                      "type": "boolean"
+                    },
+                    "index_version": {
+                      "type": "string"
+                    },
+                    "items": {
+                      "items": {
+                        "properties": {
+                          "case_id": {
+                            "type": "string"
+                          },
+                          "title": {
+                            "type": "string"
+                          }
+                        },
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "next_cursor": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "total": {
+                      "type": "integer"
+                    }
+                  },
+                  "type": "object"
+                }
               }
             },
             "description": "Check task status and diagnostic even on HTTP success."
@@ -5417,7 +7017,23 @@
           "2XX": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "properties": {
+                    "asset_id": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "string"
+                    },
+                    "upload_url": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "type": "object"
+                }
               }
             },
             "description": "Check task status and diagnostic even on HTTP success."
@@ -5457,7 +7073,20 @@
           "2XX": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "properties": {
+                    "asset_id": {
+                      "type": "string"
+                    },
+                    "mime_type": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                }
               }
             },
             "description": "Check task status and diagnostic even on HTTP success."
@@ -5497,7 +7126,20 @@
           "2XX": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "properties": {
+                    "asset_id": {
+                      "type": "string"
+                    },
+                    "mime_type": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                }
               }
             },
             "description": "Check task status and diagnostic even on HTTP success."
@@ -5606,7 +7248,20 @@
           "2XX": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "properties": {
+                    "asset_id": {
+                      "type": "string"
+                    },
+                    "mime_type": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                }
               }
             },
             "description": "Check task status and diagnostic even on HTTP success."
@@ -5670,7 +7325,20 @@
           "2XX": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "properties": {
+                    "items": {
+                      "items": {
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "total": {
+                      "type": "integer"
+                    }
+                  },
+                  "type": "object"
+                }
               }
             },
             "description": "Check task status and diagnostic even on HTTP success."
@@ -5713,7 +7381,20 @@
           "2XX": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "properties": {
+                    "items": {
+                      "items": {
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "total": {
+                      "type": "integer"
+                    }
+                  },
+                  "type": "object"
+                }
               }
             },
             "description": "Check task status and diagnostic even on HTTP success."
@@ -5776,21 +7457,36 @@
               "application/json": {
                 "schema": {
                   "properties": {
+                    "diagnostic": {
+                      "$ref": "#/components/schemas/DeveloperDiagnostic"
+                    },
                     "job_id": {
-                      "type": "string"
+                      "type": [
+                        "string",
+                        "null"
+                      ]
                     },
                     "metadata": {
                       "properties": {
                         "current_operation": {
                           "properties": {
+                            "diagnostic": {
+                              "$ref": "#/components/schemas/DeveloperDiagnostic"
+                            },
                             "job_id": {
-                              "type": "string"
+                              "type": [
+                                "string",
+                                "null"
+                              ]
                             },
                             "operation_id": {
                               "type": "string"
                             },
                             "state": {
                               "type": "string"
+                            },
+                            "terminal": {
+                              "type": "boolean"
                             }
                           },
                           "type": "object"
@@ -5853,7 +7549,36 @@
           "2XX": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "properties": {
+                    "manifest": {
+                      "properties": {
+                        "generated_assets": {
+                          "items": {
+                            "properties": {
+                              "download_url": {
+                                "type": "string"
+                              },
+                              "job_id": {
+                                "type": "string"
+                              },
+                              "output_id": {
+                                "type": "string"
+                              }
+                            },
+                            "type": "object"
+                          },
+                          "type": "array"
+                        },
+                        "job_id": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  },
+                  "type": "object"
+                }
               }
             },
             "description": "Check task status and diagnostic even on HTTP success."
@@ -5894,7 +7619,51 @@
           "2XX": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "properties": {
+                    "diagnostic": {
+                      "$ref": "#/components/schemas/DeveloperDiagnostic"
+                    },
+                    "job_id": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "metadata": {
+                      "properties": {
+                        "current_operation": {
+                          "properties": {
+                            "diagnostic": {
+                              "$ref": "#/components/schemas/DeveloperDiagnostic"
+                            },
+                            "job_id": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "operation_id": {
+                              "type": "string"
+                            },
+                            "state": {
+                              "type": "string"
+                            },
+                            "terminal": {
+                              "type": "boolean"
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "status": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                }
               }
             },
             "description": "Check task status and diagnostic even on HTTP success."
@@ -6142,7 +7911,17 @@
           "2XX": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "properties": {
+                    "items": {
+                      "items": {
+                        "type": "object"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "type": "object"
+                }
               }
             },
             "description": "Check task status and diagnostic even on HTTP success."
@@ -6256,7 +8035,34 @@
           "2XX": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "properties": {
+                    "next_cursor": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "projects": {
+                      "items": {
+                        "properties": {
+                          "project_id": {
+                            "type": "string"
+                          },
+                          "title": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          }
+                        },
+                        "type": "object"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "type": "object"
+                }
               }
             },
             "description": "Check task status and diagnostic even on HTTP success."
@@ -6288,6 +8094,7 @@
             "required": false,
             "schema": {
               "format": "uuid",
+              "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89aAbB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$",
               "type": "string"
             }
           }
@@ -6306,7 +8113,25 @@
           "2XX": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "properties": {
+                    "project": {
+                      "properties": {
+                        "project_id": {
+                          "type": "string"
+                        },
+                        "title": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      },
+                      "type": "object"
+                    }
+                  },
+                  "type": "object"
+                }
               }
             },
             "description": "Check task status and diagnostic even on HTTP success."
@@ -6367,7 +8192,25 @@
           "2XX": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "properties": {
+                    "project": {
+                      "properties": {
+                        "project_id": {
+                          "type": "string"
+                        },
+                        "title": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      },
+                      "type": "object"
+                    }
+                  },
+                  "type": "object"
+                }
               }
             },
             "description": "Check task status and diagnostic even on HTTP success."
@@ -6419,7 +8262,10 @@
                 "schema": {
                   "properties": {
                     "job_id": {
-                      "type": "string"
+                      "type": [
+                        "string",
+                        "null"
+                      ]
                     },
                     "operation_id": {
                       "type": "string"
@@ -6463,6 +8309,7 @@
             "required": false,
             "schema": {
               "format": "uuid",
+              "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89aAbB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$",
               "type": "string"
             }
           },
@@ -6492,21 +8339,36 @@
               "application/json": {
                 "schema": {
                   "properties": {
+                    "diagnostic": {
+                      "$ref": "#/components/schemas/DeveloperDiagnostic"
+                    },
                     "job_id": {
-                      "type": "string"
+                      "type": [
+                        "string",
+                        "null"
+                      ]
                     },
                     "metadata": {
                       "properties": {
                         "current_operation": {
                           "properties": {
+                            "diagnostic": {
+                              "$ref": "#/components/schemas/DeveloperDiagnostic"
+                            },
                             "job_id": {
-                              "type": "string"
+                              "type": [
+                                "string",
+                                "null"
+                              ]
                             },
                             "operation_id": {
                               "type": "string"
                             },
                             "state": {
                               "type": "string"
+                            },
+                            "terminal": {
+                              "type": "boolean"
                             }
                           },
                           "type": "object"
@@ -6579,7 +8441,51 @@
           "2XX": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "properties": {
+                    "diagnostic": {
+                      "$ref": "#/components/schemas/DeveloperDiagnostic"
+                    },
+                    "job_id": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "metadata": {
+                      "properties": {
+                        "current_operation": {
+                          "properties": {
+                            "diagnostic": {
+                              "$ref": "#/components/schemas/DeveloperDiagnostic"
+                            },
+                            "job_id": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "operation_id": {
+                              "type": "string"
+                            },
+                            "state": {
+                              "type": "string"
+                            },
+                            "terminal": {
+                              "type": "boolean"
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "status": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                }
               }
             },
             "description": "Check task status and diagnostic even on HTTP success."
@@ -6638,7 +8544,51 @@
           "2XX": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "properties": {
+                    "diagnostic": {
+                      "$ref": "#/components/schemas/DeveloperDiagnostic"
+                    },
+                    "job_id": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "metadata": {
+                      "properties": {
+                        "current_operation": {
+                          "properties": {
+                            "diagnostic": {
+                              "$ref": "#/components/schemas/DeveloperDiagnostic"
+                            },
+                            "job_id": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "operation_id": {
+                              "type": "string"
+                            },
+                            "state": {
+                              "type": "string"
+                            },
+                            "terminal": {
+                              "type": "boolean"
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "status": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                }
               }
             },
             "description": "Check task status and diagnostic even on HTTP success."
@@ -6689,8 +8639,14 @@
               "application/json": {
                 "schema": {
                   "properties": {
+                    "diagnostic": {
+                      "$ref": "#/components/schemas/DeveloperDiagnostic"
+                    },
                     "job_id": {
-                      "type": "string"
+                      "type": [
+                        "string",
+                        "null"
+                      ]
                     },
                     "operation_id": {
                       "type": "string"
@@ -6742,7 +8698,23 @@
           "2XX": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "properties": {
+                    "asset_id": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "string"
+                    },
+                    "upload_url": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "type": "object"
+                }
               }
             },
             "description": "Check task status and diagnostic even on HTTP success."
@@ -6782,7 +8754,20 @@
           "2XX": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "properties": {
+                    "asset_id": {
+                      "type": "string"
+                    },
+                    "mime_type": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                }
               }
             },
             "description": "Check task status and diagnostic even on HTTP success."
@@ -6822,7 +8807,20 @@
           "2XX": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "properties": {
+                    "asset_id": {
+                      "type": "string"
+                    },
+                    "mime_type": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                }
               }
             },
             "description": "Check task status and diagnostic even on HTTP success."
@@ -6913,7 +8911,20 @@
           "2XX": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "properties": {
+                    "asset_id": {
+                      "type": "string"
+                    },
+                    "mime_type": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                }
               }
             },
             "description": "Check task status and diagnostic even on HTTP success."
@@ -6942,7 +8953,34 @@
           "2XX": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "properties": {
+                    "next_cursor": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "projects": {
+                      "items": {
+                        "properties": {
+                          "project_id": {
+                            "type": "string"
+                          },
+                          "title": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          }
+                        },
+                        "type": "object"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "type": "object"
+                }
               }
             },
             "description": "Check task status and diagnostic even on HTTP success."
@@ -6981,7 +9019,23 @@
           "2XX": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "properties": {
+                    "asset_id": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "string"
+                    },
+                    "upload_url": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "type": "object"
+                }
               }
             },
             "description": "Check task status and diagnostic even on HTTP success."
@@ -7021,7 +9075,20 @@
           "2XX": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "mime_type": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                }
               }
             },
             "description": "Check task status and diagnostic even on HTTP success."
@@ -7089,7 +9156,20 @@
           "2XX": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "mime_type": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                }
               }
             },
             "description": "Check task status and diagnostic even on HTTP success."
@@ -7129,7 +9209,20 @@
           "2XX": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "mime_type": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                }
               }
             },
             "description": "Check task status and diagnostic even on HTTP success."
@@ -7169,7 +9262,20 @@
           "2XX": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "mime_type": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                }
               }
             },
             "description": "Check task status and diagnostic even on HTTP success."
@@ -7278,7 +9384,20 @@
           "2XX": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "mime_type": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                }
               }
             },
             "description": "Check task status and diagnostic even on HTTP success."
@@ -7328,7 +9447,14 @@
           "2XX": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "properties": {
+                    "asset_id": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                }
               }
             },
             "description": "Check task status and diagnostic even on HTTP success."
@@ -7378,7 +9504,17 @@
           "2XX": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "properties": {
+                    "mask_id": {
+                      "type": "string"
+                    },
+                    "mask_url": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                }
               }
             },
             "description": "Check task status and diagnostic even on HTTP success."
@@ -7458,7 +9594,20 @@
           "2XX": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "properties": {
+                    "items": {
+                      "items": {
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "total": {
+                      "type": "integer"
+                    }
+                  },
+                  "type": "object"
+                }
               }
             },
             "description": "Check task status and diagnostic even on HTTP success."
@@ -7498,7 +9647,17 @@
           "2XX": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "output_id": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                }
               }
             },
             "description": "Check task status and diagnostic even on HTTP success."
@@ -7548,7 +9707,20 @@
           "2XX": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "properties": {
+                    "changed": {
+                      "type": "boolean"
+                    },
+                    "favorite": {
+                      "type": "boolean"
+                    },
+                    "output_id": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                }
               }
             },
             "description": "Check task status and diagnostic even on HTTP success."
@@ -7590,8 +9762,34 @@
               "application/json": {
                 "schema": {
                   "properties": {
+                    "diagnostic": {
+                      "$ref": "#/components/schemas/DeveloperDiagnostic"
+                    },
                     "id": {
                       "type": "string"
+                    },
+                    "outputs": {
+                      "items": {
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "job_id": {
+                            "type": "string"
+                          },
+                          "url": {
+                            "type": "string"
+                          }
+                        },
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "session_id": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
                     },
                     "status": {
                       "type": "string"
@@ -7651,8 +9849,34 @@
               "application/json": {
                 "schema": {
                   "properties": {
+                    "diagnostic": {
+                      "$ref": "#/components/schemas/DeveloperDiagnostic"
+                    },
                     "id": {
                       "type": "string"
+                    },
+                    "outputs": {
+                      "items": {
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "job_id": {
+                            "type": "string"
+                          },
+                          "url": {
+                            "type": "string"
+                          }
+                        },
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "session_id": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
                     },
                     "status": {
                       "type": "string"
@@ -7701,8 +9925,34 @@
               "application/json": {
                 "schema": {
                   "properties": {
+                    "diagnostic": {
+                      "$ref": "#/components/schemas/DeveloperDiagnostic"
+                    },
                     "id": {
                       "type": "string"
+                    },
+                    "outputs": {
+                      "items": {
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "job_id": {
+                            "type": "string"
+                          },
+                          "url": {
+                            "type": "string"
+                          }
+                        },
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "session_id": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
                     },
                     "status": {
                       "type": "string"
@@ -7752,8 +10002,34 @@
               "application/json": {
                 "schema": {
                   "properties": {
+                    "diagnostic": {
+                      "$ref": "#/components/schemas/DeveloperDiagnostic"
+                    },
                     "id": {
                       "type": "string"
+                    },
+                    "outputs": {
+                      "items": {
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "job_id": {
+                            "type": "string"
+                          },
+                          "url": {
+                            "type": "string"
+                          }
+                        },
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "session_id": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
                     },
                     "status": {
                       "type": "string"
@@ -7813,8 +10089,34 @@
               "application/json": {
                 "schema": {
                   "properties": {
+                    "diagnostic": {
+                      "$ref": "#/components/schemas/DeveloperDiagnostic"
+                    },
                     "id": {
                       "type": "string"
+                    },
+                    "outputs": {
+                      "items": {
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "job_id": {
+                            "type": "string"
+                          },
+                          "url": {
+                            "type": "string"
+                          }
+                        },
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "session_id": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
                     },
                     "status": {
                       "type": "string"
@@ -7979,7 +10281,17 @@
           "2XX": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "properties": {
+                    "providers": {
+                      "items": {
+                        "type": "object"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "type": "object"
+                }
               }
             },
             "description": "Check task status and diagnostic even on HTTP success."
@@ -8060,6 +10372,7 @@
             "required": false,
             "schema": {
               "format": "uuid",
+              "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89aAbB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$",
               "type": "string"
             }
           }
@@ -8078,7 +10391,23 @@
           "2XX": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "project_id": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "type": "object"
+                }
               }
             },
             "description": "Check task status and diagnostic even on HTTP success."
@@ -8347,7 +10676,20 @@
           "2XX": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "properties": {
+                    "items": {
+                      "items": {
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "total": {
+                      "type": "integer"
+                    }
+                  },
+                  "type": "object"
+                }
               }
             },
             "description": "Check task status and diagnostic even on HTTP success."

@@ -13,6 +13,40 @@ DOWNLOADS = Path(__file__).resolve().parents[1]/"src_skeleton/app/static/downloa
 SPEC = DOWNLOADS/"ALCHEMY_OPENAPI.json"
 
 
+def test_public_parameters_and_delivery_fields_are_machine_readable():
+    spec = json.loads(SPEC.read_text(encoding="utf-8"))
+    keys = 0
+    for route, methods in spec["paths"].items():
+        for method, op in methods.items():
+            for p in op.get("parameters", []):
+                if p["name"] == "Idempotency-Key":
+                    keys += 1
+                    pattern = p["schema"]["pattern"]
+                    assert re.fullmatch(pattern, "12345678-1234-4123-a123-1234567890ab")
+                    assert not re.fullmatch(pattern, "12345678-1234-1123-a123-1234567890ab")
+            content = op["responses"]["2XX"]["content"]
+            if "application/json" in content:
+                assert content["application/json"]["schema"].get("properties"), (route, method)
+    assert keys == 9
+    schemas = spec["components"]["schemas"]
+    for model in ["v2_CreateCreativeRunRequest", "v2_CreateRevisionRunRequest"]:
+        assert {"required": ["aspect_ratio"]} in schemas[model]["not"]["anyOf"]
+        options = schemas[model]["properties"]["output"]
+        assert {"required": ["ratio"]} in options["not"]["anyOf"]
+        output = options["properties"]
+        assert output["count"]["minimum"] == 1 and output["count"]["maximum"] == 8
+        assert "3:4" in output["aspect_ratio"]["examples"] and "size" in output
+    assert schemas["v2_CreateCreativeRunRequest"]["anyOf"]
+    for model in ["web_CreateProjectJobRequest", "web_GenerateJobRequest"]:
+        meta = schemas[model]["properties"]["metadata"]["properties"]
+        assert meta["requested_image_count"]["minimum"] == 1 and "requested_image_size" in meta
+    get = spec["paths"]["/api/v2/creative/runs/{run_id}"]["get"]
+    run = get["responses"]["2XX"]["content"]["application/json"]["schema"]["properties"]
+    child = run["generation_jobs"]["items"]["properties"]
+    assert "run_id" in child and "diagnostic" in run
+    assert {"job_id","output_id","url"} <= child["outputs"]["items"]["properties"].keys()
+
+
 def test_published_operations_match_policy_and_packaged_tools():
     from app.api_access import key_allows
     from app.developer_contract import OPERATIONS, sample_path

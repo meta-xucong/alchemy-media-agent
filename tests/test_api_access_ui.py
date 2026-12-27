@@ -177,7 +177,7 @@ def test_v2_mode_roundtrip_and_english_ui(native, browser, width):
         expect(row.locator("option:checked")).to_have_attribute("label", "Compact")
         expect(page.locator("#developer-guide summary")).to_have_text("Developer setup and troubleshooting")
         page.locator("#developer-guide summary").click()
-        expect(page.locator("#developer-guide a:visible")).to_have_attribute("href", "/static/downloads/ALCHEMY_DEVELOPER_API.en.md")
+        expect(page.locator("#developer-guide a:visible")).to_have_attribute("href", re.compile(r"^/static/downloads/ALCHEMY_DEVELOPER_API\.en\.md\?v=[a-f0-9]{16}$"))
         expect(page.locator("#developer-guide")).to_contain_text("Only --generate")
         for section in ("v2-template-guide", "api-retry-guide"):
             page.locator(f"#{section} summary").click()

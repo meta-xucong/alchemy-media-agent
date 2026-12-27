@@ -185,10 +185,66 @@ def request_body(method, route, product, native):
         return {"required": True, "content": content}
     return native.get("requestBody")
 
+def generation_schemas(schemas):
+    """Expose billable choices inside the extensible native option dictionaries."""
+    def exclude(*fields):
+        return {"not": {"anyOf": [{"required": [field]} for field in fields]}}
+
+    size = {"type": ["string", "null"], "examples": ["1152x1536", "1024x1024"]}
+    ratio = {"type": ["string", "null"], "examples": ["3:4", "9:16", "1152x1536"],
+             "description": "Aspect preset. Legacy MCP pixel presets are accepted. Omit for automatic layout."}
+    count = {"type": "integer", "minimum": 1, "maximum": 8, "default": 1,
+             "description": "Omit for one. Decimal integer strings are accepted for legacy callers."}
+    for name, key in [("CreateCreativeRunRequest", "output"), ("CreateRevisionRunRequest", "output"),
+                      ("ImagePromptPlan", "provider_parameters")]:
+        model = schemas["v2_" + name]
+        model["properties"][key].update(
+            properties={"count": count, "size": size, "aspect_ratio": ratio},
+            **exclude("ratio"),
+            description="Use size or aspect_ratio. If both are supplied they must agree.",
+            examples=[{"count": 1, "aspect_ratio": "3:4"}],
+        )
+    for name in ("CreateCreativeRunRequest", "CreateRevisionRunRequest", "CreateImageJobRequest"):
+        schemas["v2_" + name].update(exclude("count", "size", "aspect_ratio", "ratio"))
+    run = schemas["v2_CreateCreativeRunRequest"]
+    run["anyOf"] = [
+        {"required": [key], "properties": {key: {"type": "string", "pattern": r"\S"}}}
+        for key in ("user_prompt", "template_case_id")
+    ] + [{"required": ["assets"], "properties": {"assets": {"type": "array", "minItems": 1}}}]
+    for name in ("CreateProjectJobRequest", "GenerateJobRequest"):
+        model = schemas["web_" + name]
+        misplaced = ["requested_image_count", "requested_image_size", "aspect_ratio"]
+        if name == "CreateProjectJobRequest":
+            misplaced.append("count")
+        model.update(exclude(*misplaced))
+        metadata = model["properties"]["metadata"]
+        metadata.update(exclude("count"))
+        metadata.update(properties={
+            "requested_image_count": {"type": "integer", "minimum": 1,
+                                      "description": "Planning and auto_generate counts must agree. The kit offers 1 to 4."},
+            "requested_image_size": size, "require_real_images": {"type": "boolean"},
+        }, description="Use matching choices for planning and rendering. Preserve the exact request on recovery.")
+    schemas["web_ExplorationRequest"]["properties"]["aspect_ratio"].update(examples=["3:4", "9:16"])
+    schemas["web_CreateImageJobRequest"]["properties"]["size"].update(
+        description="Use size_mode=aspect with a pixel preset for native resolution, or pixels for an exact size.",
+        examples=["1152x1536", "1024x1024"])
+
+
 def response_content(method, product, route):
     """Stable receipt fields only. Leave the product's optional result details open."""
     def record(*fields, **nested):
         return {"type": "object", "properties": {**{k: {"type": "string"} for k in fields}, **nested}}
+
+    def rows(item):
+        return {"type": "array", "items": item}
+
+    strings = rows({"type": "string"})
+    integer, boolean = {"type": "integer"}, {"type": "boolean"}
+    optional, objects = {"type": ["string", "null"]}, rows({"type": "object"})
+    diagnostic = {"$ref": "#/components/schemas/DeveloperDiagnostic"}
+    v2_job = record("job_id", "status", run_id=optional, outputs=rows(record("output_id", "job_id", "url")))
+    operation = record("operation_id", "state", job_id=optional, terminal=boolean, diagnostic=diagnostic)
+    case = record("case_id", "title")
 
     if method == "GET":
         if route.endswith("/events"):
@@ -197,8 +253,8 @@ def response_content(method, product, route):
                 or route.startswith(("case-assets/", "case-thumbnails/", "structured-templates/media/"))):
             return {"image/*": {"schema": {"type": "string", "format": "binary"}}}
         if route == "creative/submissions/{submission_id}":
-            return json_content({"oneOf": [{"type": "object", "required": [key], "properties": {
-                key: {"type": "string"}}} for key in ("run_id", "job_id")]})
+            return json_content({**record("run_id", "job_id"),
+                                 "oneOf": [{"required": [key]} for key in ("run_id", "job_id")]})
         if route == "session-submissions/{key}":
             return json_content(record("session_id"))
         if "/image-submissions/" in route or route.endswith("/image-submissions"):
@@ -206,26 +262,94 @@ def response_content(method, product, route):
         if route == "project-submissions/{key}":
             return json_content(record("project_id"))
         if "/job-submissions/" in route:
-            return json_content(record("project_id", "operation_id", "job_id"))
+            return json_content(record("project_id", "operation_id", job_id=optional))
         if "/planning-operations/" in route:
-            return json_content(record("operation_id", "state", "job_id", terminal={"type": "boolean"}))
+            return json_content(operation)
+    if product == "access":
+        if route == "capabilities":
+            return json_content(record("openapi", "developer_guide", user_id=integer, operations=strings,
+                                       surfaces=strings, api={"type": "object"}, mcp={"type": "object"}, shared_mcp=strings))
+        if route == "workbench/open":
+            return json_content(record("open_path"))
+    if route.endswith("/masks"):
+        return json_content(record("mask_id", "mask_url"))
+    if route.endswith("/intent"):
+        return json_content(record("asset_id"))
+    if route in ("assets/upload-url", "uploads"):
+        return json_content(record("asset_id", "status", upload_url=optional))
+    if route.startswith(("assets/", "uploads/")) or route.endswith("/reference-asset"):
+        return json_content(record("id" if product == "v1" else "asset_id", "status", "mime_type"))
+    if route in ("image/history", "veyra/history", "history", "rare-style-explorer/history", "veyra/usage"):
+        return json_content(record(items=objects, total=integer))
+    if route.endswith("/favorite"):
+        return json_content(record("output_id", favorite=boolean, changed=boolean))
+    if method == "DELETE" and route.startswith("image/history/"):
+        return json_content(record("output_id", ok=boolean))
+    if route in ("provider-capabilities", "providers"):
+        return json_content(record(providers=objects))
+    if product == "v1" and route == "sessions":
+        return json_content(record("id", "project_id", title=optional))
     if product == "v1" and route == "sessions/{session_id}/messages":
         return json_content(record("message_id", "assistant_text", job_ids={"type": "array", "items": {"type": "string"}}))
-    if product == "lab" and route.startswith(("rare-style-explorer/submissions/", "rare-style-explorer/sessions")):
-        return json_content(record(session=record("id", "status"), board=record("session_id")))
+    if product == "lab":
+        if route == "modules":
+            return json_content(record(modules=rows(record("id", "title", "description"))))
+        if route.startswith("rare-style-explorer/styles"):
+            return json_content(record(styles=rows(record("id", "display_name", "family", tags=strings, is_enabled=boolean))))
+        if route.startswith(("rare-style-explorer/submissions/", "rare-style-explorer/sessions")):
+            variant = record("id", "session_id", "status", asset={"anyOf": [
+                record("output_id", "job_id", "url"), {"type": "null"}]})
+            return json_content(record(session=record("id", "status", variants=rows(variant)),
+                board=record("session_id", "status", groups=rows(record(cards=rows(record("variant_id", image_url=optional))))),
+                diagnostic=diagnostic))
     if product == "v2" and (route.startswith("creative/runs") or "/revisions" in route):
         return json_content(record(
             "run_id", "status",
             failure_code={"type": ["string", "null"], "description": "Known planning or delivery failure, when available. Check diagnostic.stage and x-alchemy-errors before taking action."},
             next_actions={"type": "array", "items": {"type": "string"}},
-            generation_jobs={"type": "array", "items": record("job_id", "status")},
+            generation_jobs=rows(v2_job), diagnostic=diagnostic,
         ))
     if route.startswith("image/jobs"):
-        return json_content(record("id" if product == "v1" else "job_id", "status"))
-    if product == "v3" and (route == "jobs/{job_id}" or route == "projects/{project_id}/jobs"):
-        return json_content(record("job_id", "status", metadata=record(
-            current_operation=record("operation_id", "state", "job_id"))))
-    return json_content({})
+        if product == "v1":
+            return json_content(record("id", "status", session_id=optional,
+                outputs=rows(record("id", "job_id", "url")), diagnostic=diagnostic))
+        v2_job["properties"]["diagnostic"] = diagnostic
+        return json_content(v2_job)
+    if product == "v2":
+        if route == "health":
+            return json_content(record("status", "service", "version"))
+        if route.endswith("/feedback"):
+            return json_content(record("feedback_id", "output_id", "feedback_type"))
+        if route.startswith(("case-profiles/", "prompt-cases/{")):
+            return json_content(case)
+        if route == "prompt-cases/search":
+            return json_content(record(cases=rows(case), related_cases=rows(case), total=integer,
+                                       has_more=boolean, next_cursor=optional))
+        if route == "templates":
+            return json_content(record(templates=rows(case)))
+        if route == "templates/page":
+            return json_content(record("index_version", items=rows(case), total=integer, has_more=boolean, next_cursor=optional))
+        if route == "templates/index":
+            return json_content(record("index_version", total=integer))
+        if route == "structured-templates":
+            return json_content(record("index_version", total=integer, reference_total=integer, groups=objects))
+        if route == "structured-templates/references":
+            return json_content(record("index_version", total=integer, cases=rows(case)))
+    if product == "v3":
+        project = record("project_id", title=optional)
+        if route == "workbench-projects" or method == "GET" and route == "projects":
+            return json_content(record(projects=rows(project), next_cursor=optional))
+        if route in ("projects", "projects/{project_id}"):
+            return json_content(record(project=project))
+        if route == "project-outputs":
+            return json_content(record(items=objects))
+        if route.endswith("/export"):
+            asset = record("output_id", "job_id", "download_url")
+            return json_content(record(manifest=record("job_id", generated_assets=rows(asset))))
+        if route.startswith("jobs/") or "/jobs" in route:
+            return json_content(record("status", job_id=optional, metadata=record(current_operation=operation),
+                                       diagnostic=diagnostic))
+    raise ValueError(f"Missing public response description for {method} {product}/{route}")
 
 
 def operation(method, path, product, source, schemas):
@@ -241,7 +365,7 @@ def operation(method, path, product, source, schemas):
         if param["in"] == "path" or param["name"].lower() == "authorization":
             continue
         if param["name"] == "Idempotency-Key":
-            param = {**param, "schema": {"type": "string", "format": "uuid"},
+            param = {**param, "schema": {"type": "string", "format": "uuid", "pattern": param["schema"]["pattern"]},
                      "description": "UUID v4. Persist before sending. Reuse only with the unchanged original request."}
         if product == "v2" and param["name"] == "view":
             param = {**param, "schema": {"type": "string", "enum": ["compact", "full"]},
@@ -332,6 +456,7 @@ def build():
     for (method, path), product in OPERATIONS.items():
         op = operation(method, path, product, v2 if product == "v2" else web, schemas)
         paths.setdefault(path, {})[method.lower()] = op
+    generation_schemas(schemas)
     codes = {code: message for code, message in _HTTP.values()}
     codes.update(_CODES)
     diagnostic = {"type": "object", "properties": {
@@ -341,6 +466,7 @@ def build():
             key: {"type": "string"} for key in ("path", "type", "reason")
         }}},
     }}
+    schemas["DeveloperDiagnostic"] = diagnostic
     return {
         "openapi": "3.1.0", "info": {
             "title": "Alchemy Developer API", "version": "1.0.0",

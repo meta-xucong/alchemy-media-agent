@@ -109,7 +109,7 @@ def test_real_key_resolution_and_gateway_only_default_v2_run_reads(native, monke
     download = "/api/v2/outputs/out_a/download"
     for key in (compact, full):
         assert get(download, key["secret"]) == {"direct": ["true"]}
-    assert not get(download, "session-a")
+    assert get(download, "session-a") == {"direct": ["true"]}
     assert native.client.post("/api/v2/creative/runs/async", json={}, headers=headers(compact["secret"])).is_success
     assert calls[-1][1].query == ""
     for endpoint in ("creative/runs", "creative/runs/async", "image/jobs",

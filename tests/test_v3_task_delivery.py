@@ -33,7 +33,7 @@ def test_history_beyond_sixty_uses_the_exact_job_including_review():
     assert result["outputs"][1]["review"]["reason"] == "manual_review"
     assert [c.args for c in calls] == [
         ("GET", V3+"/projects/p1/planning-operations/op1"),
-        ("GET", V3+"/jobs/j1?read_only=true"),
+        ("GET", V3+"/jobs/j1?read_only=true&view=compact"),
         ("GET", V3+"/jobs/j1/export?include_review=true"),
     ]
 

@@ -3,7 +3,7 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
-import { BASE_URL, alchemyJson, saveImages, runV3 } from "./v3.mjs";
+import { BASE_URL, alchemyJson, saveImages, runV3, imageChoices, outputMismatch } from "./v3.mjs";
 import { prepareV2Task, submitV2Task, recoverV2Task, waitV2Task } from "./v2.mjs";
 import { prepareV1Session, prepareV1Image, prepareLabSession, submitSavedTask, recoverV1Task, recoverLabTask } from "./v1-lab.mjs";
 
@@ -20,7 +20,7 @@ function requireValue(ok, message) {
 }
 
 function options(product, args) {
-  const allowed = ["--prompt", "--image", "--rights"];
+  const allowed = ["--prompt", "--image", "--rights", "--count", "--aspect-ratio"];
   if (product === "v2") allowed.push("--case", "--mode", "--notes", "--direct");
   if (product === "lab") allowed.push("--style");
   const input = {};
@@ -38,6 +38,12 @@ function options(product, args) {
   requireValue(input.image || !(input.mode || input.notes || input.rights), "Missing --image FILE.");
   requireValue(!input.mode || ["preserve", "extract_content", "style_only", "replace_slot"].includes(input.mode),
     "Expected --mode preserve, extract_content, style_only or replace_slot.");
+  if (input.count !== undefined) {
+    requireValue(/^[1-9][0-9]*$/.test(input.count), "Expected a positive integer for --count.");
+    input.count = Number(input.count);
+  }
+  input.aspectRatio = input["aspect-ratio"];
+  imageChoices(product, input);
   return input;
 }
 
@@ -95,7 +101,7 @@ async function upload(product, input, call, remember) {
   };
   check(await call(content, { stage: "upload-bytes", method: "PUT",
     body: JSON.stringify({ content_base64: bytes.toString("base64"), mime_type: mime }) }), "stored");
-  check(await call(resource + "/complete", { stage: "upload-confirm", method: "POST", body: "{}" }), "ready");
+  check(await call(resource + "/complete", { stage: "upload-confirm", method: "POST" }), "ready");
   check(await call(resource, { stage: "upload-check" }), "ready");
   return { asset_id, role };
 }
@@ -111,9 +117,9 @@ async function prepare(product, input, call, remember) {
   if (product === "v3") return { assetIds: ids, prompt: input.prompt };
   if (product === "v2") {
     const refs = ref ? [{ ...ref, reference_mode: input.mode || "preserve", notes: input.notes }] : [];
-    return prepareV2Task(input.case || null, input.prompt, refs);
+    return prepareV2Task(input.case || null, input.prompt, refs, input);
   }
-  return prepareLabSession(input.prompt, input.style, ref ? [ref] : []);
+  return prepareLabSession(input.prompt, input.style, ref ? [ref] : [], input);
 }
 
 // Keep the original error contract of the copied example. A terminal response
@@ -127,10 +133,25 @@ async function labResult(promise) {
   }
 }
 
-function labImages(data) {
-  const cards = new Map((data.board?.groups || []).flatMap(g => g.cards).map(c => [c.variant_id, c]));
+function labImages(data, expected) {
+  const check = ok => requireValue(ok, "invalid_schema · Lab session / variant / output mismatch. Check the original receipt.");
+  check(data.session?.id === expected && (data.board?.session_id == null || data.board.session_id === expected));
+  check(Array.isArray(data.session.variants) && Array.isArray(data.board?.groups ?? []));
+  const cards = new Map(), variants = new Set(), outputs = new Set();
+  for (const group of data.board?.groups || []) {
+    check(Array.isArray(group?.cards));
+    for (const card of group.cards) {
+      check(validId(card?.variant_id) && !cards.has(card.variant_id));
+      cards.set(card.variant_id, card);
+    }
+  }
   const paths = [];
   for (const variant of data.session.variants || []) {
+    check(variant && (variant.session_id == null || variant.session_id === expected));
+    if (variant.id != null) {
+      check(validId(variant.id) && !variants.has(variant.id));
+      variants.add(variant.id);
+    }
     if (variant.status === "failed") {
       const code = variant.error?.code;
       console.error("Lab item", validId(variant.id) ? variant.id : "-",
@@ -138,9 +159,19 @@ function labImages(data) {
       continue;
     }
     if (variant.status && variant.status !== "succeeded") continue;
-    const url = variant.asset?.url || cards.get(variant.id)?.image_url;
-    const id = variant.asset?.output_id || /^\/(?:v1|api\/lab)\/outputs\/([A-Za-z0-9_-]+)\/(?:download|preview|thumbnail)$/.exec(url)?.[1];
-    requireValue(validId(id), "Missing Lab output ID.");
+    const asset = variant.asset, card = cards.get(variant.id);
+    check(!asset?.job_id || !variant.provider_metadata?.job_id || asset.job_id === variant.provider_metadata.job_id);
+    const ids = [asset?.output_id, card?.output_id].filter(id => id != null);
+    for (const path of [asset?.url, card?.image_url]) {
+      if (!path) continue;
+      let url;
+      try { url = new URL(path, BASE_URL); } catch { check(false); }
+      check(url.origin === new URL(BASE_URL).origin && !url.username && !url.password);
+      ids.push(/^\/(?:v1|api\/lab)\/outputs\/([A-Za-z0-9_-]+)\/(?:download|preview|thumbnail)$/.exec(url.pathname)?.[1]);
+    }
+    const [id] = ids;
+    check(validId(id) && ids.every(value => value === id) && !outputs.has(id));
+    outputs.add(id);
     paths.push("/api/lab/outputs/" + id + "/download");
   }
   if (data.session.status !== "completed") {
@@ -150,7 +181,7 @@ function labImages(data) {
   return paths;
 }
 
-async function poll(product, id, key, call, initial, fresh) {
+async function poll(product, id, key, call, initial, sessionId) {
   if (product === "v2") {
     const run = await waitV2Task(BASE_URL, key, id);
     return run.generation_jobs.flatMap(j => (j.outputs || []).map(o => o.url));
@@ -159,16 +190,17 @@ async function poll(product, id, key, call, initial, fresh) {
   while (Date.now() < deadline) {
     if (product === "v1") {
       const path = "/v1/image/jobs/" + id;
-      const job = await call(fresh ? path : path + "?read_only=true", { taskId: id });
-      requireValue(job.id === id && job.status, "V1 job mismatch.");
+      const job = await call(path + "?read_only=true", { taskId: id }, d =>
+        d.id !== id || !d.status || d.session_id != null && d.session_id !== sessionId
+          ? "id / status / session_id" : d.status === "ready" ? outputMismatch(BASE_URL,"v1",id,[d]) : "");
       if (job.status === "ready") return job.outputs.map(o => o.url);
     } else {
       const done = ["completed", "partial_success", "failed", "cancelled", "canceled"];
       const data = done.includes(initial?.session?.status) ? initial
         : await labResult(call(lab + "/sessions/" + id, { taskId: id }));
       const status = data.session?.status || data.board?.status;
-      requireValue(data.session?.id === id && status && (!data.board?.session_id || data.board.session_id === id), "Lab session mismatch.");
-      if (done.includes(status)) return labImages(data);
+      requireValue(data.session?.id === id && status && (!data.board?.session_id || data.board.session_id === id), "invalid_schema · Lab session mismatch.");
+      if (done.includes(status)) return labImages(data, id);
     }
     await sleep(5000);
   }
@@ -176,7 +208,7 @@ async function poll(product, id, key, call, initial, fresh) {
 }
 
 async function execute(product, key, action, dir, input, query = "") {
-  const call = (path, opts) => alchemyJson(BASE_URL, key, path, opts);
+  const call = (path, opts, validate) => alchemyJson(BASE_URL, key, path, opts, validate);
   const account = await call("/api/access/capabilities");
   requireValue(account.user_id && account.surfaces?.includes(product), "Key lacks " + product + " access. Check /api-access.");
   if (action === "--list") {
@@ -209,7 +241,7 @@ async function execute(product, key, action, dir, input, query = "") {
   const task = saved.original;
   if (product === "v3") {
     return runV3({ mode: action, taskFile: file("v3"), apiKey: key, verifiedAccount: account,
-      prompt: task.prompt, assetIds: task.assetIds, allowNew: fresh });
+      prompt: task.prompt, assetIds: task.assetIds, allowNew: fresh, options:input ?? undefined });
   }
 
   let request = task;
@@ -222,7 +254,7 @@ async function execute(product, key, action, dir, input, query = "") {
       }
       const session = await submitSavedTask(BASE_URL, key, task.session);
       requireValue(validId(session.id), "Missing V1 session.id");
-      request = await remember("image", prepareV1Image(session.id, task.prompt, task.assetIds));
+      request = await remember("image", prepareV1Image(session.id, task.prompt, task.assetIds, input));
     }
   }
   const submission = product === "v2" ? request.key : product === "lab"
@@ -255,17 +287,19 @@ async function execute(product, key, action, dir, input, query = "") {
     }
     requireValue(receipt.submission === submission && validId(receipt.id), "Mismatched receipt.");
     console.log(product, "task", receipt.id);
-    const paths = await poll(product, receipt.id, key, call, initial, fresh);
+    const paths = await poll(product, receipt.id, key, call, initial,
+      product === "v1" ? JSON.parse(request.body).session_id : undefined);
     return saveImages(BASE_URL, key, paths, join(dir, "image"), product, receipt.id);
   } catch (error) {
     const held = error.diagnostic?.settlement;
     if (!held || held.product !== product || (receipt && receipt.id !== held.task_id)) throw error;
     if (!receipt) await remember("receipt", { submission, id:held.task_id });
     // A paid sibling can already be delivered. Never download the unpaid child.
-    const paths = product === "lab" ? labImages(error.result)
-      : product === "v2" ? (error.result.generation_jobs || [])
-        .filter(j => j.status === "completed" && j.run_id === held.task_id)
-        .flatMap(j => (j.outputs || []).map(o => o.url)) : [];
+    const siblings = product === "v2" && Array.isArray(error.result.generation_jobs)
+      ? error.result.generation_jobs.filter(j => j?.status === "completed" && j.run_id === held.task_id) : [];
+    const paths = product === "lab" ? labImages(error.result, held.task_id)
+      : siblings.length && !outputMismatch(BASE_URL, "v2", held.task_id, siblings)
+        ? siblings.flatMap(j => j.outputs.map(o => o.url)) : [];
     if (paths.length) {
       try { await saveImages(BASE_URL, key, paths, join(dir, "image"), product, held.task_id); }
       catch (download) { console.error(download.message); }

@@ -27,7 +27,7 @@ import assert from 'node:assert/strict';
 let count = 0;
 globalThis.fetch = async (url, opts) => {
   assert.equal(process.argv[2], '--live');
-  assert.equal(url, 'https://alchemy.aiself.vip/api/access/capabilities');
+  assert.equal(String(url), 'https://alchemy.aiself.vip/api/access/capabilities');
   assert.equal(opts.method, 'GET');
   assert.equal(opts.redirect, 'error');
   assert.equal(opts.headers.Authorization, 'Bearer fixture-secret');
@@ -70,6 +70,44 @@ def run_kit(tmp_path):
         assert (result.returncode == 0) == success, output
         return output, log.read_text(encoding="utf-8").splitlines()
     return run
+
+
+@pytest.mark.parametrize("product", ["v1", "v2", "v3", "lab"])
+@pytest.mark.parametrize("scenario", ["flaky", "clash", "output", "options"])
+def test_four_product_recovery_and_identity(tmp_path, run_kit, product, scenario):
+    args = ["run.mjs", product, "--generate", "order", "--prompt", "demo"]
+    if product == "lab":
+        args += ["--style", "ink_1"]
+    if scenario == "options":
+        args += ["--aspect-ratio", "3:4", "--count", "2"]
+    success = scenario in ("flaky", "options")
+    msg, calls = run_kit(*args, scenario="p1-" + scenario, success=success)
+    writes = [c for c in calls if not c.startswith("GET ")]
+    assert len(writes) == len(set(writes)) == (2 if product in ("v1", "v3") else 1)
+    if not success:
+        assert "invalid_schema" in msg and not any("/outputs/" in c for c in calls)
+        assert not list((tmp_path / "order").glob("*.png"))
+    if scenario == "flaky":
+        assert sum("/submissions/" in c or "-submissions/" in c for c in calls) == 2
+        assert calls.count("GET /api/access/capabilities") == 2
+        assert sum("/outputs/out1/download" in c for c in calls) == 2
+        assert (tmp_path / "order/receipt.json").is_file() or product == "v3"
+        _, calls = run_kit("run.mjs",product,"--resume","order", scenario="p1-flaky",success=True)
+        assert all(c.startswith("GET ") for c in calls)
+
+
+@pytest.mark.parametrize("scenario", ["early", "child"])
+def test_v2_conflicting_second_child_prevents_first_download(run_kit, scenario):
+    msg, calls = run_kit("run.mjs", "v2", "--generate", "order", "--prompt", "test", scenario="p1-"+scenario)
+    assert "invalid_schema" in msg and not any("/outputs/" in c for c in calls)
+
+
+@pytest.mark.parametrize("product,limit", [("v1",10),("v2",8),("v3",4),("lab",4)])
+def test_invalid_generation_choices_stop_before_network(run_kit, product, limit):
+    for option in [("--count", "0"), ("--count", "1.5"), ("--count", str(limit+1)), ("--aspect-ratio","bad")]:
+        style = ["--style", "ink_1"] if product=="lab" else []
+        _, calls = run_kit("run.mjs",product,"--generate","order","--prompt","test",*style,*option)
+        assert not calls
 
 
 @pytest.mark.parametrize("lang", ["", ".en"])

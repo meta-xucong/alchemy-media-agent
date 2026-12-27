@@ -13,6 +13,11 @@ const original = globalThis.fetch;
 afterEach(() => { globalThis.fetch = original; });
 const uuid = "abcdef1234567890abcdef1234567890";
 const json = body => Response.json(body);
+function recordDelays(t) {
+  const delays = [];
+  t.mock.method(globalThis, "setTimeout", (fn, ms) => { delays.push(ms); queueMicrotask(fn); });
+  return delays;
+}
 
 for (const loss of ["accepted", "lost", "504"]) {
   test("V2 direct follows only the original ID through 120s and 401s: " + loss, async t => {
@@ -43,12 +48,12 @@ for (const loss of ["accepted", "lost", "504"]) {
         throw new TypeError("connection reset");
       }
       if (elapsed < 401000) return json({run_id:id, status:elapsed < 142000 ? "composing_prompt" : "generating"});
-      return json({run_id:id, status:"completed",generation_jobs:[{status:"completed", outputs:[{url:"/api/v2/outputs/original"}]}]});
+      return json({run_id:id, status:"completed",generation_jobs:[{status:"completed", outputs:[{url:"/api/v2/outputs/original/download"}]}]});
     };
     const runId = await v2.submitV2Task(base, key, task, {direct:true});
     assert.equal(runId, id);
     const result = await v2.waitV2Task(base, key, runId);
-    assert.equal(result.generation_jobs[0].outputs[0].url, "/api/v2/outputs/original");
+    assert.equal(result.generation_jobs[0].outputs[0].url, "/api/v2/outputs/original/download");
     assert.equal(disconnected, true);
     assert.deepEqual(seen.filter(s => s.startsWith("POST ")), ["POST " + path]);
     assert.equal(seen.filter(s => s.includes("/submissions/")).length, loss === "accepted" ? 0 : 1);
@@ -104,17 +109,21 @@ for (const [code, reply, status] of [
   ["provider_timeout", () => json({ diagnostic: { code: "provider_timeout", message: "Timeout", request_id: uuid },
     status: "failed", outputs: ["retained"] }), 200],
 ]) {
-  test("copied V2 submit " + code + " is diagnostic and never auto-reposts", async () => {
-    let attempts = 0;
-    globalThis.fetch = async () => { attempts++; return reply(); };
-    await assert.rejects(v2.submitV2Task(base, key, v2.prepareV2Task("case", "sample")), error => {
+  test("copied V2 submit " + code + " is diagnostic and never auto-reposts", async t => {
+    const delays = recordDelays(t);
+    const task = v2.prepareV2Task("case", "sample"), attempts = [];
+    globalThis.fetch = async (url, options) => { attempts.push(options.method+" "+url.pathname); return reply(); };
+    await assert.rejects(v2.submitV2Task(base, key, task), error => {
       assert.equal(error.diagnostic.code, code);
       assert.equal(error.diagnostic.http_status, status);
       assert(!error.message.includes(key));
       if (code === "provider_timeout") assert.deepEqual(error.result.outputs, ["retained"]);
       return true;
     });
-    assert.equal(attempts, 1);
+    const lost = ["html_response","empty_response","invalid_json","timeout","network_error","body_interrupted"].includes(code);
+    assert.deepEqual(attempts, ["POST /api/v2/creative/runs/async",
+      ...Array(lost ? 5 : 0).fill("GET /api/v2/creative/submissions/" + task.key)]);
+    assert.equal(delays.length, lost ? 4 : 0);
   });
 }
 
@@ -139,10 +148,9 @@ test("V2 lost response, lookup and compact read use one POST with the saved body
       assert.equal(options.body, task.body);
       throw new Error("lost acknowledgement");
     }
-    return json({ run_id: "r_a", status: "completed", generation_jobs: [{ outputs: [{ url: "/a" }] }] });
+    return json({ run_id: "r_a", status: "completed", generation_jobs: [{ outputs: [{ url: "/api/v2/outputs/out_a/download" }] }] });
   };
-  await assert.rejects(v2.submitV2Task(base, key, task));
-  const run = await v2.recoverV2Task(base, key, task);
+  const run = await v2.submitV2Task(base, key, task);
   assert.equal((await v2.readV2Task(base, key, run)).run_id, run);
   assert.deepEqual(calls, ["POST /api/v2/creative/runs/async","GET /api/v2/creative/submissions/" + task.key,
     "GET /api/v2/creative/runs/r_a?view=compact"]);
@@ -206,7 +214,8 @@ for (const [code, reply, status] of [
   ["original_integrity_failed", () => originalResponse(png, {...errorHeaders, "X-Alchemy-Original-SHA256":"0".repeat(64)}),200],
   ["original_image_invalid", () => Response.json({diagnostic:{code:"original_image_invalid", message:key}}, {status:502,headers:errorHeaders}),502],
 ]) {
-  test("original download " + status + " " + code + " has safe diagnostics and no replay", async () => {
+  test("original download " + status + " " + code + " retries only transient GETs", async t => {
+    const delays = recordDelays(t);
     const attempts = [];
     globalThis.fetch = (url, options) => { attempts.push(options.method); return reply(); };
     await assert.rejects(download(output), error => {
@@ -226,9 +235,48 @@ for (const [code, reply, status] of [
       assert(!/alk_live_|media\.invalid/.test(error.message + JSON.stringify(d)));
       return true;
     });
-    assert.deepEqual(attempts, ["GET"]);
+    const retry = status === 429 || ["html_response","timeout","network_error","body_interrupted","empty_response"].includes(code);
+    assert.deepEqual(attempts, Array(retry ? 5 : 1).fill("GET"));
+    if (retry && status) assert.deepEqual(delays, Array(4).fill(12000));
   });
 }
+
+test("an incomplete saved order cannot start an untracked generation", async () => {
+  let attempts = 0;
+  globalThis.fetch = async () => { attempts++; return json({id: "unexpected"}); };
+  const run = v2.prepareV2Task(null, "sample");
+  const session = mixed.prepareV1Session("project");
+  const image = mixed.prepareV1Image("session", "sample");
+  const lab = mixed.prepareLabSession("idea", "style");
+  await assert.rejects(v2.submitV2Task(base, key, {...run, key: undefined}), /Idempotency-Key/);
+  for (const task of [session, lab]) {
+    await assert.rejects(mixed.submitSavedTask(base, key, {...task, headers: {}}), /Idempotency-Key/);
+  }
+  await assert.rejects(mixed.submitSavedTask(base, key, {...image, body: "{}"}), /idempotency_key/);
+  assert.equal(attempts, 0);
+});
+
+test("a mismatched V1 session or malformed Lab variants stop without another read or write", async () => {
+  const seen = [];
+  globalThis.fetch = async (url, options) => {
+    seen.push(options.method);
+    return url.pathname.startsWith("/v1/") ? json({id:"job", session_id:"another"})
+      : json({session:{id:"lab", status:"running", variants:{}}});
+  };
+  const mismatch = e => e.diagnostic?.code === "invalid_schema";
+  await assert.rejects(mixed.submitSavedTask(base,key,mixed.prepareV1Image("original","sample")), mismatch);
+  await assert.rejects(mixed.recoverLabTask(base,key,mixed.prepareLabSession("idea","style")), mismatch);
+  assert.deepEqual(seen, ["POST", "GET"]);
+});
+
+test("an explicit fix_request instruction wins over a gateway status", async t => {
+  const delays = recordDelays(t);
+  globalThis.fetch = async () => Response.json({diagnostic:{
+    code:"source_image_required", message:"Missing original", action:"fix_request",
+  }},{status:503});
+  await assert.rejects(v2.readV2Task(base,key,"original"), e => e.diagnostic?.code === "source_image_required");
+  assert.deepEqual(delays, []);
+});
 
 test("V1 and Lab use distinct durable keys and Lab recovery is read-only", async () => {
   const session = mixed.prepareV1Session("p1"), lab = mixed.prepareLabSession("idea", "style");
@@ -247,7 +295,8 @@ test("V1 and Lab use distinct durable keys and Lab recovery is read-only", async
   assert.deepEqual(steps, ["POST","POST","POST","GET"]);
 });
 
-test("V3 copied example reopened after interruption follows saved operation only", async () => {
+test("V3 copied example reopened after interruption follows saved operation only", async t => {
+  recordDelays(t);
   const dir = await mkdtemp(join(tmpdir(), "alchemy-example-"));
   const script = join(dir, "example.mjs"), task = join(dir, "saved.json");
   const source = apiGenerationExample(base);
@@ -299,7 +348,8 @@ test("V3 copied example reopened after interruption follows saved operation only
   }
 });
 
-test("a truncated final read identifies the original task without another POST", async () => {
+test("a truncated final read identifies the original task without another POST", async t => {
+  const delays = recordDelays(t);
   let reads = 0;
   globalThis.fetch = (url, opts) => {
     assert.equal(opts.method, "GET");
@@ -314,5 +364,6 @@ test("a truncated final read identifies the original task without another POST",
     assert.equal(error.diagnostic.bytes, 10);
     return true;
   });
-  assert.equal(reads, 1);
+  assert.equal(reads, 5);
+  assert.deepEqual(delays, [250,500,1000,2000]);
 });

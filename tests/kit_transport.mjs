@@ -6,7 +6,7 @@ import fs from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
 import { originalResponse, png } from "./original_fixture.mjs";
 
-const scenario = process.env.KIT_SCENARIO;
+const scenario = process.env.KIT_SCENARIO || "";
 const reply = (data, status = 200) => new Response(JSON.stringify(data), { status });
 const root = "/api/v2/uploads/asset1";
 if (["full-disk", "short-write"].includes(scenario)) {
@@ -25,6 +25,15 @@ if (["full-disk", "short-write"].includes(scenario)) {
   syncBuiltinESMExports();
 }
 const products = ["v1", "v2", "v3", "lab"];
+const interrupted = new Set();
+if (scenario.startsWith("p1-")) {
+  // No real sleeping or network. Fail a stuck poll instead of hiding a loop.
+  let waits = 0;
+  globalThis.setTimeout = fn => {
+    assert(++waits < 45);
+    queueMicrotask(fn);
+  };
+}
 globalThis.fetch = async (uri, opts) => {
   const url = new URL(uri);
   const route = opts.method + " " + url.pathname;
@@ -38,6 +47,56 @@ globalThis.fetch = async (uri, opts) => {
   assert.equal(url.origin, "https://alchemy.aiself.vip");
   assert.equal(opts.headers.Authorization, "Bearer fixture-secret");
   assert.equal(opts.redirect, download ? "manual" : "error");
+  if (scenario.startsWith("p1-")) {
+    const kind = scenario.slice(3);
+    const clash = kind === "clash", flaky = kind === "flaky";
+    const body = opts.body && JSON.parse(opts.body);
+    if (flaky && opts.method === "GET" && !interrupted.has(route)) {
+      interrupted.add(route);
+      throw new TypeError("Failed to fetch");
+    }
+    if (download) return originalResponse();
+    if (route === "POST /v1/sessions") return reply({id:"s1"});
+    if (route === "POST /api/v3/creative-agent/projects") return reply({project:{project_id:"p1"}});
+    const v3 = "/api/v3/creative-agent";
+    const lab = "/api/lab/rare-style-explorer";
+    if (opts.method === "POST") {
+      if (kind === "options") {
+        const params = body.output || body.metadata || body;
+        assert.equal(params.count ?? params.target_count ?? params.requested_image_count, 2);
+        assert(["3:4","1152x1536"].includes(params.aspect_ratio || params.size || params.requested_image_size));
+        if (body.metadata) assert.deepEqual(body.auto_generate.metadata,body.metadata);
+      }
+      if (flaky) throw new DOMException("lost acknowledgement", "TimeoutError");
+      if (route === "POST /v1/image/jobs") return reply({id:"job1"});
+      if (route.startsWith("POST /api/v2/creative/runs")) return reply({run_id:"run1"});
+      if (route === "POST " + lab + "/sessions") return reply({session:{id:"lab1",status:"running"}});
+      if (route.endsWith("/jobs")) return reply({job_id:"job1",metadata:{current_operation:{operation_id:"op1"}}});
+      assert.fail("Unexpected write");
+    }
+    if (route.includes("/image-submissions/")) return reply({session_id:"s1",job_id:"job1"});
+    if (route.includes("/job-submissions/")) return reply({operation_id:"op1",project_id:"p1"});
+    if (route.includes("/creative/submissions/")) return reply({run_id:"run1"});
+    if (route.includes("/rare-style-explorer/submissions/")) return reply({session:{id:"lab1"}});
+    if (route === "GET /v1/image/jobs/job1")
+      return reply({id:"job1",session_id:"s1",status:"ready",outputs:[
+        {id:"out1",job_id:"job1",url:"/v1/outputs/out1/download"},
+        {id:kind==="output"?"other":"out2",job_id:clash?"other":"job1",url:"/v1/outputs/out2/download"}]});
+    if (route.endsWith("/creative/runs/run1")) return reply({run_id:"run1",status:"completed",generation_jobs:[
+      {job_id:"j1",run_id:"run1",status:"completed",outputs:[{url:"/api/v2/outputs/out1/download"}]},
+      {job_id:"j2",run_id:clash?"other":"run1",status:kind==="early"?"running":"completed",
+       outputs:[{job_id:kind==="child"?"other":"j2",output_id:kind==="output"?"other":"out2",url:"/api/v2/outputs/out2/download"}]}]});
+    if (route.endsWith("/sessions/lab1")) return reply({session:{id:"lab1",status:"completed",variants:[
+      {id:"one",session_id:clash?"other":"lab1",status:"succeeded",asset:{output_id:"out1",url:"/v1/outputs/out1/download"}}]},
+      board:{session_id:"lab1",groups:[{cards:[{variant_id:"one",image_url:"/v1/outputs/"+(kind==="output"?"other":"out1")+"/download"}]}]}});
+    if (route.endsWith("/planning-operations/op1")) return reply({operation_id:"op1",job_id:"job1"});
+    if (route === "GET "+v3+"/jobs/job1") {
+      assert.equal(url.search, "?read_only=true&view=compact");
+      return reply({job_id:"job1",status:"generated",metadata:{current_operation:{operation_id:clash?"other":"op1"}}});
+    }
+    if (route.endsWith("/jobs/job1/export")) return reply({manifest:{generated_assets:[
+      {output_id:kind==="output"?"other":"out1",download_url:v3+"/outputs/out1/download"}]}});
+  }
   if (route === "GET /api/access/capabilities")
     return reply({ user_id: scenario === "other-owner" ? 7 : 1, surfaces: scenario === "denied" ? [] : products });
   if (route === "POST /api/v2/prompt-cases/search")
@@ -169,7 +228,7 @@ globalThis.fetch = async (uri, opts) => {
     return reply({id:"job1",status:"ready",outputs:[{url:"/v1/outputs/out1/download"}]});
   if (route === "GET " + v3 + "/projects/p1/planning-operations/op1") return reply({operation_id:"op1",job_id:"job1"});
   if (route === "GET " + v3 + "/jobs/job1") {
-    assert.equal(url.search, "?read_only=true");
+    assert.equal(url.search, "?read_only=true&view=compact");
     return reply({job_id:"job1",status:"generated"});
   }
   if (route === "GET " + v3 + "/jobs/job1/export")

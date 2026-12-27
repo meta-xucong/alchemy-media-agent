@@ -36,6 +36,8 @@ export async function simulate(product, execute) {
       return reply({ ...ref, status:"stored" });
     }
     if (path === resource + "/complete") {
+      assert.equal(opts.method, "POST");
+      assert.equal(opts.body, undefined);
       confirmed = true;
       return reply({ ...ref, status:"ready" });
     }
@@ -92,10 +94,7 @@ export async function simulate(product, execute) {
     if (product === "v2") Object.assign(input, { case:"case1", mode:"extract_content" });
     if (product === "lab") input.style = "style1";
     if (["v2", "lab"].includes(product)) await execute(product, "mock-key", "--list", "", null, "Demo");
-    const first = execute(product, "mock-key", "--generate", task, input);
-    if (["v2", "lab"].includes(product)) {
-      await assert.rejects(first, e => e.diagnostic.code === "timeout");
-    } else await first;
+    await execute(product, "mock-key", "--generate", task, input);
     readsOnly = true;
     const files = await execute(product, "mock-key", "--resume", task, null);
     assert.equal(submitted, 1);

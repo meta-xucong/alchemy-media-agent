@@ -54,8 +54,9 @@
   }
   const clientText = diagnosticText(false);
   function requestSource(en, downloads = false) {
-    const helpers = [responseEvidence, settlementAction, alchemyJson];
-    if (downloads) helpers.push(downloadError, downloadEvidence, originalRequest, downloadOriginal);
+    const helpers = [responseEvidence, settlementAction, transientRead, retryRead, submitOnce, requireHeaderKey,
+      imageChoices, requestJson, alchemyJson];
+    if (downloads) helpers.push(downloadError, downloadEvidence, originalRequest, downloadOriginal, outputMismatch);
     if (en) return "const clientText = " + JSON.stringify(diagnosticText(true), null, 2) + ";\n\n" + helpers.join("\n\n");
     const choice = 'typeof process !== "undefined" && process.env?.ALCHEMY_LANGUAGE';
     return "const clientText = /^en(?:-|$)/i.test(" + choice + ") ? "
@@ -70,7 +71,64 @@
     const requestId = response.headers.get("x-request-id");
     if (requestId && /^[\da-f-]{16,64}$/i.test(requestId)) evidence.request_id = requestId;
     const delay = response.headers.get("retry-after");
-    if (delay && /^\d{1,7}$/.test(delay)) evidence.retry_after_seconds = Number(delay);
+    if (delay && /^\d+$/.test(delay)) evidence.retry_after_seconds = Number(delay);
+    else if (delay && Number.isFinite(Date.parse(delay)))
+      evidence.retry_after_seconds = Math.max(0, Math.ceil((Date.parse(delay) - Date.now()) / 1000));
+  }
+
+  function transientRead(error) {
+    const d = error.diagnostic;
+    if (!d || error.result || d.stage === "settlement" ||
+        ["check_settlement","fix_request","check_account","check_access","check_resource"].includes(d.action)) return false;
+    if (["original_image_invalid", "original_integrity_failed", "invalid_schema", "download_redirect",
+         "v2_download_redirect", "original_verification_missing"].includes(d.code)) return false;
+    if (d.http_status >= 400) return [408, 429, 502, 503, 504].includes(d.http_status);
+    return ["network_error","timeout","body_interrupted","empty_response","invalid_json","html_response"].includes(d.code);
+  }
+
+  // A retry is always another read. The caller supplies only an immutable GET.
+  async function retryRead(read, pendingReceipt = false) {
+    for (let n = 0; ; n++) {
+      try { return await read(); }
+      catch (error) {
+        const d = error.diagnostic;
+        const pending = pendingReceipt && d?.http_status === 404 && !error.result;
+        if (n >= 4 || !(pending || transientRead(error))) throw error;
+        const delay = Math.max(250 * 2 ** n, Number(d.retry_after_seconds ?? 0) * 1000);
+        if (!(delay <= 30000)) throw error;
+        await new Promise(resolve => setTimeout(resolve, delay));
+      }
+    }
+  }
+
+  async function submitOnce(send, lookup) {
+    try { return await send(); }
+    catch (error) {
+      if (!transientRead(error) || error.diagnostic.http_status === 429) throw error;
+      // The write may already have committed. Never invoke send() again.
+      try { return await lookup(); }
+      catch (readError) {
+        if (readError.diagnostic?.http_status === 404) throw error;
+        throw readError;
+      }
+    }
+  }
+
+  function requireHeaderKey(key) {
+    if (typeof key !== "string" || !/^[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/i.test(key))
+      throw new Error("Missing or invalid Idempotency-Key. Check the original task.");
+  }
+
+  function imageChoices(product, options = {}) {
+    const {count = 1, aspectRatio} = options;
+    const limit = {v1:10, v2:8, v3:4, lab:4}[product];
+    if (!Number.isSafeInteger(count) || count < 1 || count > limit)
+      throw new Error("Expected an integer count from 1 to " + limit + ".");
+    const sizes = {"1:1":"1024x1024","2:3":"1024x1536","3:2":"1536x1024","3:4":"1152x1536",
+      "4:3":"1536x1152","4:5":"1280x1600","5:4":"1600x1280","9:16":"864x1536","16:9":"1536x864"};
+    if (aspectRatio !== undefined && (typeof aspectRatio !== "string" || !Object.hasOwn(sizes, aspectRatio)))
+      throw new Error("Choose an aspect ratio from " + Object.keys(sizes).join(", "));
+    return {count, aspectRatio, size:sizes[aspectRatio]};
   }
 
   // Large successful responses can bypass the optional gateway diagnostic.
@@ -121,6 +179,11 @@
   }
 
   async function alchemyJson(baseUrl, apiKey, path, options = {}, validate = () => "") {
+    const request = () => requestJson(baseUrl, apiKey, path, options, validate);
+    return (options.method || "GET") === "GET" ? retryRead(request, options.pendingReceipt) : request();
+  }
+
+  async function requestJson(baseUrl, apiKey, path, options = {}, validate = () => "") {
     const base = new URL(baseUrl);
     const url = new URL(path, base);
     if (!apiKey || apiKey.trim() !== apiKey || /^Bearer\s/i.test(apiKey) || base.origin !== url.origin || url.protocol !== "https:" && !["localhost", "127.0.0.1"].includes(url.hostname)) {
@@ -169,6 +232,9 @@
       fail("invalid_json", clientText.invalidJson);
     }
     const d = value?.diagnostic;
+    const variants = value?.session?.variants;
+    if (response.ok && variants != null && (!Array.isArray(variants) || variants.some(v => !v || typeof v !== "object")))
+      fail("invalid_schema", clientText.responseField + "session.variants");
     const hold = response.ok && settlementAction(url.pathname, value, options.taskId);
     if (hold || response.ok && d?.code === "billing_finalization_paused") {
       if (options.projectId && [value?.metadata?.project_id, value?.project_id].some(id => id != null && id !== options.projectId))
@@ -243,10 +309,36 @@
       throw downloadError(evidence, "invalid_download_url", clientText.downloadUrl, "check_resource");
     }
     evidence.output_id = match[1];
-    // After replication the same legacy path may redirect to a signed storage URL.
+    // Use the primary origin even when reading a historical receipt.
     if (product === "v2") url.search = "?direct=true";
     url.hash = "";
     return { url, evidence };
+  }
+
+  // Validate the entire set before saving the first byte. Older responses
+  // omit some IDs. A supplied ID must always agree with its parent and URL.
+  function outputMismatch(base, product, parent, jobs) {
+    const v2 = product === "v2", seen = new Map(), children = new Set();
+    if (!Array.isArray(jobs) || !jobs.length) return "generation_jobs";
+    for (const job of jobs) {
+      if (!job || typeof job !== "object") return "job";
+      const id = v2 ? job.job_id : job.id;
+      if (v2 && job.run_id != null && job.run_id !== parent) return "generation_jobs[].run_id";
+      if (v2 && job.status != null && job.status !== "completed") return "generation_jobs[].status";
+      if (id != null && (typeof id !== "string" || !id || children.has(id))) return "job_id";
+      if (id) children.add(id);
+      if (!Array.isArray(job.outputs) || !job.outputs.length) return "outputs";
+      for (const item of job.outputs) {
+        if (!item || typeof item.url !== "string" || !item.url) return "outputs[].url";
+        if (item.job_id != null && item.job_id !== id) return "outputs[].job_id";
+        if (v2 && item.run_id != null && item.run_id !== parent) return "outputs[].run_id";
+        const output = originalRequest(base, item.url, product, parent).evidence.output_id;
+        const declared = v2 ? item.output_id : item.id;
+        if (seen.has(output) && seen.get(output) !== job || declared != null && declared !== output) return "output_id / url";
+        seen.set(output, job);
+      }
+    }
+    return "";
   }
 
   async function downloadOriginal(key, { url, evidence }) {
@@ -347,11 +439,11 @@
     if (!paths.length) throw downloadError(downloadEvidence(product, taskId), "missing_image", clientText.noImages, "check_original");
     const files = [];
     const seen = new Set();
-    for (const path of paths) {
-      const request = originalRequest(base, path, product, taskId);
-      if (seen.has(request.url.href)) continue;
-      seen.add(request.url.href);
-      const { data, ext } = await downloadOriginal(key, request);
+    const requests = paths.map(path => originalRequest(base, path, product, taskId));
+    for (const request of requests) {
+      if (seen.has(request.evidence.output_id)) continue;
+      seen.add(request.evidence.output_id);
+      const { data, ext } = await retryRead(() => downloadOriginal(key, request));
       const file = prefix + "-" + (files.length + 1) + "." + ext;
       const saved = await publishOriginal(file, data).catch(() => {
         throw downloadError(request.evidence, "file_write_failed", clientText.fileWrite, "check_file");
@@ -377,9 +469,9 @@ const sample = "A clean studio product image of a red apple on a white ceramic p
 ${requestSource(en, true)}
 ${publishOriginal.toString()}
 ${saveImages.toString()}
-export { alchemyJson, saveImages };
+export { alchemyJson, saveImages, imageChoices, outputMismatch };
 
-export async function runV3({ mode, taskFile, apiKey: API_KEY, prompt: PROMPT = sample, assetIds = [], verifiedAccount, allowNew = true }) {
+export async function runV3({ mode, taskFile, apiKey: API_KEY, prompt: PROMPT = sample, assetIds = [], verifiedAccount, allowNew = true, options }) {
   if (!["--generate", "--resume"].includes(mode)) throw new Error("Choose --resume or --generate explicitly.");
   const call = (path, options, validate) => alchemyJson(BASE_URL, API_KEY, path, options, validate);
   // The kit has already checked this account before preparing a reference upload.
@@ -392,6 +484,9 @@ export async function runV3({ mode, taskFile, apiKey: API_KEY, prompt: PROMPT = 
     task = JSON.parse(await readFile(taskFile, "utf8"));
   } catch (error) {
     if (error.code !== "ENOENT" || mode !== "--generate" || !allowNew) throw error;
+    const { count, size } = imageChoices("v3", options);
+    const metadata = { require_real_images: true, requested_image_count: count,
+      ...(size ? {requested_image_size:size} : {}) };
     task = {
       baseUrl: BASE_URL, owner: account.user_id,
       projectKey: randomUUID(),
@@ -404,8 +499,7 @@ export async function runV3({ mode, taskFile, apiKey: API_KEY, prompt: PROMPT = 
       jobBody: JSON.stringify({
         user_input: PROMPT,
         template_id: "general_template", uploaded_asset_ids: assetIds,
-        metadata: { require_real_images: true, requested_image_count: 1, requested_image_size: "1024x1024" },
-        auto_generate: { quality_mode: "standard", metadata: { require_real_images: true, requested_image_count: 1, requested_image_size: "1024x1024" } }
+        metadata, auto_generate: { quality_mode: "standard", metadata }
       }),
     };
     await writeFile(taskFile, JSON.stringify(task, null, 2), { flag: "wx", mode: 0o600 });
@@ -420,7 +514,7 @@ export async function runV3({ mode, taskFile, apiKey: API_KEY, prompt: PROMPT = 
     try { saved = JSON.parse(await readFile(path, "utf8")); }
     catch (e) {
       if (e.code !== "ENOENT") throw e;
-      saved = { key, data: fresh ? await send() : await recover() };
+      saved = { key, data: fresh ? await submitOnce(send, () => recover(true)) : await recover(false) };
       if (!valid(saved.data)) throw new Error("Invalid receipt. Check the original task.");
       await writeFile(path, JSON.stringify(saved), { flag: "wx", mode: 0o600 });
     }
@@ -435,9 +529,9 @@ export async function runV3({ mode, taskFile, apiKey: API_KEY, prompt: PROMPT = 
       headers: { "Idempotency-Key": task.projectKey }, body: task.projectBody,
     }, data => id(data.project?.project_id) ? "" : "project.project_id");
     return created.project.project_id;
-  }, async () => {
+  }, async pendingReceipt => {
     const result = await call("/api/v3/creative-agent/project-submissions/" + encodeURIComponent(task.projectKey),
-      { stage: "receipt" }, d => id(d.project_id) ? "" : "project_id");
+      { stage: "receipt", pendingReceipt }, d => id(d.project_id) ? "" : "project_id");
     return result.project_id;
   }, id);
   // 2. ${en ? "Submit or resume one generation" : "提交或恢复生图任务"}
@@ -450,15 +544,15 @@ export async function runV3({ mode, taskFile, apiKey: API_KEY, prompt: PROMPT = 
     projectId, operationId, ...(!pending(jobId) ? { jobId } : {}),
   });
   function mismatch(data, operationId, jobId) {
-    for (const source of [data, data?.metadata]) {
+    for (const source of [data, data?.metadata, data?.metadata?.current_operation]) {
       if (source?.project_id != null && source.project_id !== projectId) return "project_id";
       if (operationId && source?.operation_id != null && source.operation_id !== operationId) return "operation_id";
       if (jobId && source?.job_id != null && source.job_id !== jobId) return "job_id";
     }
     return "";
   }
-  const lookup = (operationId, jobId) => call(project + "/job-submissions/" + encodeURIComponent(task.jobKey),
-    { stage: "receipt" }, d => d.project_id === projectId && id(d.operation_id)
+  const lookup = (operationId, jobId, pendingReceipt) => call(project + "/job-submissions/" + encodeURIComponent(task.jobKey),
+    { stage: "receipt", pendingReceipt }, d => d.project_id === projectId && id(d.operation_id)
       && (pending(d.job_id) || id(d.job_id)) && (!operationId || d.operation_id === operationId)
       && (!jobId || d.job_id === jobId) ? "" : "project_id / operation_id / job_id");
   let paused;
@@ -477,8 +571,8 @@ export async function runV3({ mode, taskFile, apiKey: API_KEY, prompt: PROMPT = 
         return error.result;
       });
     return jobReceipt(result.metadata?.current_operation?.operation_id, result.job_id);
-  }, async () => {
-    const result = await lookup();
+  }, async pendingReceipt => {
+    const result = await lookup(undefined, undefined, pendingReceipt);
     return jobReceipt(result.operation_id, result.job_id);
   }, r => r?.projectId === projectId && (id(r.jobId) || id(r.operationId))
     && (pending(r.jobId) || id(r.jobId)) && (r.operationId == null || id(r.operationId)));
@@ -498,7 +592,7 @@ export async function runV3({ mode, taskFile, apiKey: API_KEY, prompt: PROMPT = 
       jobId = verified.job_id;
     }
     const jobPath = root + "/jobs/" + jobId;
-    const job = await call(fresh ? jobPath : jobPath + "?read_only=true", { stage: "generation", taskId: jobId, projectId },
+    const job = await call(jobPath + "?read_only=true&view=compact", { stage: "generation", taskId: jobId, projectId },
       d => mismatch(d, accepted.operationId, jobId) || (d.job_id === jobId && d.status ? "" : "job_id / status"));
     console.log("job", jobId, job.status);
     if (job.metadata?.delivery_settling || job.metadata?.image_billing?.status === "pending") {

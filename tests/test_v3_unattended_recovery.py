@@ -163,10 +163,21 @@ def test_project_restart_requires_bound_prefix_and_only_sends_missing_unit(offli
     assert len(service.output_store.list_by_job(w.job)) == 2
     assert hashlib.sha256(path.read_bytes()).digest() == original
     assert len(w.calls) == len(set(w.calls)) == 2
-    assert not w.debits  # No vision provider, manual review is not billable.
+    # General retains bound outputs during an inspector outage. Verify exactly
+    # what was delivered and charged, including after another cold boot.
+    record = service.job_store.get(w.job)
+    package = record.generation_result.metadata["post_generation_review_package"]
+    outputs = {o.output_id for o in service.output_store.list_by_job(w.job)}
+    delivery, visible, _ = service._public_final_delivery_projection(record.generation_result)
+    assert delivery["final_delivery_output_count"] == 2 and delivery["reviewed_output_count"] == 0
+    assert outputs == set(package["quality_advisory_output_ids"]) == set(visible)
+    assert record.account_image_billing.charged
+    assert len(record.account_image_billing.output_ids) == 2 and set(record.account_image_billing.output_ids) == outputs
+    assert w.debits == [(41, Decimal("2.00"), w.job)]
     w.boot()
     main._recover_v3_interrupted_background_generations()
-    assert not w.queue
+    assert not w.queue and len(w.calls) == 2
+    assert w.debits == [(41, Decimal("2.00"), w.job)]
 
 
 def test_only_accepted_executor_work_survives_queued_restart(offline_worker):
@@ -366,9 +377,12 @@ def test_live_settlement_after_partial_review_never_reopens_generation(offline_w
     def partial_review(*args, **kwargs):
         result = review(*args, **kwargs)
         a, b = result.metadata["post_generation_review_package"]["inspections"]
-        a.update(status="manual_review", verification_state="verification_failed", evidence={})
+        # Replace both offline findings. Leaving vision_provider_unavailable
+        # on A would describe an advisory outage, not an explicit review hold.
+        a.update(status="manual_review", mode="vision_model", verification_state="verified",
+                 detected_issues=[], evidence={"provider_status": "manual_review", "provider_pixel_result_certified": True})
         b.update(status="pass", mode="vision_model", verification_state="verified",
-                 evidence={"provider_pixel_result_certified": True})
+                 detected_issues=[], evidence={"provider_status": "pass", "provider_pixel_result_certified": True})
         reviewed.append(b["output_id"])
         return result
 
@@ -391,6 +405,8 @@ def test_live_settlement_after_partial_review_never_reopens_generation(offline_w
             await asyncio.to_thread(w.execute)
             record = w.service.job_store.get(w.job)
             assert record.status.value == "finalizing" and list(record.account_image_billing.output_ids) == reviewed
+            _, visible, _ = w.service._public_final_delivery_projection(record.generation_result)
+            assert set(visible) == set(reviewed)
             assert w.debits == [(41, Decimal("1.00"), w.job)]
             monkeypatch.setattr("alchemy_creative_agent_3_0.app.product_api.service.time",
                                 lambda: record.account_image_billing.retry_after + 1)
