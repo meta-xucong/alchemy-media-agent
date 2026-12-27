@@ -1142,8 +1142,18 @@ async def _finish_exploration_session(session: ExplorationSession) -> Exploratio
     return await _save_runner_state(session)
 
 
+def _exploration_id(value: str | None) -> str | None:
+    """Undo only _lab_media_session's wrapper, including in pre-existing history pages."""
+    if isinstance(value, str) and re.fullmatch(r"ses_lab_[A-Za-z0-9_-]+", value):
+        return value.removeprefix("ses_")
+    return value
+
+
 def get_exploration_session(session_id: str, *, veyra_user_id: int | None = None, is_admin: bool = False) -> ExplorationSession | None:
-    session = lab_store.get(session_id)
+    key = _exploration_id(session_id)
+    session = lab_store.get(key) if key else None
+    if session is not None and session.id != key:
+        return None
     if session is None or is_admin or veyra_user_id is None:
         return session
     return session if session.veyra_user_id == veyra_user_id else None
@@ -1300,7 +1310,7 @@ def update_favorites(session_id: str, selection: FavoriteSelection, *, veyra_use
     session = get_exploration_session(session_id, veyra_user_id=veyra_user_id, is_admin=is_admin)
     if not session:
         return None
-    return lab_store.update_favorites(session_id, selection.variant_ids)
+    return lab_store.update_favorites(session.id, selection.variant_ids)
 
 
 def _public_reference_plan(reference_plan: dict[str, Any]) -> dict[str, Any]:
@@ -2274,7 +2284,7 @@ def _lab_history_item_from_record(record: dict[str, Any]) -> LabHistoryItem | No
     return LabHistoryItem(
         id=str(record.get("id")),
         job_id=str(record.get("job_id") or ""),
-        session_id=record.get("session_id"),
+        session_id=_exploration_id(record.get("session_id")),
         module=module,
         module_label=module_label,
         title=title,

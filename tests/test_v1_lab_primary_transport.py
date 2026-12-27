@@ -890,7 +890,9 @@ def test_wallet_hold_survives_ticks_and_owner_can_resume(runtime, monkeypatch, p
                     await main.resume_lab_settlement(target.id, None, "", job_id="wrong_job")
                 assert wrong.value.status_code == 409
                 bound = payload["session"]["variants"][0]["provider_metadata"]["job_id"]
-                await main.resume_lab_settlement(target.id, None, "", job_id=bound if multi else None)
+                # A cached media session ID must bind to the same paused child.
+                identifier = f"ses_{target.id}" if declined else target.id
+                await main.resume_lab_settlement(identifier, None, "", job_id=bound if multi else None)
             saved = lab.lab_store.get(target.id)
             assert not saved.errors
             if multi:

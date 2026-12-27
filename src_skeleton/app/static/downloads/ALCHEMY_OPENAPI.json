@@ -4301,6 +4301,24 @@
                   "properties": {
                     "items": {
                       "items": {
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "job_id": {
+                            "type": "string"
+                          },
+                          "session_id": {
+                            "description": "Lab exploration session.id for session lookup. Older ses_lab_… media aliases are also accepted. Do not use the output id or the child job_id as the session id.",
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "url": {
+                            "type": "string"
+                          }
+                        },
                         "type": "object"
                       },
                       "type": "array"
@@ -4514,6 +4532,24 @@
                   "properties": {
                     "items": {
                       "items": {
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "job_id": {
+                            "type": "string"
+                          },
+                          "session_id": {
+                            "description": "Lab exploration session.id for session lookup. Older ses_lab_… media aliases are also accepted. Do not use the output id or the child job_id as the session id.",
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "url": {
+                            "type": "string"
+                          }
+                        },
                         "type": "object"
                       },
                       "type": "array"

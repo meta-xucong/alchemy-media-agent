@@ -310,7 +310,13 @@ def response_content(method, product, route):
         return json_content(record("asset_id", "status", upload_url=optional))
     if route.startswith(("assets/", "uploads/")) or route.endswith("/reference-asset"):
         return json_content(record("id" if product == "v1" else "asset_id", "status", "mime_type"))
-    if route in ("image/history", "veyra/history", "history", "rare-style-explorer/history", "veyra/usage"):
+    if product == "lab" and route in ("history", "rare-style-explorer/history"):
+        session_id = {**optional, "description": (
+            "Lab exploration session.id for session lookup. Older ses_lab_… media aliases are also accepted. "
+            "Do not use the output id or the child job_id as the session id."
+        )}
+        return json_content(record(items=rows(record("id", "job_id", "url", session_id=session_id)), total=integer))
+    if route in ("image/history", "veyra/history", "history", "veyra/usage"):
         return json_content(record(items=objects, total=integer))
     if route.endswith("/favorite"):
         return json_content(record("output_id", favorite=boolean, changed=boolean))

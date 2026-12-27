@@ -175,6 +175,8 @@ node run.mjs lab --generate order-lab --prompt "A blue ceramic vase" --style STY
 
 Replace `STYLE_ID` with a style ID from section 2. Send `selected_style_ids` and the idempotency header to `POST /api/lab/rare-style-explorer/sessions`. Poll `GET /api/lab/rare-style-explorer/sessions/{session.id}`. At `completed` match `board.groups[].cards[].variant_id` to `session.variants[].id` and use `asset.output_id` for `/api/lab/outputs/{output_id}/download`.
 
+For either `/api/lab/history` or `/api/lab/rare-style-explorer/history`, use `items[].session_id` directly to look up the original session. Multiple images can share a session. Match the history item's `id` and `job_id` to the output and child job. Cached `ses_lab_…` IDs still work for lookup. Save the returned `session.id` (`lab_…`) for future reads. If the ID is missing, recover the receipt with the original submission key. Never resubmit.
+
 Use `session.status` for the whole order. While it is `running`, record individual failures and keep polling the same session. At `partial_success`, save the session ID and download the successful `session.variants[]`. The kit reports failed variant IDs and codes and exits with a nonzero status for partial completion. After an interruption use `--resume` with the original directory. If the copied example throws, check `error.result` for the accepted session and available images. Never automatically submit replacements.
 
 Each product prints `Saved` and a local path after download. Use the same key only for HTTPS download routes on the original service. Reject other hosts and redirects. Keep task folders private and out of Git. They contain prompts, IDs and images. Never save keys there.

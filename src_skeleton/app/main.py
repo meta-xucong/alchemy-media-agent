@@ -3134,9 +3134,9 @@ async def resume_lab_settlement(session_id: str, request: Request, authorization
             or (job_id is not None and job_id != child_id)):
         raise HTTPException(409, detail={"code": "settlement_not_paused"})
     job = await _run_sqlite_api_call(repository.get_job, child_id)
-    prefix = f"lab:{session_id}:{current.id}:attempt:"
+    prefix = f"lab:{session.id}:{current.id}:attempt:"
     if (not settlement_paused(job) or job.id != child_id
-            or job.session_id != f"ses_{session_id}"
+            or job.session_id != f"ses_{session.id}"
             or not str(job.idempotency_key).startswith(prefix)
             or ("attempt" in metadata and job.idempotency_key != prefix + str(metadata["attempt"]))):
         raise HTTPException(409, detail={"code": "settlement_not_paused"})
@@ -3145,7 +3145,7 @@ async def resume_lab_settlement(session_id: str, request: Request, authorization
         raise HTTPException(409, detail={"code": "settlement_not_paused"})
     from app.services.primary_image_transport import resume_primary_job
     settled = await resume_primary_job(job.id, settlement_owner=owner)
-    session = await publish_lab_settlement(session_id, current.id, settled, owner)
+    session = await publish_lab_settlement(session.id, current.id, settled, owner)
     return {"session": await public_exploration_session_with_bridge_status(session), "board": comparison_board(session)}
 
 
