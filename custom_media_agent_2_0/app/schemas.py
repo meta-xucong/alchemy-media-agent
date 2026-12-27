@@ -1,9 +1,10 @@
 from __future__ import annotations
 
 from datetime import datetime
+import re
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field, model_validator, field_validator
+from pydantic import BaseModel, Field, ValidationError, model_validator, field_validator
 from pydantic_core import PydanticCustomError
 
 
@@ -581,7 +582,73 @@ class VeyraBillingSettingsRequest(BaseModel):
     rules: list[VeyraBillingRuleUpdate] | None = None
 
 
-class CreateCreativeRunRequest(BaseModel):
+def _option_error(path, code, message):
+    raise ValidationError.from_exception_data("Generation options", [
+        {"loc": path, "type": PydanticCustomError(code, message), "input": None}
+    ])
+
+
+def _image_count(value, path):
+    # Legacy callers use decimal strings. Never convert false, fractions or
+    # out-of-range values into a different number of billable images.
+    if isinstance(value, str) and re.fullmatch(r"[0-9]{1,10}", value.strip()):
+        value = int(value)
+    if isinstance(value, float) and value.is_integer():
+        value = int(value)
+    if type(value) is not int or not 1 <= value <= 8:
+        _option_error(path, "v2_image_count", "Expected an integer from 1 to 8.")
+    return value
+
+
+def _check_output(data, *, low_level=False):
+    if not isinstance(data, dict):
+        return data
+    path = ("prompt_plan", "provider_parameters") if low_level else ("output",)
+    for field in ("count", "aspect_ratio", "size", "ratio"):
+        if field in data:
+            _option_error((field,), "misplaced_output", "Use " + ".".join(path) + " for image options.")
+    options = data
+    for key in path:
+        if not isinstance(options, dict):
+            return data
+        options = options.get(key)
+    if not isinstance(options, dict):
+        return data
+    if "count" in options:
+        _image_count(options["count"], (*path, "count"))
+    if "ratio" in options:
+        _option_error((*path, "ratio"), "misplaced_output", "Use aspect_ratio.")
+    # Preserve the existing MCP spelling (e.g. 1152x1536) and named presets.
+    dimensions = []
+    for key in ("size", "aspect_ratio"):
+        value = options.get(key)
+        if value is None:
+            continue
+        if not isinstance(value, str):
+            _option_error((*path, key), "string_type", "Expected a size or aspect ratio string.")
+        match = re.fullmatch(r"\s*(\d{1,6})\s*[:xX×]\s*(\d{1,6})\s*", value)
+        if match:
+            w, h = map(int, match.groups())
+            if not w or not h:
+                _option_error((*path, key), "invalid_canvas", "Dimensions must be positive.")
+            dimensions.append((w, h))
+        elif ":" in value or re.match(r"\s*[0-9]+[xX×]", value):
+            _option_error((*path, key), "invalid_canvas", "Invalid image dimensions.")
+    if len(dimensions) == 2:
+        (w, h), (a, b) = dimensions
+        if w*b != h*a:
+            _option_error((*path, "aspect_ratio"), "canvas_conflict", "Size and aspect ratio disagree.")
+    return data
+
+
+class _RunInput(BaseModel):
+    @model_validator(mode="before")
+    @classmethod
+    def check_options(cls, data):
+        return _check_output(data)
+
+
+class CreateCreativeRunRequest(_RunInput):
     user_prompt: str = ""
     mode_hint: Literal["template_customize", "smart_enhance", "revision", "batch"] | None = None
     template_case_id: str | None = None
@@ -605,7 +672,7 @@ class CreateCreativeRunRequest(BaseModel):
         return self
 
 
-class CreateRevisionRunRequest(BaseModel):
+class CreateRevisionRunRequest(_RunInput):
     feedback: str = ""
     provider_hint: str | None = None
     output: dict[str, Any] = Field(default_factory=dict)
@@ -618,11 +685,7 @@ class CreateRevisionRunRequest(BaseModel):
 
 def normalize_run_output(value: dict[str, Any] | None) -> dict[str, Any]:
     output = dict(value or {})
-    try:
-        count = int(output.get("count", 1))
-    except Exception:
-        count = 1
-    output["count"] = max(1, min(count, 8))
+    output["count"] = _image_count(output.get("count", 1), ("output", "count"))
     return output
 
 
@@ -729,7 +792,7 @@ class CreateImageJobRequest(BaseModel):
                 "template_requires_creative_run",
                 "Use POST /api/v2/creative/runs/async with template_case_id to select a V2 template.",
             )
-        return data
+        return _check_output(data, low_level=True)
 
 
 class CreateFeedbackRequest(BaseModel):

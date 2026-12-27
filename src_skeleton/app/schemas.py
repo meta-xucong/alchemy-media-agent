@@ -4,6 +4,7 @@ from enum import Enum
 from typing import Any, Literal
 from pydantic import BaseModel, Field, field_validator
 from app.developer_contract import ID as PUBLIC_ID
+from app.generation_inputs import image_count
 
 
 class JobStatus(str, Enum):
@@ -416,6 +417,8 @@ class CreateImageJobRequest(BaseModel):
         default=None,
         description="Optional task ID. Reuse the same value and request body in the same session to retrieve the original job.",
     )
+
+    _check_count = field_validator("count", mode="before")(image_count)
 
     @field_validator("prompt")
     @classmethod

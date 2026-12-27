@@ -146,6 +146,13 @@ HINTS = {
 }
 
 FIELDS = {
+    "v2_image_count": "Image count must be an integer from 1 to 8",
+    "positive_count": "Image count must be a positive integer",
+    "misplaced_output": "Use output or prompt_plan.provider_parameters for low-level jobs. Use aspect_ratio for the ratio",
+    "invalid_canvas": "Specify a valid aspect ratio or pixel size",
+    "canvas_conflict": "The pixel size and aspect ratio disagree. Choose one or make them consistent",
+    "v3_option_location": "Use metadata.requested_image_count and metadata.requested_image_size",
+    "v3_option_conflict": "Planning and generation must agree. Check auto_generate.metadata",
     "missing": "Required field", "extra_forbidden": "Unsupported field",
     "json_invalid": "Invalid JSON. Check punctuation and quotes.",
     "literal_error": "Choose a supported value", "enum": "Choose a supported value",

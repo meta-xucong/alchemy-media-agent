@@ -23,6 +23,7 @@ from app.repositories import repository
 from app.services.asset_planning import document_sources
 from app.repositories.sqlite_json import SQLiteJsonMap, connect
 from app.schemas import GenerationJob, JobStatus
+from app.generation_inputs import image_count
 from app.services.alchemy_lab_quality import (
     QUALITY_ENHANCEMENT_OPTIONS,
     enhance_lab_prompt,
@@ -167,6 +168,8 @@ class ExplorationRequest(BaseModel):
     reference_assets: list[LabReferenceAssetInput] = Field(default_factory=list)
     reference_mode: str = "guided"
     intent_director: str = "auto"
+
+    _check_count = field_validator("target_count", "images_per_style", mode="before")(image_count)
 
     @model_validator(mode="before")
     @classmethod

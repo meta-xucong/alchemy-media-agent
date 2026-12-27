@@ -140,6 +140,13 @@ _HTTP = {
     504: ("gateway_timeout", "网关等待上游超时。"),
 }
 _FIELD_RULES = {
+    "v2_image_count": "生图数量应为 1 至 8 的整数",
+    "positive_count": "生图数量必须是正整数",
+    "misplaced_output": "请将参数放在 output 里，底层任务用 prompt_plan.provider_parameters，画幅字段为 aspect_ratio",
+    "invalid_canvas": "请使用有效的画幅或像素尺寸",
+    "canvas_conflict": "像素尺寸和画幅不一致，请只指定一项或使两者一致",
+    "v3_option_location": "请使用 metadata.requested_image_count 和 metadata.requested_image_size",
+    "v3_option_conflict": "规划和生图参数必须一致，请检查 auto_generate.metadata",
     **{name: _CODES[name] for name in ("asset_not_ready", "asset_not_found", "veyra_asset_forbidden",
                                         "lab_asset_forbidden", "lab_asset_not_found", "template_requires_creative_run",
                                         "lab_reference_not_found", "lab_reference_not_ready", "lab_reference_forbidden",

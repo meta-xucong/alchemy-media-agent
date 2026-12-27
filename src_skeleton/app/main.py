@@ -69,6 +69,7 @@ from app.providers.registry import registry
 from app.repositories import repository
 from app.repositories.sqlite_calls import SQLiteStorageBusy, sqlite_calls
 from app.repositories.sqlite_json import connect
+from app.generation_inputs import check_v3_request
 from app.schemas import (
     AssetContentUploadRequest,
     AssetIntent,
@@ -2537,6 +2538,7 @@ async def v3_create_project_job_endpoint(
 ):
     user_id = _require_v3_project_visible(request, project_id, authorization)
     payload = await _v3_json_payload(request)
+    check_v3_request(payload)
     auto_generate_payload = payload.get("auto_generate") if isinstance(payload.get("auto_generate"), dict) else {}
     asset_ids = [
         *(payload.get("uploaded_asset_ids") if isinstance(payload.get("uploaded_asset_ids"), list) else []),
@@ -2675,6 +2677,7 @@ async def v3_generate_project_job_endpoint(
 ):
     user_id = _require_v3_project_visible(request, project_id, authorization)
     payload = await _v3_json_payload(request)
+    check_v3_request(payload)
     _require_v3_uploaded_assets_visible(request, payload.get("uploaded_asset_ids"), authorization)
     payload = _v3_payload_with_veyra_owner(payload, user_id)
     generation_payload = _v3_generation_payload_without_transport_controls(payload)
@@ -2928,6 +2931,7 @@ async def v3_export_job_download_endpoint(job_id: str, request: Request, authori
 async def v3_generate_job_endpoint(job_id: str, request: Request, authorization: str = Header(default="")):
     user_id = _require_v3_job_visible(request, job_id, authorization)
     payload = await _v3_json_payload(request)
+    check_v3_request(payload)
     _require_v3_uploaded_assets_visible(request, payload.get("uploaded_asset_ids"), authorization)
     payload = _v3_payload_with_veyra_owner(payload, user_id)
     return await _run_v3_handler_threaded(v3_route_handlers.post_generate, job_id, payload)
