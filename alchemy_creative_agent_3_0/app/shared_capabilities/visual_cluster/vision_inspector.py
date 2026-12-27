@@ -34,6 +34,7 @@ _vision_inspection_semaphore = threading.Semaphore(_VISION_INSPECTION_CONCURRENC
 from ...creative_core.rules import stable_id
 from ..apparel_construction import APPAREL_CONSTRUCTION_REVIEW_ISSUES
 from .contracts import GeneratedOutputResolution, ReviewEvidencePlan, VisualInspectionReport
+from .distinct_views import repeated_view_evidence
 from .review_evidence import review_plan_digest
 from .vision_provider import (
     OpenAIVisionInspectionProvider,
@@ -684,7 +685,16 @@ class VisionOutputInspector:
         review_contract = active_review_contract(metadata)
         # An ungrounded code or a prose warning alone must never spend a retry.
         issue_codes = [code for code in issue_codes if code != "required_content_missing"]
+        confidence = _safe_float(payload.get("confidence"), default=0.5)
         content_finding = _required_content_finding(payload, metadata, resolution.output_id)
+        distinct_views = {}
+        goal = metadata.get("user_input") or metadata.get("original_user_input")
+        if (not content_finding and isinstance(goal, str) and confidence >= self.min_confidence
+                and payload.get("status") in ("pass", "warning", "fail_retryable")
+                and "required_content_missing" in review_contract["issue_codes"]):
+            distinct_views = repeated_view_evidence(resolution, goal, signed_output_direction(metadata))
+            if distinct_views:
+                content_finding = {key: distinct_views[key] for key in ("expected_excerpt", "observed")}
         if content_finding and "required_content_missing" in review_contract["issue_codes"]:
             issue_codes.append("required_content_missing")
         professional_review = review_contract.get("professional_identity_quality")
@@ -738,7 +748,6 @@ class VisionOutputInspector:
                 lighting_unverified = True
                 issue_codes.remove("lighting_mismatch")
                 issue_codes.append("review_evidence_lighting_unverified")
-        confidence = _safe_float(payload.get("confidence"), default=0.5)
         suite_evidence = {}
         comparison = {}
         if "_suite_images" in metadata:
@@ -836,6 +845,9 @@ class VisionOutputInspector:
         if lighting_unverified:
             user_summary = [issue["message"] for issue in detected_issues]
         if "required_content_missing" in repair_codes:
+            # Do not forward a contradicted claim of full coverage to the user or retry planner.
+            if distinct_views:
+                user_summary = [issue["message"] for issue in detected_issues if issue["retryable"]]
             user_summary = _dedupe([content_finding["observed"], *user_summary])
         return VisualInspectionReport(
             inspection_id=stable_id("visual_inspection", resolution.job_id, resolution.candidate_id, resolution.output_id, mode, ",".join(issue_codes)),
@@ -871,6 +883,7 @@ class VisionOutputInspector:
                 "provider_issue_codes": issue_codes,
                 **({"signed_lighting_mismatch": lighting_finding} if lighting_finding else {}),
                 **({"required_content": content_finding} if "required_content_missing" in repair_codes else {}),
+                **({"distinct_view_evidence": distinct_views} if distinct_views else {}),
                 "identity_deltas": _string_list(payload.get("identity_deltas")),
                 "identity_metric": identity_metric,
                 "identity_review_fusion": identity_fusion,

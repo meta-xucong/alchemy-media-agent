@@ -818,24 +818,23 @@ def _inspection_prompt(metadata: dict[str, Any]) -> str:
         "clearly visible, material defect that requires replacement. Identify the affected region "
         "and the specific violated requirement in the summary. Use the most specific authorized issue "
         "code for a missing subject, changed identity, broken anatomy, missing required content or "
-        "wrong deliverable. A generic direction mismatch alone is advisory. Keep all required "
+        "wrong deliverable. Only nonessential direction differences are advisory. Keep all required "
         "evidence, safety and manual review checks in force."
     )
     if user_goal and "required_content_missing" in review_contract["issue_codes"]:
         prompt += (
-            "\nCheck material content explicitly required by the user for THIS image against Image 1. "
-            "Distinguish the number of requested outputs from the elements required within one output. "
-            "Respect the assignment of different content to different outputs. Do not require every output "
-            "to include a whole set. Within this output, check whether each required item, view, action, "
-            "literal or relationship is actually visible. A duplicate cannot fill a missing distinct requirement. "
+            "\nBefore deciding status, inspect Image 1 in spatial order. In observed, record the actual "
+            "item, action, literal, view or relationship at each relevant location. Infer facing from "
+            "visible features, never from position, labels or the intended order. Match these observations "
+            "one-to-one to distinct explicit user requirements assigned to this output. Count neither "
+            "other outputs nor copies as distinct coverage. Missing a required direction is material. "
             "If definitely absent or substituted, report required_content.status=missing, quote the relevant "
             "user words verbatim in expected_excerpt (up to 200 characters) and describe the specific visible "
             "evidence in observed (up to 190 characters, user's language). Use fail_retryable and the allowed "
             "issue code required_content_missing even if the composition otherwise works. "
-            "Use satisfied, uncertain or not_applicable with empty evidence otherwise. Optional suggestions, "
-            "aesthetic degree, extra margins and authorized changes alone do not establish missing content. "
-            "Do not infer requirements from a reference, reviewer preference or an invented detail. "
-            "Retain all safety and manual-review decisions."
+            "Use satisfied only with visible evidence for each, uncertain for ambiguity, not_applicable "
+            "if none required. Optional details, degree, margins and approved variation do not count. "
+            "Do not invent requirements from references. Preserve safety and manual review."
         )
     ledger = _execution_envelope(metadata).get("resolved_constraint_ledger") or {}
     projection = ledger.get("provider_projection") or {}
@@ -898,13 +897,13 @@ def _review_response_shape(contract: dict[str, Any], *, metadata: dict[str, Any]
         else ""
     )
     content_shape = (
-        ',"required_content":{"status":"satisfied|missing|uncertain|not_applicable","expected_excerpt":"","observed":""}'
+        '"required_content":{"observed":"","expected_excerpt":"","status":"satisfied|missing|uncertain|not_applicable"},'
         if "required_content_missing" in contract.get("issue_codes", ())
         and metadata and (metadata.get("user_input") or metadata.get("original_user_input"))
         else ""
     )
     return (
-        'Return keys: {"status":"pass|warning|fail_retryable|fail_final|manual_review",'
+        'Return keys: {' + content_shape + '"status":"pass|warning|fail_retryable|fail_final|manual_review",'
         '"confidence":0.0,"issue_codes":[],"scores":'
         + json.dumps(score_shape, ensure_ascii=False, separators=(",", ":"))
         + ',"identity_deltas":[],"preserved_elements":[],"drift_warnings":[],'
@@ -916,7 +915,6 @@ def _review_response_shape(contract: dict[str, Any], *, metadata: dict[str, Any]
         + suite_shape
         + body_evidence
         + lighting_shape
-        + content_shape
         + ',"retry_patch":{}}'
     )
 
