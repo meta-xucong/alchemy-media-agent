@@ -55,6 +55,29 @@ for (const loss of ["accepted", "lost", "504"]) {
   });
 }
 
+test("V2 lost status reads recover the same run and stop at the actual delivery failure", async t => {
+  const id = "run_123456789abc", seen = [];
+  t.mock.method(globalThis, "setTimeout", fn => queueMicrotask(fn));
+  globalThis.fetch = async (url, options) => {
+    seen.push(options.method + " " + url.pathname + url.search);
+    if (seen.length === 1) return json({ run_id: id, status: "generating" });
+    if (seen.length < 4) throw new TypeError("Failed to fetch");
+    return json({
+      run_id: id, status: "failed", failure_code: "bridge_canvas_mismatch",
+      diagnostic: { task_id: id, code: "bridge_canvas_mismatch", stage: "delivery",
+        action: "check_original", message: "The image did not match the requested aspect ratio." },
+    });
+  };
+  await assert.rejects(v2.waitV2Task(base, key, id), error => {
+    assert.equal(error.diagnostic.code, "bridge_canvas_mismatch");
+    assert.equal(error.diagnostic.stage, "delivery");
+    assert.equal(error.result.run_id, id);
+    assert.match(error.message, /aspect ratio/);
+    return true;
+  });
+  assert.deepEqual(seen, Array(4).fill("GET /api/v2/creative/runs/" + id + "?view=compact"));
+});
+
 test("V2 direct does not turn conflicting, wrong or unconfirmed receipts into a new task", async () => {
   const task = v2.prepareV2Task(null, "offline");
   let calls = 0;

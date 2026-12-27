@@ -92,6 +92,12 @@ _CLAUDE_CODE_IMMEDIATE_MODEL_FALLBACK_FAILURES = {
     "upstream_context_canceled",
 }
 _CLAUDE_DECISION_CACHE_SCHEMA = "claude_decision_v25_astra"
+_CANVAS_AUTHORITY = (
+    "The user's explicit output ratio, otherwise the selected output size or ratio, fixes the outer canvas. "
+    "If source framing conflicts, replace it in the plan and final_prompt. Recompose the full subject and "
+    "required layout within that canvas, retaining the viewpoint and internal arrangements where requested. "
+    "A reference's orientation or a row of objects does not set the output orientation."
+)
 _DECISION_CACHE_MAX_ENTRIES = 128
 _DECISION_CACHE_MAX_BYTES = 8 * 1024 * 1024
 _DECISION_CACHE_MAX_ENTRY_BYTES = 64 * 1024
@@ -1827,6 +1833,7 @@ def _coerce_checkpoint_payload(payload: dict[str, Any], schema: dict[str, Any], 
 def _checkpoint_system_prompt() -> str:
     return QR_PRESERVATION_INSTRUCTION + "\n" + (
         "You are the central creative brain for a staged image-generation orchestrator. "
+        f"{_CANVAS_AUTHORITY} "
         f"{CLAUDE_VISUAL_AUTHORITY} "
         "Make a complete high-quality decision for the current narrow stage with bounded internal deliberation. "
         "For ordinary food, product, poster, menu, layout, or style-planning tasks, complete the requested schema. "
@@ -3350,12 +3357,14 @@ def _build_file_tool_prompt(*, local_typography_edit: bool = False, focal_guidan
     if local_typography_edit:
         return (
             "Read context.json, uploaded_assets.json, asset_binding_policy.json and OUTPUT_CONTRACT.json. "
+            f"{_CANVAS_AUTHORITY} "
             f"{CLAUDE_LOCAL_TYPOGRAPHY_GUIDANCE} Write the compact decision to decision.json. Output only decision-ready."
         )
     return QR_PRESERVATION_INSTRUCTION + "\n" + "\n".join(
         [
             "请阅读当前目录内的 MISSION.md、context.json、candidate_cases.json、candidate_case_details.json、fallback_decision.json、OUTPUT_CONTRACT.json、decision_template.json。",
             "If task_relationship_model.json exists, read it before choosing prompt strategy; it defines whether uploads replace template slots, supply semantic content, or only serve as references.",
+            _CANVAS_AUTHORITY,
             "如果存在 uploaded_assets.json、template_lock_contract.json、asset_binding_policy.json、visual_grammar_contract.json，也必须读取。它们定义上传图视觉摘要、模板锁合同、素材绑定 slot 和视觉语法锁。",
             "先独立判断用户真正想要的图片目标、审美方向、用途和风险，再从候选案例中选择最适合启发提示词的案例。",
             "candidate_cases.json 是轻量索引，candidate_case_details.json 包含可复用的 prompt atoms、视觉特征、visual_signal_brief 和截断后的原始提示词。",
@@ -3776,6 +3785,7 @@ def _sanitize_case_excerpt_sentence(value: str) -> str:
 def _system_prompt() -> str:
     return (
         "You are the highest-level creative orchestration brain for a custom image generation agent. "
+        f"{_CANVAS_AUTHORITY} "
         f"{CLAUDE_VISUAL_AUTHORITY} "
         "Return only compact executable JSON matching the schema. No markdown, explanations, analysis, "
         f"chain-of-thought, or extra keys. Keep total JSON under {_CLAUDE_INLINE_JSON_CHAR_BUDGET} characters."
@@ -4044,6 +4054,8 @@ def _decision_cache_schema(request: CreateCreativeRunRequest) -> str:
     suffix = "_locked_layout" if request.template_case_id else ""
     if _local_typography_request(request.model_dump()):
         suffix = "_source_typography"
+    if request.assets or request.template_case_id:
+        suffix += "_canvas_reframe"
     return _CLAUDE_DECISION_CACHE_SCHEMA + suffix + ("_source_copy_v2" if request.assets else "")
 
 

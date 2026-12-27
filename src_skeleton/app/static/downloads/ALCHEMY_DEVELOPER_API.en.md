@@ -199,6 +199,10 @@ Download errors have `error.diagnostic.stage` set to `download`. Identify the or
 
 ## Show useful errors
 
+If a V2 status check returns `Failed to fetch`, keep the `run_id` and show “Connection lost. Checking the existing task.” Retry `GET /api/v2/creative/runs/{run_id}?view=compact` on your server with the original key. The kit's `waitV2Task(baseUrl, apiKey, runId)` retries reads after brief interruptions. If the connection stays down, keep the ID for a later status check. Never resend the generation request automatically.
+
+HTTP 200 confirms the lookup succeeded. If `status` is `failed`, stop polling and show `diagnostic.message`, `diagnostic.code` and the task ID. The kit exposes these details on `error.diagnostic`. For older responses, check the failed child job's `error.detail.state`. The code `bridge_canvas_mismatch` means the returned image had the wrong aspect ratio and was withheld. Do not generate a replacement automatically.
+
 Display `error.message` as plain text. Use `error.diagnostic` for product, stage, HTTP status, code, field paths and reasons, next action, hint and request ID. Localize using the code. HTTP 200 can still mean a failed or partial job. Keep available outputs in `error.result` private. A review flag alone does not mean generation failed.
 
 - **401 or 403** — check the key, authorization header, product and resource owner.

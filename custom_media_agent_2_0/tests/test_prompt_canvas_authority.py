@@ -49,6 +49,35 @@ def test_brain_contract_agrees_with_prompt_canvas_authority():
     assert '若含非 auto/default 的 size/aspect_ratio，即手动画幅锁' not in text
 
 
+def test_planning_distinguishes_source_composition_from_output_canvas():
+    from app.services import claude_orchestrator as brain
+    for prompt in (brain._checkpoint_system_prompt(), brain._system_prompt(), brain._build_file_tool_prompt()):
+        assert "outer canvas" in prompt and "source framing" in prompt
+
+
+@pytest.mark.parametrize("ratio,orientation,brief,draft", [
+    ("3:4", "portrait", "突出前景陈列，保留全部展示架", "编辑原图，保持3:4画幅、原有横向全景构图与视角。"),
+    ("16:9", "landscape", "Preserve the upright bottle", "Keep the original portrait layout and bottle."),
+    ("1:1", "square", "保留横向排列的三个人", "在原来的长幅里保持人物从左到右的顺序。"),
+])
+def test_locked_canvas_reframes_source_without_changing_contents(ratio, orientation, brief, draft):
+    from app.repositories.memory import utc_now
+    from app.schemas import CreativeOrchestratorDecision
+    from app.services.render_bridge_primary import _delivery_canvas
+
+    decision = CreativeOrchestratorDecision(decision_id="test", provider="claude-code",
+        mode="template_customize", case_retrieval_plan={"query_text": "test"},
+        final_prompt=draft, created_at=utc_now())
+    result = compose_prompt_plan(mode="template_customize", user_prompt=brief, cases=[], output={},
+        requested_output={"aspect_ratio": ratio}, orchestrator_decision=decision,
+        asset_context={"uploaded_assets": [{"asset_id": "a", "brief": {"width": 1707, "height": 1280}}]})
+    assert brief in result.prompt and result.user_variables["user_prompt"] == brief
+    assert result.provider_parameters["aspect_ratio"] == _delivery_canvas(result).ratio == ratio
+    assert f"{orientation} outer canvas" in result.prompt
+    assert "source framing" in result.prompt and "reframe" in result.prompt
+    assert "outer canvas" not in plan("Use the original layout", {"aspect_ratio": "auto"}).prompt
+
+
 @pytest.mark.parametrize('prompt', [
     'Generate an image with aspect ratio "16:9"', '输出比例为“16:9”',
     'Generate an image with canvas size "1536x864"', '画布尺寸为“1536x864”',

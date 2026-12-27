@@ -194,6 +194,7 @@ def compose_prompt_plan(
         blank_qr_reserve=blank_qr_reserve,
         language_lock=language_lock,
         aspect_lock=aspect_lock,
+        adapt_frame=bool(template_section or (asset_context or {}).get("uploaded_assets")),
     )
     layout_regions = (visual_grammar_contract or {}).get("template_layout_regions")
     if layout_regions:
@@ -615,7 +616,9 @@ def _asset_role_compiler_rule(*, role: str, fusion_mode: str, target_label: str)
     return rules.get(role, "Use it according to the resolved V2 asset intent.")
 
 
-def _prompt_control_sections(*, qr_excluded: bool, blank_qr_reserve: bool, language_lock: dict, aspect_lock: dict) -> list[dict]:
+def _prompt_control_sections(
+    *, qr_excluded: bool, blank_qr_reserve: bool, language_lock: dict, aspect_lock: dict, adapt_frame: bool,
+) -> list[dict]:
     sections: list[dict] = []
     if blank_qr_reserve:
         sections.append({
@@ -651,6 +654,14 @@ def _prompt_control_sections(*, qr_excluded: bool, blank_qr_reserve: bool, langu
         )
     aspect_instruction = str(aspect_lock.get("prompt_instruction") or "").strip()
     if aspect_instruction:
+        if adapt_frame:
+            width, height = map(int, aspect_lock["aspect_ratio"].split(":"))
+            shape = "square" if width == height else "portrait" if width < height else "landscape"
+            aspect_instruction += (
+                f" Fill the {shape} outer canvas. Where source framing conflicts, reframe the scene to fit. "
+                "Keep all required subjects, text and relative layout inside it without stretching, "
+                "rotating, adding borders or clipping content."
+            )
         sections.append(
             {
                 "intent_id": "intent_aspect_ratio",

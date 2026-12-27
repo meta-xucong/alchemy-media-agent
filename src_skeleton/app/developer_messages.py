@@ -76,6 +76,8 @@ MESSAGES = {
     "provider_timeout": "Generation timed out. The original task may already have a result.",
     "bridge_wait": "Waiting for the generation node to confirm the original task.",
     "bridge_terminal": "The generation node stopped. Check existing results and payment status.",
+    "bridge_canvas_mismatch": "The returned image did not match the requested aspect ratio. It was not delivered or automatically retried.",
+    "bridge_canvas_conversion_failed": "The returned image could not be delivered at the requested pixel size.",
     "primary_output_count_mismatch": "The number of delivered images differs from the request.",
     "billing_finalization_paused": "Payment is paused. Some images may already be available.",
     "settlement_not_paused": "Manual payment recovery is unavailable for this task.",
@@ -184,6 +186,8 @@ def translate(diagnostic):
         )
     elif code == "v2_reference_unavailable":
         diagnostic["hint"] = "Check each asset_id in assets. Use ready V2 uploads from the same account."
+    elif code in {"bridge_canvas_mismatch", "bridge_canvas_conversion_failed"}:
+        diagnostic["hint"] = "Keep the task ID and check the output dimensions and reference framing. Do not automatically resubmit."
     elif code == "source_image_required":
         diagnostic["hint"] = "Supply the original or explicitly request a new design. Do not automatically resubmit."
     translated = []

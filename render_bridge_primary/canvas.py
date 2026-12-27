@@ -19,6 +19,15 @@ CANVAS_ERRORS = {
 }
 
 
+def terminal_canvas_error(error: dict | None) -> str | None:
+    """Identify a confirmed post-render failure without trusting provider prose."""
+    if not error or error.get("error_code") != "bridge_terminal" or error.get("retryable") is not False:
+        return None
+    detail = error.get("detail")
+    state = detail.get("state") if isinstance(detail, dict) else None
+    return state if isinstance(state, str) and state in CANVAS_ERRORS else None
+
+
 @dataclass(frozen=True)
 class Canvas:
     width: int

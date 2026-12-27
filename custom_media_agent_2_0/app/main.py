@@ -129,6 +129,7 @@ from app.providers.images import list_v2_image_provider_capabilities
 from app.services.output_storage import read_output_content
 from app.services.output_storage import resolve_output_file
 from render_bridge_primary.health import PrimaryHealthMonitor
+from render_bridge_primary.canvas import terminal_canvas_error
 
 
 logger = logging.getLogger(__name__)
@@ -755,6 +756,13 @@ def _public_run(run, view: str):
         projected = resolve_generation_result(run, run.generation_jobs)
         if projected.status != run.status:
             run = projected.model_copy(update={"updated_at": run.updated_at})
+    # Terminal canvas errors on existing runs only have a generic Bridge
+    # code on the child. Expose the specific, known reason on both views
+    # without changing the stored result or its non-retryable child.
+    if run.status == "failed" and not run.failure_code:
+        failed = next((job for job in run.generation_jobs if job.status == "failed"), None)
+        if failed and failed.run_id == run.run_id and (state := terminal_canvas_error(failed.error)):
+            run = run.model_copy(update={"failure_code": state})
     # A stage's last progress update may predate the durable terminal state.
     summary = run.progress_summary
     status = "success" if run.status == "completed" else run.status

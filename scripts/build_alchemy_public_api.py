@@ -216,7 +216,7 @@ def response_content(method, product, route):
     if product == "v2" and (route.startswith("creative/runs") or "/revisions" in route):
         return json_content(record(
             "run_id", "status",
-            failure_code={"type": ["string", "null"], "description": "Pre-dispatch failure, when available. See x-alchemy-errors."},
+            failure_code={"type": ["string", "null"], "description": "Known planning or delivery failure, when available. Check diagnostic.stage and x-alchemy-errors before taking action."},
             next_actions={"type": "array", "items": {"type": "string"}},
             generation_jobs={"type": "array", "items": record("job_id", "status")},
         ))

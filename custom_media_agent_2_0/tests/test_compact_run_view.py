@@ -122,6 +122,32 @@ def test_status_and_errors_are_not_reinterpreted(client, monkeypatch, status):
         assert payload["generation_jobs"] == [] and payload["next_actions"] == run.next_actions
 
 
+@pytest.mark.parametrize("view", ["compact", "full"])
+@pytest.mark.parametrize("history", [False, True])
+def test_terminal_canvas_failure_is_visible_on_original_run(client, monkeypatch, history, view):
+    run = saved_run(0)
+    run.status = "failed"
+    job, = run.generation_jobs
+    job.status = "failed"
+    job.error = {"error_code": "bridge_terminal", "retryable": False, "message": "Wrong aspect ratio.",
+                 "detail": {"state": "bridge_canvas_mismatch", "raw": "private diagnostic"}}
+    monkeypatch.setattr(main, "get_run_snapshot", lambda rid: None if history else run)
+    monkeypatch.setattr(main.repository, "get_creative_run", lambda rid: run if history else pytest.fail("wrong store"))
+    for _ in range(2):
+        payload = client.get(URL + "?view=" + view).json()
+        assert payload["status"] == "failed" and payload["failure_code"] == "bridge_canvas_mismatch"
+        error = payload["generation_jobs"][0]["error"]
+        assert error["error_code"] == "bridge_terminal" and error["retryable"] is False
+        assert error["detail"]["state"] == "bridge_canvas_mismatch"
+        assert view == "full" or "private" not in json.dumps(payload)
+    assert run.failure_code is None
+    run.failure_code = "previous_failure"
+    assert client.get(URL).json()["failure_code"] == "previous_failure"
+    run.failure_code = None
+    job.run_id = "different"
+    assert client.get(URL).json()["failure_code"] is None
+
+
 def test_invalid_view_and_missing_run(client, monkeypatch):
     monkeypatch.setattr(main, "get_run_snapshot", lambda rid: None)
     monkeypatch.setattr(main.repository, "get_creative_run", lambda rid: None)

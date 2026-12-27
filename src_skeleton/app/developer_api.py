@@ -14,6 +14,7 @@ from alchemy_settlement import settlement_notice
 from app.developer_contract import surface_for_path
 from app.developer_messages import translate, wants_english
 from app.integrations.render_bridge.attention import MESSAGES as BRIDGE_MESSAGES
+from render_bridge_primary.canvas import CANVAS_ERRORS, terminal_canvas_error
 
 log = logging.getLogger(__name__)
 _SURFACES = {"/api/v2/": "v2", "/v1/": "v1", "/api/v3/": "v3", "/api/lab/": "lab", "/api/access/": "access"}
@@ -100,6 +101,8 @@ _CODES = {
     "provider_timeout": "等待生图服务响应超时，原任务可能已有结果。",
     "bridge_wait": "原任务仍在等待生图节点确认。",
     "bridge_terminal": "执行节点报告任务结束，请核对已有结果和结算状态。",
+    "bridge_canvas_mismatch": "返回图片的画幅与要求不符，该图未交付，系统未自动重试。",
+    "bridge_canvas_conversion_failed": "返回图片无法按指定像素尺寸交付。",
     "primary_output_count_mismatch": "上游交付数量与请求不一致，需核对原任务。",
     "billing_finalization_paused": "原任务的结算已暂停，可能已有图片。请核对余额和结算状态。",
     "settlement_not_paused": "该任务不处于可人工恢复结算的状态。",
@@ -201,6 +204,8 @@ _LEGACY_EDIT_ACTION = "请上传并选定要修改的原图，或选用一张历
 
 
 def _action(status, code, read):
+    if code in CANVAS_ERRORS:
+        return "check_original", "请保留原任务编号，核对输出尺寸和参考图构图。不要自动重新提交生图。"
     if code == "source_image_required":
         return "fix_request", "请先补充原图或明确从零创作，不要自动重提原请求。"
     if code in _V2_BINDING_FIELDS:
@@ -349,6 +354,11 @@ def _task_issue(data, product=None):
         # Only a failed run with no image jobs can authorize pre-dispatch advice.
         # Old persisted runs have the original exact action instead of a code.
         reason = task.pop("failure_code", None)
+        if code == "bridge_terminal" and task.get("status") == "failed":
+            # Older snapshots carry the specific reason on the child only.
+            child = next((j for j in _rows(task.get("generation_jobs")) if j.get("status") == "failed"), {})
+            if child.get("run_id") == task["run_id"] and (state := terminal_canvas_error(_obj(child.get("error")))):
+                task["failure_code"] = code = state
         if code == "task_failed" and task.get("generation_jobs") == [] and not errors:
             if reason is None and task.get("next_actions") == [_LEGACY_EDIT_ACTION]:
                 reason = "v2_edit_source_required"
@@ -390,7 +400,7 @@ def _phase(status, code, path):
         return "validation"
     if code in {"v2_reference_not_bound", "source_image_required"}:
         return "planning"
-    if code == "original_image_invalid":
+    if code == "original_image_invalid" or code in CANVAS_ERRORS:
         return "delivery"
     if code in {"billing_finalization_paused", "lab_settlement_target_required", "settlement_not_paused"}:
         return "settlement"
@@ -455,8 +465,13 @@ def _project(body, status, headers, scope, product, request_id):
     english = wants_english(Headers(raw=scope.get("headers", [])).get("accept-language", ""))
     if english:
         translate(diagnostic)
-    if code in _V2_BINDING_CODES:
+    if code in _V2_BINDING_CODES or (product == "v2" and code in CANVAS_ERRORS):
         data["next_actions"] = [diagnostic["message"]]
+    if product == "v2" and code in CANVAS_ERRORS:
+        for job in _rows(data.get("generation_jobs")):
+            err = _obj(job.get("error"))
+            if job.get("run_id") == data.get("run_id") and terminal_canvas_error(err) == code:
+                err["message"] = diagnostic["message"]
     data["diagnostic"] = diagnostic
     log.warning("api request_id=%s product=%s method=%s status=%s stage=%s code=%s",
                 request_id, product, scope["method"], status, phase, code)

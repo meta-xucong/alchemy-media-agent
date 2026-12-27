@@ -3592,7 +3592,7 @@
                 "schema": {
                   "properties": {
                     "failure_code": {
-                      "description": "Pre-dispatch failure, when available. See x-alchemy-errors.",
+                      "description": "Known planning or delivery failure, when available. Check diagnostic.stage and x-alchemy-errors before taking action.",
                       "type": [
                         "string",
                         "null"
@@ -3651,7 +3651,7 @@
                 "schema": {
                   "properties": {
                     "failure_code": {
-                      "description": "Pre-dispatch failure, when available. See x-alchemy-errors.",
+                      "description": "Known planning or delivery failure, when available. Check diagnostic.stage and x-alchemy-errors before taking action.",
                       "type": [
                         "string",
                         "null"
@@ -3752,7 +3752,7 @@
                 "schema": {
                   "properties": {
                     "failure_code": {
-                      "description": "Pre-dispatch failure, when available. See x-alchemy-errors.",
+                      "description": "Known planning or delivery failure, when available. Check diagnostic.stage and x-alchemy-errors before taking action.",
                       "type": [
                         "string",
                         "null"
@@ -3842,7 +3842,7 @@
                 "schema": {
                   "properties": {
                     "failure_code": {
-                      "description": "Pre-dispatch failure, when available. See x-alchemy-errors.",
+                      "description": "Known planning or delivery failure, when available. Check diagnostic.stage and x-alchemy-errors before taking action.",
                       "type": [
                         "string",
                         "null"
@@ -4691,7 +4691,7 @@
                 "schema": {
                   "properties": {
                     "failure_code": {
-                      "description": "Pre-dispatch failure, when available. See x-alchemy-errors.",
+                      "description": "Known planning or delivery failure, when available. Check diagnostic.stage and x-alchemy-errors before taking action.",
                       "type": [
                         "string",
                         "null"
@@ -4750,7 +4750,7 @@
                 "schema": {
                   "properties": {
                     "failure_code": {
-                      "description": "Pre-dispatch failure, when available. See x-alchemy-errors.",
+                      "description": "Known planning or delivery failure, when available. Check diagnostic.stage and x-alchemy-errors before taking action.",
                       "type": [
                         "string",
                         "null"
@@ -4860,7 +4860,7 @@
                 "schema": {
                   "properties": {
                     "failure_code": {
-                      "description": "Pre-dispatch failure, when available. See x-alchemy-errors.",
+                      "description": "Known planning or delivery failure, when available. Check diagnostic.stage and x-alchemy-errors before taking action.",
                       "type": [
                         "string",
                         "null"
@@ -8459,6 +8459,14 @@
     "bridge_awaiting_user_submission": {
       "en": "The node is waiting for user confirmation.",
       "zh-CN": "请人工提交已导出的任务，再导入原图。"
+    },
+    "bridge_canvas_conversion_failed": {
+      "en": "The returned image could not be delivered at the requested pixel size.",
+      "zh-CN": "返回图片无法按指定像素尺寸交付。"
+    },
+    "bridge_canvas_mismatch": {
+      "en": "The returned image did not match the requested aspect ratio. It was not delivered or automatically retried.",
+      "zh-CN": "返回图片的画幅与要求不符，该图未交付，系统未自动重试。"
     },
     "bridge_codex_execution_requires_reconciliation": {
       "en": "The node needs to reconcile the existing execution.",

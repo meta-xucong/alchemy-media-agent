@@ -199,6 +199,10 @@ V1、V2、V3 和 Lab 的原图使用同一套校验。资料包自动完成，�
 
 ## 如何展示具体错误
 
+V2 轮询出现 `Failed to fetch` 时，保留 `run_id`，显示“连接中断，正在查询原任务”。让你的服务端用原密钥重试 `GET /api/v2/creative/runs/{run_id}?view=compact`。资料包的 `waitV2Task(baseUrl, apiKey, runId)` 会在短暂断线后重试查询。重连仍失败时，保留编号供稍后查询，切勿重发生成请求。
+
+HTTP 200 只表示查询成功。若 `status` 为 `failed`，停止轮询，显示 `diagnostic.message`、`diagnostic.code` 和任务编号。资料包抛出的错误可读取 `error.diagnostic`。旧版响应还可检查失败子任务的 `error.detail.state`。`bridge_canvas_mismatch` 表示已返回的图片画幅不符，未交付该图。不要自动重新生图。
+
 每次使用密钥请求可从 `X-Request-ID` 记录本次排查编号。它不用于幂等。先检查 HTTP 状态和响应体，再检查任务结果。官方示例用 `error.message` 供纯文本展示，用 `error.diagnostic` 读取详情。HTTP 200 也可能代表任务失败、暂停或部分完成，已有结果保留在 `error.result`。切勿将完整对象直接打印给终端用户。
 
 以下为示意响应中的诊断部分，原有 `detail` 或任务字段仍在各自位置。

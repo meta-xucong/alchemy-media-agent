@@ -367,6 +367,38 @@ def test_preserve_legacy_v2_workbench_attention(proxy, reason):
     assert result["diagnostic"]["message"] == err["message"]
 
 
+@pytest.mark.parametrize("language,expected", [("zh", "画幅"), ("en", "aspect ratio")])
+@pytest.mark.parametrize("legacy", [False, True])
+def test_v2_terminal_canvas_diagnostic_matches_failed_child(language, expected, legacy):
+    from app.developer_api import _project
+    state = "bridge_canvas_mismatch"
+    job = {"job_id": "job_a", "run_id": "run_a", "status": "failed", "error": {
+        "error_code": "bridge_terminal", "retryable": False, "message": PRIVATE,
+        "detail": {"state": state, "raw": PRIVATE}}}
+    run = {"run_id": "run_a", "status": "failed", "failure_code": None if legacy else state,
+           "next_actions": [PRIVATE], "generation_jobs": [job]}
+    scope = {"method": "GET", "path": RUN + "/run_a",
+             "headers": [(b"accept-language", language.encode())]}
+
+    def read():
+        result = _project(json.dumps(run).encode(), 200, {}, scope, "v2", "request_id")
+        assert result.status_code == 200 and PRIVATE not in result.body.decode()
+        return json.loads(result.body)
+
+    data = read()
+    d = data["diagnostic"]
+    assert d["code"] == data["failure_code"] == state and d["stage"] == "delivery"
+    assert d["task_id"] == "run_a" and d["action"] == "check_original" and expected in d["message"]
+    err = data["generation_jobs"][0]["error"]
+    assert err["error_code"] == "bridge_terminal" and err["retryable"] is False
+    assert err["message"] == d["message"] == data["next_actions"][0]
+    job["run_id"] = "run_b"
+    assert read()["diagnostic"]["code"] == "bridge_terminal"
+    job["run_id"] = "run_a"
+    job["error"]["detail"]["state"] = "other_internal_state"
+    assert read()["diagnostic"]["code"] == "bridge_terminal"
+
+
 def test_v3_terminal_planning_preserves_code():
     from app.developer_api import _task_issue
     op = {"terminal": True, "state": "failed", "operation_id": "op_x", "failure_code": "planning_request_invalid"}
