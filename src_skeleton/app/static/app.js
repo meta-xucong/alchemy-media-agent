@@ -6353,12 +6353,12 @@ function renderV3ProjectOutputBoard() {
       </div>
       <div class="v3-result-meta">
         <span class="v3-source-badge">生成方式：${escapeHtml(generatedImageSourceText(item, project))}</span>
-        ${isSelected ? "<span>已设为延续方向</span>" : ""}
         ${reviewNotice ? `<span>${escapeHtml(reviewNotice)}</span>` : ""}
-        ${downloadUrl ? `<button class="v3-result-download" type="button" data-v3-download-url="${escapeHtml(v3MediaUrl(downloadUrl))}">下载</button>` : ""}
       </div>
       <div class="v3-output-actions">
-        ${isSelected ? "" : `<button type="button" data-v3-output-action="select" data-v3-output-index="${index}">设为延续方向</button>`}
+        ${isSelected
+          ? '<span class="v3-output-direction">已设为延续方向</span>'
+          : `<button type="button" data-v3-output-action="select" data-v3-output-index="${index}">设为延续方向</button>`}
         ${ecommerceProject
           ? `<button class="v3-output-remove" type="button" data-v3-output-action="remove_from_project" data-v3-output-index="${index}">从项目成果移除</button>`
           : `<details class="v3-card-menu">
@@ -6368,6 +6368,7 @@ function renderV3ProjectOutputBoard() {
               <button type="button" data-v3-output-action="remove_from_project" data-v3-output-index="${index}">从项目成果移除</button>
             </div>
           </details>`}
+        ${downloadUrl ? `<button class="v3-result-download" type="button" data-v3-download-url="${escapeHtml(v3MediaUrl(downloadUrl))}">下载</button>` : ""}
       </div>
     `;
     const image = card.querySelector(".v3-project-output-preview img");

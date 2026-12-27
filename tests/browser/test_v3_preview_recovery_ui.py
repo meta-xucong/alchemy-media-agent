@@ -236,6 +236,67 @@ def test_web_project_gallery_keeps_review_text_inside_equal_frames(image_page, w
     expect(page.locator("#imageLightbox")).to_be_visible()
 
 
+@pytest.mark.parametrize("width,ecommerce", [(1440, False), (1024, False), (360, False), (1200, True), (360, True)])
+def test_web_v3_project_download_stays_visible_and_aligned(image_page, width, ecommerce):
+    page, requests, _, original = image_page(False, None, with_layout=True)
+    page.set_viewport_size({"width": width, "height": 900})
+    page.evaluate("""({item, commerce}) => {
+      document.body.dataset.activeModule = 'v3';
+      document.querySelectorAll('[data-panel]').forEach(el => {
+        el.hidden = el.dataset.panel !== 'v3';
+        el.classList.toggle('active', !el.hidden);
+      });
+      v3State.currentProject = {project_id: item.project_id, status: 'active',
+        primary_template_id: commerce ? 'ecommerce_template' : 'general_template',
+        metadata: {continuity_anchor: {state: 'active', active_continuity_anchor: {output_id: 'chosen'}}}};
+      v3State.projectOutputs = ['first', 'chosen', 'other'].map((id, i) => ({
+        ...item, output_id: id, delivery_state: 'final_delivery', status: 'generated',
+        metadata: {primary_provenance: {route: 'bridge'}},
+        project_goal: 'Long title '.repeat(i * 20), certification_state: 'certified',
+        review_mode: i === 2 ? 'unbroken'.repeat(40) : 'hybrid'
+      }));
+      v3State.view = 'workspace';
+      els.v3HomeView.hidden = true;
+      els.v3WorkspaceView.hidden = false;
+      renderV3ProjectOutputBoard();
+    }""", {"item": ITEM, "commerce": ecommerce})
+    cards = page.locator("#v3ProjectOutputBoard .v3-project-output-tile")
+    expect(cards).to_have_count(3)
+    expect(cards.locator(".v3-result-download")).to_have_count(3)
+    selected = page.locator("#v3ProjectOutputBoard .v3-project-output-tile.selected")
+    expect(selected).to_have_count(1)
+    expect(selected.locator('[data-v3-output-action="select"]')).to_have_count(0)
+    for locale in ("zh-CN", "en"):
+        if locale == "en":
+            page.evaluate("localStorage.setItem('alchemy.ui.locale', 'en')")
+            for name in ("alchemy-locale-en.js", "alchemy-locale.js"):
+                page.add_script_tag(path=APP / "static" / name)
+        expect(selected.locator(".v3-result-download")).to_have_text("Download" if locale == "en" else "下载")
+        positions = cards.evaluate_all("""cards => cards.map(c => {
+          const box=c.getBoundingClientRect(), get=q=>c.querySelector(q);
+          const button=get('.v3-result-download'), b=button.getBoundingClientRect();
+          const actions=get('.v3-output-actions'), a=actions.getBoundingClientRect();
+          const container=button.parentElement.getBoundingClientRect();
+          return {left:b.left-box.left, top:b.top-box.top, actions:a.top-box.top, height:box.height,
+            clipped:b.bottom>container.bottom+1 || b.right>box.right || b.left<box.left ||
+              c.scrollWidth>c.clientWidth+1 || actions.scrollWidth>actions.clientWidth+1 ||
+              button.scrollWidth>button.clientWidth+1};
+        })""")
+        assert not any(row["clipped"] for row in positions), positions
+        for key in ("left", "top", "actions", "height"):
+            assert max(r[key] for r in positions) - min(r[key] for r in positions) <= 1, positions
+    assert ORIGINAL not in requests
+    with page.expect_download(timeout=6000) as event:
+        selected.locator(".v3-result-download").click()
+        offsets = cards.evaluate_all("""cs => cs.map(c => {
+          const b = c.querySelector('.v3-result-download').getBoundingClientRect();
+          return b.left - c.getBoundingClientRect().left;
+        })""")
+        assert max(offsets) - min(offsets) <= 1, offsets
+    assert event.value.path().read_bytes() == original
+    assert requests.count(ORIGINAL) == 1
+
+
 def test_h5_v3_gallery_reuses_loaded_thumbnail_while_preview_recovers(image_page):
     page, requests, _, _ = image_page(True, "offline")
     page.evaluate(

@@ -9987,7 +9987,9 @@ button.v3-history-project-preview {
 
 .v3-project-output-tile {
   min-width: 0;
+  container-type: inline-size;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 9px;
   padding: 10px;
 }
@@ -10130,6 +10132,57 @@ button.v3-history-project-preview {
 .v3-output-actions button:disabled {
   opacity: 0.52;
   cursor: not-allowed;
+}
+
+/* Status pills may wrap or scroll independently of the project controls. */
+.v3-project-output-tile > .v3-result-meta {
+  gap: 4px 6px;
+}
+
+.v3-project-output-tile > .v3-result-meta > span {
+  min-width: 0;
+  line-height: 16px;
+}
+
+.v3-project-output-tile > .v3-output-actions {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  justify-items: start;
+  min-width: 0;
+}
+
+.v3-project-output-tile .v3-output-direction {
+  color: var(--ui-success, var(--green));
+  font-size: 12px;
+  font-weight: 650;
+}
+
+.v3-project-output-tile .v3-output-direction::before { content: "✓ "; }
+
+.v3-project-output-tile > .v3-output-actions > :is(button, span) {
+  min-width: 0;
+  max-width: 100%;
+  min-height: 32px;
+  display: inline-flex;
+  align-items: center;
+  overflow-wrap: anywhere;
+}
+
+.v3-project-output-tile > .v3-output-actions > .v3-result-download {
+  grid-column: -2;
+  inline-size: 7.5em;
+  justify-content: center;
+}
+
+@container (max-width: 330px) {
+  .v3-project-output-tile > .v3-output-actions > :first-child { grid-column: 1 / -1; }
+}
+
+/* The inline remove action needs more room than the overflow menu. */
+@container (max-width: 460px) {
+  .v3-project-output-tile > .v3-output-actions:has(> .v3-output-remove) > :first-child {
+    grid-column: 1 / -1;
+  }
 }
 
 .v3-process-output-details {
