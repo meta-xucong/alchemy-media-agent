@@ -28,9 +28,9 @@ ITEM = {
 }
 
 
-def image_bytes(width: int, image_format: str = "PNG") -> bytes:
+def image_bytes(width: int, image_format: str = "PNG", *, height: int | None = None) -> bytes:
     with BytesIO() as stream:
-        Image.new("RGB", (width, width), "green").save(stream, format=image_format)
+        Image.new("RGB", (width, height or width), "green").save(stream, format=image_format)
         return stream.getvalue()
 
 
@@ -54,7 +54,13 @@ def image_page(browser):
         directory = APP / ("mobile_static" if mobile else "static")
         html = re.sub(r"<script\b[^>]*\bsrc=[^>]*></script>", "", (directory / "index.html").read_text(encoding="utf-8"))
         script = (directory / ("mobile.js" if mobile else "app.js")).read_text(encoding="utf-8")
-        pixels = {THUMB: image_bytes(32), WEBP_PREVIEW: image_bytes(96, "WEBP"), ORIGINAL: image_bytes(160)}
+        pixels = {
+            THUMB: image_bytes(32),
+            f"{THUMB}?portrait": image_bytes(32, height=48),
+            f"{THUMB}?landscape": image_bytes(32, height=18),
+            WEBP_PREVIEW: image_bytes(96, "WEBP"),
+            ORIGINAL: image_bytes(160),
+        }
         requests = []
         offline = {"value": False}
 
@@ -118,6 +124,116 @@ def open_viewer(page, mobile, item=ITEM):
 
 def restore_connection(page):
     page.evaluate("() => { window.fixtureOffline = false; window.dispatchEvent(new Event('online')); }")
+
+
+def open_project_gallery(page):
+    # Mixed rows like a real project, with both short and very long review explanations.
+    page.evaluate("""item => {
+      const project = {project_id: item.project_id, title: 'Studio · Portraits', status: 'active',
+        primary_template_id: 'general_template', goal: 'Artwork '.repeat(18)};
+      const outputs = Array.from({length: 15}, (_, i) => ({
+        ...item, output_id: 'image_' + i, status: 'generated',
+        thumbnail_url: item.thumbnail_url + ['', '?portrait', '?landscape'][i % 3],
+        title: i === 2 ? 'Image 3' : 'Portrait ' + (i + 1) + ' — ' + 'description'.repeat(i),
+        created_at: new Date(Date.UTC(2026, 11, 27, 8, 30-i)).toISOString(),
+        metadata: {primary_provenance: {route: i % 4 === 3 ? 'api' : 'bridge'}},
+        ...([2, 3, 7, 12].includes(i) ? {review_only: true, delivery_state: 'review_only',
+          review_reason: i === 3 ? 'Check colors.' : '画面细节需要核对。'.repeat(50) +
+            'NoBreak'.repeat(75) + ' <b>last</b>'} : {})
+      }));
+      v3State.projects = [project];
+      v3State.projectOutputs = outputs.filter(o => !o.review_only);
+      v3State.projectReviewOutputs = outputs.filter(o => o.review_only);
+      openV3ProjectHistoryModal(project.project_id);
+    }""", ITEM)
+
+
+@pytest.mark.parametrize("width,height,english,columns", [
+    (1399, 822, False, 5), (1280, 800, True, 5), (1024, 690, True, 4),
+    (850, 680, False, 3), (580, 760, False, 2), (360, 740, True, 1),
+])
+def test_web_project_gallery_keeps_review_text_inside_equal_frames(image_page, width, height, english, columns):
+    page, requests, _, _ = image_page(False, None, with_layout=True)
+    page.set_viewport_size({"width": width, "height": height})
+    if english:
+        page.evaluate("localStorage.setItem('alchemy.ui.locale', 'en')")
+        for name in ("alchemy-locale-en.js", "alchemy-locale.js"):
+            page.add_script_tag(path=APP / "static" / name)
+    open_project_gallery(page)
+    grid = page.locator("#v3ProjectHistoryGrid")
+    cards = grid.locator(".v3-project-history-image-card")
+    expect(cards).to_have_count(15)
+    for i, height_px in enumerate((32, 48, 18)):
+        image = cards.nth(i).locator("img")
+        image.scroll_into_view_if_needed()
+        expect(image).to_have_js_property("naturalHeight", height_px)
+        expect(image).to_have_css("object-fit", "contain")
+
+    def frames():
+        return cards.evaluate_all("""cards => cards.map(card => {
+          const image = card.querySelector('.v3-project-history-image');
+          const meta = card.querySelector('.v3-project-history-image-meta');
+          const rect = el => [el.offsetLeft, el.offsetTop, el.offsetWidth, el.offsetHeight];
+          return {box: rect(card), image: rect(image), meta: rect(meta),
+            overflow: [card, meta, ...meta.children].some(el => el.scrollWidth > el.clientWidth + 1)};
+        })""")
+
+    before = frames()
+    assert len({row["box"][0] for row in before}) == columns
+    assert max(row["box"][3] for row in before) - min(row["box"][3] for row in before) <= 1
+    assert not any(row["overflow"] for row in before)
+    assert all(abs(row["image"][2] - row["image"][3]) <= 1 for row in before)
+    assert grid.evaluate("el => el.scrollWidth === el.clientWidth && el.scrollHeight > el.clientHeight")
+    assert page.locator(".v3-project-history-dialog").evaluate("el => el.scrollWidth === el.clientWidth")
+    expect(grid.locator("details")).to_have_count(4)
+    expect(grid.locator("details[open]")).to_have_count(0)
+    review = grid.locator("article.review-only").first
+    review.evaluate("el => el.scrollIntoView({block:'center'})")
+    assert review.locator("strong").evaluate("el => el.scrollWidth <= el.clientWidth + 1")
+    toggle = review.locator("summary")
+    expect(toggle).to_contain_text("For review only" if english else "原因")
+    scroll = grid.evaluate("el => el.scrollTop")
+    toggle.click()
+    panel = review.locator(".v3-review-copy")
+    expect(panel).to_be_visible()
+    expect(panel).to_contain_text("<b>last</b>")
+    assert panel.evaluate("""el => {
+      const bounds = el.getBoundingClientRect();
+      const image = el.closest('article').querySelector('button').getBoundingClientRect();
+      return el.clientHeight >= 3 * parseFloat(getComputedStyle(el).lineHeight) &&
+        el.scrollHeight > el.clientHeight && el.scrollWidth <= el.clientWidth &&
+        bounds.top > image.top + 40 && bounds.bottom <= image.bottom + 1 &&
+        bounds.left >= image.left - 1 && bounds.right <= image.right + 1;
+    }""")
+    panel.hover()
+    page.mouse.wheel(0, 120)
+    page.wait_for_function("document.querySelector('#v3ProjectHistoryGrid details[open] .v3-review-copy').scrollTop > 0")
+    assert grid.evaluate("el => el.scrollTop") == scroll
+    panel.focus()
+    panel.press("End")
+    page.wait_for_function("""() => {
+      const el = document.querySelector('#v3ProjectHistoryGrid details[open] .v3-review-copy');
+      return el && el.scrollTop + el.clientHeight >= el.scrollHeight - 1;
+    }""", timeout=2500)
+    assert frames() == before
+    assert grid.evaluate("el => el.scrollTop") == scroll
+    panel.press("Escape")
+    expect(toggle).to_be_focused()
+    expect(panel).to_be_hidden()
+    expect(grid).to_be_visible()
+    toggle.press("Enter")
+    expect(panel).to_be_visible()
+    toggle.click()
+    expect(panel).to_be_hidden()
+    assert frames() == before
+    short = grid.locator("article.review-only").nth(1)
+    short.locator("summary").click()
+    expect(short.locator(".v3-review-copy")).to_have_text("Check colors.")
+    assert short.locator(".v3-review-copy").evaluate("el => el.scrollHeight === el.clientHeight")
+    assert frames() == before
+    assert ORIGINAL not in requests and WEBP_PREVIEW not in requests
+    short.locator(".v3-project-history-image").click(position={"x": 20, "y": 20})
+    expect(page.locator("#imageLightbox")).to_be_visible()
 
 
 def test_h5_v3_gallery_reuses_loaded_thumbnail_while_preview_recovers(image_page):
@@ -486,6 +602,15 @@ def test_v3_workspace_does_not_use_a_photo_slot_for_the_delivery_summary(image_p
     expect(cards.nth(1).locator("[data-v3-result-action]")).to_have_count(0)
     expect(cards.nth(0).locator("img")).to_have_css("object-fit", "contain")
     expect(cards.nth(1).locator("img")).to_have_js_property("naturalWidth", 32)
+    reason = cards.nth(1).locator(".v3-review-copy")
+    expect(reason).to_be_hidden()
+    download = cards.nth(1).locator("[data-v3-download-url]")
+    download_top = download.evaluate("el => el.offsetTop")
+    cards.nth(1).locator("summary").click()
+    expect(reason).to_be_visible()
+    assert download.evaluate("el => el.offsetTop") == download_top
+    expect(page.locator("#imageLightbox")).to_be_hidden()
+    cards.nth(1).locator("summary").click()
     message, main, sibling, grid = [
         element.bounding_box() for element in
         (board.locator(".v3-result-delivery-summary"), cards.nth(0), cards.nth(1), board)
@@ -495,6 +620,7 @@ def test_v3_workspace_does_not_use_a_photo_slot_for_the_delivery_summary(image_p
     if width > 760:
         assert abs(main["y"] - sibling["y"]) <= 1
         assert main["x"] < sibling["x"]
+        assert abs(main["height"] - sibling["height"]) <= 1
     else:
         assert abs(main["x"] - sibling["x"]) <= 1
         assert sibling["y"] >= main["y"] + main["height"]
@@ -533,6 +659,13 @@ def test_v3_workspace_does_not_use_a_photo_slot_for_the_delivery_summary(image_p
     page.locator("#v3CloseSubpageBtn").click()
     expect(panel).to_be_hidden()
     expect(entry).to_be_focused()
+    project_review = page.locator("#v3ProjectOutputBoard .v3-review-output-tile")
+    expect(project_review.locator(".v3-review-copy")).to_be_hidden()
+    project_review.locator("summary").click()
+    expect(project_review.locator(".v3-review-copy")).to_be_visible()
+    expect(project_review.locator(".v3-review-copy")).to_have_text(review["review_reason"])
+    expect(page.locator("#imageLightbox")).to_be_hidden()
+    assert not writes
 
     page.evaluate("job => renderV3Job({...job, status: 'generating'})", job)
     expect(page.locator("#v3JobStatus")).to_be_visible()

@@ -1874,6 +1874,12 @@ function bindControls() {
     closeImageLightbox();
   });
   window.addEventListener("keydown", (event) => {
+    const review = event.key === "Escape" && event.target.closest?.(".v3-card-review[open]");
+    if (review) {
+      review.open = false;
+      review.querySelector("summary").focus({ preventScroll: true });
+      return;
+    }
     if (event.key === "Escape") setLabNavOpen(false);
     if (event.key === "Escape" && !els.sampleGuideModal.hidden) closeSampleGuide();
     if (event.key === "Escape" && els.favoritePickerModal && !els.favoritePickerModal.hidden) closeFavoritePicker();
@@ -5113,17 +5119,23 @@ function renderV3ProjectHistoryGrid(group) {
     ]).filter((url) => !String(url).startsWith("mock://")).map(v3MediaUrl);
     const previewUrl = previewCandidates[0] || "";
     const imageTitle = v3ReadableText(item.title, group.title || `图片 ${index + 1}`);
+    const reviewOnly = item?._v3ReviewOnly === true;
+    const source = escapeHtml(generatedImageSourceText(item, group.project));
     const card = document.createElement("article");
-    card.className = `v3-project-history-image-card${item?._v3ReviewOnly === true ? " review-only" : ""}`;
+    card.className = `v3-project-history-image-card${reviewOnly ? " review-only" : ""}`;
     card.innerHTML = `
-      <button class="v3-project-history-image" type="button" data-v3-history-image="${index}" aria-label="查看项目图片">
-        ${previewUrl ? `<img alt="${escapeHtml(v3ReadableText(group.title, "V3 项目图片"))}" loading="lazy" decoding="async" />` : "<span>图片准备中</span>"}
-      </button>
-      ${item?._v3ReviewOnly === true ? `<strong class="mini-pill">仅供复核 · 未进入正式交付</strong><span>${escapeHtml(v3ProjectReviewReason(item))}</span>` : ""}
+      <div class="v3-image-frame">
+        <button class="v3-project-history-image" type="button" data-v3-history-image="${index}" aria-label="查看项目图片">
+          ${previewUrl ? `<img alt="${escapeHtml(imageTitle)}" loading="lazy" decoding="async" />` : "<span>图片准备中</span>"}
+        </button>
+        <div class="v3-image-caption">
+          <strong title="${escapeHtml(imageTitle)}">${escapeHtml(v3ShortText(imageTitle, 60))}</strong>
+          ${reviewOnly ? v3CardReview(item) : ""}
+        </div>
+      </div>
       <div class="v3-project-history-image-meta">
-        <strong>${escapeHtml(v3ShortText(imageTitle, 24))}</strong>
-        <span class="v3-source-badge">生成方式：${escapeHtml(generatedImageSourceText(item, group.project))}</span>
-        <span>${escapeHtml(formatDate(item.created_at || item.updated_at))}</span>
+        <span class="v3-source-badge" title="生成方式：${source}">${source}</span>
+        <time>${escapeHtml(formatDate(item.created_at || item.updated_at))}</time>
       </div>
     `;
     const image = card.querySelector("img");
@@ -5847,12 +5859,13 @@ function appendV3ReviewOnlyResultCards(board, items, { job, startIndex = 0 } = {
     const downloadUrl = v3OutputDownloadUrl(item);
     card.className = "v3-result-card v3-review-only-card";
     card.innerHTML = `
-      <button class="v3-result-preview" type="button" data-v3-review-preview aria-label="预览 ${escapeHtml(title)}"><img alt="${escapeHtml(title)}" loading="eager" /></button>
-      <div class="v3-card-head">
-        <strong>${escapeHtml(title)}</strong>
-        <span class="mini-pill">仅供复核</span>
+      <div class="v3-image-frame">
+        <button class="v3-result-preview" type="button" data-v3-review-preview aria-label="预览 ${escapeHtml(title)}"><img alt="${escapeHtml(title)}" loading="eager" /></button>
+        <div class="v3-image-caption">
+          <strong>${escapeHtml(title)}</strong>
+          ${v3CardReview(item)}
+        </div>
       </div>
-      <p>${escapeHtml(v3ProjectReviewReason(item))}</p>
       <div class="v3-result-meta">
         <span class="v3-source-badge">生成方式：${escapeHtml(generatedImageSourceText(item, job))}</span>
         ${downloadUrl ? `<button class="v3-result-download" type="button" data-v3-download-url="${escapeHtml(v3MediaUrl(downloadUrl))}">下载复核图</button>` : ""}
@@ -5868,6 +5881,17 @@ function appendV3ReviewOnlyResultCards(board, items, { job, startIndex = 0 } = {
     });
     board.appendChild(card);
   });
+}
+
+function v3CardReview(item) {
+  return `
+    <details class="v3-card-review">
+      <summary aria-label="仅供复核，查看审核原因" title="仅供复核 · 未进入正式交付">
+        <span>仅供复核</span><span>原因</span>
+      </summary>
+      <div class="v3-review-copy v3-review-reasons" tabindex="0" role="region" aria-label="查看审核原因">${escapeHtml(v3ProjectReviewReason(item))}</div>
+    </details>
+  `;
 }
 
 function mergeV3ReviewImageSources(...sources) {
@@ -6378,12 +6402,13 @@ function renderV3ProjectOutputBoard() {
       const card = document.createElement("article");
       card.className = "v3-review-output-tile";
       card.innerHTML = `
-        <button class="v3-process-output-tile" type="button" aria-label="查看${escapeHtml(title)}"><img alt="${escapeHtml(title)}" loading="lazy" /></button>
-        <div class="v3-card-head">
-          <strong>${escapeHtml(title)}</strong>
-          <span class="mini-pill">仅供复核</span>
+        <div class="v3-image-frame">
+          <button class="v3-process-output-tile" type="button" aria-label="查看${escapeHtml(title)}"><img alt="${escapeHtml(title)}" loading="lazy" /></button>
+          <div class="v3-image-caption">
+            <strong>${escapeHtml(title)}</strong>
+            ${v3CardReview(item)}
+          </div>
         </div>
-        <span>${escapeHtml(v3ProjectReviewReason(item))}</span>
         <span class="v3-source-badge">生成方式：${escapeHtml(generatedImageSourceText(item, project))}</span>
       `;
       const image = card.querySelector("img");

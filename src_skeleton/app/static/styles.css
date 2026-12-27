@@ -4240,8 +4240,7 @@ button.v2-live-preview:focus-visible {
     max-width: none;
   }
 
-  .v3-history-list,
-  .v3-project-history-grid {
+  .v3-history-list {
     grid-template-columns: minmax(0, 1fr);
   }
 }
@@ -8155,6 +8154,7 @@ button.favorite-picker-card {
   inset: 0;
   z-index: 165;
   display: grid;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
   place-items: center;
   padding: 24px;
 }
@@ -8172,9 +8172,12 @@ button.favorite-picker-card {
 
 .v3-project-history-dialog {
   position: relative;
+  min-width: 0;
+  min-height: 0;
   width: min(1120px, 100%);
   max-height: calc(100vh - 48px);
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   grid-template-rows: auto minmax(0, 1fr);
   overflow: hidden;
   border: 1px solid rgba(255, 255, 255, 0.38);
@@ -8200,11 +8203,26 @@ button.favorite-picker-card {
   border-bottom: 1px solid rgba(180, 144, 78, 0.18);
 }
 
+.v3-project-history-head > div:first-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.v3-project-history-head :is(h3, .section-subcopy) {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+
 .v3-project-history-head h3 {
+  -webkit-line-clamp: 1;
   margin: 0;
 }
 
 .v3-project-history-head-actions {
+  min-width: 0;
+  max-width: 100%;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -8212,17 +8230,29 @@ button.favorite-picker-card {
   justify-content: flex-end;
 }
 
+#v3ProjectHistoryCount {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 .v3-project-history-grid {
+  min-width: 0;
+  min-height: 0;
   max-height: min(68vh, 760px);
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
+  align-content: start;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 200px), 1fr));
   gap: 12px;
-  overflow-y: auto;
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
   padding: 18px;
 }
 
 .v3-project-history-grid.empty-v3-list {
   min-height: 220px;
+  align-content: center;
   place-items: center;
   color: var(--muted);
   font-size: 13px;
@@ -8232,7 +8262,8 @@ button.favorite-picker-card {
 .v3-project-history-image-card {
   min-width: 0;
   display: grid;
-  gap: 8px;
+  grid-template-rows: auto 24px;
+  gap: 6px;
   padding: 9px;
   border: 1px solid var(--line);
   border-radius: var(--radius);
@@ -8268,14 +8299,54 @@ button.favorite-picker-card {
 
 .v3-project-history-image-meta {
   min-width: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.v3-project-history-image-meta .v3-source-badge {
+  display: block;
+  width: fit-content;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Keep review text inside the preview. Only the image ratio and caption set the frame height. */
+.v3-image-frame {
+  --v3-caption-height: 28px;
+  --v3-caption-gap: 8px;
+  --v3-caption-space: calc(var(--v3-caption-height) + var(--v3-caption-gap));
+  position: relative;
+  isolation: isolate;
+  container-type: inline-size;
+  display: grid;
+  grid-template: auto var(--v3-caption-height) / minmax(0, 1fr);
+  gap: var(--v3-caption-gap);
+  min-width: 0;
+}
+
+.v3-image-frame > button {
+  min-width: 0;
+  min-height: 0;
+  align-self: start;
+  contain: size;
+}
+
+.v3-image-caption {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: 6px;
+  min-width: 0;
 }
 
-.v3-project-history-image-meta strong,
-.v3-project-history-image-meta span {
+.v3-image-caption > strong {
   min-width: 0;
   overflow: hidden;
   font-size: 12px;
@@ -8283,9 +8354,80 @@ button.favorite-picker-card {
   white-space: nowrap;
 }
 
-.v3-project-history-image-meta span {
+.v3-card-review {
   flex: 0 0 auto;
-  color: var(--muted);
+  max-width: 100%;
+}
+
+.v3-card-review > summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  list-style: none;
+  height: 28px;
+  padding: 0 9px;
+  border-radius: 999px;
+  color: var(--ui-warning, #805118);
+  background: var(--ui-warning-bg, #fbf0dd);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.25;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.v3-card-review > summary::-webkit-details-marker { display: none; }
+
+.v3-card-review > summary > span + span {
+  padding-inline-start: 6px;
+  border-inline-start: 1px solid color-mix(in srgb, currentColor 25%, transparent);
+}
+
+.v3-card-review > summary::after {
+  content: "";
+  width: 5px;
+  height: 5px;
+  border: solid currentColor;
+  border-width: 0 1.5px 1.5px 0;
+  transform: translateY(-1px) rotate(45deg);
+}
+
+.v3-card-review[open] > summary::after { transform: translateY(1px) rotate(225deg); }
+
+.v3-card-review > .v3-review-copy {
+  position: absolute;
+  z-index: 1;
+  inset-inline: 0;
+  bottom: var(--v3-caption-space);
+  box-sizing: content-box;
+  max-height: 5lh;
+  display: block;
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--muted) transparent;
+  padding: 0 10px;
+  /* Keep a clear margin outside the scrollport so the last line is fully visible. */
+  border-block: 8px solid var(--paper);
+  border-radius: calc(var(--radius) - 2px);
+  box-shadow: 0 0 0 1px var(--line);
+  background: var(--paper);
+  color: var(--ink);
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+@container (max-width: 240px) {
+  .v3-card-review:lang(en) > summary > span + span { display: none; }
+  .v3-card-review > .v3-review-copy { max-height: 3lh; }
+}
+
+.v3-card-review > :focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 1px;
 }
 
 body[data-active-module="v3"] #providerState,
@@ -10035,7 +10177,7 @@ button.v3-history-project-preview {
 .v3-review-output-details {
   grid-column: 1 / -1;
 }
-.v3-review-output-details summary {
+.v3-review-output-details > summary {
   cursor: pointer;
   padding: 10px 0;
   color: var(--ink);
@@ -10060,10 +10202,6 @@ button.v3-history-project-preview {
   background: var(--ui-tile, var(--paper));
 }
 
-.v3-review-output-tile .v3-card-head .mini-pill {
-  color: var(--ui-warning, var(--warning));
-  background: var(--ui-warning-bg, var(--paper-deep));
-}
 .v3-review-output-tile .v3-source-badge {
   width: fit-content;
 }
@@ -10081,7 +10219,7 @@ button.v3-history-project-preview {
   line-height: 1.25;
 }
 
-.v3-review-output-tile span {
+.v3-review-output-tile > span {
   color: var(--muted);
   font-size: 11px;
   line-height: 1.4;
@@ -10991,11 +11129,9 @@ button.v3-history-project-preview {
 }
 
 .v3-review-only-card {
+  align-self: stretch;
+  align-content: space-between;
   border-color: color-mix(in srgb, var(--warning) 35%, var(--line));
-}
-.v3-review-only-card .v3-card-head .mini-pill {
-  color: var(--ui-warning, var(--warning));
-  background: var(--ui-warning-bg, var(--paper-deep));
 }
 
 .v3-result-preview,
@@ -11225,10 +11361,6 @@ button.v3-history-project-preview {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 
-  .v3-project-history-grid {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
-
   .v3-project-list {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
@@ -11299,8 +11431,7 @@ button.v3-history-project-preview {
   .v3-photography-role-grid { grid-template-columns: minmax(0, 1fr); }
   .v3-photography-role-heading { align-items: stretch; flex-direction: column; }
 
-  .v3-history-list,
-  .v3-project-history-grid {
+  .v3-history-list {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
@@ -11383,8 +11514,7 @@ button.v3-history-project-preview {
 }
 
 @media (max-width: 520px) {
-  .v3-history-list,
-  .v3-project-history-grid {
+  .v3-history-list {
     grid-template-columns: minmax(0, 1fr);
   }
 
@@ -11748,18 +11878,10 @@ button.v3-history-project-preview {
   contain: size;
 }
 
-.v3-project-history-image-meta :is(strong, span) {
-  height: 2lh;
-  overflow: hidden auto;
-  overflow-wrap: anywhere;
-  white-space: normal;
-}
-
 .v3-project-output-tile > .v3-project-output-preview + div,
 .v3-project-output-tile > .v3-result-meta,
 .v3-result-card > .v3-card-head,
-.v3-result-card > p,
-.v3-review-output-tile > span:not(.v3-source-badge) {
+.v3-result-card > p {
   min-width: 0;
   height: 3.25rem;
   overflow: hidden auto;
