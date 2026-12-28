@@ -19,9 +19,9 @@ from typing import Any
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode, urlsplit
 from uuid import uuid4
-from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
+from urllib.request import HTTPRedirectHandler, Request
 
-from .mcp_http import CATALOG_POOL, TASK_POOL, request_json
+from .mcp_http import CATALOG_POOL, TASK_POOL, client_transport, request_json
 
 if __package__ == "alchemy_api_mcp":
     from .alchemy_settlement import with_settlement
@@ -372,7 +372,7 @@ class VersionedTools:
             raise VersionedToolError("product_session_required")
         self.base_url = base_url.rstrip("/")
         self._token = session_token
-        self._opener = opener or build_opener(ProxyHandler({}), _NoRedirect())
+        self._opener, self._ingress = client_transport(self.base_url, opener, _NoRedirect())
         self._catalog_opener = opener or CATALOG_POOL
         self._task_opener = opener or TASK_POOL
         self._output_directory = output_directory
@@ -575,6 +575,18 @@ class VersionedTools:
                 self._receipt_id(result.get("job_id" if path == "/api/v2/image/jobs" else "run_id"))
         except VersionedToolError as exc:
             exc.context.update(product=product, selection_id=key)
+            # Direct V2 already recovers inside _direct_v2. Never change modes.
+            if self._ingress and exc.outcome_unknown and (product == "lab" or path.endswith("/runs/async")):
+                try:
+                    receipt = self._request("GET", ("/api/lab/rare-style-explorer/submissions/" if product == "lab"
+                                                   else "/api/v2/creative/submissions/") + key, timeout=8)
+                    if product == "lab":
+                        self._workbench_run(product, receipt)
+                    else:
+                        self._receipt_id(receipt.get("run_id"))
+                    return {**receipt, "selection_id": key}
+                except VersionedToolError:
+                    pass
             raise
         return {**result, "selection_id": key}
 
@@ -725,7 +737,13 @@ class VersionedTools:
                 result = self._workbench_run(product, self._request("POST", path, payload, submission_id=key))
         except VersionedToolError as exc:
             exc.context.update(selection_id=key, product=product)
-            raise
+            if not self._ingress or not exc.outcome_unknown:
+                raise
+            try:
+                result = self._recover_workbench(product, key, params.get("project_id"))
+                self._receipt_id(result.get("run_id"))
+            except VersionedToolError:
+                raise exc from None
         return {**result, "selection_id": key,
                 "follow_up": result.get("follow_up") or "Poll alchemy_get_workbench_run with this product, run_id and project_id when present. Stop on polling_paused. When terminal, "
                              "send each output with alchemy_read_workbench_image, rendition=both."}
@@ -1140,6 +1158,20 @@ class VersionedTools:
             if v1_key:
                 field = "session_selection_id" if name == "alchemy_v1_create_session" else "selection_id"
                 exc.context.update(product="v1", **{field:v1_key})
+                if self._ingress and exc.outcome_unknown and name in {
+                        "alchemy_v1_create_session", "alchemy_v1_create_image_job", "alchemy_v1_revise_image"}:
+                    lookup = {field: v1_key}
+                    if name == "alchemy_v1_create_image_job":
+                        lookup["session_id"] = args["session_id"]
+                    elif name == "alchemy_v1_revise_image":
+                        lookup["source_job_id"] = args["job_id"]
+                    try:
+                        original = self._lookup_v1(lookup)
+                        if name == "alchemy_v1_create_session":
+                            original = {"id": original["session_id"]}
+                        return with_settlement("v1", original, {**_compact(original), "selection_id": v1_key})
+                    except VersionedToolError:
+                        pass
             for key in ("job_id", "run_id", "session_id", "case_id", "asset_id", "source_job_id"):
                 if key in args:
                     field = "source_job_id" if name == "alchemy_v1_revise_image" and key == "job_id" else key

@@ -55,7 +55,7 @@
   const clientText = diagnosticText(false);
   function requestSource(en, downloads = false) {
     const helpers = ["let alchemyFetch = (...args) => globalThis.fetch(...args);",
-      "export " + useAlchemyKeepAlive.toString(), networkEvidence, responseEvidence,
+      createIngressDialer, "export " + useAlchemyKeepAlive.toString(), networkEvidence, responseEvidence,
       settlementAction, transientRead, retryRead, submitOnce, requireHeaderKey,
       imageChoices, requestJson, alchemyJson];
     if (downloads) helpers.push(downloadError, downloadEvidence, originalRequest, downloadOriginal, outputMismatch);
@@ -69,6 +69,66 @@
   // The browser and importers with an existing transport keep their own fetch.
   // The Node CLI opts in once and passes the same pool to all product modules.
   let alchemyFetch = (...args) => globalThis.fetch(...args);
+  // Only the winning, authenticated socket is attached to the HTTP request.
+  // The dialer has no access to headers, request bytes or idempotency keys.
+  function createIngressDialer(ips, connect) {
+    let preferBackupUntil = 0;
+    return ({ alchemySignal:signal }, done) => {
+      const first = performance.now() < preferBackupUntil ? 1 : 0;
+      const pending = new Set();
+      let finished = false, started = 0, hedge;
+      const abort = () => finish(Object.assign(new Error("Aborted"), {code:"ABORT_ERR"}));
+      const deadline = setTimeout(() => finish(Object.assign(new Error("Connect timeout"),
+        {code:"ETIMEDOUT",networkPhase:"tls"})), 10000);
+      function finish(err, winner, lane) {
+        if (finished) return;
+        finished = true;
+        clearTimeout(deadline);
+        clearTimeout(hedge);
+        signal?.removeEventListener("abort", abort);
+        for (const s of pending) if (s !== winner) s.destroy();
+        if (winner) {
+          if (lane === 0) preferBackupUntil = 0;
+          else if (first === 0) preferBackupUntil = performance.now() + 30000;
+          winner.alchemyLane = lane ? "standby" : "primary";
+        }
+        done(err, winner);
+      }
+      function start(lane) {
+        if (finished || started >= 2) return;
+        started++;
+        let socket;
+        function fail(err) {
+          if (finished || (socket && !pending.delete(socket))) return;
+          socket?.destroy();
+          if (!/^E(?:CONNRESET|CONNREFUSED|HOSTUNREACH|HOSTDOWN|NETUNREACH|NETDOWN|TIMEDOUT|PIPE|ADDRNOTAVAIL|CONNABORTED)$/.test(err.code))
+            return finish(err);
+          if (started === 1) {
+            clearTimeout(hedge);
+            start(1 - first);
+          } else if (!pending.size) finish(err);
+        }
+        try {
+          socket = connect({ host:ips[lane], port:443, servername:"alchemy.aiself.vip",
+            rejectUnauthorized:true, ALPNProtocols:["http/1.1"] });
+        } catch (err) { fail(err); return; }
+        pending.add(socket);
+        const ready = () => {
+          if (!socket.authorized)
+            return fail(Object.assign(new Error("Unverified certificate"), {code:"CERT_UNTRUSTED"}));
+          socket.off("error", fail);
+          finish(null, socket, lane);
+        };
+        socket.once("error", fail);
+        socket.once("secureConnect", ready);
+      }
+      if (signal?.aborted) return abort();
+      signal?.addEventListener("abort", abort, {once:true});
+      hedge = setTimeout(() => start(1 - first), 500);
+      start(first);
+    };
+  }
+
   async function useAlchemyKeepAlive(shared) {
     if (shared) {
       alchemyFetch = shared;
@@ -84,6 +144,17 @@
     const { buffer } = await import("node:stream/consumers");
     const agent = new Agent({ keepAlive:true, maxSockets:8, maxFreeSockets:4, maxTotalSockets:32,
       scheduling:"lifo", timeout:30000 });
+    const routes = process.env.ALCHEMY_INGRESS_IPS?.trim();
+    if (routes) {
+      const ips = routes.split(",").map(x => x.trim());
+      if (ips.length !== 2 || ips[0] === ips[1] || ips.some(ip => isIP(ip) !== 4))
+        throw new Error("ALCHEMY_INGRESS_IPS requires two distinct IPv4 addresses");
+      const { connect } = await import("node:tls");
+      const dial = createIngressDialer(ips, connect);
+      const ordinary = agent.createConnection.bind(agent);
+      agent.createConnection = (opts, cb) =>
+        opts.host === "alchemy.aiself.vip" && Number(opts.port) === 443 ? dial(opts, cb) : ordinary(opts, cb);
+    }
     alchemyFetch = (url, options) => {
       if (url.protocol !== "https:") return globalThis.fetch(url, options);
       return new Promise((resolve, reject) => {
@@ -102,10 +173,12 @@
         }
         // One request only, including on a stale socket. Only retryRead may reconnect.
         const req = request(url, { agent, method:options.method, signal:options.signal,
+          alchemySignal:options.signal,
           headers:{...options.headers, "Accept-Encoding":"gzip"} });
         let timer;
         req.once("socket", socket => {
           timing.reused = req.reusedSocket;
+          if (socket.alchemyLane) timing.lane = socket.alchemyLane;
           if (!socket.connecting) return advance("headers");
           advance(isIP(url.hostname.replace(/^\[|\]$/g,"")) ? "tcp" : "dns");
           timer = setTimeout(() => req.destroy(Object.assign(new Error("Connect timeout"),
@@ -118,7 +191,7 @@
           clearTimeout(timer);
           if (phase === "body") return;
           trace("error");
-          reject(Object.assign(err, {networkPhase:phase}));
+          reject(Object.assign(err, {networkPhase:err.networkPhase || (err.syscall === "connect" ? "tcp" : phase)}));
         });
         req.once("response", res => {
           clearTimeout(timer);

@@ -7,13 +7,13 @@
 ## 让 Codex 帮你安装
 
 1. 打开 [Alchemy MCP 下载与安装](https://alchemy.aiself.vip/mcp-download)，点击「复制给 Codex 安装」，粘贴到 Codex 会话。账户的「开放平台」中新建密钥时也有这个按钮。
-2. Codex 可以打开安装指南和 [主站 ZIP](https://alchemy.aiself.vip/static/downloads/alchemy-api-mcp-v1.zip?v=1.1.13)，解压并配置本机 STDIO 服务 `alchemy_api`。
+2. Codex 可以打开安装指南和 [主站 ZIP](https://alchemy.aiself.vip/static/downloads/alchemy-api-mcp-v1.zip?v=1.1.14)，解压并配置本机 STDIO 服务 `alchemy_api`。
 3. 登录 [Alchemy API 密钥](https://alchemy.aiself.vip/api-access)，创建并保存一把 API 密钥。完整密钥只显示一次，请将它填在 Codex 的本机 MCP 设置内。
 4. 保存配置并重新打开 Codex 会话。请 Codex 调用 `alchemy_list_capabilities` 查看账户权限。这个调用只查询信息。
 
 ## 手动安装
 
-1. 从 [Alchemy 主站下载 ZIP](https://alchemy.aiself.vip/static/downloads/alchemy-api-mcp-v1.zip?v=1.1.13)，解压到固定用户目录。工作目录应当直接包含 `alchemy_api_mcp` 文件夹。若是自建站，使用该站的安装页和下载地址。
+1. 从 [Alchemy 主站下载 ZIP](https://alchemy.aiself.vip/static/downloads/alchemy-api-mcp-v1.zip?v=1.1.14)，解压到固定用户目录。工作目录应当直接包含 `alchemy_api_mcp` 文件夹。若是自建站，使用该站的安装页和下载地址。
 2. 在 Codex 设置中添加名为 `alchemy_api` 的本机 STDIO 服务，或编辑实际生效的 `~/.codex/config.toml`。把以下内容加入现有配置，在 `cwd` 填写解压后的绝对路径。
 
 ```toml
@@ -112,6 +112,12 @@ V2 新作或模板填充只需提供参考图。若用户要直接修改某张�
 ## 费用与密钥
 
 从 1.1.13 起，可直接说「查询我的 Alchemy 账户余额」。使用 API 密钥调用 `alchemy_get_balance`，参数为 `{}`。只返回该密钥所属账户的当前余额 `balance`，单位与网页一致。四个产品共用同一余额，查询不会生图或扣费。查询失败时请稍后重查，不能按余额为零处理。
+
+### 备用连接（1.1.14 起，默认关闭）
+
+通常无需配置。仅在管理员确认两条入口已启用后，在 MCP 的本机环境变量中将 `ALCHEMY_INGRESS_IPS` 设为管理员提供的两个 IPv4 地址，主线在前，以英文逗号分隔。重启 MCP。服务地址保持 `https://alchemy.aiself.vip`，不要填写 IP 或关闭证书校验。删除变量并重启即可恢复默认连接。
+
+建立新连接时只比较 TLS 握手，只有通过主站证书校验的一条连接会发送请求。带原键的提交如果丢失回执，会尝试只读找回原任务。无法确认时保留原选择编号和项目或会话编号，按对应工具查询，勿换键重新提交。旧版和自建服务可继续使用已有地址。
 
 - MCP 调用 Alchemy 已有认证 API。账户归属、权限、审核、存储和计费仍由 Alchemy 服务端处理。
 - 查询类工具不会创建生图任务。生成等写操作可能修改账户数据，生图会按账户原有规则计费。

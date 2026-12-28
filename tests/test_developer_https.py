@@ -26,7 +26,7 @@ def test_legacy_keepalive_hint_is_local_to_https_server():
     ]
 
 
-def test_copied_clients_share_tls_across_poll_and_recover_disconnect(tmp_path):
+def write_loopback_cert(tmp_path, *domains):
     # Trust only this ephemeral test CA in the child in addition to normal CAs.
     now = datetime.datetime.now(datetime.timezone.utc)
     key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
@@ -35,12 +35,17 @@ def test_copied_clients_share_tls_across_poll_and_recover_disconnect(tmp_path):
             .public_key(key.public_key()).serial_number(x509.random_serial_number())
             .not_valid_before(now - datetime.timedelta(minutes=1))
             .not_valid_after(now + datetime.timedelta(hours=1))
-            .add_extension(x509.SubjectAlternativeName([x509.IPAddress(ipaddress.ip_address("127.0.0.1"))]), False)
+            .add_extension(x509.SubjectAlternativeName([x509.IPAddress(ipaddress.ip_address("127.0.0.1")),
+                                                       *map(x509.DNSName, domains)]), False)
             .sign(key, hashes.SHA256()))
     pem = serialization.Encoding.PEM
     (tmp_path / "cert.pem").write_bytes(cert.public_bytes(pem))
     (tmp_path / "key.pem").write_bytes(key.private_bytes(
         pem, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()))
+
+
+def test_copied_clients_share_tls_across_poll_and_recover_disconnect(tmp_path):
+    write_loopback_cert(tmp_path)
     env = {**os.environ, "NODE_EXTRA_CA_CERTS": str(tmp_path / "cert.pem"),
            "ALCHEMY_NETWORK_TRACE": "1", "ALCHEMY_API_KEY": ""}
     for k in ("ALCHEMY_TRANSPORT", "NODE_USE_ENV_PROXY", "NODE_TLS_REJECT_UNAUTHORIZED", "NODE_OPTIONS"):

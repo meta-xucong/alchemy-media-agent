@@ -262,6 +262,8 @@ await useV3(transport);
 
 连接按目标站点分开复用，空闲保留最多 30 秒。新连接的解析、TCP 和 TLS 共用 10 秒建连预算。若依赖已有 fetch 代理或自定义网络层，保留默认导入行为或设置 `ALCHEMY_TRANSPORT=fetch`。使用 Node 的环境代理模式也会沿用 fetch。不要关闭证书校验。
 
+**可选的主备连接默认关闭。** 仅在管理员确认两条入口都可用后，给使用上述连接池的 Node 服务设置 `ALCHEMY_INGRESS_IPS`，填入管理员提供的主、备 IPv4 地址，以英文逗号分隔，重启进程。只适用于 `https://alchemy.aiself.vip`，服务地址、下载地址和密钥不变。主线连接失败或握手超过 500 毫秒时尝试另一条，只有一条通过证书校验的连接能收到请求。备线胜出后优先使用 30 秒，随后新连接优先主线。移除变量并重启即可恢复默认设置。旧客户端沿用域名解析。收到超时或断线后仍须保留原回执，使用 `--resume` 找回原任务，不要重新提交。
+
 使用内置连接池时，临时设置服务端环境变量 `ALCHEMY_NETWORK_TRACE=1`，运行只读命令 `node check.mjs --live` 或对原目录执行 `--resume`。标准错误中的 JSON 记录 UTC 时间、是否复用、各阶段耗时和状态，不含请求地址、密钥或正文。排查后关闭。普通错误可查看 `error.diagnostic.network_phase` 和 `network_code`。
 
 - `dns`、`tcp`、`tls` 分别对应解析、建连、加密握手。若二开转发层提示 `connect ETIMEDOUT`，记录发生时间和阶段。转发层显示 502 不能单独证明 Alchemy 拒绝了请求。

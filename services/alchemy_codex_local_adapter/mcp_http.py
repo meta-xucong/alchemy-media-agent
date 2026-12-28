@@ -1,7 +1,7 @@
 """Bounded JSON transport for the two public MCP clients."""
 from contextlib import contextmanager
 from hashlib import sha256
-from http.client import HTTPConnection, HTTPSConnection, HTTPException, IncompleteRead
+from http.client import HTTPConnection, HTTPException, IncompleteRead
 from io import BytesIO
 import json
 import re
@@ -12,6 +12,17 @@ import time
 import zlib
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
+from urllib.request import ProxyHandler, build_opener
+from .ingress import HTTPSConnection, IngressHandler, enabled
+
+
+def client_transport(base_url, opener, redirect_guard):
+    """Keep custom transports intact. Only direct official clients opt into route recovery."""
+    if opener is not None:
+        return opener, False
+    if enabled(base_url):
+        return build_opener(ProxyHandler({}), redirect_guard, IngressHandler()), True
+    return build_opener(ProxyHandler({}), redirect_guard), False
 
 
 # A normal GET /jobs/{job_id} can activate a planned handoff. Only these
@@ -258,7 +269,7 @@ def _request(opener, request, *, timeout, limit, error_type, token, invalid_code
             reason = _network_reason(exc)
             retry = reason in {"timeout", "connection_interrupted", "incomplete_response"}
             error = error_type("workbench_thumbnail_unavailable" if grid else "product_api_unavailable",
-                               outcome_unknown=write)
+                               outcome_unknown=write and not isinstance(exc, ssl.SSLCertVerificationError))
         except (ValueError, RecursionError):
             reason = "invalid_response"
             error = error_type(invalid_code, outcome_unknown=write)

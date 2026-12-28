@@ -11,9 +11,9 @@ from pathlib import Path
 import re
 from typing import Any
 from urllib.parse import urlencode, urlsplit
-from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
+from urllib.request import HTTPRedirectHandler, Request
 
-from .mcp_http import TASK_POOL, request_json
+from .mcp_http import TASK_POOL, client_transport, request_json
 
 if __package__ == "alchemy_api_mcp":
     from .alchemy_settlement import with_settlement
@@ -132,7 +132,7 @@ class ProductTools:
         if not re.fullmatch(r"[A-Za-z0-9._~+/=-]{1,8192}", session_token):
             raise ProductToolError("product_session_required")
         self.base_url, self._token = base_url.rstrip("/"), session_token
-        self._opener = opener or build_opener(ProxyHandler({}), _NoRedirect())
+        self._opener, self._ingress = client_transport(self.base_url, opener, _NoRedirect())
         self._task_opener = opener or TASK_POOL
 
     @classmethod
@@ -210,6 +210,14 @@ class ProductTools:
             exc.context.update({key: args[key] for key in ("project_id", "job_id") if key in args})
             if key:
                 exc.context["selection_id"] = key
+                if self._ingress and exc.outcome_unknown and name in {"alchemy_create_generation", "alchemy_create_project"}:
+                    lookup = {"selection_id": key}
+                    if name == "alchemy_create_generation":
+                        lookup["project_id"] = args["project_id"]
+                    try:
+                        return self.call("alchemy_get_generation", lookup)
+                    except ProductToolError:
+                        pass  # preserve the original uncertain write and key
             raise
         public = with_settlement("v3", result, _compact(result))
         if key:

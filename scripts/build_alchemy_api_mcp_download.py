@@ -20,6 +20,7 @@ def main() -> None:
         f"{PACKAGE}/server.py": (ADAPTER / "standalone_api_mcp.py").read_bytes(),
         f"{PACKAGE}/product_tools.py": (ADAPTER / "product_tools.py").read_bytes(),
         f"{PACKAGE}/mcp_http.py": (ADAPTER / "mcp_http.py").read_bytes(),
+        f"{PACKAGE}/ingress.py": (ADAPTER / "ingress.py").read_bytes(),
         f"{PACKAGE}/versioned_tools.py": (ADAPTER / "versioned_tools.py").read_bytes(),
         f"{PACKAGE}/alchemy_settlement.py": (ROOT / "alchemy_settlement.py").read_bytes(),
         f"{PACKAGE}/alchemy_v3_wire.py": (ROOT / "alchemy_v3_wire.py").read_bytes(),

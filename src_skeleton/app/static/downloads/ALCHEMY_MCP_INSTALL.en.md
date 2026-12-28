@@ -7,13 +7,13 @@ Your Alchemy API key determines which tools are available across V1, V2, V3, and
 ## Set up with Codex
 
 1. Open [Alchemy MCP setup](https://alchemy.aiself.vip/mcp-download), select English if needed, and choose **Copy Codex setup instructions**. Paste them into a Codex chat. You can also copy the instructions from **Open Platform** when you create a key.
-2. Codex can read this guide, download and extract the [ZIP package](https://alchemy.aiself.vip/static/downloads/alchemy-api-mcp-v1.zip?v=1.1.13), and configure the local STDIO server `alchemy_api`.
+2. Codex can read this guide, download and extract the [ZIP package](https://alchemy.aiself.vip/static/downloads/alchemy-api-mcp-v1.zip?v=1.1.14), and configure the local STDIO server `alchemy_api`.
 3. Sign in to [Alchemy API keys](https://alchemy.aiself.vip/api-access) and create an API key. Alchemy shows the full key once. Enter it in your local Codex MCP settings.
 4. Save the settings and open a new Codex chat. Ask Codex to run `alchemy_list_capabilities` to verify access. This check is read-only.
 
 ## Manual setup
 
-1. [Download the ZIP](https://alchemy.aiself.vip/static/downloads/alchemy-api-mcp-v1.zip?v=1.1.13) and extract it into a permanent folder. The working directory should directly contain the `alchemy_api_mcp` folder. For a self-hosted deployment, use its setup page and download URL.
+1. [Download the ZIP](https://alchemy.aiself.vip/static/downloads/alchemy-api-mcp-v1.zip?v=1.1.14) and extract it into a permanent folder. The working directory should directly contain the `alchemy_api_mcp` folder. For a self-hosted deployment, use its setup page and download URL.
 2. Add a local STDIO server named `alchemy_api` in Codex settings, or add the following to the active `~/.codex/config.toml`. Set `cwd` to the absolute path to the extracted folder.
 
 ```toml
@@ -114,6 +114,12 @@ All four workbench products support 1:1, 2:3, 3:2, 3:4, 4:3, 4:5, 5:4, 9:16, and
 ## Billing and keys
 
 Starting with 1.1.13, ask Codex to check your Alchemy account balance. The `alchemy_get_balance` tool accepts `{}` and returns only the API key owner's current `balance` in the units shown on the account page. All four products share the wallet. The query is free and never generates images. If the query fails, retry it later. A failed query does not mean the balance is zero.
+
+### Optional backup connection (1.1.14 and later, off by default)
+
+Most users can skip this step. Once the operator confirms both routes are active, set the local MCP environment variable `ALCHEMY_INGRESS_IPS` to the two IPv4 addresses supplied by the operator, separated by a comma, primary first. Restart MCP. Keep `https://alchemy.aiself.vip` as the service URL and leave certificate verification enabled. Remove the variable and restart to restore the default.
+
+On new connections, only TLS handshakes can overlap. Only one socket with a verified certificate receives the HTTP request. If a keyed submission loses its receipt, the client attempts a read-only lookup. If the outcome remains unknown, keep the original selection and project or session IDs for lookup. Never submit again with a new key. Existing clients and self-hosted services can keep their current URLs.
 
 - Alchemy handles account ownership, permissions, reviews, storage, and billing.
 - Read-only checks do not create image tasks. Generation can change account data and is billed under your existing account rules.
