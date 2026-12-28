@@ -4,9 +4,12 @@ import assert from "node:assert/strict";
 import { appendFileSync } from "node:fs";
 import fs from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
+import { Socket } from "node:net";
 import { originalResponse, png } from "./original_fixture.mjs";
 
 const scenario = process.env.KIT_SCENARIO || "";
+process.env.ALCHEMY_TRANSPORT = "fetch";
+Socket.prototype.connect = () => assert.fail("test must never open a network connection");
 const reply = (data, status = 200) => new Response(JSON.stringify(data), { status });
 const root = "/api/v2/uploads/asset1";
 if (["full-disk", "short-write"].includes(scenario)) {
@@ -26,7 +29,7 @@ if (["full-disk", "short-write"].includes(scenario)) {
 }
 const products = ["v1", "v2", "v3", "lab"];
 const interrupted = new Set();
-if (scenario.startsWith("p1-")) {
+{
   // No real sleeping or network. Fail a stuck poll instead of hiding a loop.
   let waits = 0;
   globalThis.setTimeout = fn => {

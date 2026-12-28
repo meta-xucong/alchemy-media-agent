@@ -77,6 +77,8 @@ node run.mjs lab</code></pre>
       <p>下载失败时，请保留原任务目录。查看 download 阶段的错误码、任务编号、原图编号和请求编号。修正问题后用 --resume 恢复，切勿重新提交。</p>
       <p data-alchemy-lang-only="zh-CN">新任务可用 <code>--count 1 --aspect-ratio 3:4</code> 指定张数和画幅。断线后自动查询原任务，下载前核对整组图片编号。若仍失败，保留原目录执行 <code>--resume</code>。</p>
       <p data-alchemy-lang-only="en">For new orders, set the count and framing with <code>--count 1 --aspect-ratio 3:4</code>. The kit looks up interrupted tasks and checks the entire set before downloading. If interrupted again, use <code>--resume</code> with the original directory.</p>
+      <p data-alchemy-lang-only="zh-CN">资料包会复用 HTTPS 连接。遇到 <code>connect ETIMEDOUT</code> 时，保留订单，在服务端设置 <code>ALCHEMY_NETWORK_TRACE=1</code> 后用原目录执行 <code>--resume</code>。不要重新提交。导入示例和代理设置见下方指南。</p>
+      <p data-alchemy-lang-only="en">The kit reuses HTTPS connections. For <code>connect ETIMEDOUT</code>, set <code>ALCHEMY_NETWORK_TRACE=1</code> on the server and use <code>--resume</code> with the original directory. Do not resubmit. See the guide below for imports and proxy settings.</p>
       <a data-alchemy-lang-only="zh-CN" href="/static/downloads/ALCHEMY_DEVELOPER_API.md?v=__DEVELOPER_GUIDE_VERSION__" download>下载 API 接入和故障排查指南</a>
       <a data-alchemy-lang-only="en" href="/static/downloads/ALCHEMY_DEVELOPER_API.en.md?v=__DEVELOPER_GUIDE_EN_VERSION__" download>Download the API and troubleshooting guide</a>
     </details>
@@ -155,7 +157,7 @@ export async function readV2Task(baseUrl, apiKey, runId) {
 }
 
 export async function waitV2Task(baseUrl, apiKey, runId) {
-  const deadline = Date.now() + 1200000;
+  const deadline = Date.now() + 30 * 60 * 1000;
   while (Date.now() &lt; deadline) {
     const run = await readV2Task(baseUrl, apiKey, runId);
     if (run.status === "pending_confirmation")

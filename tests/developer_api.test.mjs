@@ -122,8 +122,8 @@ for (const [code, reply, status] of [
     });
     const lost = ["html_response","empty_response","invalid_json","timeout","network_error","body_interrupted"].includes(code);
     assert.deepEqual(attempts, ["POST /api/v2/creative/runs/async",
-      ...Array(lost ? 5 : 0).fill("GET /api/v2/creative/submissions/" + task.key)]);
-    assert.equal(delays.length, lost ? 4 : 0);
+      ...Array(lost ? 9 : 0).fill("GET /api/v2/creative/submissions/" + task.key)]);
+    assert.equal(delays.length, lost ? 8 : 0);
   });
 }
 
@@ -236,8 +236,8 @@ for (const [code, reply, status] of [
       return true;
     });
     const retry = status === 429 || ["html_response","timeout","network_error","body_interrupted","empty_response"].includes(code);
-    assert.deepEqual(attempts, Array(retry ? 5 : 1).fill("GET"));
-    if (retry && status) assert.deepEqual(delays, Array(4).fill(12000));
+    assert.deepEqual(attempts, Array(retry ? 9 : 1).fill("GET"));
+    if (retry && status) assert.deepEqual(delays, Array(8).fill(12000));
   });
 }
 
@@ -364,6 +364,8 @@ test("a truncated final read identifies the original task without another POST",
     assert.equal(error.diagnostic.bytes, 10);
     return true;
   });
-  assert.equal(reads, 5);
-  assert.deepEqual(delays, [250,500,1000,2000]);
+  assert.equal(reads, 9);
+  const backoff = [250,500,1000,2000,4000,8000,8000,8000];
+  assert.equal(delays.length, backoff.length);
+  delays.forEach((ms,i) => assert.ok(ms >= backoff[i] && ms <= backoff[i] * 1.2));
 });

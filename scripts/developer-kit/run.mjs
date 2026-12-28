@@ -3,9 +3,10 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
-import { BASE_URL, alchemyJson, saveImages, runV3, imageChoices, outputMismatch } from "./v3.mjs";
-import { prepareV2Task, submitV2Task, recoverV2Task, waitV2Task } from "./v2.mjs";
-import { prepareV1Session, prepareV1Image, prepareLabSession, submitSavedTask, recoverV1Task, recoverLabTask } from "./v1-lab.mjs";
+import { BASE_URL, alchemyJson, saveImages, runV3, imageChoices, outputMismatch, useAlchemyKeepAlive } from "./v3.mjs";
+import { prepareV2Task, submitV2Task, recoverV2Task, waitV2Task, useAlchemyKeepAlive as useV2 } from "./v2.mjs";
+import { prepareV1Session, prepareV1Image, prepareLabSession, submitSavedTask, recoverV1Task, recoverLabTask,
+  useAlchemyKeepAlive as useV1Lab } from "./v1-lab.mjs";
 
 const uploads = {
   v1: "/v1/assets", v2: "/api/v2/uploads",
@@ -323,6 +324,9 @@ async function main([product, action, dir, ...rest]) {
   const input = rest.length ? options(product, rest) : null;
   const key = process.env.ALCHEMY_API_KEY;
   requireValue(key && key === key.trim() && !/^Bearer\s/i.test(key), "Set ALCHEMY_API_KEY to the raw key on your server. See README.");
+  const transport = await useAlchemyKeepAlive();
+  await useV2(transport);
+  await useV1Lab(transport);
   const files = await execute(product, key, action, dir, input, dir || "");
   if (files) console.log("Saved", ...files);
 }

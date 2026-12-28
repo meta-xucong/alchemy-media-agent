@@ -54,7 +54,9 @@
   }
   const clientText = diagnosticText(false);
   function requestSource(en, downloads = false) {
-    const helpers = [responseEvidence, settlementAction, transientRead, retryRead, submitOnce, requireHeaderKey,
+    const helpers = ["let alchemyFetch = (...args) => globalThis.fetch(...args);",
+      "export " + useAlchemyKeepAlive.toString(), networkEvidence, responseEvidence,
+      settlementAction, transientRead, retryRead, submitOnce, requireHeaderKey,
       imageChoices, requestJson, alchemyJson];
     if (downloads) helpers.push(downloadError, downloadEvidence, originalRequest, downloadOriginal, outputMismatch);
     if (en) return "const clientText = " + JSON.stringify(diagnosticText(true), null, 2) + ";\n\n" + helpers.join("\n\n");
@@ -62,6 +64,97 @@
     return "const clientText = /^en(?:-|$)/i.test(" + choice + ") ? "
       + JSON.stringify(diagnosticText(true), null, 2) + " : "
       + JSON.stringify(diagnosticText(false), null, 2) + ";\n\n" + helpers.join("\n\n");
+  }
+
+  // The browser and importers with an existing transport keep their own fetch.
+  // The Node CLI opts in once and passes the same pool to all product modules.
+  let alchemyFetch = (...args) => globalThis.fetch(...args);
+  async function useAlchemyKeepAlive(shared) {
+    if (shared) {
+      alchemyFetch = shared;
+      return shared;
+    }
+    if (process.env.ALCHEMY_TRANSPORT === "fetch" || process.env.NODE_USE_ENV_PROXY === "1" ||
+        process.execArgv.includes("--use-env-proxy") || process.env.NODE_OPTIONS?.includes("--use-env-proxy"))
+      return alchemyFetch;
+    const { Agent, request } = await import("node:https");
+    const { isIP } = await import("node:net");
+    const { createGunzip } = await import("node:zlib");
+    const { pipeline } = await import("node:stream/promises");
+    const { buffer } = await import("node:stream/consumers");
+    const agent = new Agent({ keepAlive:true, maxSockets:8, maxFreeSockets:4, maxTotalSockets:32,
+      scheduling:"lifo", timeout:30000 });
+    alchemyFetch = (url, options) => {
+      if (url.protocol !== "https:") return globalThis.fetch(url, options);
+      return new Promise((resolve, reject) => {
+        const start = performance.now();
+        const timing = { utc:new Date().toISOString(), method:options.method, reused:false };
+        let phase = "pool", since = start;
+        function advance(next) {
+          const now = performance.now();
+          timing[phase + "_ms"] = Math.round(now - since);
+          phase = next;
+          since = now;
+        }
+        function trace(outcome) {
+          if (process.env.ALCHEMY_NETWORK_TRACE !== "1") return;
+          console.error(JSON.stringify({ ...timing, phase, outcome, total_ms:Math.round(performance.now()-start) }));
+        }
+        // One request only, including on a stale socket. Only retryRead may reconnect.
+        const req = request(url, { agent, method:options.method, signal:options.signal,
+          headers:{...options.headers, "Accept-Encoding":"gzip"} });
+        let timer;
+        req.once("socket", socket => {
+          timing.reused = req.reusedSocket;
+          if (!socket.connecting) return advance("headers");
+          advance(isIP(url.hostname.replace(/^\[|\]$/g,"")) ? "tcp" : "dns");
+          timer = setTimeout(() => req.destroy(Object.assign(new Error("Connect timeout"),
+            {code:"ETIMEDOUT"})), 10000);
+          if (phase === "dns") socket.once("lookup", err => { if (!err && phase === "dns") advance("tcp"); });
+          socket.once("connect", () => advance("tls"));
+          socket.once("secureConnect", () => { clearTimeout(timer); advance("headers"); });
+        });
+        req.once("error", err => {
+          clearTimeout(timer);
+          if (phase === "body") return;
+          trace("error");
+          reject(Object.assign(err, {networkPhase:phase}));
+        });
+        req.once("response", res => {
+          clearTimeout(timer);
+          advance("body");
+          const status = res.statusCode;
+          timing.status = status;
+          res.once("close", () => trace(res.complete ? "ok" : "interrupted"));
+          // Never follow Location with credentials. The caller checks status, body and proof.
+          if (status >= 300 && status < 400 && options.redirect === "error") {
+            res.destroy();
+            reject(Object.assign(new Error("Unexpected redirect"), {code:"ALCHEMY_REDIRECT"}));
+            return;
+          }
+          const body = () => res.headers["content-encoding"]?.toLowerCase() === "gzip"
+            ? pipeline(res, createGunzip(), buffer) : buffer(res);
+          resolve({ status, ok:status >= 200 && status < 300, headers:new Headers(res.headers),
+            text:async () => new TextDecoder().decode(await body()), arrayBuffer:body,
+            body:{cancel:async () => res.destroy()} });
+        });
+        req.end(options.body);
+      });
+    };
+    return alchemyFetch;
+  }
+
+  function networkEvidence(error, evidence) {
+    const cause = error?.cause || error;
+    const code = cause?.code;
+    if (typeof code === "string" && /^(?:E(?:TIMEDOUT|CONNRESET|CONNREFUSED|PIPE|NOTFOUND|AI_AGAIN|HOSTUNREACH|NETUNREACH)|UND_ERR_(?:CONNECT_TIMEOUT|SOCKET)|ABORT_ERR|ALCHEMY_REDIRECT)$/.test(code))
+      evidence.network_code = code;
+    if (typeof code === "string" && /^(?:ERR_TLS_|ERR_SSL_|CERT_|UNABLE_TO_VERIFY_|UNABLE_TO_GET_ISSUER_|SELF_SIGNED_|DEPTH_ZERO_)/.test(code))
+      evidence.network_code = "TLS_ERROR";
+    const phase = error?.networkPhase;
+    evidence.network_phase = evidence.http_status ? "body" : evidence.network_code === "TLS_ERROR" ? "tls"
+      : ["pool","dns","tcp","tls","headers"].includes(phase) ? phase
+      : cause?.syscall === "connect" ? "tcp" : cause?.syscall === "getaddrinfo" ? "dns" : "request";
   }
 
   function responseEvidence(response, evidence) {
@@ -80,6 +173,7 @@
     const d = error.diagnostic;
     if (!d || error.result || d.stage === "settlement" ||
         ["check_settlement","fix_request","check_account","check_access","check_resource"].includes(d.action)) return false;
+    if (["TLS_ERROR","ALCHEMY_REDIRECT"].includes(d.network_code)) return false;
     if (["original_image_invalid", "original_integrity_failed", "invalid_schema", "download_redirect",
          "v2_download_redirect", "original_verification_missing"].includes(d.code)) return false;
     if (d.http_status >= 400) return [408, 429, 502, 503, 504].includes(d.http_status);
@@ -88,15 +182,18 @@
 
   // A retry is always another read. The caller supplies only an immutable GET.
   async function retryRead(read, pendingReceipt = false) {
+    const deadline = Date.now() + 120000;
     for (let n = 0; ; n++) {
       try { return await read(); }
       catch (error) {
         const d = error.diagnostic;
         const pending = pendingReceipt && d?.http_status === 404 && !error.result;
-        if (n >= 4 || !(pending || transientRead(error))) throw error;
-        const delay = Math.max(250 * 2 ** n, Number(d.retry_after_seconds ?? 0) * 1000);
-        if (!(delay <= 30000)) throw error;
+        if (n >= 8 || !(pending || transientRead(error))) throw error;
+        const backoff = Math.min(8000, 250 * 2 ** n);
+        const delay = Math.max(Math.round(backoff * (1 + Math.random() * 0.2)), Number(d.retry_after_seconds ?? 0) * 1000);
+        if (!(delay <= 30000) || Date.now() + delay >= deadline) throw error;
         await new Promise(resolve => setTimeout(resolve, delay));
+        if (Date.now() >= deadline) throw error;
       }
     }
   }
@@ -186,7 +283,9 @@
   async function requestJson(baseUrl, apiKey, path, options = {}, validate = () => "") {
     const base = new URL(baseUrl);
     const url = new URL(path, base);
-    if (!apiKey || apiKey.trim() !== apiKey || /^Bearer\s/i.test(apiKey) || base.origin !== url.origin || url.protocol !== "https:" && !["localhost", "127.0.0.1"].includes(url.hostname)) {
+    if (!apiKey || apiKey.trim() !== apiKey || /^Bearer\s/i.test(apiKey) || base.origin !== url.origin ||
+        base.username || base.password || url.username || url.password ||
+        url.protocol !== "https:" && !(url.protocol === "http:" && ["localhost", "127.0.0.1"].includes(url.hostname))) {
       throw new Error("Use the HTTPS Alchemy origin and your server-side ALCHEMY_API_KEY.");
     }
     const method = options.method || "GET";
@@ -203,7 +302,7 @@
       const d = { ...evidence, action: lookup || method === "GET" ? "retry_read" : "check_original", hint, ...info, code, message };
       const fields = Array.isArray(d.fields) ? d.fields.map(f => f.path + " " + f.reason) : [];
       const parts = [d.product, stage === d.stage ? stage : stage + "/" + d.stage,
-        d.http_status ? "HTTP " + d.http_status : clientText.noResponse, code, message, ...fields,
+        d.http_status ? "HTTP " + d.http_status : clientText.noResponse, code, d.network_phase, d.network_code, message, ...fields,
         d.content_type, d.bytes != null && d.bytes + " B", d.task_id && clientText.task + d.task_id,
         d.request_id && clientText.request + d.request_id, d.retry_after_seconds && d.retry_after_seconds + "s", d.hint];
       const error = new Error(parts.filter(Boolean).join(" · "));
@@ -214,13 +313,15 @@
     }
     let response, text;
     try {
-      response = await fetch(url, { method, body: options.body, signal: timeout, redirect: "error",
+      response = await alchemyFetch(url, { method, body: options.body, signal: timeout, redirect: "error",
         headers: { "Content-Type": "application/json", "Accept-Language": clientText.language, ...options.headers, Authorization: "Bearer " + apiKey } });
       responseEvidence(response, evidence);
       text = await response.text();
       evidence.bytes = new TextEncoder().encode(text).length;
     } catch (e) {
-      if (timeout.aborted || e.name === "TimeoutError") fail("timeout", clientText.timeout);
+      networkEvidence(e, evidence);
+      if (timeout.aborted || e.name === "TimeoutError" || evidence.network_code?.endsWith("TIMEOUT") || evidence.network_code === "ETIMEDOUT")
+        fail("timeout", clientText.timeout);
       if (response) fail("body_interrupted", clientText.interrupted);
       fail("network_error", clientText.network);
     }
@@ -281,7 +382,7 @@
   function downloadError(evidence, code, message, action = "retry_read") {
     const d = { ...evidence, code, message, action, hint: clientText.resume };
     const error = new Error([d.product, d.stage, d.http_status ? "HTTP " + d.http_status : clientText.noResponse,
-      code, message, d.content_type, d.bytes != null && d.bytes + " B",
+      code, d.network_phase, d.network_code, message, d.content_type, d.bytes != null && d.bytes + " B",
       d.task_id && clientText.task + d.task_id, d.output_id && clientText.output + d.output_id,
       d.request_id && clientText.request + d.request_id, d.retry_after_seconds && d.retry_after_seconds + "s",
       d.hint].filter(Boolean).join(" · "));
@@ -341,7 +442,8 @@
     return "";
   }
 
-  async function downloadOriginal(key, { url, evidence }) {
+  async function downloadOriginal(key, { url, evidence: identity }) {
+    const evidence = { ...identity };
     if (typeof key !== "string" || !key || key.trim() !== key || /^Bearer\s/i.test(key)) {
       throw downloadError(evidence, "invalid_authorization", clientText.auth, "check_access");
     }
@@ -349,10 +451,12 @@
     let response, data;
     try {
       // Node's manual mode exposes the status without following the redirect.
-      response = await fetch(url, { method: "GET", redirect: "manual", signal: timeout,
+      response = await alchemyFetch(url, { method: "GET", redirect: "manual", signal: timeout,
         headers: { Authorization: "Bearer " + key, "X-Alchemy-Verify-Original": "1", "Accept-Language": clientText.language } });
     } catch (e) {
-      if (timeout.aborted || e?.name === "TimeoutError") throw downloadError(evidence, "timeout", clientText.downloadTimeout);
+      networkEvidence(e, evidence);
+      if (timeout.aborted || e?.name === "TimeoutError" || evidence.network_code?.endsWith("TIMEOUT") || evidence.network_code === "ETIMEDOUT")
+        throw downloadError(evidence, "timeout", clientText.downloadTimeout);
       throw downloadError(evidence, "network_error", clientText.network);
     }
     responseEvidence(response, evidence);
@@ -363,6 +467,7 @@
     try {
       data = Buffer.from(await response.arrayBuffer());
     } catch (e) {
+      networkEvidence(e, evidence);
       if (timeout.aborted || e?.name === "TimeoutError") throw downloadError(evidence, "timeout", clientText.downloadTimeout);
       throw downloadError(evidence, "body_interrupted", clientText.interrupted);
     }
@@ -633,6 +738,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   } else {
     const taskFile = name || fileURLToPath(new URL("./alchemy-v3-task.json", import.meta.url));
     try {
+      await useAlchemyKeepAlive();
       const files = await runV3({ mode, taskFile, apiKey: process.env.ALCHEMY_API_KEY });
       console.log("Saved", ...files);
     } catch (e) { console.error(e.message); process.exitCode = 1; }

@@ -25,6 +25,7 @@ def test_public_kit_matches_website_and_default_commands_are_offline(tmp_path):
     guard = tmp_path / "guard.mjs"
     guard.write_text("""
 import assert from 'node:assert/strict';
+process.env.ALCHEMY_TRANSPORT = 'fetch';
 let count = 0;
 globalThis.fetch = async (url, opts) => {
   const balance = process.argv[2] === '--balance';
@@ -60,6 +61,7 @@ def test_balance_command_never_turns_invalid_data_into_zero(tmp_path):
         archive.extractall(tmp_path)
     (tmp_path / "guard.mjs").write_text("""
 import assert from 'node:assert/strict';
+process.env.ALCHEMY_TRANSPORT = 'fetch';
 globalThis.fetch = async (url, options) => {
   assert.equal(String(url), 'https://alchemy.aiself.vip/api/access/balance');
   assert.equal(options.method, 'GET');

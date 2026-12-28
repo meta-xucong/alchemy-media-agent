@@ -242,9 +242,31 @@ node run.mjs lab --resume order-lab
 ### What recovers automatically
 
 - The kit saves the request and key before submitting. If the acknowledgement is lost, it looks up that key with GET and follows only the original task. It never repeats the POST. Check business state and `diagnostic` even on HTTP 200. For example, `bridge_canvas_mismatch` is a delivery failure. Do not resend.
-- GET requests for permissions, receipts, status, exports and downloads retry transient disconnects, timeouts and gateway errors up to four times. Delays are 0.25, 0.5, 1 and 2 seconds. The client honors longer `Retry-After` values and stops if the delay exceeds 30 seconds. A receipt 404 immediately after a lost acknowledgement is also retried briefly. After a longer outage or a process restart, use `--resume` with the original directory.
+- GET requests for permissions, receipts, status, exports and downloads retry transient disconnects, timeouts and gateway errors up to eight times. Delays start at 0.25 seconds and double up to 8 seconds with up to 20% extra jitter. No new retry starts two minutes after that read began. Requests already in flight have their own timeouts. The client respects `Retry-After` and stops if it exceeds 30 seconds. Only a receipt 404 immediately after a lost acknowledgement is retried.
+- Status polls are about five seconds apart. Direct and queued V2 tasks have a 30-minute polling window. Other products use 20 minutes. Stopping polling does not cancel a task. After a long outage, process restart or kit upgrade, run `node run.mjs v2 --resume order-v2` with the original product and directory. If no receipt appears, verify the original account, key and server records before considering any new order.
 - There is no automatic resubmission on 401, 403, 409, 422, terminal task errors or paused settlement. Recovery only reads and downloads. It cannot upload, submit or authorize payment.
 - The kit checks the entire set before downloading. It checks the session, job and outputs for V1, the run, completed jobs and outputs for V2, the project, operation, job and manifest for V3, and the session, variants and assets for Lab. Legacy responses may omit optional fields. Present identifiers must agree. On `invalid_schema` or `invalid_download_url`, keep the original folder and request ID, stop downloading and check the original receipt.
+
+### Diagnose connect ETIMEDOUT
+
+Reuse connections in one long-running server process. The kit enables HTTPS pooling for `run.mjs`, online checks and the standalone V3 command. For imported modules, initialize once at startup. V2 alone needs only the first two lines.
+
+```js
+import { useAlchemyKeepAlive } from "./v2.mjs";
+const transport = await useAlchemyKeepAlive();
+import { useAlchemyKeepAlive as useV1Lab } from "./v1-lab.mjs";
+import { useAlchemyKeepAlive as useV3 } from "./v3.mjs";
+await useV1Lab(transport);
+await useV3(transport);
+```
+
+The pool keeps connections separate by origin and retires idle sockets after at most 30 seconds. DNS, TCP and TLS share a 10-second connection budget. If you rely on a fetch proxy or a custom transport, keep the default import behavior or set `ALCHEMY_TRANSPORT=fetch`. Node's environment proxy mode also keeps fetch. Keep certificate verification enabled.
+
+With the built-in pool, temporarily set `ALCHEMY_NETWORK_TRACE=1` on the server. Run the read-only `node check.mjs --live` command or use `--resume` on your original directory. JSON timings on stderr include UTC, connection reuse, phase durations and status. They omit URLs, credentials and bodies. Turn tracing off afterwards. Errors can also include `error.diagnostic.network_phase` and `network_code`.
+
+- `dns`, `tcp` and `tls` identify resolution, connection and handshake. For `connect ETIMEDOUT`, record the time and phase. A 502 from your forwarding service alone cannot establish that Alchemy rejected a request.
+- `headers` means the client was waiting for response headers. `body` means headers arrived. Look up uncertain submissions by their original key. Download interruptions only require fetching the same original.
+- Persist requests and receipts. Let the UI poll your order ID. After a browser disconnect or worker exit, resume reads from the original directory on your server. A single long-running browser request can exceed your own gateway timeout.
 
 ### Verify and save originals
 

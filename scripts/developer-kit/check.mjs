@@ -1,6 +1,6 @@
 // Node.js 18+. No packages required. Default mode is entirely offline.
 import { prepareV2Task, submitV2Task, readV2Task } from "./v2.mjs";
-import { BASE_URL, alchemyJson } from "./v3.mjs";
+import { BASE_URL, alchemyJson, useAlchemyKeepAlive } from "./v3.mjs";
 import { prepareV1Session, prepareLabSession } from "./v1-lab.mjs";
 import assert from "node:assert/strict";
 
@@ -47,6 +47,7 @@ async function checkAccess(product, balanceOnly = false) {
   if (!apiKey || apiKey !== apiKey.trim() || /^Bearer\s/i.test(apiKey)) {
     throw new Error("Set ALCHEMY_API_KEY to the raw key without Bearer. See README or https://alchemy.aiself.vip/api-access");
   }
+  await useAlchemyKeepAlive();
   if (balanceOnly) {
     const { balance } = await alchemyJson(BASE_URL, apiKey, "/api/access/balance", {},
       data => Number.isFinite(data.balance) ? "" : "balance");
