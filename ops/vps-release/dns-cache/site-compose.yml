@@ -1,0 +1,5 @@
+# Alchemy's gateway runs V1, V3, Lab and delegated API access on the host network.
+services:
+  alchemy-media-agent:
+    volumes:
+      - /etc/alchemy/resolver/resolv.conf:/etc/resolv.conf:ro

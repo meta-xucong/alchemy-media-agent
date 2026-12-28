@@ -403,10 +403,12 @@ jobs:
             if [ -f "$release/ops/vps-release/bridge-compose.yml" ]; then
               bridge_compose=(-f "$release/ops/vps-release/bridge-compose.yml")
             fi
-            # Optional per-gateway resolver. Never change the host resolver or
-            # require it on old rollback releases and unprovisioned hosts.
+            # Resolver policy is host infrastructure. Keep the same bind mount
+            # when reverting the application to a release predating the policy.
             local dns_dir="$release/ops/vps-release/dns-cache"
-            if [ -f "$dns_dir/compose.yml" ] && systemctl is-active --quiet alchemy-dns-cache.service &&
+            if [ -d /etc/alchemy/resolver ]; then
+              bridge_compose+=(-f "$candidate_release/ops/vps-release/dns-cache/site-compose.yml")
+            elif [ -f "$dns_dir/compose.yml" ] && systemctl is-active --quiet alchemy-dns-cache.service &&
                cmp -s "$dns_dir/dnsmasq.conf" /etc/alchemy/dns-cache.conf; then
               bridge_compose+=(-f "$dns_dir/compose.yml")
             fi
@@ -745,6 +747,11 @@ jobs:
           [ "$(git -C "$candidate_release" rev-parse HEAD)" = "$expected_sha" ] || stop_pre candidate_head_mismatch
           verify_release_source_tree "$old_release" || stop_pre active_release_source_tree_changed
           verify_release_source_tree "$candidate_release" || stop_pre candidate_release_source_tree_changed
+          if [ -d /etc/alchemy/resolver ]; then
+            systemctl is-active --quiet alchemy-dns-cache.service || stop_pre resolver_unavailable
+            systemctl is-active --quiet alchemy-dns-routes.timer || stop_pre resolver_timer_unavailable
+            python3 -IB "$candidate_release/ops/vps-release/dns-cache/policy.py" check || stop_pre resolver_policy_drift
+          fi
           choose_compose || stop_pre docker_compose_unavailable
           [ "$(docker inspect "$v1_container" --format '{{.State.Running}}' 2>/dev/null)" = true ] || stop_pre v1_not_running
           v1_container_identity="$(docker inspect "$v1_container" --format '{{.Id}}|{{.State.StartedAt}}')" || stop_pre v1_container_identity_unavailable
@@ -977,6 +984,9 @@ jobs:
           systemctl is-active --quiet alchemy-v2-worker.service || fail_post v2_worker_not_active
           systemctl start alchemy-v2-sync-worker.service || fail_post v2_sync_worker_start_failed
           systemctl is-active --quiet alchemy-v2-sync-worker.service || fail_post v2_sync_worker_not_active
+          if [ -d /etc/alchemy/resolver ]; then
+            python3 -IB "$candidate_release/ops/vps-release/dns-cache/policy.py" runtime || fail_post resolver_bindings_invalid
+          fi
           verify_v2_runtime_roots || fail_post candidate_v2_storage_roots_unverified
           verify_v2_unit_contract || fail_post candidate_v2_unit_contract_unverified
           bridge_runtime_args=(verify-bridge-runtime --control-path "$bridge_control" --state-root "$bridge_state")

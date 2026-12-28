@@ -580,6 +580,99 @@ def test_failed_bridge_observation_preserves_reconciliation_delay(isolated, monk
     assert len(isolated.created_units) == 1 and not isolated.acks
 
 
+@pytest.mark.parametrize("scenario", ["reader-disconnected", "account-and-bridge-dns"])
+def test_dec28_cake_recovery(isolated, monkeypatch, scenario):
+    """Redacted production event sequences. SQLite, queue and delivery are real.
+
+    First run: 13 reads, then no caller for the final 110 seconds.
+    Second: balance lookup failed before dispatch, then the same accepted unit
+    reported running with three failed reads. Recovery after that is simulated.
+    """
+    from datetime import timedelta
+    from app.schemas import CreativeRun
+    from app.services import queue_worker
+    from app.services.veyra_auth import VeyraAuthError
+
+    interrupted = scenario == "account-and-bridge-dns"
+    now = [generation.utc_now()]
+    monkeypatch.setattr(task_queue, "utc_now", lambda: now[0])
+    monkeypatch.setattr(generation, "_should_bill_veyra", lambda *a, **k: True)
+    rule = SimpleNamespace(key="alchemy:v2", source="alchemy:v2", charge_amount=0.07)
+    monkeypatch.setattr(generation, "get_billing_rule", lambda _: rule)
+    reads, debits, usage = [], [], []
+
+    class Wallet:
+        async def account(self, user_id):
+            reads.append(user_id)
+            if interrupted and len(reads) == 1:
+                raise VeyraAuthError("offline DNS unavailable", reason="transport_error")
+            return SimpleNamespace(balance=10)
+
+        async def debit(self, **args):
+            debits.append(args)
+            return SimpleNamespace(**args, balance_after=9.93, replayed=False)
+
+    monkeypatch.setattr(generation, "VeyraSub2APIClient", Wallet)
+    monkeypatch.setattr(generation, "record_veyra_usage", usage.append)
+    monkeypatch.setattr(generation, "get_v2_image_provider",
+                        lambda *_: pytest.fail("a lost observation must not start an API render"))
+    resolve = isolated.resolve
+
+    async def observe(unit):
+        isolated.pending = interrupted and len(isolated.calls) < 3
+        result = await resolve(unit)
+        if isolated.pending:
+            result.state, result.poll_failed = "running", True
+        return result
+
+    monkeypatch.setattr(isolated, "resolve", observe)
+    run = CreativeRun(run_id="offline-" + scenario, status="generating", mode="smart_enhance",
+                      intent_summary="offline cake", trace_id="test", created_at=now[0], updated_at=now[0])
+    req = request().model_copy(update={"run_id": run.run_id, "veyra_user_id": 17})
+    task_id = task_queue.enqueue_creative_task(kind="creative_run",
+        request_payload={"user_prompt": "offline cake", "veyra_user_id": 17}, queued_run=run)
+    if not interrupted:
+        for _ in range(13):
+            assert task_queue.get_run_snapshot(run.run_id).status == "generating"
+        now[0] += timedelta(seconds=110)
+
+    for step in range(5 if interrupted else 1):
+        claim = task_queue.claim_next_task(f"replacement-worker-{step}")
+        assert claim.task_id == task_id
+        # The queue's frozen binding, not a freshly suggested job id, owns resumption.
+        with task_queue.claimed_task(claim):
+            job = asyncio.run(generation.create_image_job(req, job_id=f"cake-job-{step}"))
+        run = run.model_copy(update={"generation_jobs": [job]})
+        if not interrupted or step == 4:
+            assert job.status == "completed"
+            assert task_queue.complete_task(claim, run.model_copy(update={"status": "completed"}))
+            break
+        assert not debits and not usage and not isolated.acks
+        directive = queue_worker._job_retry_directive(job.error)
+        if step == 0:
+            assert job.error["error_code"] == "veyra_auth_error" and not isolated.calls
+        else:
+            assert job.error["detail"]["poll_failed"] is True
+            assert len(isolated.created_units) == 1 and not directive.consume_attempt
+        assert task_queue.retry_task(claim, directive.message, run,
+            retry_delay_seconds=directive.retry_delay_seconds, consume_attempt=directive.consume_attempt)
+        now[0] += timedelta(seconds=directive.retry_delay_seconds)
+
+    for _ in range(2):
+        result = task_queue.get_run_snapshot(run.run_id)
+        assert result.status == "completed" and result.veyra_user_id == 17
+        assert len(result.generation_jobs) == len(result.generation_jobs[0].outputs) == 1
+        output = result.generation_jobs[0].outputs[0]
+        assert output_storage.read_output_content(output.output_id)[0] == image_bytes()
+    assert len(isolated.created_units) == len(isolated.acks) == len(debits) == len(usage) == 1
+    assert not isolated.claims and task_queue.claim_next_task("late-worker") is None
+    assert reads == ([17, 17] if interrupted else [17])
+    assert debits[0]["reference_id"] == task_id
+    assert usage[0].reference_id == job.job_id
+    assert debits[0]["idempotency_key"] == usage[0].idempotency_key == f"alchemy:v2:task:{task_id}"
+    assert debits[0]["amount"] == usage[0].amount == 0.07
+
+
 @pytest.mark.parametrize('state', ['execution_unknown', 'bridge_submission_unknown',
                                   'awaiting_user', 'cancel_requested', 'artifacts_ready', ''])
 def test_non_normal_bridge_states_keep_conservative_delay(state):

@@ -1,0 +1,15 @@
+[Unit]
+Description=Run the dedicated resolver's unprivileged HTTPS route check
+After=alchemy-dns-cache.service
+Requisite=alchemy-dns-cache.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/systemctl reload alchemy-dns-cache.service
+TimeoutStartSec=15
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+RestrictAddressFamilies=AF_UNIX

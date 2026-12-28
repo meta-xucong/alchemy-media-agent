@@ -2,8 +2,10 @@
 Description=Alchemy Custom Media Agent 2.0 Resource Sync Worker
 After=network-online.target
 Wants=network-online.target
+After=alchemy-dns-cache.service
 
 [Service]
+BindReadOnlyPaths=-/etc/alchemy/resolver/resolv.conf:/etc/resolv.conf
 Type=simple
 User=alchemy
 Group=alchemy
