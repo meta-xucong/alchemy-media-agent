@@ -1,0 +1,26 @@
+// Render the original API row before mapping it to your UI. No network or credentials.
+const copy = __V2_ZH_COPY__;
+const groups = new Map();
+for (const [category, tags, ids] of copy.groups) {
+  for (const id of ids) groups.set("case_structured_" + id, { category, tags });
+}
+function lookup(table, key) {
+  return Object.hasOwn(table, key) ? table[key] : "";
+}
+
+export function v2CaseCard(row) {
+  if (row.display) return row.display;
+  const group = groups.get(row.case_id);
+  const value = group?.category || row.category;
+  const category = lookup(copy.categories, value) || lookup(copy.tags, value) || "视觉模板";
+  const values = group?.tags || [...(row.style_tags || []), ...(row.use_case_tags || [])];
+  const tags = [...new Set(values.map(tag => lookup(copy.tags, tag) || lookup(copy.categories, tag)).filter(Boolean))];
+  if (!tags.length) tags.push(category);
+  const [title, summary] = group
+    ? [row.title, row.purpose || row.summary]
+    : lookup(copy.cards, row.case_id) || [
+        (tags[0] === category ? "" : tags[0]) + category,
+        "参考样图的构图与配色，制作" + category,
+      ];
+  return { title, summary, tags, category };
+}

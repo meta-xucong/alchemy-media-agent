@@ -274,7 +274,6 @@ def response_content(method, product, route):
     diagnostic = {"$ref": "#/components/schemas/DeveloperDiagnostic"}
     v2_job = record("job_id", "status", run_id=optional, outputs=rows(record("output_id", "job_id", "url")))
     operation = record("operation_id", "state", job_id=optional, terminal=boolean, diagnostic=diagnostic)
-    case = record("case_id", "title")
 
     if method == "GET":
         if route.endswith("/events"):
@@ -362,21 +361,31 @@ def response_content(method, product, route):
             return json_content(record("status", "service", "version"))
         if route.endswith("/feedback"):
             return json_content(record("feedback_id", "output_id", "feedback_type"))
-        if route.startswith(("case-profiles/", "prompt-cases/{")):
+        if route.startswith("case-profiles/"):
+            return json_content(record("source", style_tags=strings, use_case_tags=strings))
+        display = {**record("title", "summary", "category", tags=strings),
+                   "description": "Chinese card copy with lang=zh-CN. For rendering only. Select by case_id."}
+        case = record("case_id", "title", "category", "summary", style_tags=strings,
+                      use_case_tags=strings, display=display, preview_url=optional)
+        facets = rows(record("value", "label", count=integer))
+        if route.startswith("prompt-cases/{"):
             return json_content(case)
         if route == "prompt-cases/search":
             return json_content(record(cases=rows(case), related_cases=rows(case), total=integer,
-                                       has_more=boolean, next_cursor=optional))
+                                       first_match_variants=rows(case), facets=facets, has_more=boolean, next_cursor=optional))
         if route == "templates":
             return json_content(record(templates=rows(case)))
         if route == "templates/page":
             return json_content(record("index_version", items=rows(case), total=integer, has_more=boolean, next_cursor=optional))
         if route == "templates/index":
-            return json_content(record("index_version", total=integer))
+            return json_content(record("index_version", total=integer, facets=facets, categories=facets,
+                                       style_tags=facets, use_case_tags=facets))
         if route == "structured-templates":
-            return json_content(record("index_version", total=integer, reference_total=integer, groups=objects))
+            card = record("case_id", "title", "purpose", display=display, preview_url=optional)
+            return json_content(record("index_version", total=integer, reference_total=integer,
+                                       groups=rows(record("id", "title", cases=rows(card)))))
         if route == "structured-templates/references":
-            return json_content(record("index_version", total=integer, cases=rows(case)))
+            return json_content(record("index_version", total=integer, cases=rows(record("title", source_id=integer))))
     if product == "v3":
         project = record("project_id", title=optional)
         if route == "workbench-projects" or method == "GET" and route == "projects":
@@ -412,6 +421,9 @@ def operation(method, path, product, source, schemas):
         if product == "v2" and param["name"] == "view":
             param = {**param, "schema": {"type": "string", "enum": ["compact", "full"]},
                      "description": "Omit to use the key response mode."}
+        if product == "v2" and param["name"] == "lang":
+            param = {**param, "example": "zh-CN",
+                     "description": "Use zh-CN for Chinese display fields and facet labels. Omit for the original response. Keep case_id and filter values unchanged."}
         params.append(param)
     if product == "v2" and method == "POST" and (route.startswith("creative/runs") or "/revisions" in route):
         params.append({"in": "query", "name": "view", "schema": {"type": "string", "enum": ["compact", "full"]},

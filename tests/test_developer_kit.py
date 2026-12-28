@@ -18,7 +18,8 @@ def test_public_kit_matches_website_and_default_commands_are_offline(tmp_path):
     with zipfile.ZipFile(OUTPUT) as archive:
         assert sorted(archive.namelist()) == [
             "ALCHEMY_OPENAPI.json",
-            "README.en.md", "README.md", "check.mjs", "demo.mjs", "run.mjs", "v1-lab.mjs", "v2.mjs", "v3.mjs",
+            "README.en.md", "README.md", "check.mjs", "demo.mjs", "run.mjs", "v1-lab.mjs",
+            "v2-cards.zh-CN.mjs", "v2.mjs", "v3.mjs",
         ]
         archive.extractall(tmp_path)
     guard = tmp_path / "guard.mjs"
@@ -148,6 +149,29 @@ def test_novice_commands_from_readme_only(tmp_path, run_kit, lang):
                               "GET /api/lab/rare-style-explorer/styles"}
     assert list(tmp_path.glob("*.json")) == [tmp_path / "ALCHEMY_OPENAPI.json"]
     assert (tmp_path / "ALCHEMY_OPENAPI.json").read_bytes() == (OUTPUT.parent / "ALCHEMY_OPENAPI.json").read_bytes()
+
+
+@pytest.mark.parametrize("lang", ["", ".en"])
+def test_card_snippet_from_guide_is_offline_and_keeps_selection(tmp_path, run_kit, lang):
+    text = (tmp_path / f"README{lang}.md").read_text(encoding="utf-8")
+    snippet, = re.findall(r"\x60{3}js\n(import \{ v2CaseCard .*?)\n\x60{3}", text, re.S)
+    (tmp_path / "cards.mjs").write_text(snippet + """
+import assert from "node:assert/strict";
+const row = Object.freeze({case_id: "case_github_evolinkai_ad_creative_0167_45d4d7",
+  summary: '{"type":"raw prompt"}', style_tags: ["studio-lighting", "minimal", "unknown"]});
+const title = {}, summary = {}, tags = {};
+assert.equal(renderCard(row, title, summary, tags), row.case_id);
+assert.equal(title.textContent, "水母主题家居海报");
+assert.ok(summary.textContent.includes("淡紫色"));
+assert.equal(tags.textContent, "棚拍布光 · 极简");
+const fresh = {title:"新版", summary:"接口简介", tags:["标签"]};
+assert.deepEqual(v2CaseCard({...row, display:fresh}), fresh);
+const future = v2CaseCard({...row, case_id:"future", category:"ecommerce"});
+assert.equal(future.category, "电商主图");
+assert.ok(!future.summary.includes("raw prompt"));
+""", encoding="utf-8")
+    _, calls = run_kit("cards.mjs", success=True, key="")
+    assert calls == []
 
 
 @pytest.mark.parametrize("lang", ["", ".en"])

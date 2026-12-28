@@ -5913,11 +5913,20 @@
               "application/json": {
                 "schema": {
                   "properties": {
-                    "case_id": {
+                    "source": {
                       "type": "string"
                     },
-                    "title": {
-                      "type": "string"
+                    "style_tags": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
+                    "use_case_tags": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
                     }
                   },
                   "type": "object"
@@ -7747,6 +7756,20 @@
     "/api/v2/prompt-cases/search": {
       "post": {
         "operationId": "v2_post_prompt_cases_search",
+        "parameters": [
+          {
+            "description": "Use zh-CN for Chinese display fields and facet labels. Omit for the original response. Keep case_id and filter values unchanged.",
+            "example": "zh-CN",
+            "in": "query",
+            "name": "lang",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Lang",
+              "type": "string"
+            }
+          }
+        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -7769,8 +7792,129 @@
                           "case_id": {
                             "type": "string"
                           },
+                          "category": {
+                            "type": "string"
+                          },
+                          "display": {
+                            "description": "Chinese card copy with lang=zh-CN. For rendering only. Select by case_id.",
+                            "properties": {
+                              "category": {
+                                "type": "string"
+                              },
+                              "summary": {
+                                "type": "string"
+                              },
+                              "tags": {
+                                "items": {
+                                  "type": "string"
+                                },
+                                "type": "array"
+                              },
+                              "title": {
+                                "type": "string"
+                              }
+                            },
+                            "type": "object"
+                          },
+                          "preview_url": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "style_tags": {
+                            "items": {
+                              "type": "string"
+                            },
+                            "type": "array"
+                          },
+                          "summary": {
+                            "type": "string"
+                          },
                           "title": {
                             "type": "string"
+                          },
+                          "use_case_tags": {
+                            "items": {
+                              "type": "string"
+                            },
+                            "type": "array"
+                          }
+                        },
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "facets": {
+                      "items": {
+                        "properties": {
+                          "count": {
+                            "type": "integer"
+                          },
+                          "label": {
+                            "type": "string"
+                          },
+                          "value": {
+                            "type": "string"
+                          }
+                        },
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "first_match_variants": {
+                      "items": {
+                        "properties": {
+                          "case_id": {
+                            "type": "string"
+                          },
+                          "category": {
+                            "type": "string"
+                          },
+                          "display": {
+                            "description": "Chinese card copy with lang=zh-CN. For rendering only. Select by case_id.",
+                            "properties": {
+                              "category": {
+                                "type": "string"
+                              },
+                              "summary": {
+                                "type": "string"
+                              },
+                              "tags": {
+                                "items": {
+                                  "type": "string"
+                                },
+                                "type": "array"
+                              },
+                              "title": {
+                                "type": "string"
+                              }
+                            },
+                            "type": "object"
+                          },
+                          "preview_url": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "style_tags": {
+                            "items": {
+                              "type": "string"
+                            },
+                            "type": "array"
+                          },
+                          "summary": {
+                            "type": "string"
+                          },
+                          "title": {
+                            "type": "string"
+                          },
+                          "use_case_tags": {
+                            "items": {
+                              "type": "string"
+                            },
+                            "type": "array"
                           }
                         },
                         "type": "object"
@@ -7792,8 +7936,53 @@
                           "case_id": {
                             "type": "string"
                           },
+                          "category": {
+                            "type": "string"
+                          },
+                          "display": {
+                            "description": "Chinese card copy with lang=zh-CN. For rendering only. Select by case_id.",
+                            "properties": {
+                              "category": {
+                                "type": "string"
+                              },
+                              "summary": {
+                                "type": "string"
+                              },
+                              "tags": {
+                                "items": {
+                                  "type": "string"
+                                },
+                                "type": "array"
+                              },
+                              "title": {
+                                "type": "string"
+                              }
+                            },
+                            "type": "object"
+                          },
+                          "preview_url": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "style_tags": {
+                            "items": {
+                              "type": "string"
+                            },
+                            "type": "array"
+                          },
+                          "summary": {
+                            "type": "string"
+                          },
                           "title": {
                             "type": "string"
+                          },
+                          "use_case_tags": {
+                            "items": {
+                              "type": "string"
+                            },
+                            "type": "array"
                           }
                         },
                         "type": "object"
@@ -7832,6 +8021,18 @@
         "operationId": "v2_get_prompt_cases_case_id",
         "parameters": [
           {
+            "description": "Use zh-CN for Chinese display fields and facet labels. Omit for the original response. Keep case_id and filter values unchanged.",
+            "example": "zh-CN",
+            "in": "query",
+            "name": "lang",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Lang",
+              "type": "string"
+            }
+          },
+          {
             "in": "path",
             "name": "case_id",
             "required": true,
@@ -7850,8 +8051,53 @@
                     "case_id": {
                       "type": "string"
                     },
+                    "category": {
+                      "type": "string"
+                    },
+                    "display": {
+                      "description": "Chinese card copy with lang=zh-CN. For rendering only. Select by case_id.",
+                      "properties": {
+                        "category": {
+                          "type": "string"
+                        },
+                        "summary": {
+                          "type": "string"
+                        },
+                        "tags": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "title": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "preview_url": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "style_tags": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
+                    "summary": {
+                      "type": "string"
+                    },
                     "title": {
                       "type": "string"
+                    },
+                    "use_case_tags": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
                     }
                   },
                   "type": "object"
@@ -7921,6 +8167,18 @@
         "operationId": "v2_get_structured_templates",
         "parameters": [
           {
+            "description": "Use zh-CN for Chinese display fields and facet labels. Omit for the original response. Keep case_id and filter values unchanged.",
+            "example": "zh-CN",
+            "in": "query",
+            "name": "lang",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Lang",
+              "type": "string"
+            }
+          },
+          {
             "in": "header",
             "name": "if-none-match",
             "required": false,
@@ -7939,6 +8197,58 @@
                   "properties": {
                     "groups": {
                       "items": {
+                        "properties": {
+                          "cases": {
+                            "items": {
+                              "properties": {
+                                "case_id": {
+                                  "type": "string"
+                                },
+                                "display": {
+                                  "description": "Chinese card copy with lang=zh-CN. For rendering only. Select by case_id.",
+                                  "properties": {
+                                    "category": {
+                                      "type": "string"
+                                    },
+                                    "summary": {
+                                      "type": "string"
+                                    },
+                                    "tags": {
+                                      "items": {
+                                        "type": "string"
+                                      },
+                                      "type": "array"
+                                    },
+                                    "title": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "type": "object"
+                                },
+                                "preview_url": {
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
+                                "purpose": {
+                                  "type": "string"
+                                },
+                                "title": {
+                                  "type": "string"
+                                }
+                              },
+                              "type": "object"
+                            },
+                            "type": "array"
+                          },
+                          "id": {
+                            "type": "string"
+                          },
+                          "title": {
+                            "type": "string"
+                          }
+                        },
                         "type": "object"
                       },
                       "type": "array"
@@ -8061,8 +8371,8 @@
                     "cases": {
                       "items": {
                         "properties": {
-                          "case_id": {
-                            "type": "string"
+                          "source_id": {
+                            "type": "integer"
                           },
                           "title": {
                             "type": "string"
@@ -8149,6 +8459,18 @@
               "title": "Limit",
               "type": "integer"
             }
+          },
+          {
+            "description": "Use zh-CN for Chinese display fields and facet labels. Omit for the original response. Keep case_id and filter values unchanged.",
+            "example": "zh-CN",
+            "in": "query",
+            "name": "lang",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Lang",
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -8163,8 +8485,53 @@
                           "case_id": {
                             "type": "string"
                           },
+                          "category": {
+                            "type": "string"
+                          },
+                          "display": {
+                            "description": "Chinese card copy with lang=zh-CN. For rendering only. Select by case_id.",
+                            "properties": {
+                              "category": {
+                                "type": "string"
+                              },
+                              "summary": {
+                                "type": "string"
+                              },
+                              "tags": {
+                                "items": {
+                                  "type": "string"
+                                },
+                                "type": "array"
+                              },
+                              "title": {
+                                "type": "string"
+                              }
+                            },
+                            "type": "object"
+                          },
+                          "preview_url": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "style_tags": {
+                            "items": {
+                              "type": "string"
+                            },
+                            "type": "array"
+                          },
+                          "summary": {
+                            "type": "string"
+                          },
                           "title": {
                             "type": "string"
+                          },
+                          "use_case_tags": {
+                            "items": {
+                              "type": "string"
+                            },
+                            "type": "array"
                           }
                         },
                         "type": "object"
@@ -8200,6 +8567,18 @@
         "operationId": "v2_get_templates_index",
         "parameters": [
           {
+            "description": "Use zh-CN for Chinese display fields and facet labels. Omit for the original response. Keep case_id and filter values unchanged.",
+            "example": "zh-CN",
+            "in": "query",
+            "name": "lang",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Lang",
+              "type": "string"
+            }
+          },
+          {
             "in": "header",
             "name": "if-none-match",
             "required": false,
@@ -8216,11 +8595,79 @@
               "application/json": {
                 "schema": {
                   "properties": {
+                    "categories": {
+                      "items": {
+                        "properties": {
+                          "count": {
+                            "type": "integer"
+                          },
+                          "label": {
+                            "type": "string"
+                          },
+                          "value": {
+                            "type": "string"
+                          }
+                        },
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "facets": {
+                      "items": {
+                        "properties": {
+                          "count": {
+                            "type": "integer"
+                          },
+                          "label": {
+                            "type": "string"
+                          },
+                          "value": {
+                            "type": "string"
+                          }
+                        },
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
                     "index_version": {
                       "type": "string"
                     },
+                    "style_tags": {
+                      "items": {
+                        "properties": {
+                          "count": {
+                            "type": "integer"
+                          },
+                          "label": {
+                            "type": "string"
+                          },
+                          "value": {
+                            "type": "string"
+                          }
+                        },
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
                     "total": {
                       "type": "integer"
+                    },
+                    "use_case_tags": {
+                      "items": {
+                        "properties": {
+                          "count": {
+                            "type": "integer"
+                          },
+                          "label": {
+                            "type": "string"
+                          },
+                          "value": {
+                            "type": "string"
+                          }
+                        },
+                        "type": "object"
+                      },
+                      "type": "array"
                     }
                   },
                   "type": "object"
@@ -8327,6 +8774,18 @@
             }
           },
           {
+            "description": "Use zh-CN for Chinese display fields and facet labels. Omit for the original response. Keep case_id and filter values unchanged.",
+            "example": "zh-CN",
+            "in": "query",
+            "name": "lang",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Lang",
+              "type": "string"
+            }
+          },
+          {
             "in": "header",
             "name": "if-none-match",
             "required": false,
@@ -8355,8 +8814,53 @@
                           "case_id": {
                             "type": "string"
                           },
+                          "category": {
+                            "type": "string"
+                          },
+                          "display": {
+                            "description": "Chinese card copy with lang=zh-CN. For rendering only. Select by case_id.",
+                            "properties": {
+                              "category": {
+                                "type": "string"
+                              },
+                              "summary": {
+                                "type": "string"
+                              },
+                              "tags": {
+                                "items": {
+                                  "type": "string"
+                                },
+                                "type": "array"
+                              },
+                              "title": {
+                                "type": "string"
+                              }
+                            },
+                            "type": "object"
+                          },
+                          "preview_url": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "style_tags": {
+                            "items": {
+                              "type": "string"
+                            },
+                            "type": "array"
+                          },
+                          "summary": {
+                            "type": "string"
+                          },
                           "title": {
                             "type": "string"
+                          },
+                          "use_case_tags": {
+                            "items": {
+                              "type": "string"
+                            },
+                            "type": "array"
                           }
                         },
                         "type": "object"

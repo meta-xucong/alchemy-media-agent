@@ -13,6 +13,38 @@ DOWNLOADS = Path(__file__).resolve().parents[1]/"src_skeleton/app/static/downloa
 SPEC = DOWNLOADS/"ALCHEMY_OPENAPI.json"
 
 
+def test_v2_localization_is_read_only_and_reaches_the_catalog(native, monkeypatch):
+    import httpx
+    spec = json.loads(SPEC.read_text(encoding="utf-8"))
+    localized = {
+        path: op for path, methods in spec["paths"].items() for op in methods.values()
+        if path.startswith("/api/v2/") and any(p["name"] == "lang" for p in op.get("parameters", []))
+    }
+    assert set(localized) == {
+        "/api/v2/prompt-cases/search", "/api/v2/prompt-cases/{case_id}", "/api/v2/templates",
+        "/api/v2/templates/page", "/api/v2/templates/index", "/api/v2/structured-templates",
+    }
+    for path, op in localized.items():
+        assert op["x-alchemy-billing"] == "none"
+        schema = op["responses"]["2XX"]["content"]["application/json"]["schema"]
+        assert ('"label"' if path.endswith("/index") else '"display"') in json.dumps(schema)
+
+    monkeypatch.setenv("ALCHEMY_ACCESS_BRIDGE_SECRET", "isolated")
+    calls = []
+
+    async def reply(self, method, url, **kwargs):
+        calls.append((method, httpx.URL(url).raw_path, json.loads(kwargs["content"])))
+        return httpx.Response(200, json={"cases": [{"case_id": "sample", "display": {"title": "示例"}}]})
+
+    monkeypatch.setattr(httpx.AsyncClient, "request", reply)
+    auth = headers(native.store.create(101, "test")["secret"])
+    path = "/api/v2/prompt-cases/search?lang=zh-CN"
+    body = {"query_text": "coffee", "limit": 24}
+    res = native.client.post(path, headers=auth, json=body)
+    assert res.status_code == 200 and res.json()["cases"][0]["display"]["title"] == "示例"
+    assert calls == [("POST", path.encode(), body)]
+
+
 def test_public_parameters_and_delivery_fields_are_machine_readable():
     spec = json.loads(SPEC.read_text(encoding="utf-8"))
     keys = 0

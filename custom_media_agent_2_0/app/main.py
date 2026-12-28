@@ -52,6 +52,7 @@ from app.services.run_view import compact_run_view
 from app.services.case_assets import card_thumbnail, read_case_asset, read_case_thumbnail
 from app.services.case_preview_urls import thumbnail_asset_path
 from app.services import case_intelligence
+from app.services.case_display import chinese_cards, localized_case, localized_catalog
 from app.services.evolink_search import CaseSearchCursorError, prewarm_evolink_search_index, search_evolink_cases
 from app.services.case_search_timing import mark, trace_search
 from app.services.case_vectors import InvalidSearchImage
@@ -1287,7 +1288,8 @@ async def get_creative_run(
 
 
 @app.post("/api/v2/prompt-cases/search", response_model=EvolinkCaseSearchResponse)
-def search_cases(body: EvolinkCaseSearchRequest, request: Request, response: Response, authorization: str = Header(default="")):
+def search_cases(body: EvolinkCaseSearchRequest, request: Request, response: Response,
+                 authorization: str = Header(default=""), lang: str = ""):
     try:
         with trace_search(response):
             _require_veyra_user_if_enabled(request, authorization)
@@ -1296,19 +1298,21 @@ def search_cases(body: EvolinkCaseSearchRequest, request: Request, response: Res
             mark("rank")
             page = search_previews(result, settings.storage_dir)
             hint = request.headers.get("X-Alchemy-Search-Card")
-            if not hint or body.cursor:
-                return page
-            card = search_lead_card(page, settings.storage_dir, hint)
-            mark("card")
-        if not card:
+            card = None
+            if hint and not body.cursor:
+                card = search_lead_card(page, settings.storage_dir, hint)
+                mark("card")
+        zh = chinese_cards(lang)
+        if not card and not zh:
             return page
-        # Opt-in browser projection only. Keep standard clients, pagination and
-        # the response model used by integrations unchanged.
-        return JSONResponse(
-            {**page.model_dump(mode="json"), "lead_card": card},
-            headers={"Cache-Control": "private, no-store", "Vary": "X-Alchemy-Search-Card",
-                     "Server-Timing": response.headers["Server-Timing"]},
-        )
+        payload = page.model_dump(mode="json")
+        if zh:
+            payload = localized_catalog(payload)
+        headers = {"Server-Timing": response.headers["Server-Timing"]}
+        if card:
+            payload["lead_card"] = card
+            headers.update({"Cache-Control": "private, no-store", "Vary": "X-Alchemy-Search-Card"})
+        return JSONResponse(payload, headers=headers)
     except InvalidSearchImage as exc:
         raise HTTPException(status_code=422, detail={
             "error_code": "invalid_case_search_image",
@@ -1336,12 +1340,12 @@ def case_profile(case_id: str, request: Request, authorization: str = Header(def
 
 
 @app.get("/api/v2/prompt-cases/{case_id}")
-def get_case(case_id: str, request: Request, authorization: str = Header(default="")):
+def get_case(case_id: str, request: Request, authorization: str = Header(default=""), lang: str = ""):
     _require_veyra_user_if_enabled(request, authorization)
     case = get_prompt_case(case_id)
     if not case:
         raise HTTPException(status_code=404, detail={"error_code": "case_not_found", "message": "Prompt case not found."})
-    return case
+    return localized_case(case) if chinese_cards(lang) else case
 
 
 @app.get("/api/v2/templates")
@@ -1351,19 +1355,22 @@ def templates(
     use_case: str | None = None,
     limit: int = Query(default=24, ge=1, le=1000),
     authorization: str = Header(default=""),
+    lang: str = "",
 ):
     _require_veyra_user_if_enabled(request, authorization)
-    return {"templates": list_templates(category=category, use_case=use_case, limit=limit)}
+    payload = {"templates": list_templates(category=category, use_case=use_case, limit=limit)}
+    return localized_catalog(payload) if chinese_cards(lang) else payload
 
 
 @app.get("/api/v2/structured-templates")
-def structured_templates(request: Request, authorization: str = Header(default=""), if_none_match: str = Header(default="")):
+def structured_templates(request: Request, authorization: str = Header(default=""),
+                         if_none_match: str = Header(default=""), lang: str = ""):
     _require_veyra_user_if_enabled(request, authorization)
     catalog = structured_template_catalog()
     revision = gallery_revision(settings.storage_dir)
     return _cacheable_template_response(
         f"template:structured:{catalog['index_version']}:{structured_case_references()['index_version']}:{revision}",
-        lambda: catalog_previews(catalog, grid_urls(settings.storage_dir, revision)), if_none_match=if_none_match,
+        lambda: catalog_previews(catalog, grid_urls(settings.storage_dir, revision)), if_none_match=if_none_match, lang=lang,
     )
 
 
@@ -1393,13 +1400,14 @@ def structured_case_media(version: str, source_id: int, variant: str, request: R
 
 
 @app.get("/api/v2/templates/index")
-def templates_index(request: Request, authorization: str = Header(default=""), if_none_match: str = Header(default="")):
+def templates_index(request: Request, authorization: str = Header(default=""),
+                    if_none_match: str = Header(default=""), lang: str = ""):
     _require_veyra_user_if_enabled(request, authorization)
     index_version = repository.get_active_index_version() or "none"
     return _cacheable_template_response(
         f"template:index:{index_version}",
         lambda: case_intelligence.list_template_index(),
-        if_none_match=if_none_match,
+        if_none_match=if_none_match, lang=lang,
     )
 
 
@@ -1413,6 +1421,7 @@ def templates_page(
     limit: int = Query(default=24, ge=1, le=96),
     authorization: str = Header(default=""),
     if_none_match: str = Header(default=""),
+    lang: str = "",
 ):
     _require_veyra_user_if_enabled(request, authorization)
     index_version = repository.get_active_index_version() or "none"
@@ -1426,12 +1435,15 @@ def templates_page(
             limit=limit,
         ),
         lambda: case_intelligence.list_templates_page(category=category, use_case=use_case, facet=facet, cursor=cursor, limit=limit),
-        if_none_match=if_none_match,
+        if_none_match=if_none_match, lang=lang,
     )
 
 
-def _cacheable_template_response(cache_key: str, payload_factory, *, if_none_match: str = "") -> Response:
-    body, etag = _cached_template_body(cache_key, payload_factory)
+def _cacheable_template_response(cache_key: str, payload_factory, *, if_none_match: str = "", lang: str = "") -> Response:
+    if chinese_cards(lang):
+        body, etag = _cached_template_body("zh-CN:" + cache_key, lambda: localized_catalog(payload_factory()))
+    else:
+        body, etag = _cached_template_body(cache_key, payload_factory)
     headers = {
         "ETag": etag,
         "Cache-Control": "private, max-age=300, stale-while-revalidate=86400",

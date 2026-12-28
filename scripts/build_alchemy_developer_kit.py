@@ -9,6 +9,7 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[1]
 DOWNLOADS = ROOT / "src_skeleton/app/static/downloads"
 OUTPUT = DOWNLOADS / "alchemy-developer-kit.zip"
+V2_DATA = ROOT / "custom_media_agent_2_0/provider_data"
 EXTRACT = """
 import { guideSource, apiGenerationExample } from "./scripts/developer_api_examples.mjs";
 console.log(JSON.stringify({
@@ -19,6 +20,19 @@ console.log(JSON.stringify({
 """
 
 
+def chinese_card_module():
+    """Bundle the same copy for sites with cached rows or an older API server."""
+    copy = json.loads((V2_DATA / "case_cards_zh.json").read_text(encoding="utf-8"))
+    catalog = json.loads((V2_DATA / "structured_templates.json").read_text(encoding="utf-8"))
+    copy["groups"] = [
+        [group["category"], group["style_tags"] + group["use_case_tags"],
+         [card["upstream_id"] for card in group["cases"] if card["rights"] == "alchemy_original_layout"]]
+        for group in catalog["groups"]
+    ]
+    source = (ROOT / "scripts/developer-kit/v2-cards.zh-CN.mjs.in").read_text(encoding="utf-8")
+    return source.replace("__V2_ZH_COPY__", json.dumps(copy, separators=(",", ":"), ensure_ascii=False))
+
+
 def build():
     examples = json.loads(subprocess.check_output(
         ["node", "--input-type=module", "-e", EXTRACT], cwd=ROOT, encoding="utf-8",
@@ -27,6 +41,7 @@ def build():
         "ALCHEMY_OPENAPI.json": (DOWNLOADS / "ALCHEMY_OPENAPI.json").read_text(encoding="utf-8"),
         "README.md": (DOWNLOADS / "ALCHEMY_DEVELOPER_API.md").read_text(encoding="utf-8"),
         "README.en.md": (DOWNLOADS / "ALCHEMY_DEVELOPER_API.en.md").read_text(encoding="utf-8"),
+        "v2-cards.zh-CN.mjs": chinese_card_module(),
         **{name: (ROOT / "scripts/developer-kit" / name).read_text(encoding="utf-8")
            for name in ("check.mjs", "run.mjs", "demo.mjs")},
         **examples,

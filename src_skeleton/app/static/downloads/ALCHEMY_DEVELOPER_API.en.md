@@ -52,6 +52,29 @@ node run.mjs lab --list
 
 Use `https://alchemy.aiself.vip` and a single `Authorization: Bearer YOUR_API_KEY` header. Check `surfaces` and `user_id` from `GET /api/access/capabilities` for product access and task ownership. Keys grant no administrative rights. API counts include reads and do not measure charges.
 
+### Show Chinese V2 template cards
+
+Call `POST /api/v2/prompt-cases/search?lang=zh-CN` on your server. Keep the query parameter for pagination and similarity searches. Leave the request body unchanged and keep the API key on your server. Omit the parameter for the original response.
+
+Render `display.title`, `display.summary`, `display.tags` and `display.category`. The raw `summary` may contain prompt text or JSON. Show a filter's `label`, submit its original `value`, and select templates by `case_id`.
+
+Copy `v2-cards.zh-CN.mjs` from the kit to your frontend. Pass in the original case object. The helper prefers the API's display fields and also works offline with older responses and cached cards. It needs no key or translation service.
+
+```js
+import { v2CaseCard } from "./v2-cards.zh-CN.mjs";
+
+// item is one entry in cases, related_cases or first_match_variants
+export function renderCard(item, titleEl, summaryEl, tagsEl) {
+  const { title, summary, tags } = v2CaseCard(item);
+  titleEl.textContent = title;
+  summaryEl.textContent = summary;
+  tagsEl.textContent = tags.slice(0, 2).join(" · ");
+  return item.case_id;
+}
+```
+
+The same parameter works with `GET /api/v2/templates`, `/api/v2/templates/page`, `/api/v2/structured-templates` and `/api/v2/prompt-cases/{case_id}`. Read `templates[]`, `items[]`, `groups[].cases[]` or the detail object respectively. Use `/api/v2/templates/index` for translated filter labels. New cases without Chinese copy show a category description.
+
 ### Read the current balance
 
 After setting `ALCHEMY_API_KEY`, run `node check.mjs --balance`. You can also select **Current account balance** in the [API section](https://alchemy.aiself.vip/open-platform#api) to copy a Bash or PowerShell command.

@@ -52,6 +52,29 @@ node run.mjs lab --list
 
 服务地址为 `https://alchemy.aiself.vip`。请求只带一个 `Authorization: Bearer YOUR_API_KEY`。`GET /api/access/capabilities` 返回的 `surfaces` 决定可用产品，`user_id` 用于核验任务归属。密钥无管理权限。请求计数包含查询，不能据此推算扣费。
 
+### 在 V2 选模板页面显示中文
+
+在服务端请求 `POST /api/v2/prompt-cases/search?lang=zh-CN`。翻页和找相似也带上这个查询参数。请求体保持原样，密钥只放在服务端。省略参数时返回原始字段。
+
+用 `display.title`、`display.summary`、`display.tags`、`display.category` 分别显示标题、灰色简介、标签和分类。原始 `summary` 可能包含提示词或 JSON。筛选时显示 `label`，传原始 `value`。选模板仍使用 `case_id`。
+
+将资料包里的 `v2-cards.zh-CN.mjs` 复制到前端项目，传入原始案例对象。它优先使用接口的中文展示字段，也能离线处理旧接口和缓存的卡片，无需密钥或翻译服务。
+
+```js
+import { v2CaseCard } from "./v2-cards.zh-CN.mjs";
+
+// item 是 cases、related_cases 或 first_match_variants 中的一项
+export function renderCard(item, titleEl, summaryEl, tagsEl) {
+  const { title, summary, tags } = v2CaseCard(item);
+  titleEl.textContent = title;
+  summaryEl.textContent = summary;
+  tagsEl.textContent = tags.slice(0, 2).join(" · ");
+  return item.case_id;
+}
+```
+
+`GET /api/v2/templates`、`/api/v2/templates/page`、`/api/v2/structured-templates` 和 `/api/v2/prompt-cases/{case_id}` 也支持同一参数。分别读取 `templates[]`、`items[]`、`groups[].cases[]` 和详情对象。`/api/v2/templates/index` 提供中文筛选标签。尚无中文简介的新案例会显示分类说明。
+
 ### 查询当前余额
 
 在设置好 `ALCHEMY_API_KEY` 的终端运行 `node check.mjs --balance`。也可在[开放平台的 API 板块](https://alchemy.aiself.vip/open-platform#api)选择「账户实时余额」，复制对应的 Bash 或 PowerShell 命令。

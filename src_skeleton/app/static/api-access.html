@@ -91,6 +91,8 @@ Content-Type: application/json
 
 {"query_text":"<span data-alchemy-ui-copy>抹茶麦片广告海报</span>","limit":24}</code></pre>
           <p>下一页沿用查询条件，将 next_cursor 传入 cursor。has_more 为 false 时结束。</p>
+          <p data-alchemy-lang-only="zh-CN">中文卡片可在搜索地址后加 <code>?lang=zh-CN</code>。标题、简介、标签分别用 <code>display.title</code>、<code>display.summary</code> 和 <code>display.tags</code>，选用模板仍传 <code>case_id</code>。旧数据可用资料包里的 <code>v2-cards.zh-CN.mjs</code>。</p>
+          <p data-alchemy-lang-only="en">For Chinese cards, append <code>?lang=zh-CN</code> to the search URL. Show <code>display.title</code>, <code>display.summary</code> and <code>display.tags</code>. Select by <code>case_id</code>. For older data, use <code>v2-cards.zh-CN.mjs</code> from the kit.</p>
         </li>
         <li>在资料包中运行 node run.mjs v2 --list 查看案例编号。带图时先上传并确认 ready，再把素材作为第三个参数传给 prepareV2Task。下例提取内容并沿用所选模板的版式。
           <pre class="access-code"><code>const assets = [{
