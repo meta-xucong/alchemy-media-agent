@@ -1,0 +1,17 @@
+# Include only in stream {}, separately from the existing SNI map.
+# Render the two placeholders with the SAME verified origin IPv4 address.
+upstream alchemy_tw1_tls {
+    server ORIGIN_IPV4:443 max_fails=0;
+    server ORIGIN_IPV4:443 backup max_fails=0;
+}
+
+server {
+    listen 127.0.0.1:19443;
+    proxy_pass alchemy_tw1_tls;
+    # Stream retries only failed TCP connects, never established sessions.
+    proxy_connect_timeout 2s;
+    proxy_next_upstream on;
+    proxy_next_upstream_tries 2;
+    proxy_next_upstream_timeout 5s;
+    proxy_timeout 1h;
+}
