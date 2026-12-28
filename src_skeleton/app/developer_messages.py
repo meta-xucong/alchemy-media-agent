@@ -6,6 +6,8 @@ import re
 MESSAGES = {
     "invalid_authorization": "Send exactly one Authorization header with Bearer followed by your API key.",
     "api_key_invalid": "The API key is invalid, expired or revoked. Check it in Open Platform.",
+    "api_key_required": "Use an Alchemy API key to read the account balance.",
+    "balance_unavailable": "The wallet did not return a valid balance. Retry the read later. A failed query does not mean the balance is zero.",
     "api_key_route_not_allowed": "This API key cannot perform that operation. Check the product, HTTP method and path.",
     "account_inactive": "The account that owns the key is inactive.",
     "account_verification_unavailable": "The account could not be verified at this time.",

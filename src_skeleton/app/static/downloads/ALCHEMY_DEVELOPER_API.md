@@ -52,6 +52,18 @@ node run.mjs lab --list
 
 服务地址为 `https://alchemy.aiself.vip`。请求只带一个 `Authorization: Bearer YOUR_API_KEY`。`GET /api/access/capabilities` 返回的 `surfaces` 决定可用产品，`user_id` 用于核验任务归属。密钥无管理权限。请求计数包含查询，不能据此推算扣费。
 
+### 查询当前余额
+
+在设置好 `ALCHEMY_API_KEY` 的终端运行 `node check.mjs --balance`。也可在[开放平台的 API 板块](https://alchemy.aiself.vip/open-platform#api)选择「账户实时余额」，复制对应的 Bash 或 PowerShell 命令。
+
+```sh
+curl -sS "https://alchemy.aiself.vip/api/access/balance" -H "Authorization: Bearer $ALCHEMY_API_KEY"
+```
+
+`GET /api/access/balance` 无需参数、请求体或幂等键。V1、V2、V3、Lab 的有效密钥均可查询所属账户的共享钱包。查询只计入 API 请求次数，不生图、不扣费。
+
+成功时只返回一个数字字段，例如 `{"balance":12.5}`，单位与网页账户余额一致。余额为零时返回 `{"balance":0}`。若 HTTP 请求失败或没有有效金额，请显示「余额暂不可用」，稍后仅重试本次查询。消费记录里的 `balance_after` 只表示当时的结算结果。
+
 ## 3. 使用自己的参考图
 
 示例支持一张 PNG、JPEG 或 WebP，示例限制为 8 MiB。将文件放在解压目录或使用带引号的路径。四个产品都可在新任务中加 `--image "./reference.png" --rights`。仅在确认拥有使用权时添加 `--rights`。上传发生在下方付费模式中，缺少授权、编号不一致或素材未就绪时都会停止。不要把本地路径、网页 URL 或其他账户、其他产品的编号直接填入生成参数。

@@ -129,12 +129,13 @@ def test_public_alchemy_download_starts_local_mcp_without_repo_checkout(tmp_path
     for name in ("alchemy-locale.css", "alchemy-locale-en.js", "alchemy-locale.js"):
         assert panel.count((assets / name).read_text(encoding="utf-8")) == 1
     version = responses[1]["result"]["serverInfo"]["version"]
-    assert version == "1.1.12"
+    assert version == "1.1.13"
     assert f"Alchemy API MCP {version}" in client.get("/mcp-download").text
     for text in (guide.text, english.text):
         assert re.findall(r"alchemy-api-mcp-v1\.zip[^)]*", text) == [f"alchemy-api-mcp-v1.zip?v={version}"] * 2
     tools = {tool["name"]: tool["inputSchema"]["properties"] for tool in responses[2]["result"]["tools"]}
     assert "alchemy_list_capabilities" in tools
+    assert tools["alchemy_get_balance"] == {}
     assert "assets" in tools["alchemy_v2_create_creative_run"]
     assert tools["alchemy_v2_search_cases"]["library"]["enum"] == ["evolink", "structured", "all"]
     assert "asset_intents" in tools["alchemy_v1_create_image_job"]

@@ -10,6 +10,7 @@ import base64
 from hashlib import sha256
 from http.client import HTTPException as HTTPClientError
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -178,6 +179,8 @@ VERSIONED_TOOL_SCHEMAS = [item for group in _SURFACES.values() for item in group
 VERSIONED_TOOL_SCHEMAS.insert(0, _tool("alchemy_list_capabilities", "List the API and MCP surfaces available to the authenticated account.", []))
 WORKBENCH_IMAGE_TOOL = "alchemy_read_workbench_image"
 VERSIONED_TOOL_SCHEMAS.extend([
+    _tool("alchemy_get_balance", "Read the current wallet balance of the API key owner. "
+          "Shared across products. Read only, no charge or generation.", []),
     _tool("alchemy_open_workbench",
           "Open the returned one-time URL now in the Codex browser. Uses the installed API key to open the visual "
           "workbench and grants read-only access. Does not submit work. Treat the URL as a private short-lived link.", []),
@@ -1016,6 +1019,11 @@ class VersionedTools:
                     result = self._workbench_run(product, self._request("GET", "/api/lab/rare-style-explorer/sessions/" + run_id), run_id)
             elif name == "alchemy_list_capabilities":
                 result = self._request("GET", "/api/access/capabilities")
+            elif name == "alchemy_get_balance":
+                amount = self._request("GET", "/api/access/balance").get("balance")
+                if type(amount) not in (int, float) or not math.isfinite(amount):
+                    raise VersionedToolError("balance_unavailable")
+                return {"balance": amount}
             elif name == "alchemy_v1_create_session":
                 result = self._request("POST", "/v1/sessions", {key: args[key] for key in ("project_id", "title") if key in args},
                                        submission_id=v1_key or None)
@@ -1122,7 +1130,7 @@ class VersionedTools:
                 self._receipt_id(result.get("id"))
                 result = {**result, "selection_id": v1_key}
         except VersionedToolError as exc:
-            if "read_failure" in exc.context and (name == "alchemy_get_workbench_run"
+            if "read_failure" in exc.context and (name in {"alchemy_get_workbench_run", "alchemy_get_balance"}
                     or re.fullmatch(r"alchemy_(?:v1|v2|lab)_(?:get|list)_\w+", name)):
                 exc.context["read_tool"] = name
             if name == "alchemy_get_workbench_run":

@@ -19,6 +19,7 @@ from urllib.parse import urlsplit
 _ID = r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}"
 _PASSIVE = re.compile(
     rf"/v1/(?:image/jobs/{_ID}\?read_only=true|session-submissions/{_ID}|sessions/{_ID}/image-submissions/{_ID})"
+    r"|/api/access/balance"
     rf"|/api/v2/(?:creative/runs/{_ID}(?:\?view=(?:compact|full))?|creative/submissions/{_ID}|image/jobs/{_ID})"
     rf"|/api/lab/rare-style-explorer/(?:sessions|submissions)/{_ID}"
     r"|/(?:v1/image|api/v2/image|api/lab(?:/rare-style-explorer)?)/history"

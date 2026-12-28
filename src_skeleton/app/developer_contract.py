@@ -134,6 +134,7 @@ POST uploads/{asset_id}/complete
 PUT uploads/{asset_id}/content
 """,
     "access": """
+GET balance
 GET capabilities
 POST workbench/open
 """,

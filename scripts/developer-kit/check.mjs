@@ -39,13 +39,19 @@ async function offline() {
   }
 }
 
-async function checkAccess(product) {
+async function checkAccess(product, balanceOnly = false) {
   if (product && !["v1", "v2", "v3", "lab"].includes(product)) {
     throw new Error("Choose v1, v2, v3 or lab.");
   }
   const apiKey = process.env.ALCHEMY_API_KEY;
   if (!apiKey || apiKey !== apiKey.trim() || /^Bearer\s/i.test(apiKey)) {
     throw new Error("Set ALCHEMY_API_KEY to the raw key without Bearer. See README or https://alchemy.aiself.vip/api-access");
+  }
+  if (balanceOnly) {
+    const { balance } = await alchemyJson(BASE_URL, apiKey, "/api/access/balance", {},
+      data => Number.isFinite(data.balance) ? "" : "balance");
+    console.log("Read only · account balance:", balance);
+    return;
   }
   const { surfaces } = await alchemyJson(BASE_URL, apiKey, "/api/access/capabilities", {},
     data => Array.isArray(data.surfaces) ? "" : "surfaces");
@@ -55,8 +61,9 @@ async function checkAccess(product) {
 
 try {
   if (process.argv.length === 2) await offline();
+  else if (process.argv.length === 3 && process.argv[2] === "--balance") await checkAccess(undefined, true);
   else if (process.argv.length <= 4 && process.argv[2] === "--live") await checkAccess(process.argv[3]);
-  else throw new Error("Usage: node check.mjs [--live [v1|v2|v3|lab]]");
+  else throw new Error("Usage: node check.mjs [--balance | --live [v1|v2|v3|lab]]");
 } catch (error) {
   console.error(error.message);
   process.exitCode = 1;

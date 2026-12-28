@@ -26,18 +26,21 @@ def test_public_kit_matches_website_and_default_commands_are_offline(tmp_path):
 import assert from 'node:assert/strict';
 let count = 0;
 globalThis.fetch = async (url, opts) => {
-  assert.equal(process.argv[2], '--live');
-  assert.equal(String(url), 'https://alchemy.aiself.vip/api/access/capabilities');
+  const balance = process.argv[2] === '--balance';
+  assert.ok(balance || process.argv[2] === '--live');
+  assert.equal(String(url), 'https://alchemy.aiself.vip/api/access/' + (balance ? 'balance' : 'capabilities'));
   assert.equal(opts.method, 'GET');
   assert.equal(opts.redirect, 'error');
   assert.equal(opts.headers.Authorization, 'Bearer fixture-secret');
   count++;
+  if (balance) return new Response('{"balance":0}');
   return new Response('{"surfaces":["v1","v2","v3","lab"]}');
 };
-process.on('exit', () => assert.equal(count, process.argv[2] === '--live' ? 1 : 0));
+process.on('exit', () => assert.equal(count, ['--live','--balance'].includes(process.argv[2]) ? 1 : 0));
 """, encoding="utf-8")
     for args, expected in [
         (["check.mjs"], "Offline OK"), (["check.mjs", "--live"], "v1, v2, v3, lab"),
+        (["check.mjs", "--balance"], "account balance: 0"),
         (["v3.mjs"], "No request sent"), (["v2.mjs"], "No request sent"), (["v1-lab.mjs"], "No request sent"),
         *((["run.mjs", product], "Offline OK " + product) for product in ("v1", "v2", "v3", "lab")),
     ]:
@@ -49,6 +52,25 @@ process.on('exit', () => assert.equal(count, process.argv[2] === '--live' ? 1 : 
         assert expected in run.stdout and "fixture-secret" not in run.stdout + run.stderr
     assert list(tmp_path.glob("*.json")) == [tmp_path / "ALCHEMY_OPENAPI.json"]
     assert (tmp_path / "ALCHEMY_OPENAPI.json").read_bytes() == (OUTPUT.parent / "ALCHEMY_OPENAPI.json").read_bytes()
+
+
+def test_balance_command_never_turns_invalid_data_into_zero(tmp_path):
+    with zipfile.ZipFile(OUTPUT) as archive:
+        archive.extractall(tmp_path)
+    (tmp_path / "guard.mjs").write_text("""
+import assert from 'node:assert/strict';
+globalThis.fetch = async (url, options) => {
+  assert.equal(String(url), 'https://alchemy.aiself.vip/api/access/balance');
+  assert.equal(options.method, 'GET');
+  return new Response('{"balance":null,"email":"private@example.test"}');
+};
+""", encoding="utf-8")
+    run = subprocess.run(
+        ["node", "--import", "./guard.mjs", "check.mjs", "--balance"], cwd=tmp_path,
+        env={**os.environ, "ALCHEMY_API_KEY": "fixture-secret"}, capture_output=True, encoding="utf-8", timeout=15,
+    )
+    assert run.returncode != 0 and "balance" in run.stderr and not run.stdout
+    assert "fixture-secret" not in run.stderr and "private@example.test" not in run.stderr
 
 
 @pytest.fixture

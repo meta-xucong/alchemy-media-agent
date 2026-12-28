@@ -52,6 +52,18 @@ node run.mjs lab --list
 
 Use `https://alchemy.aiself.vip` and a single `Authorization: Bearer YOUR_API_KEY` header. Check `surfaces` and `user_id` from `GET /api/access/capabilities` for product access and task ownership. Keys grant no administrative rights. API counts include reads and do not measure charges.
 
+### Read the current balance
+
+After setting `ALCHEMY_API_KEY`, run `node check.mjs --balance`. You can also select **Current account balance** in the [API section](https://alchemy.aiself.vip/open-platform#api) to copy a Bash or PowerShell command.
+
+```sh
+curl -sS "https://alchemy.aiself.vip/api/access/balance" -H "Authorization: Bearer $ALCHEMY_API_KEY"
+```
+
+`GET /api/access/balance` takes no parameters, body or idempotency key. Any active V1, V2, V3 or Lab API key can read its owner's shared wallet. The request counts toward API usage, incurs no charge and never generates images.
+
+A successful response contains one numeric field, for example `{"balance":12.5}`, in the same units as the account page. A zero balance returns `{"balance":0}`. If the request fails or the amount is missing, display “Balance unavailable” and retry only this read later. The `balance_after` field in a usage record is a historical snapshot.
+
 ## 3. Use your own reference image
 
 The example accepts one PNG, JPEG or WebP, up to 8 MiB in the kit. Place it in the extracted folder or quote its path. All four products accept `--image "./reference.png" --rights` on a new task. Pass `--rights` only if authorized. Upload occurs in the paid mode below. Missing consent, mismatched IDs or unready assets stop submission. Never pass local paths, web URLs or IDs from another account or product as generation assets.

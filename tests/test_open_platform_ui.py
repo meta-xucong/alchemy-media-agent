@@ -194,6 +194,17 @@ def test_public_platform_sections_no_auth_or_generation(native, browser, width, 
         command = page.evaluate("window.__clipboardValue")
         assert "https://ui.test/api/access/capabilities" in command
         assert "$env:ALCHEMY_API_KEY" in command and "Invoke-RestMethod" in command and "POST" not in command
+        page.locator("#apiQuery").select_option("balance")
+        label = page.locator("#apiQuery option:checked")
+        expect(label).to_have_attribute("label", "Current account balance" if lang == "en" else "账户实时余额")
+        page.screenshot(path=str(EVIDENCE / f"platform-balance-{lang}-{width}.png"), full_page=True)
+        for shell, prefix in [("powershell", "Invoke-RestMethod"), ("bash", "curl")]:
+            page.locator("#apiShell").select_option(shell)
+            page.locator("#copyApiCheck").click()
+            command = page.evaluate("window.__clipboardValue")
+            assert "https://ui.test/api/access/balance" in command and "capabilities" not in command
+            assert prefix in command and "ALCHEMY_API_KEY" in command and "POST" not in command
+            assert page.evaluate("document.documentElement.scrollWidth <= innerWidth + 1")
         page.evaluate("Object.defineProperty(navigator, 'clipboard', {value:undefined})")
         page.locator("#copyApiCheck").click()
         assert page.evaluate("getSelection().toString()") == command
@@ -204,6 +215,7 @@ def test_public_platform_sections_no_auth_or_generation(native, browser, width, 
         ]
         assert all("--generate" not in cmd for cmd in page.locator("[data-section=developer] pre").all_inner_texts())
         expect(page.locator("[data-section=developer]")).to_contain_text("--resume")
+        expect(page.locator("[data-section=developer]")).to_contain_text("node check.mjs --balance")
         expect(page.locator("[data-section=developer]")).to_contain_text(
             "V2 originals directly from the main site" if lang == "en" else "V2 原图由主站直接提供"
         )

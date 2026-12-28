@@ -123,6 +123,13 @@ def test_capabilities_are_projected_by_product(native):
     assert set(caps["api"]) == set(caps["mcp"]) == {"v2"}
     assert "alchemy_v2_create_creative_run" in caps["mcp"]["v2"]
     assert "alchemy_get_workbench_run" in caps["shared_mcp"]
+    assert "alchemy_get_balance" in caps["shared_mcp"]
+    assert "GET /api/access/balance" in caps["operations"]
+    balance = json.loads(SPEC.read_text(encoding="utf-8"))["paths"]["/api/access/balance"]["get"]
+    assert balance["x-alchemy-billing"] == "none" and balance["x-alchemy-idempotency"] == "none"
+    schema = balance["responses"]["2XX"]["content"]["application/json"]["schema"]
+    assert schema["required"] == ["balance"] and schema["additionalProperties"] is False
+    assert schema["properties"]["balance"]["type"] == "number"
     assert re.fullmatch("/static/downloads/" + re.escape(SPEC.name) + r"\?v=[a-f0-9]{16}", caps["openapi"])
     assert "GET /api/v2/creative/submissions/{submission_id}" in caps["operations"]
     assert all(url.split(" ")[1].startswith(("/api/v2/","/api/access/")) for url in caps["operations"])

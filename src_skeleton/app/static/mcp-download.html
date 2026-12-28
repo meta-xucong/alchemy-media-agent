@@ -62,7 +62,7 @@
         </ol>
       </div>
       <aside class="platform-tool">
-        <h3>Alchemy API MCP 1.1.12</h3>
+        <h3>Alchemy API MCP 1.1.13</h3>
         <p>Windows · macOS · Linux<br>Python 3.10+</p>
         <button id="copyMcpInstallInstructions" class="access-button" type="button">复制给 Codex 安装</button>
         <p id="mcpInstallCopyFeedback" role="status" aria-live="polite" hidden></p>
@@ -87,10 +87,15 @@
         <ol>
           <li><strong>准备 API 密钥</strong><span><a href="/api-access">创建或管理密钥</a>。完整密钥只显示一次，请及时保存。</span></li>
           <li><strong>在服务端设置环境变量</strong><span>将密钥保存为 <code>ALCHEMY_API_KEY</code>。不要写进前端代码或安装包。</span></li>
-          <li><strong>运行只读请求</strong><span>选择终端并执行命令，查看返回的 <code>surfaces</code>，确认可用产品。此操作不会生图或扣费。</span></li>
+          <li><strong>运行只读请求</strong><span>选择查询内容和终端，复制命令到服务端执行。权限查询返回可用产品，余额查询返回密钥所属账户的当前余额。两项均不生图、不扣费。</span></li>
         </ol>
       </div>
       <aside class="platform-tool">
+        <label for="apiQuery">查询内容</label>
+        <select id="apiQuery">
+          <option value="capabilities" label="可用产品权限">GET /api/access/capabilities</option>
+          <option value="balance" label="账户实时余额">GET /api/access/balance</option>
+        </select>
         <label for="apiShell">选择终端</label>
         <select id="apiShell">
           <option value="bash">Bash / zsh · cURL</option>
@@ -123,9 +128,10 @@ node run.mjs v2
 node run.mjs v3
 node run.mjs lab</code></pre>
           </li>
-          <li><strong>准备好后再联网</strong><span>在 API 板块按终端类型设置密钥。以下命令只查权限、V2 案例或 Lab 风格，首列是要用的编号。</span>
+          <li><strong>准备好后再联网</strong><span>在 API 板块设置密钥。以下命令依次查询权限、账户余额、V2 案例和 Lab 风格。案例和风格的编号在首列。</span>
             <a href="#api">查看密钥设置方法</a>
             <pre tabindex="0"><code>node check.mjs --live
+node check.mjs --balance
 node run.mjs v2 --list
 node run.mjs lab --list</code></pre>
           </li>

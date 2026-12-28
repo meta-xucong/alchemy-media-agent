@@ -296,6 +296,11 @@ def response_content(method, product, route):
         if "/planning-operations/" in route:
             return json_content(operation)
     if product == "access":
+        if route == "balance":
+            return json_content({
+                "type": "object", "required": ["balance"], "additionalProperties": False,
+                "properties": {"balance": {"type": "number", "description": "Current account wallet balance in the same units as the Alchemy account page."}},
+            })
         if route == "capabilities":
             return json_content(record("openapi", "developer_guide", "developer_guide_en", "developer_kit",
                                        user_id=integer, operations=strings,
@@ -440,6 +445,9 @@ def operation(method, path, product, source, schemas):
         notes.append(RECOVERY[product]["resume"])
     if product == "access" and method == "POST":
         notes.append("Requires a key with a workbench product enabled. Protect the single-use ticket.")
+    if product == "access" and route == "balance":
+        notes.append("Any active product API key reads its owner's shared wallet. No user ID is needed. "
+                     "Do not treat an error as zero or use a previous balance_after receipt.")
     if product == "v2" and route.endswith("/download"):
         notes.append("Use direct=true for same-origin original bytes.")
     direct_v2 = product == "v2" and method == "POST" and route in {
@@ -466,6 +474,9 @@ def operation(method, path, product, source, schemas):
             "default": {"$ref": "#/components/responses/Failure"},
         },
     }
+    if product == "access" and route == "balance":
+        op["summary"] = "Read the current account balance"
+        op["responses"]["2XX"]["description"] = "Current balance for the authenticated key owner."
     if direct_v2:
         op["responses"]["202"] = {
             "description": "Original receipt or current snapshot. Only a terminal status proves completion.",

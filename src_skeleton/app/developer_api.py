@@ -31,6 +31,8 @@ ATTENTION = {
 _CODES = {
     "invalid_authorization": "鉴权头格式不正确。请只发送一个 Authorization: Bearer <API_KEY>。",
     "api_key_invalid": "API 密钥无效、已失效或已停用，请在密钥管理页核对。",
+    "api_key_required": "请使用账户的 Alchemy API 密钥查询余额。",
+    "balance_unavailable": "钱包未返回有效余额，请稍后重新查询。请勿将查询失败当作余额为零。",
     "api_key_route_not_allowed": "该密钥不能调用此操作，请核对产品授权、请求方法和路径。",
     "account_inactive": "密钥所属账户当前不可用。",
     "account_verification_unavailable": "暂时无法核实账户状态。",

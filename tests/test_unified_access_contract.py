@@ -4,6 +4,7 @@ import io
 import json
 import time
 import asyncio
+import pytest
 from pathlib import Path
 
 from PIL import Image
@@ -96,7 +97,7 @@ def test_gateway_and_independent_v2_bridge_share_signature_contract():
 
 def test_versioned_mcp_surface_is_additive_and_has_no_business_imports():
     expected = {
-        "alchemy_list_capabilities",
+        "alchemy_list_capabilities", "alchemy_get_balance",
         "alchemy_v1_create_session", "alchemy_v1_upload_asset", "alchemy_v1_create_image_job", "alchemy_v1_get_image_job", "alchemy_v1_list_history", "alchemy_v1_revise_image",
         "alchemy_v2_create_creative_run", "alchemy_v2_get_creative_run", "alchemy_v2_upload_asset", "alchemy_v2_create_image_job", "alchemy_v2_get_image_job", "alchemy_v2_list_history", "alchemy_v2_search_cases", "alchemy_v2_get_case",
         "alchemy_lab_list_modules", "alchemy_lab_list_styles", "alchemy_lab_search_styles", "alchemy_lab_upload_reference", "alchemy_lab_create_session", "alchemy_lab_get_session", "alchemy_lab_list_history", "alchemy_lab_update_favorites",
@@ -105,6 +106,33 @@ def test_versioned_mcp_surface_is_additive_and_has_no_business_imports():
     assert VERSIONED_TOOL_NAMES == expected
     adapter = VersionedTools.__module__
     assert adapter == "services.alchemy_codex_local_adapter.versioned_tools"
+
+
+def test_balance_tool_uses_only_the_current_key_and_returns_only_the_amount():
+    from services.alchemy_codex_local_adapter.versioned_tools import VersionedToolError
+
+    class Opener:
+        def __init__(self):
+            self.calls = []
+            self.replies = [{"balance": 0, "email": "private"}, {"balance": 5.25}, {}, {"balance": False}]
+
+        def open(self, request, timeout):
+            assert request.full_url == "https://alchemy.example/api/access/balance"
+            assert request.method == "GET" and request.data is None
+            assert request.get_header("Authorization") == "Bearer alk_live_test"
+            self.calls.append(request)
+            return io.BytesIO(json.dumps(self.replies.pop(0)).encode())
+
+    opener = Opener()
+    client = VersionedTools("https://alchemy.example", "alk_live_test", opener=opener)
+    with pytest.raises(VersionedToolError):
+        client.call("alchemy_get_balance", {"user_id": 202})
+    assert client.call("alchemy_get_balance", {}) == {"balance": 0}
+    assert client.call("alchemy_get_balance", {}) == {"balance": 5.25}
+    for _ in range(2):
+        with pytest.raises(VersionedToolError, match="balance_unavailable"):
+            client.call("alchemy_get_balance", {})
+    assert len(opener.calls) == 4
 
 
 def test_versioned_mcp_adapter_uses_existing_http_routes_without_retrying(tmp_path: Path):

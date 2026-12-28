@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 from contextlib import contextmanager
 from functools import partial
+from math import isfinite
 import re
 import sqlite3
 from time import perf_counter
@@ -246,6 +247,9 @@ def install_api_access(app, *, session_user, account_loader, admin_resolver):
                 request.state.alchemy_api_key_surfaces = surfaces
                 if not workbench_access:
                     request.state.alchemy_api_key_id = identity["id"]
+                    # Use the same verified owner snapshot, never a caller-supplied account ID.
+                    if request.url.path == "/api/access/balance":
+                        request.state.alchemy_api_balance = getattr(account, "balance", None)
                     request.state.alchemy_v2_response_mode = identity["v2_response_mode"]
                     request.state.alchemy_api_key_token = token
             except KeyAccessError as exc:
@@ -274,6 +278,15 @@ def install_api_access(app, *, session_user, account_loader, admin_resolver):
         account = await account_for(request)
         return {"user_id": account.user_id, "email": account.email,
             "is_admin": str(account.role).lower() == "admin"}
+
+    @router.get("/balance")
+    async def balance(request: Request):
+        if getattr(request.state, "alchemy_api_key_id", None) is None:
+            return _error("api_key_required", 401)
+        amount = getattr(request.state, "alchemy_api_balance", None)
+        if type(amount) not in (float, int) or not isfinite(amount):
+            return _error("balance_unavailable", 502)
+        return {"balance": amount}
 
     @router.get("/capabilities")
     async def capabilities(request: Request):

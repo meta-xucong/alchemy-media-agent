@@ -101,6 +101,36 @@ def test_original_deadline_includes_both_attempts_and_slow_reads(upstream, monke
     asyncio.run(asyncio.wait_for(exercise(), timeout=1.5))
 
 
+def test_balance_reads_wallet_without_debit_or_stale_fallback(native, upstream, monkeypatch):
+    key = create(native)["secret"]
+    monkeypatch.setattr(native.main, "load_account", bridge.load_account)
+    calls, replies = upstream
+    replies.extend([account(balance="13.025"), account(), account(balance=False),
+                    account(balance="NaN"), account(balance=0), account(202, balance=9)])
+    url = "/api/access/balance"
+    auth = {**headers(key), "Accept-Language": "en"}
+    assert native.client.get(url, headers=auth).json() == {"balance": 13.025}
+    for _ in range(3):
+        res = native.client.get(url, headers=auth)
+        assert res.status_code == 502 and "balance" not in res.json()
+        assert res.json()["diagnostic"]["code"] == "balance_unavailable"
+        assert res.headers["content-language"] == "en"
+    assert native.client.get(url, headers=auth).json() == {"balance": 0}
+    assert native.client.get(url, headers=auth).status_code == 403
+    assert [(x.method, x.url.path) for x in calls] == [("GET", "/api/veyra/internal/users/101/account")] * 6
+
+
+def test_wallet_precheck_distinguishes_unavailable_from_insufficient(upstream):
+    calls, replies = upstream
+    replies.extend([account(), account(balance=0), account(balance=1.25)])
+    with pytest.raises(bridge.VeyraAuthError, match="balance is unavailable"):
+        asyncio.run(bridge.ensure_sufficient_balance(user_id=101, amount=1.25))
+    with pytest.raises(bridge.VeyraInsufficientBalance):
+        asyncio.run(bridge.ensure_sufficient_balance(user_id=101, amount=1.25))
+    assert asyncio.run(bridge.ensure_sufficient_balance(user_id=101, amount=1.25)).balance == 1.25
+    assert [x.method for x in calls] == ["GET"] * 3
+
+
 def test_pool_does_not_share_credentials_or_cache_accounts(upstream):
     calls, replies = upstream
     replies.extend([account(), account(202), account(status="disabled")])

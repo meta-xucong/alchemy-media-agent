@@ -197,7 +197,7 @@
       evidence.task_id = options.taskId;
     }
     function fail(code, message, info = {}, result) {
-      const lookup = stage === "catalog" || path === "/api/access/capabilities";
+      const lookup = stage === "catalog" || path === "/api/access/capabilities" || path === "/api/access/balance";
       const hint = lookup ? clientText.lookup : stage.startsWith("upload") ? clientText.upload
         : method === "GET" ? clientText.read : clientText.submit;
       const d = { ...evidence, action: lookup || method === "GET" ? "retry_read" : "check_original", hint, ...info, code, message };

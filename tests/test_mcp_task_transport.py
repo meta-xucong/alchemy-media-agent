@@ -42,6 +42,21 @@ def test_legacy_sizes_recover_only_the_interrupted_get(tool, params, endpoint, r
     assert [(m,p) for m,p,_ in seq.calls] == [("GET","https://test.invalid"+endpoint)]*2
 
 
+def test_balance_disconnect_only_retries_the_same_read():
+    url = "https://test.invalid/api/access/balance"
+    for second in ({"balance": 0}, TimeoutError()):
+        opener = Sequence(IncompleteRead(b"partial"), second)
+        client = VersionedTools("https://test.invalid", "private", opener=opener)
+        if isinstance(second, dict):
+            assert client.call("alchemy_get_balance", {}) == second
+        else:
+            with pytest.raises(VersionedToolError) as err:
+                client.call("alchemy_get_balance", {})
+            info = err.value.as_dict()
+            assert info["read_attempts"] == 2 and "alchemy_get_balance" in info["instruction"]
+        assert [(m, u) for m, u, _ in opener.calls] == [("GET", url)] * 2
+
+
 @pytest.mark.parametrize("path", [
     "/v1/session-submissions/key", "/v1/sessions/s/image-submissions/key",
     "/api/v2/creative/submissions/key", "/api/v2/image/jobs/j", "/api/v2/creative/runs/r",

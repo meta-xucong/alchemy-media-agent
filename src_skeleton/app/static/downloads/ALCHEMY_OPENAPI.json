@@ -4146,6 +4146,48 @@
   },
   "openapi": "3.1.0",
   "paths": {
+    "/api/access/balance": {
+      "get": {
+        "description": "Any active product API key reads its owner's shared wallet. No user ID is needed. Do not treat an error as zero or use a previous balance_after receipt.",
+        "operationId": "access_get_balance",
+        "responses": {
+          "2XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "balance": {
+                      "description": "Current account wallet balance in the same units as the Alchemy account page.",
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "balance"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Current balance for the authenticated key owner."
+          },
+          "default": {
+            "$ref": "#/components/responses/Failure"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Read the current account balance",
+        "tags": [
+          "access"
+        ],
+        "x-alchemy-billing": "none",
+        "x-alchemy-idempotency": "none"
+      }
+    },
     "/api/access/capabilities": {
       "get": {
         "operationId": "access_get_capabilities",
@@ -12100,6 +12142,10 @@
       "en": "The API key is invalid, expired or revoked. Check it in Open Platform.",
       "zh-CN": "API 密钥无效、已失效或已停用，请在密钥管理页核对。"
     },
+    "api_key_required": {
+      "en": "Use an Alchemy API key to read the account balance.",
+      "zh-CN": "请使用账户的 Alchemy API 密钥查询余额。"
+    },
     "api_key_route_not_allowed": {
       "en": "This API key cannot perform that operation. Check the product, HTTP method and path.",
       "zh-CN": "该密钥不能调用此操作，请核对产品授权、请求方法和路径。"
@@ -12135,6 +12181,10 @@
     "bad_request": {
       "en": "Check the request format.",
       "zh-CN": "无法处理请求，请检查请求格式。"
+    },
+    "balance_unavailable": {
+      "en": "The wallet did not return a valid balance. Retry the read later. A failed query does not mean the balance is zero.",
+      "zh-CN": "钱包未返回有效余额，请稍后重新查询。请勿将查询失败当作余额为零。"
     },
     "billing_finalization_paused": {
       "en": "Payment is paused. Some images may already be available.",
@@ -12612,6 +12662,7 @@
     ],
     "shared": [
       "alchemy_generate_workbench",
+      "alchemy_get_balance",
       "alchemy_get_workbench_run",
       "alchemy_list_capabilities",
       "alchemy_open_workbench",

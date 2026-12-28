@@ -22,8 +22,9 @@
   const example = document.getElementById("apiCheck");
   const notice = document.getElementById("apiCheckStatus");
   const shell = document.getElementById("apiShell");
+  const query = document.getElementById("apiQuery");
   function renderCommand() {
-    const url = origin + "/api/access/capabilities";
+    const url = origin + (query.value === "balance" ? "/api/access/balance" : "/api/access/capabilities");
     document.getElementById("keyCommand").textContent = shell.value === "powershell"
       ? '$env:ALCHEMY_API_KEY = [System.Net.NetworkCredential]::new("", (Read-Host "Alchemy API key" -AsSecureString)).Password'
       : 'read -rs ALCHEMY_API_KEY && export ALCHEMY_API_KEY';
@@ -33,6 +34,7 @@
     notice.hidden = true;
   }
   shell.addEventListener("change", renderCommand);
+  query.addEventListener("change", renderCommand);
   renderCommand();
   document.getElementById("copyApiCheck").addEventListener("click", async () => {
     try {

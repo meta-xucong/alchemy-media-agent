@@ -59,6 +59,56 @@ def headers(token="session-a", *, write=False):
     return {"Authorization": "Bearer " + token, **({"X-Alchemy-UI": "api-access", "Origin": "https://ui.test"} if write else {})}
 
 
+@pytest.mark.parametrize("product", ["v1", "v2", "v3", "lab"])
+def test_balance_uses_one_live_owner_read_per_request(native, monkeypatch, product):
+    key = native.store.create(101, "balance", [product])["secret"]
+    calls = []
+    amounts = iter([0, 7.025])
+
+    async def account(owner):
+        calls.append(owner)
+        return SimpleNamespace(user_id=owner, status="active", email="private@example.test",
+                               role="admin", balance=next(amounts))
+
+    monkeypatch.setattr(native.main, "load_account", account)
+    for expected in (0, 7.025):
+        response = native.client.get("/api/access/balance?user_id=202", headers=headers(key))
+        assert response.status_code == 200
+        assert response.json() == {"balance": expected}
+        assert "no-store" in response.headers["cache-control"]
+    assert calls == [101, 101] and not native.calls
+    assert native.client.get("/api/access/me", headers=headers(key)).status_code == 403
+    assert native.client.post("/api/access/balance", headers=headers(key)).status_code == 403
+
+
+def test_balance_requires_an_active_account_key(native):
+    url = "/api/access/balance"
+    created = native.store.create(101, "balance", ["v2"])
+    secret, key_id = created["secret"], created["key"]["id"]
+    grant, _ = native.store.exchange_workbench_ticket(native.store.issue_workbench_ticket(key_id))
+    assert native.client.get(url).status_code == 401
+    assert native.client.get(url, headers=headers("session-b")).status_code == 401
+    assert native.client.get(url, headers=headers(grant)).status_code == 403
+    native.states[101] = "disabled"
+    assert native.client.get(url, headers=headers(secret)).status_code == 403
+    native.states[101] = "active"
+    native.store.revoke(key_id, owner_id=101, actor_id=101)
+    assert native.client.get(url, headers=headers(secret)).status_code == 401
+
+
+@pytest.mark.parametrize("invalid", [None, True, float("nan"), float("inf")])
+def test_missing_balance_is_never_reported_as_zero(native, monkeypatch, invalid):
+    async def account(owner):
+        return SimpleNamespace(user_id=owner, status="active", balance=invalid)
+
+    monkeypatch.setattr(native.main, "load_account", account)
+    key = native.store.create(101, "balance", ["lab"])["secret"]
+    res = native.client.get("/api/access/balance", headers=headers(key))
+    assert res.status_code == 502
+    assert res.json()["diagnostic"]["code"] == "balance_unavailable"
+    assert "balance" not in res.json()
+
+
 def test_native_idempotency_parameters_describe_the_supported_routes(native):
     spec = native.main.app.openapi()
     paths = spec["paths"]
@@ -741,6 +791,7 @@ def test_old_v3_key_row_does_not_gain_new_surfaces(native):
         )
     assert native.store.resolve(old_token)["surfaces"] == ["v3"]
     assert native.client.get("/api/access/capabilities", headers=headers(old_token)).json()["surfaces"] == ["v3"]
+    assert native.client.get("/api/access/balance", headers=headers(old_token)).json() == {"balance": 10}
     assert native.client.get("/api/lab/modules", headers=headers(old_token)).status_code == 403
 
 

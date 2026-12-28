@@ -6,6 +6,7 @@ import hashlib
 import hmac
 import json
 import logging
+import math
 import time
 from contextvars import ContextVar
 from dataclasses import dataclass
@@ -58,7 +59,7 @@ class VeyraAccount:
     user_id: int
     email: str = ""
     role: str = ""
-    balance: float = 0.0
+    balance: float | None = None
     status: str = ""
     concurrency: int = 0
 
@@ -206,11 +207,14 @@ async def load_account(user_id: int) -> VeyraAccount:
         raise VeyraAuthError("Unexpected account redirect.")
     data = _checked_data(response)
     try:
+        # Some account responses omit the wallet. Never claim a missing amount is zero.
+        raw = data.get("balance")
+        amount = float(raw) if type(raw) in (float, int, str) and raw != "" else None
         return VeyraAccount(
             user_id=int(data.get("user_id") or 0),
             email=str(data.get("email") or ""),
             role=str(data.get("role") or ""),
-            balance=float(data.get("balance") or 0),
+            balance=amount if amount is not None and math.isfinite(amount) else None,
             status=str(data.get("status") or ""),
             concurrency=int(data.get("concurrency") or 0),
         )
@@ -220,6 +224,8 @@ async def load_account(user_id: int) -> VeyraAccount:
 
 async def ensure_sufficient_balance(*, user_id: int, amount: float) -> VeyraAccount:
     account = await load_account(user_id)
+    if account.balance is None:
+        raise VeyraAuthError("Account balance is unavailable.")
     if float(account.balance) + 1e-9 < float(amount):
         raise VeyraInsufficientBalance("Insufficient sub2api balance.")
     return account
