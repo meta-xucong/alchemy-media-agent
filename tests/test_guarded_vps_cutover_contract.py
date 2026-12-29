@@ -450,7 +450,8 @@ def test_v1_index_prepare_and_verify_share_the_container_storage_path() -> None:
     assert "--storage-root \"$v1_media\" --verify" not in prepare
     assert prepare.count("--mount \"type=bind,src=$v1_media,dst=$v1_root_in_container") >= 2
     assert "--storage-root \"$v1_media\" --verify" not in workflow
-    assert "--storage-root /app/.media_storage --verify || fail_post active_v1_history_index_unready" in workflow
+    assert "--storage-root /app/.media_storage --verify || { echo active_v1_history_index_unready >&2; return 1; }" in workflow
+    assert "run_release_pair history check_v1_history check_v2_history || fail_post active_history_index_unready" in workflow
     post_start = workflow[workflow.index("          docker run --rm --network none", workflow.index("active_v2_runtime_guard_failed")):workflow.index("active_v1_history_index_unready")]
     assert '--mount "type=bind,src=$v1_media,dst=/app/.media_storage"' in post_start
     assert '--mount "type=bind,src=$v1_media,dst=/app/.media_storage,readonly"' not in post_start

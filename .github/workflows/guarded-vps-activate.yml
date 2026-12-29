@@ -316,8 +316,12 @@ jobs:
           }
 
           prepare_and_verify_target_indexes() {
-            local v1_root_in_container=/app/.media_storage
             target_indexes_mutated=1
+            run_release_pair indexes prepare_v1_indexes prepare_v2_indexes
+          }
+
+          prepare_v1_indexes() {
+            local v1_root_in_container=/app/.media_storage
             docker run --rm --network none \
               --mount "type=bind,src=$v1_media,dst=$v1_root_in_container" \
               --mount "type=bind,src=$candidate_release/scripts/prepare_v1_history_index.py,dst=/app/scripts/prepare_v1_history_index.py,readonly" \
@@ -335,6 +339,9 @@ jobs:
               -e MEDIA_AGENT_PERSIST_RUNTIME_SETTINGS=false \
               --entrypoint python "${candidate_image}" \
               /app/scripts/prepare_v1_history_index.py --storage-root "$v1_root_in_container" --verify || return 1
+          }
+
+          prepare_v2_indexes() {
             local v2_python="$candidate_release/custom_media_agent_2_0/.venv/bin/python"
             runuser -u alchemy -- env CODEX_AUTH_FILE=/dev/null \
               V2_DATA_DIR="$v2_data" V2_STORAGE_DIR="$v2_storage" \
@@ -437,8 +444,8 @@ jobs:
             fi
             "$v2_python" -m pip install --disable-pip-version-check --no-input --upgrade-strategy only-if-needed -r "$v2_dir/requirements.txt" >/dev/null || return 1
             "$v2_python" -m pip install --disable-pip-version-check --no-input --no-deps --force-reinstall "$release/render_bridge_primary" >/dev/null || return 1
-            "$v2_python" -m pip check >/dev/null || return 1
-            (cd "$v2_dir" && "$v2_python" -c 'import app.main; import httpx, httpcore') || return 1
+            # The manifest writer itself requires pip check, application,
+            # transport and real OCR probes. Reverify after ownership changes.
             python3 "$guard" --release "$release" --write-manifest || return 1
             if id alchemy >/dev/null 2>&1; then
               chown -R alchemy:alchemy "$v2_dir/.venv" "$v2_dir/.alchemy-v2-runtime.json" || return 1
@@ -764,6 +771,8 @@ jobs:
           verify_release_source_tree "$old_release" || stop_pre active_release_source_tree_changed
           verify_release_source_tree "$candidate_release" || stop_pre candidate_release_source_tree_changed
           bash -n "$candidate_release/scripts/vps_v1_readiness.sh" || stop_pre v1_readiness_check_unavailable
+          bash -n "$candidate_release/scripts/vps_release_tasks.sh" || stop_pre release_tasks_invalid
+          source "$candidate_release/scripts/vps_release_tasks.sh" || stop_pre release_tasks_unavailable
           verify_origin || stop_pre tw1_origin_policy_invalid
           if [ -d /etc/alchemy/resolver ]; then
             systemctl is-active --quiet alchemy-dns-cache.service || stop_pre resolver_unavailable
@@ -836,7 +845,6 @@ jobs:
           candidate_revision="$(docker image inspect "$candidate_image" --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}')"
           [ "$candidate_revision" = "$expected_sha" ] || stop_pre candidate_image_revision_mismatch
           prepare_v2_runtime_for_release "$candidate_release" "$candidate_release/ops/vps-release/v2_runtime_guard.py" || stop_pre candidate_v2_runtime_prepare_failed
-          python3 "$candidate_release/ops/vps-release/v2_runtime_guard.py" --release "$candidate_release" --verify || stop_pre candidate_v2_runtime_invalid
           v2_case_snapshots="$(v2_env_value V2_REMOTE_SNAPSHOT_DIR)" || stop_pre v2_case_snapshot_path_ambiguous
           [ -n "$v2_case_snapshots" ] || v2_case_snapshots="$candidate_release/custom_media_agent_2_0/.v2_data/remote_snapshots"
           v2_case_source="$(v2_env_value V2_GITHUB_PROVIDER_SOURCE_URI)" || stop_pre v2_case_source_ambiguous
@@ -981,32 +989,43 @@ jobs:
           [ "$(realpath "$deploy_link")" = "$candidate_release" ] || fail_post active_release_mismatch
           [ "$(git -C "$(realpath "$deploy_link")" rev-parse HEAD)" = "$expected_sha" ] || fail_post active_head_mismatch
           [ "$(read_mount /app/.env)" = "$candidate_release/src_skeleton/.env" ] || fail_post candidate_env_not_bound
-          python3 "$candidate_release/ops/vps-release/v2_runtime_guard.py" --release "$candidate_release" --verify || fail_post active_v2_runtime_guard_failed
+          check_v2_runtime() {
+            python3 "$candidate_release/ops/vps-release/v2_runtime_guard.py" --release "$candidate_release" --verify
+          }
+          check_live_v1() {
+            docker exec "$v1_container" grep -Fq 'review_withheld_face_integrity' /app/app/static/app.js || { echo desktop_face_review_marker_missing >&2; return 1; }
+            docker exec "$v1_container" grep -Fq 'review_withheld_face_integrity' /app/app/mobile_static/mobile.js || { echo mobile_face_review_marker_missing >&2; return 1; }
+            docker exec "$v1_container" python -c 'from alchemy_creative_agent_3_0.app.product_api.service import V3ProductApiService; assert V3ProductApiService._doc276_face_integrity_delivery_enabled()' || { echo face_gate_not_enabled >&2; return 1; }
+          }
+          run_release_pair runtime check_v2_runtime check_live_v1 || fail_post active_v2_runtime_guard_failed_or_live_v1_invalid
           verify_v2_unit_contract || fail_post active_v2_unit_contract_invalid
-          docker run --rm --network none \
-            --mount "type=bind,src=$v1_media,dst=/app/.media_storage" \
-            --mount "type=bind,src=$candidate_release/scripts/prepare_v1_history_index.py,dst=/app/scripts/prepare_v1_history_index.py,readonly" \
-            -e MEDIA_STORAGE_ROOT=/app/.media_storage -e PYTHONPATH=/app \
-            -e MEDIA_AGENT_PERSIST_RUNTIME_SETTINGS=false \
-            --entrypoint python "$candidate_image" \
-            /app/scripts/prepare_v1_history_index.py --storage-root /app/.media_storage --verify || fail_post active_v1_history_index_unready
-          runuser -u alchemy -- env CODEX_AUTH_FILE=/dev/null V2_DATA_DIR="$v2_data" V2_STORAGE_DIR="$v2_storage" \
-            V2_IMAGE_HISTORY_PATH="$v2_history_path" V2_TASK_QUEUE_DB_PATH="$v2_queue_db" \
-            "$candidate_release/custom_media_agent_2_0/.venv/bin/python" \
-            "$candidate_release/scripts/verify_v2_history_reads.py" \
-            --data-root "$v2_data" --history-path "$v2_history_path" || fail_post active_v2_history_index_unready
+          check_v1_history() {
+            docker run --rm --network none \
+              --mount "type=bind,src=$v1_media,dst=/app/.media_storage" \
+              --mount "type=bind,src=$candidate_release/scripts/prepare_v1_history_index.py,dst=/app/scripts/prepare_v1_history_index.py,readonly" \
+              -e MEDIA_STORAGE_ROOT=/app/.media_storage -e PYTHONPATH=/app \
+              -e MEDIA_AGENT_PERSIST_RUNTIME_SETTINGS=false \
+              --entrypoint python "$candidate_image" \
+              /app/scripts/prepare_v1_history_index.py --storage-root /app/.media_storage --verify || { echo active_v1_history_index_unready >&2; return 1; }
+          }
+          check_v2_history() {
+            runuser -u alchemy -- env CODEX_AUTH_FILE=/dev/null V2_DATA_DIR="$v2_data" V2_STORAGE_DIR="$v2_storage" \
+              V2_IMAGE_HISTORY_PATH="$v2_history_path" V2_TASK_QUEUE_DB_PATH="$v2_queue_db" \
+              "$candidate_release/custom_media_agent_2_0/.venv/bin/python" \
+              "$candidate_release/scripts/verify_v2_history_reads.py" \
+              --data-root "$v2_data" --history-path "$v2_history_path" || { echo active_v2_history_index_unready >&2; return 1; }
+          }
+          run_release_pair history check_v1_history check_v2_history || fail_post active_history_index_unready
           for unit in alchemy-v2-worker.service alchemy-v2-sync-worker.service; do
             systemctl is-active --quiet "$unit" && fail_post "${unit}_started_before_admission"
           done
-          docker exec "$v1_container" grep -Fq 'review_withheld_face_integrity' /app/app/static/app.js || fail_post desktop_face_review_marker_missing
-          docker exec "$v1_container" grep -Fq 'review_withheld_face_integrity' /app/app/mobile_static/mobile.js || fail_post mobile_face_review_marker_missing
-          docker exec "$v1_container" python -c 'from alchemy_creative_agent_3_0.app.product_api.service import V3ProductApiService; assert V3ProductApiService._doc276_face_integrity_delivery_enabled()' || fail_post face_gate_not_enabled
           # API never owns queue or remote-sync background work. These durable
           # settings remain in place after cutover and rollback; dedicated
           # consumers are admitted only after all candidate checks pass.
-          systemctl start alchemy-v2-worker.service || fail_post v2_worker_start_failed
+          start_v2_worker() { systemctl start alchemy-v2-worker.service; }
+          start_v2_sync() { systemctl start alchemy-v2-sync-worker.service; }
+          run_release_pair consumers start_v2_worker start_v2_sync || fail_post v2_consumer_start_failed
           systemctl is-active --quiet alchemy-v2-worker.service || fail_post v2_worker_not_active
-          systemctl start alchemy-v2-sync-worker.service || fail_post v2_sync_worker_start_failed
           systemctl is-active --quiet alchemy-v2-sync-worker.service || fail_post v2_sync_worker_not_active
           if [ -d /etc/alchemy/resolver ]; then
             python3 -IB "$candidate_release/ops/vps-release/dns-cache/policy.py" runtime || fail_post resolver_bindings_invalid
