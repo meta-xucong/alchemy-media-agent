@@ -73,6 +73,8 @@
       : t("请用提交任务的账号登录。只查原任务，无需输入 API 密钥。", "Sign in with the original account. No API key is needed.");
     $("lookupHint").textContent = local
       ? t("分析后自动清空输入。只复制排障所需的信息。", "Input is cleared after analysis. The report contains only diagnostic details.")
+      : p === "v1" && type === "submission"
+      ? t("保留原键中的空格。含换行或超过 3072 字节时请在后端核对原记录。", "Preserve spaces. Check the backend record for keys with line breaks or more than 3072 UTF-8 bytes.")
       : t("查询不会发起生图或扣费。已授权的后台任务仍可能继续并结算。", "This lookup cannot start generation or charge you. Authorized work can continue and settle independently.");
     button.textContent = local ? t("分析错误", "Analyze error") : t("查询原任务", "Look up task");
   }
@@ -87,6 +89,8 @@
   }
 
   const localErrors = {
+    multiline_key: ["单行输入会丢失换行。请在后端核对原键，勿重新提交。", "This input cannot preserve line breaks. Verify the original key on the backend. Do not resubmit."],
+    legacy_key_too_long: ["原键超过 3072 个 UTF-8 字节。请在后端核对原始记录，不要截短或重提。", "This key exceeds 3072 UTF-8 bytes. Check the original backend record. Do not truncate or resubmit."],
     identity_mismatch: ["回执编号不一致或缺失。已停止查询，请核对原记录。", "Missing or conflicting receipt IDs. Check the original record."],
     invalid_identifier: ["请核对原编号。提交键应为 UUID v4，V1 生图键沿用原值。", "Check the ID. Use a UUID v4 for submission keys or the original V1 image key."],
     network_error: ["未能连接到服务。", "Could not connect to the service."],
@@ -119,7 +123,7 @@
 
   function advice(info) {
     const {code, action, http_status: status, state} = info;
-    if (code === "invalid_identifier" || code === "identity_mismatch") return "";
+    if (["invalid_identifier", "identity_mismatch", "legacy_key_too_long", "multiline_key"].includes(code)) return "";
     if (code === "source_image_required")
       return t("先补充原图或明确从零创作。不要自动重提。", "Supply the original or request a new design. Do not resubmit automatically.");
     if (code === "billing_finalization_paused" || action === "check_settlement")
@@ -220,6 +224,7 @@
     const p = product.value, type = kind.value, context = parent.value.trim();
     const v1BodyKey = p === "v1" && type === "submission";
     const key = v1BodyKey ? value.value : value.value.trim();
+    if (v1BodyKey && new TextEncoder().encode(key).length > 3072) return {code: "legacy_key_too_long"};
     const isKey = type === "submission" || type.endsWith("Key");
     if ((v1BodyKey ? !key || /^\s*(alk_|awb_|awt_|sk-|bearer|token|https?:\/\/)/i.test(key) : !id(key) || (isKey && !uuid(key)))
         || (!$("parentControl").hidden && !id(context))) return {code: "invalid_identifier"};
@@ -421,6 +426,15 @@
     (kind.value === "diagnostic" ? errorInput : value).focus();
   });
   button.addEventListener("click", lookup);
+  // A single-line input would silently merge distinct historical body keys.
+  value.addEventListener("paste", event => {
+    if (product.value !== "v1" || kind.value !== "submission" ||
+        !/[\r\n]/.test(event.clipboardData?.getData("text/plain"))) return;
+    event.preventDefault();
+    clear();
+    value.value = "";
+    present({}, {product:"v1", code:"multiline_key"}, {});
+  });
   for (const input of [value, parent, errorInput]) {
     input.addEventListener("input", clear);
     if (input !== errorInput) input.addEventListener("keydown", e => {

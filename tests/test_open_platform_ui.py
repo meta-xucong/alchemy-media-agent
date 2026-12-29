@@ -278,6 +278,7 @@ def test_existing_integration_upgrade_is_local_and_bilingual(native, browser, pa
                 panel.locator("#upgradeDownload").click()
             assert saved.value.suggested_filename == f"Alchemy-API-upgrade-{lang}.txt"
             guide_text = saved.value.path().read_text(encoding="utf-8-sig")
+            assert guide_text == prompt
             assert bool(re.search(r"[\u4e00-\u9fff]", guide_text)) != en
             # The UI, saved guide and both copy methods must teach the same recovery contract.
             rendered = panel.locator("#upgradeSteps").inner_text()
@@ -286,6 +287,13 @@ def test_existing_integration_upgrade_is_local_and_bilingual(native, browser, pa
                         "轮换 API 密钥", "同账号", "不同账号", "旧订单", "指纹", "原幂等键")
             ownership = ("tenant", "customer", "duplicate mapping") if en else ("租户", "客户", "重复关联")
             for term in (*rotation, *ownership, "ownership.mjs", "authorizeOrder", "ownersOf", "bindOwner",
+                         "customer-orders.mjs", "readOrder", "downloadOrderOriginal", "sqlite-orders.mjs",
+                         "ownersOfSubmission", "bindTask", "ses_lab_", "X-Alchemy-Image-Key",
+                         "GET /v1/sessions/{session_id}/image-submissions\n", "GET /v1/image/jobs/{job_id}?read_only=true",
+                         "GET /api/v2/image/jobs/{job_id}", "image_job", "revision_run",
+                         "GET /api/v3/creative-agent/projects/{project_id}/planning-operations/{operation_id}",
+                         "GET /api/v3/creative-agent/jobs/{job_id}/export",
+                         "GET /api/lab/rare-style-explorer/sessions/{session_id}",
                          "originalCacheKey(link, outputId)",
                          "GET /v1/order-ownership", "GET /api/v2/order-ownership", "GET /api/lab/order-ownership",
                          "GET /api/v3/creative-agent/order-ownership", "proof=history", "X-Alchemy-Order-Key",

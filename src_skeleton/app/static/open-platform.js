@@ -36,17 +36,29 @@
   const recovery = [
     "V1   GET /v1/session-submissions/{uuid}",
     "     GET /v1/sessions/{session_id}/image-submissions/{key}",
+    "     GET /v1/sessions/{session_id}/image-submissions",
+    "     X-Alchemy-Image-Key: base64url(UTF-8(idempotency_key))",
+    "     GET /v1/image/jobs/{job_id}?read_only=true",
+    "     GET /v1/outputs/{output_id}/download",
     "V2   GET /api/v2/creative/submissions/{uuid}",
     "     GET /api/v2/creative/runs/{run_id}?view=compact",
-    "     GET /api/v2/outputs/{output_id}/download",
+    "     GET /api/v2/image/jobs/{job_id}",
+    "     GET /api/v2/outputs/{output_id}/download?direct=true",
     "V3   GET /api/v3/creative-agent/project-submissions/{projectKey}",
     "     GET /api/v3/creative-agent/projects/{project_id}/job-submissions/{jobKey}",
+    "     GET /api/v3/creative-agent/projects/{project_id}/planning-operations/{operation_id}",
     "     GET /api/v3/creative-agent/jobs/{job_id}?read_only=true",
+    "     GET /api/v3/creative-agent/jobs/{job_id}/export",
+    "     GET /api/v3/creative-agent/outputs/{output_id}/download",
     "Lab  GET /api/lab/rare-style-explorer/submissions/{uuid}",
+    "     GET /api/lab/rare-style-explorer/sessions/{session_id}",
+    "     GET /api/lab/outputs/{output_id}/download",
   ].join("\n");
   const copy = {
     "zh-CN": {
       title: "Alchemy 二开升级说明",
+      customers: ["按客户找回原单", "参照 customer-orders.mjs 的 readOrder 和 downloadOrderOriginal。只有后台已确认客户、账号和原始提交键时，才可查缺失的回执。参照 sqlite-orders.mjs 实现跨租户唯一检查 ownersOfSubmission 和原子补录 bindTask。只按原任务列出的输出编号下载，交付前再次核验。"],
+      keys: ["按原产品查回执", "V1 特殊键请保留首尾空格，使用下方无键路径和不带填充的 X-Alchemy-Image-Key。超过 3072 个 UTF-8 字节或含换行请在后端核对原始记录。V2 的 creative_run 和 revision_run 查 run_id，image_job 查 job_id。V3 先核对项目和规划操作。Lab 的 ses_lab_ 和 lab_ 前缀可指向同一会话。离线复测混放目录和旧编号。"],
       intro: "请检查并升级当前项目中调用 Alchemy API 的后端。网络连接按现有接入方式选择一种方案。所有方案都要落实下方密钥轮换、归属核验和断线恢复。保留业务逻辑、API 地址、密钥配置、未完成的订单、原请求和回执。不要在聊天、日志或代码中暴露密钥，不要改动线上服务。",
       kit: ["新版 Node.js 资料包（推荐）", "Node.js 18 及以上版本可用。下载并解压到新目录，对照教程，将后端入口切换到新版脚本或更新实际导入的模块。V2 用 v2.mjs，V1 和 Lab 用 v1-lab.mjs，V3 用 v3.mjs。默认启用双线路，无需设置线路变量。只下载文件不会更新现有服务。"],
       legacy: ["上一版官方连接池", "仅当旧模块已支持 ALCHEMY_INGRESS_IPS 且实际调用了 useAlchemyKeepAlive()，才可只增加下方服务端环境变量。保留原域名，配置在后端平滑重载后生效。若设置了 ALCHEMY_TRANSPORT=fetch、强制 DNS 或系统代理，请核对实际使用的请求方式和代理策略。"],
@@ -64,6 +76,8 @@
     },
     en: {
       title: "Alchemy API upgrade guide",
+      customers: ["Recover orders by customer", "Use readOrder and downloadOrderOriginal in customer-orders.mjs. Recover a missing receipt only with a trusted customer link, account and original submission key. See sqlite-orders.mjs for the cross-tenant check ownersOfSubmission and atomic bindTask. Download only outputs listed on that task. Recheck before delivery."],
+      keys: ["Choose the original receipt type", "For special V1 keys, preserve spaces and use the path without a key with the unpadded X-Alchemy-Image-Key header. Check the backend record for multiline keys or keys over 3072 UTF-8 bytes. V2 creative_run and revision_run use run_id. An image_job uses job_id. Check the V3 project and operation together. Lab accepts ses_lab_ and lab_ for the same session. Test mixed folders and legacy IDs offline."],
       intro: "Inspect and upgrade the backend that calls the Alchemy API in this project. Choose one network option for the current integration. Implement key rotation, ownership checks and recovery for every option. Preserve existing business logic, API URL, key configuration, active orders, original requests and receipts. Keep secrets out of chat, logs and code. Leave production services untouched.",
       kit: ["Current Node.js kit (recommended)", "Use Node.js 18 or later. Download and extract the kit into a new directory. Follow the guide and switch the backend entry point or update the modules it actually imports. Use v2.mjs for V2, v1-lab.mjs for V1 and Lab, and v3.mjs for V3. Failover is on by default without route variables. Downloading the files alone does not update a running service."],
       legacy: ["Previous official connection pool", "Use the server setting below only if the older module already supports ALCHEMY_INGRESS_IPS and calls useAlchemyKeepAlive(). Keep the original hostname. Changes take effect after a graceful backend reload. If ALCHEMY_TRANSPORT=fetch, DNS-only mode or an environment proxy is active, check the actual transport and proxy policy."],
@@ -93,11 +107,11 @@
     const links = [kit, guide].map(a => a.href).join("\n");
     const blocks = [
       t.kit, [...t.legacy, routes], t.custom, t.rotation, t.legacyOrders, t.bound, [...t.proof, ownership],
-      [...t.retry, recovery], t.rotationTest,
+      t.customers, t.retry, [...t.keys, recovery], t.rotationTest,
       [...t.verify, "node check.mjs\nnode check.mjs --live\nnode run.mjs v2 --resume order-v2"],
     ];
     const text = blocks.map(block => block.join("\n")).join("\n\n");
-    instructions = [t.intro, links, text, t.finish].join("\n\n");
+    instructions = [t.title, t.intro, links, text, t.finish].join("\n\n");
     steps.replaceChildren();
     for (const block of blocks) {
       block.forEach((line, i) => {
@@ -108,7 +122,7 @@
     }
     guideLink.download = "Alchemy-API-upgrade-" + lang + ".txt";
     if (guideUrl) URL.revokeObjectURL(guideUrl);
-    const file = new Blob(["\uFEFF", [t.title, links, text].join("\n\n")], {type: "text/plain;charset=utf-8"});
+    const file = new Blob(["\uFEFF", instructions], {type: "text/plain;charset=utf-8"});
     guideUrl = URL.createObjectURL(file);
     guideLink.href = guideUrl;
     resetCopy();

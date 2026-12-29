@@ -80,6 +80,17 @@ def test_task_recovery_is_passive_bound_and_sanitized(native, browser, width, la
         assert reads[0][2]["x-alchemy-image-key"] == base64.urlsafe_b64encode(old_key.encode()).decode().rstrip("=")
         assert "x-alchemy-image-key" not in reads[1][2] and old_key not in result.inner_text()
         lookup("v1", "submission", "  alk_live_secret", "invalid_identifier", {}, "ses1")
+        lookup("v1", "submission", "中"*1024 + "a", "legacy_key_too_long", {}, "ses1")
+        assert "3072" in result.inner_text()
+        assert "中" * 10 not in result.inner_text()
+        prevented = page.locator("#lookupValue").evaluate("""input => {
+            const transfer = new DataTransfer();
+            transfer.setData("text/plain", "order\\nsecret");
+            return !input.dispatchEvent(new ClipboardEvent("paste", {clipboardData:transfer,cancelable:true}));
+        }""")
+        assert prevented and not page.input_value("#lookupValue") and not reads
+        expect(result).to_contain_text("multiline_key")
+        assert "secret" not in result.inner_text()
         lookup("v2", "submission", KEY, "run1", {
             "/api/v2/creative/submissions/" + KEY: {"run_id": "run1"},
             "/api/v2/creative/runs/run1?view=compact": {"run_id": "run1", "status": "completed"},
