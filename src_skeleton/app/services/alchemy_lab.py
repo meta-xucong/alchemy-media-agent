@@ -31,6 +31,7 @@ from app.services.alchemy_lab_quality import (
     quality_summary,
     style_directions,
 )
+from app.image_identity import LAB_PROJECT_ID, LAB_SOURCE_PREFIX, is_lab_history_record
 from app.services.alchemy_lab_intent_director import (
     intent_prompt_block,
     plan_lab_intent,
@@ -64,7 +65,6 @@ MAX_GENERATION_INTERVAL_SECONDS = 60
 DEFAULT_GENERATION_INTERVAL_SECONDS = 8
 MAX_RATE_LIMIT_BACKOFF_SECONDS = 180
 TERMINAL_SESSION_STATUSES = {"completed", "partial_success", "failed"}
-LAB_PROJECT_ID = "alchemy_lab_rare_style_explorer"
 LAB_STYLE_SAMPLE_DIRECTORY = Path(__file__).resolve().parents[1] / "static" / "lab-style-samples"
 _LAB_STYLE_SAMPLE_FILENAME = re.compile(r"([A-Z][0-9]{3})-[0-9a-f]{12}\.webp")
 _LAB_LEGACY_STYLE_SAMPLES = {
@@ -72,7 +72,6 @@ _LAB_LEGACY_STYLE_SAMPLES = {
     "M002": "/static/codex-lab-copper-v1.jpg",
     "M003": "/static/codex-lab-lacquer-v1.jpg",
 }
-LAB_SOURCE_PREFIX = "alchemy_lab"
 RARE_STYLE_FEATURE_ID = "rare-style-explorer"
 
 STYLE_FAMILIES: dict[str, set[str]] = {
@@ -2245,19 +2244,6 @@ def _append_lab_history_records(job: GenerationJob, metadata: dict[str, Any], *,
                 "updated_at": job.updated_at,
             }
         )
-
-
-def is_lab_history_record(record: dict[str, Any]) -> bool:
-    source_app = str(record.get("source_app") or "")
-    if source_app == LAB_PROJECT_ID:
-        return True
-    if source_app.startswith(f"{LAB_SOURCE_PREFIX}_") or source_app.startswith(f"{LAB_SOURCE_PREFIX}:"):
-        return True
-    if str(record.get("idempotency_key") or "").startswith("lab:"):
-        return True
-    if record.get("alchemy_lab"):
-        return True
-    return False
 
 
 def _lab_history_item_from_record(record: dict[str, Any]) -> LabHistoryItem | None:

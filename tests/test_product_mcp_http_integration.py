@@ -224,7 +224,19 @@ def test_list_and_selection_keep_native_review_facts_and_exact_binding(native, m
         calls.append((p, j, payload))
         return {"job_id": j, "status": "generated", "metadata": {"selection_held": True, "hold_reason": "output_unavailable"}}
     monkeypatch.setattr(native.handlers, "post_project_job_select", select)
-    selected = native.tools.call("alchemy_select_outputs", {"project_id": project_id, "job_id": "job1", "selected_output_ids": ["held"]})
+    selection = {"project_id": project_id, "job_id": "job1", "selected_output_ids": ["held"]}
+    # A list projection alone cannot authorize a write to the underlying Job.
+    with pytest.raises(ProductToolError, match="v3_resource_not_found"):
+        native.tools.call("alchemy_select_outputs", selection)
+    assert not calls
+    projects = native.handlers.project_service.project_store
+    project = projects.get_project(project_id)
+    project.job_ids.append("job1")
+    projects.save_project(project)
+    record = SimpleNamespace(job_id="job1", request=SimpleNamespace(
+        metadata={"project_id": project_id, "veyra_user_id": 101}))
+    monkeypatch.setattr(native.service, "get_job_record", lambda jid: record if jid == "job1" else None)
+    selected = native.tools.call("alchemy_select_outputs", selection)
     assert selected["metadata"]["selection_held"] is True
     assert calls == [(project_id, "job1", {"selected_output_ids": ["held"]})]
     assert not native.pending

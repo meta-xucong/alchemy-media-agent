@@ -87,6 +87,7 @@ from app.schemas import (
     RuntimeProviderSettingsResponse,
     RetentionSettingsRequest,
     RetentionSettingsResponse,
+    Session,
 )
 from app.services.original_delivery import invalid_original, verification_requested, verified_original
 from app.services.history_projection import (
@@ -97,8 +98,8 @@ from app.services.history_projection import (
 from app.services.asset_service import complete_asset_upload, create_asset_mask, create_asset_upload, get_asset, store_asset_content, store_asset_content_bytes
 from app.services.alchemy_lab_reference_policy import LabReferencePolicyError
 from app import order_ownership as ownership
+from app.image_identity import belongs_to_session, image_product, is_bridge_record, session_product
 from app.services.alchemy_lab import (
-    LAB_PROJECT_ID,
     LAB_STYLE_SAMPLE_DIRECTORY,
     lab_store,
     ExplorationRequest,
@@ -315,8 +316,6 @@ MOBILE_STATIC_DIR = Path(__file__).resolve().parent / "mobile_static"
 IMMUTABLE_IMAGE_HEADERS = {"Cache-Control": "private, no-store"}
 APP_SHELL_HEADERS = {"Cache-Control": "no-store"}
 _shell_asset_workers = ThreadPoolExecutor(max_workers=4, thread_name_prefix="asset-version")
-V2_BRIDGE_PROJECT_ID = "alchemy_v2_bridge"
-V2_IDEMPOTENCY_PREFIX = "v2:"
 V3_VISUAL_ASSET_CATALOG_ROOT = resolve_runtime_storage_path(
     "V3_VISUAL_ASSET_CATALOG_ROOT",
     ".media_storage/v3_visual_assets",
@@ -3001,6 +3000,26 @@ async def search_rare_style_explorer_styles(body: SearchLabStylesRequest, reques
     return await search_lab_styles(body, presets)
 
 
+def _lab_media_links(item: dict, output_id: str | None) -> None:
+    # Return only paths a Lab-only credential can actually follow. The old
+    # thumbnail alias maps to Lab's public preview, never to the original.
+    if not output_id:
+        match = re.fullmatch(r"/(?:v1|api/lab)/outputs/([a-zA-Z0-9_-]+)/download", item.get("url") or "")
+        output_id = match[1] if match else None
+    if output_id and re.fullmatch(r"[a-zA-Z0-9_-]+", output_id):
+        base = f"/api/lab/outputs/{output_id}"
+        item.update(url=base+"/download", thumbnail_url=base+"/preview", preview_url=base+"/preview")
+
+
+async def _lab_result(request: Request, session) -> dict:
+    if getattr(getattr(request, "state", None), "alchemy_api_key_id", None) and getattr(session, "variants", None):
+        session = session.model_copy(deep=True)
+        for variant in session.variants:
+            if variant.asset:
+                _lab_media_links(variant.asset, variant.asset.get("output_id"))
+    return {"session": await public_exploration_session_with_bridge_status(session), "board": comparison_board(session)}
+
+
 @app.get("/api/lab/history")
 async def list_alchemy_lab_history(
     request: Request,
@@ -3011,7 +3030,7 @@ async def list_alchemy_lab_history(
 ):
     context = await _veyra_history_context(request, authorization)
     limit = min(limit, 200)
-    return await _run_sqlite_read_api_call(
+    history = await _run_sqlite_read_api_call(
         list_lab_history,
         limit=limit,
         offset=offset,
@@ -3019,6 +3038,10 @@ async def list_alchemy_lab_history(
         veyra_user_id=context.get("user_id"),
         is_admin=context.get("is_admin", False),
     )
+    if context.get("delegated"):
+        for item in history["items"]:
+            _lab_media_links(item, item.get("id"))
+    return history
 
 
 @app.post("/api/lab/uploads")
@@ -3112,7 +3135,7 @@ async def create_rare_style_explorer_session(
             detail={"code": "storage_busy", "message": "Storage is busy; retry shortly."},
             headers={"Retry-After": "1"},
         ) from exc
-    return {"session": await public_exploration_session_with_bridge_status(session), "board": comparison_board(session), "async": session.status not in {"completed", "partial_success", "failed"}}
+    return {**await _lab_result(request, session), "async": session.status not in {"completed", "partial_success", "failed"}}
 
 
 @app.get("/api/lab/order-ownership")
@@ -3133,7 +3156,7 @@ async def get_rare_style_submission(submission_id: str, request: Request, author
     session = await _run_sqlite_api_call(get_lab_submission, key, owner)
     if not session:
         raise HTTPException(status_code=404, detail={"code": "exploration_submission_not_found"})
-    return {"session": await public_exploration_session_with_bridge_status(session), "board": comparison_board(session)}
+    return await _lab_result(request, session)
 
 
 @app.get("/api/lab/rare-style-explorer/sessions/{session_id}")
@@ -3147,7 +3170,7 @@ async def get_rare_style_explorer_session(session_id: str, request: Request, aut
     )
     if not session:
         raise HTTPException(status_code=404, detail={"code": "exploration_session_not_found", "message": "Exploration session not found."})
-    return {"session": await public_exploration_session_with_bridge_status(session), "board": comparison_board(session)}
+    return await _lab_result(request, session)
 
 
 @app.post("/api/lab/rare-style-explorer/sessions/{session_id}/resume")
@@ -3189,7 +3212,7 @@ async def resume_lab_settlement(session_id: str, request: Request, authorization
     from app.services.primary_image_transport import resume_primary_job
     settled = await resume_primary_job(job.id, settlement_owner=owner)
     session = await publish_lab_settlement(session.id, current.id, settled, owner)
-    return {"session": await public_exploration_session_with_bridge_status(session), "board": comparison_board(session)}
+    return await _lab_result(request, session)
 
 
 @app.post("/api/lab/rare-style-explorer/sessions/{session_id}/cancel")
@@ -3204,7 +3227,7 @@ async def cancel_primary_lab_session(session_id: str, request: Request, authoriz
     from app.services.primary_image_transport import PrimaryFinalizationInProgress
     try:
         canceled = await cancel_primary_exploration_session(session.id)
-        return {"session": await public_exploration_session_with_bridge_status(canceled), "board": comparison_board(canceled)}
+        return await _lab_result(request, canceled)
     except PrimaryFinalizationInProgress:
         raise HTTPException(status_code=409, detail={"code": "primary_finalization_in_progress"}) from None
 
@@ -3226,7 +3249,7 @@ async def update_rare_style_explorer_favorites(
     )
     if not session:
         raise HTTPException(status_code=404, detail={"code": "exploration_session_not_found", "message": "Exploration session not found."})
-    return {"session": await public_exploration_session_with_bridge_status(session), "board": comparison_board(session)}
+    return await _lab_result(request, session)
 
 
 @app.api_route("/api/v2/{path:path}", methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"])
@@ -3298,13 +3321,18 @@ async def _require_v1_session_access(
     authorization: str = "",
     *,
     write: bool = False,
+    job=None,
 ) -> int | None:
     """Enforce session ownership independently from image-history visibility."""
-    if not settings.veyra_auth_enabled:
+    if not settings.veyra_auth_enabled and not getattr(request.state, "alchemy_api_key_id", None):
         return None
     context = await _veyra_history_context(request, authorization)
     session = repository.get_session(session_id)
-    if session is None:
+    if (session is None or session.id != session_id
+            or context.get("delegated") and (
+                session_product(session_id, session.project_id) != "v1"
+                or job is not None and not belongs_to_session(job, session, context["user_id"], "v1")
+            )):
         raise HTTPException(status_code=404, detail={"error_code": "session_not_found", "message": "Session not found."})
     session_owner_id = _positive_int_or_none(getattr(session, "veyra_user_id", None))
     user_id = _positive_int_or_none(context.get("user_id"))
@@ -3316,6 +3344,9 @@ async def _require_v1_session_access(
 
 
 async def _veyra_history_context(request: Request, authorization: str = "") -> dict:
+    if getattr(request.state, "alchemy_api_key_id", None):
+        return {"authenticated": True, "user_id": _veyra_user_id_from_request(request, authorization),
+                "is_admin": False, "delegated": True}
     if not settings.veyra_auth_enabled:
         return {"authenticated": False, "user_id": None, "is_admin": False}
     user_id = _veyra_user_id_from_request(request, authorization)
@@ -3605,6 +3636,32 @@ def _v1_history_output_exists(output_id: str) -> bool:
     return bool(records)
 
 
+def _key_can_access_output(output_id: str, owner: int, products: set[str]) -> bool:
+    from app.repositories.history_index import delegated_output_product
+
+    product = delegated_output_product(media_store, output_id, owner)
+    if product not in products:
+        return False
+    history = media_store.get_history_record(output_id, include_missing=True)
+    output = repository.get_output(output_id)
+    if history and (is_bridge_record(history) or history.get("_veyra_owner_conflict")
+                    or is_lab_history_record(history) != (product == "lab")):
+        return False
+    if output and (output.id != output_id or is_bridge_record(output.metadata)
+                   or product == "v1" and is_lab_history_record(output.metadata)):
+        return False
+    jid = output.job_id if output else (history or {}).get("job_id")
+    if history and history.get("job_id") and history["job_id"] != jid:
+        return False
+    job = repository.get_job(jid) if jid else None
+    if job is None:
+        return True  # history-only copies still require exact owner and product in the index
+    session = repository.get_session(job.session_id)
+    return (job.id == jid and any(out.id == output_id for out in job.outputs)
+            and image_product(job, session.project_id if session else None) == product
+            and (not session or belongs_to_session(job, session, owner, product)))
+
+
 def _is_lab_output_id(output_id: str) -> bool:
     record = media_store.get_history_record(output_id)
     return bool(record and is_lab_history_record(record))
@@ -3759,6 +3816,7 @@ def _delete_v1_history_output_bundle(output_id: str, *, owner_id: int | None = N
 async def _require_output_visible(
     request: Request, output_id: str, authorization: str = "", *,
     allow_legacy_public: bool = True, allow_delete_retry: bool = False,
+    product: str = "v1", legacy_lab_link: bool = False,
 ) -> dict:
     _require_literal_output_id(output_id)
     blocked = await _run_sqlite_api_call(media_store.output_publication_blocked, output_id)
@@ -3773,6 +3831,17 @@ async def _require_output_visible(
                     or (owner_id is not None and owner_id == context.get("user_id"))):
                 return {**context, "owner_id": owner_id}
         raise HTTPException(status_code=404, detail={"code": "output_not_found", "message": "Output not found."})
+    if getattr(request.state, "alchemy_api_key_id", None):
+        context = await _veyra_history_context(request, authorization)
+        allowed = {product}
+        # Older Lab clients received V1 media links. Only a key with both
+        # grants may use those aliases, and only for passive media reads.
+        if legacy_lab_link:
+            allowed.add("lab")
+        allowed.intersection_update(request.state.alchemy_api_key_surfaces)
+        if not await _run_sqlite_api_call(_key_can_access_output, output_id, context["user_id"], allowed):
+            raise HTTPException(404, detail={"code": "output_not_found", "message": "Output not found."})
+        return {**context, "owner_id": context["user_id"]}
     if not settings.veyra_auth_enabled:
         owner_id, owner_conflict = await _run_sqlite_api_call(_v1_output_owner_state, output_id)
         return {
@@ -4007,10 +4076,12 @@ def _v3_visual_asset_owner_scope(user_id: int | None) -> str:
     return f"v3_user_{user_id}" if user_id is not None else "local_default"
 
 
-def _require_submission_session(session_id: str, owner: int | None) -> None:
+def _require_submission_session(session_id: str, owner: int | None) -> Session:
     session = repository.get_session(session_id)
-    if session is None or session.veyra_user_id != owner:
+    if (session is None or session.id != session_id or session.veyra_user_id != owner
+            or session_product(session_id, session.project_id) != "v1"):
         raise HTTPException(404, detail={"code": "session_not_found"})
+    return session
 
 
 @app.get("/v1/order-ownership")
@@ -4052,10 +4123,12 @@ def v1_legacy_image_submission(
 @app.get("/v1/sessions/{session_id}/image-submissions/{key}")
 def v1_image_submission(session_id: str, key: str, request: Request, authorization: str = Header(default="")):
     owner = _veyra_user_id_from_request(request, authorization)
-    _require_submission_session(session_id, owner)
+    session = _require_submission_session(session_id, owner)
     # V1 image jobs keep the exact body key, including legacy non-UUID keys.
     job = repository.get_job_by_idempotency_key(key, session_id=session_id, owner_id=owner)
-    if job is None:
+    if (job is None or job.idempotency_key != key
+            or not belongs_to_session(job, session, owner, "v1")
+            or repository.jobs.unique_session_job_id(session_id, key) != job.id):
         raise HTTPException(404, detail={"code": "image_submission_not_found"})
     return _submission_receipt(session_id=session_id, job_id=job.id)
 
@@ -4067,7 +4140,9 @@ def create_session_endpoint(
     authorization: str = Header(default=""),
     idempotency_key: SubmissionKeyHeader = None,
 ):
-    user_id = _require_veyra_user_if_enabled(request, authorization)
+    if getattr(request.state, "alchemy_api_key_id", None) and session_product("", body.project_id) != "v1":
+        raise HTTPException(422, detail={"code": "reserved_project_id"})
+    user_id = _veyra_user_id_from_request(request, authorization)
     submission = _workbench_submission_id(idempotency_key)
     session_id = _submission_resource_id("ses_wb_", user_id, submission) if submission else None
     session = create_session(body, veyra_user_id=user_id, **({"session_id": session_id} if session_id else {}))
@@ -4196,9 +4271,15 @@ async def create_image_job_endpoint(
     return public_image_job(job)
 
 
+def _check_v1_submission_namespace(request: Request, key: str | None) -> None:
+    if getattr(request.state, "alchemy_api_key_id", None) and (key or "").startswith(("lab:", "v2:")):
+        raise HTTPException(422, detail={"code": "reserved_idempotency_prefix"})
+
+
 async def _admit_v1_image(body: CreateImageJobRequest, request: Request, background_tasks: BackgroundTasks,
                           authorization: str, user_id: int | None):
     """Both V1 entry points share admission, replay and the single background dispatch."""
+    _check_v1_submission_namespace(request, body.idempotency_key)
     prepared = await submit_image_job(
         validate_new=lambda: _require_job_assets_visible(request, body.asset_ids, body.asset_intents, authorization),
         session_id=body.session_id,
@@ -4237,10 +4318,12 @@ def _list_image_history_sync(
 
     if not veyra_context.get("authenticated") and settings.veyra_auth_enabled:
         return ImageHistoryResponse(items=[], total=0)
+    include_public = not veyra_context.get("delegated")
     records, total = read_history_page(
         media_store, surface="v1", session_id=session_id,
         owner_id=_positive_int_or_none(veyra_context.get("user_id")),
         all_owners=bool(veyra_context.get("is_admin") or not veyra_context.get("authenticated")),
+        include_legacy_public=include_public,
         limit=min(limit, 200), offset=offset, metrics=metrics, favorite=favorite,
     )
     page = [_with_veyra_history_access(ImageHistoryItem(**record), veyra_context) for record in records]
@@ -4250,7 +4333,7 @@ def _list_image_history_sync(
     elif page:
         favorite_ids = list_favorite_ids(
             veyra_user_id=_positive_int_or_none(veyra_context.get("user_id")),
-            include_legacy_public=True,
+            include_legacy_public=include_public,
             output_ids=(item.id for item in page),
             prepared_only=True,
         )
@@ -4314,9 +4397,9 @@ async def get_image_job(
     job_id: str, request: Request, authorization: str = Header(default=""), read_only: bool = False,
 ):
     job = repository.get_job(job_id)
-    if not job or job.job_type != "image":
+    if not job or job.id != job_id or job.job_type != "image":
         raise HTTPException(status_code=404, detail={"code": "job_not_found", "message": "Image job not found."})
-    await _require_v1_session_access(request, job.session_id, authorization)
+    await _require_v1_session_access(request, job.session_id, authorization, job=job)
     from app.services.primary_image_transport import KEY, overdue_bridge_task_ids, public_image_job, resume_primary_job
     # Preserve the legacy status reconciliation for a *known* remote task only.
     # A status read must never retry a frozen debit.
@@ -4331,9 +4414,9 @@ async def resume_image_settlement(job_id: str, request: Request, authorization: 
     from app.services.primary_image_transport import KEY, product_for, public_image_job, resume_primary_job
 
     job = await _run_sqlite_api_call(repository.get_job, job_id)
-    if not job or job.job_type != "image":
+    if not job or job.id != job_id or job.job_type != "image":
         raise HTTPException(404, detail={"code": "job_not_found"})
-    owner = await _require_v1_session_access(request, job.session_id, authorization, write=True)
+    owner = await _require_v1_session_access(request, job.session_id, authorization, write=True, job=job)
     if (not owner or not settlement_paused(job) or product_for(job) != "v1"
             or job.raw_response_summary[KEY]["debit"]["user_id"] != owner):
         raise HTTPException(409, detail={"code": "settlement_not_paused"})
@@ -4343,9 +4426,9 @@ async def resume_image_settlement(job_id: str, request: Request, authorization: 
 @app.post("/v1/image/jobs/{job_id}/cancel")
 async def cancel_primary_image_job(job_id: str, request: Request, authorization: str = Header(default="")):
     job = repository.get_job(job_id)
-    if not job or job.job_type != "image":
+    if not job or job.id != job_id or job.job_type != "image":
         raise HTTPException(status_code=404, detail={"code": "job_not_found", "message": "Image job not found."})
-    await _require_v1_session_access(request, job.session_id, authorization, write=True)
+    await _require_v1_session_access(request, job.session_id, authorization, write=True, job=job)
     from app.services.primary_image_transport import cancel_primary_job
     if not job.raw_response_summary.get("primary_image_transport"):
         raise HTTPException(status_code=409, detail={"code": "primary_transport_not_owned"})
@@ -4368,7 +4451,8 @@ async def revise_image_job_endpoint(
     source_job, source_output = resolve_revision_source(job_id, body.output_id)
     if not source_job or not source_output or not source_job.prompt_plan or source_output.job_id != source_job.id:
         raise HTTPException(status_code=404, detail={"code": "output_not_found", "message": "Source image output not found."})
-    await _require_v1_session_access(request, source_job.session_id, authorization, write=True)
+    await _require_v1_session_access(request, source_job.session_id, authorization, write=True, job=source_job)
+    _check_v1_submission_namespace(request, body.idempotency_key)
     prepared = await submit_revise_image_job(
         job_id,
         body,
@@ -4441,7 +4525,7 @@ def update_provider_settings(body: RuntimeProviderSettingsRequest, request: Requ
 
 @app.get("/v1/outputs/{output_id}/download")
 async def download_output(output_id: str, request: Request, authorization: str = Header(default="")):
-    await _require_output_visible(request, output_id, authorization)
+    await _require_output_visible(request, output_id, authorization, legacy_lab_link=True)
     path, output_format = await _run_sqlite_api_call(_resolve_output_file, output_id)
     if output_format in {"png", "jpg", "jpeg", "webp"} and verification_requested(request):
         return await verified_original(path)
@@ -4450,7 +4534,7 @@ async def download_output(output_id: str, request: Request, authorization: str =
 
 @app.get("/api/lab/outputs/{output_id}/{variant}", include_in_schema=False)
 async def lab_output_media(output_id: str, variant: Literal["download", "preview"], request: Request, authorization: str = Header(default="")):
-    await _require_output_visible(request, output_id, authorization, allow_legacy_public=False)
+    await _require_output_visible(request, output_id, authorization, allow_legacy_public=False, product="lab")
     if not await _run_sqlite_api_call(_is_lab_output_id, output_id):
         raise HTTPException(status_code=404, detail={"code": "lab_output_not_found"})
     headers = {"Cache-Control": "private, no-store"}
@@ -4467,7 +4551,7 @@ async def lab_output_media(output_id: str, variant: Literal["download", "preview
 
 @app.get("/v1/outputs/{output_id}/thumbnail")
 async def thumbnail_output(output_id: str, request: Request, authorization: str = Header(default="")):
-    await _require_output_visible(request, output_id, authorization)
+    await _require_output_visible(request, output_id, authorization, legacy_lab_link=True)
     thumbnail_path = await _run_sqlite_api_call(_ensure_output_thumbnail, output_id)
     if thumbnail_path == media_store.thumbnail_path(output_id):
         return FileResponse(thumbnail_path, media_type="image/jpeg", headers=IMMUTABLE_IMAGE_HEADERS)
@@ -4476,7 +4560,7 @@ async def thumbnail_output(output_id: str, request: Request, authorization: str 
 
 @app.get("/v1/outputs/{output_id}/preview")
 async def preview_output(output_id: str, request: Request, authorization: str = Header(default="")):
-    await _require_output_visible(request, output_id, authorization)
+    await _require_output_visible(request, output_id, authorization, legacy_lab_link=True)
     preview_path = await _run_sqlite_api_call(_ensure_output_preview, output_id)
     if preview_path == media_store.preview_path(output_id):
         return FileResponse(preview_path, media_type="image/webp", headers=IMMUTABLE_IMAGE_HEADERS)
@@ -5056,34 +5140,9 @@ def _parse_history_timestamp(value: str | None) -> float:
         return 0.0
 
 
-def _is_v2_bridge_job(job) -> bool:
-    if str(job.idempotency_key or "").startswith(V2_IDEMPOTENCY_PREFIX):
-        return True
-    session = repository.get_session(job.session_id) if job.session_id else None
-    return session.project_id == V2_BRIDGE_PROJECT_ID if session else False
-
-
-def _is_lab_history_job(job) -> bool:
-    if str(job.idempotency_key or "").startswith("lab:"):
-        return True
-    session = repository.get_session(job.session_id) if job.session_id else None
-    return session.project_id == LAB_PROJECT_ID if session else False
-
-
 def _is_non_v1_history_job(job) -> bool:
-    return _is_v2_bridge_job(job) or _is_lab_history_job(job)
-
-
-def _is_v2_bridge_history_record(record: dict) -> bool:
-    if record.get("source_app") == V2_BRIDGE_PROJECT_ID:
-        return True
-    if str(record.get("idempotency_key") or "").startswith(V2_IDEMPOTENCY_PREFIX):
-        return True
-    return False
-
-
-def _is_non_v1_history_record(record: dict) -> bool:
-    return _is_v2_bridge_history_record(record) or is_lab_history_record(record)
+    session = repository.get_session(job.session_id) if job.session_id else None
+    return image_product(job, session.project_id if session else None) != "v1"
 
 
 def _runtime_provider_settings_response(runtime_persistence_warning: str | None = None) -> RuntimeProviderSettingsResponse:

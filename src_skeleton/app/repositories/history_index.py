@@ -21,14 +21,16 @@ from pathlib import Path
 from typing import Any
 
 from app.services.history_projection import job_history_item, positive_owner
+from app.image_identity import (
+    LAB_PROJECT_ID as LAB_PROJECT, V2_BRIDGE_PROJECT_ID as V2_PROJECT,
+    image_product, is_bridge_record, is_lab_history_record as _lab,
+)
 
 VERSION = 2
 BATCH = 128
 REFRESH_SECONDS = 2.0
 READ_ROUNDS = 3
 GLOBAL_SCOPE = "global"
-LAB_PROJECT = "alchemy_lab_rare_style_explorer"
-V2_PROJECT = "alchemy_v2_bridge"
 
 
 class HistoryIndexUnavailable(RuntimeError):
@@ -85,17 +87,8 @@ def _epoch(value: Any) -> float:
         return 0.0
 
 
-def _lab(record: dict) -> bool:
-    source = str(record.get("source_app") or "")
-    return (source == LAB_PROJECT or source.startswith("alchemy_lab_")
-            or source.startswith("alchemy_lab:")
-            or str(record.get("idempotency_key") or "").startswith("lab:")
-            or bool(record.get("alchemy_lab")))
-
-
 def _non_v1(record: dict) -> bool:
-    return (_lab(record) or record.get("source_app") == V2_PROJECT
-            or str(record.get("idempotency_key") or "").startswith("v2:"))
+    return _lab(record) or is_bridge_record(record)
 
 
 def install_tracking(connection: sqlite3.Connection) -> None:
@@ -232,7 +225,7 @@ def _refresh_job(connection, store, job_id: str, row=None) -> None:
         project = Session.model_validate_json(session_row[0]).project_id
     else:
         project = None
-    non_v1 = str(job.idempotency_key or "").startswith(("v2:", "lab:")) or project in {V2_PROJECT, LAB_PROJECT}
+    non_v1 = image_product(job, project) != "v1"
     common_saved = False
     for position, output in enumerate(job.outputs):
         _budget_checkpoint()
@@ -633,6 +626,13 @@ def prepare_history_index(store, *, rebuild: bool = False) -> None:
         if rebuild or version is None:
             _build(connection, store)
         else:
+            # Existing v2 indexes can predate the reserved Lab session prefix.
+            # Reclassify only those old derived rows, without rewriting any jobs.
+            connection.execute("""INSERT OR IGNORE INTO v1_read_dirty
+                SELECT CASE kind WHEN 'job' THEN 'jobs' ELSE 'history' END,
+                       CASE kind WHEN 'job' THEN job_id ELSE source_key END
+                FROM v1_read_sources WHERE session_id GLOB 'ses_lab_*'
+                AND non_v1=0 AND kind IN ('job','history')""")
             _drain(connection, store, deadline=None)
             connection.execute("DELETE FROM v1_read_state WHERE state_key='maintenance_required'")
         connection.commit()
@@ -669,7 +669,7 @@ def reconcile_history_files(store) -> None:
 
 
 def _favorite_page_rows(connection, *, store, surface, scope, owner_id, all_owners,
-                        include_mock, limit, offset, output_id=None):
+                        include_mock, limit, offset, output_id=None, include_legacy_public=True):
     """SQL-only favorite intersection; O(F) scalar work, page-bounded payloads."""
     from app.services.favorites import favorite_reads_ready
 
@@ -679,13 +679,14 @@ def _favorite_page_rows(connection, *, store, surface, scope, owner_id, all_owne
     if owner_id is None:
         favorites_sql = "SELECT DISTINCT output_id FROM v1_favorites"
     else:
-        favorites_sql = ("SELECT output_id FROM v1_favorites WHERE owner_id=? UNION "
-                         "SELECT output_id FROM v1_favorites WHERE owner_id IS NULL")
+        favorites_sql = "SELECT output_id FROM v1_favorites WHERE owner_id=?"
+        if include_legacy_public:
+            favorites_sql += " UNION SELECT output_id FROM v1_favorites WHERE owner_id IS NULL"
         favorite_params.append(owner_id)
     conditions = ["w.surface=?", "w.scope=?"]
     args: list[Any] = [surface, scope]
     if not all_owners:
-        if surface == "v1" and owner_id:
+        if include_legacy_public and surface == "v1" and owner_id:
             conditions.append("w.owner_id IN (?,0)")
             args.append(owner_id)
         else:
@@ -711,11 +712,12 @@ def _favorite_page_rows(connection, *, store, surface, scope, owner_id, all_owne
 
 
 def _page_rows(connection, *, surface, scope, owner_id, all_owners, include_mock, limit, offset, output_id=None,
-               favorite=False, store=None):
+               favorite=False, store=None, include_legacy_public=True):
     if favorite:
         return _favorite_page_rows(connection, store=store, surface=surface, scope=scope,
                                    owner_id=owner_id, all_owners=all_owners, include_mock=include_mock,
-                                   limit=limit, offset=offset, output_id=output_id)
+                                   limit=limit, offset=offset, output_id=output_id,
+                                   include_legacy_public=include_legacy_public)
     clauses = "surface=? AND scope=?"
     args: list[Any] = [surface, scope]
     if output_id is not None:
@@ -724,8 +726,9 @@ def _page_rows(connection, *, surface, scope, owner_id, all_owners, include_mock
     if surface == "lab" and not include_mock:
         clauses += " AND is_mock=0"
     order = "sort_epoch DESC,job_id DESC,output_id DESC" if surface == "v1" else "sort_text DESC,sort_epoch DESC,sequence ASC"
-    owners = [-1] if all_owners else ([owner_id or 0, 0] if surface == "v1" and owner_id else [owner_id or 0])
-    owners = list(dict.fromkeys(owners))
+    owners = [-1] if all_owners else [owner_id or 0]
+    if not all_owners and include_legacy_public and surface == "v1" and owner_id:
+        owners.append(0)
     total = 0
     non_mock = int(surface == "lab" and not include_mock)
     for owner in owners:
@@ -817,13 +820,15 @@ def _check_read_ready(connection, store) -> None:
         raise HistoryIndexUnavailable("History authority import requires explicit preparation before reads.")
 
 
-def _catch_up_history_index(store) -> None:
+def _catch_up_history_index(store, *, repair_products=()) -> None:
     """Refresh a prepared projection only. This path cannot call _build/import."""
     from app.repositories.sqlite_json import connect
     connection = connect(store.root / "repository.sqlite3")
     try:
         connection.execute("BEGIN IMMEDIATE")
         _check_read_ready(connection, store)
+        if repair_products:
+            connection.executemany("INSERT OR IGNORE INTO v1_read_dirty VALUES(?,?)", repair_products)
         _drain(connection, store, deadline=time.monotonic() + REFRESH_SECONDS)
         connection.commit()
     except Exception:
@@ -859,6 +864,28 @@ def lookup_output_owner(store, output_id: str) -> tuple[int | None, bool]:
         if publication_blocked_on(connection, output_id):
             return None, True
         return _owner(connection, output_id)
+
+
+def delegated_output_product(store, output_id: str, owner: int) -> str | None:
+    """Resolve key-scoped downloads without treating an unclassified file as V1."""
+    from app.repositories.output_publication import publication_blocked_on
+    with _clean_snapshot(store) as connection:
+        if publication_blocked_on(connection, output_id) or _owner(connection, output_id) != (owner, False):
+            return None
+        # A canonical owner alone cannot grant product access. Check all indexed
+        # copies, including job-only legacy media and nested Lab ownership.
+        row = connection.execute("""
+            SELECT MAX(non_v1), MAX(is_lab), MAX(session_id GLOB 'ses_lab_*'),
+                   MAX(owner_conflict OR owner_id != ? OR lab_owner != ?),
+                   COUNT(DISTINCT NULLIF(job_id, '')), COUNT(DISTINCT NULLIF(session_id, ''))
+            FROM v1_read_sources WHERE output_id=? AND kind IN ('history','job')
+        """, (owner, owner, output_id)).fetchone()
+        non_v1, lab, wrapper, conflict, jobs, sessions = row
+        if non_v1 is None or conflict or jobs > 1 or sessions > 1:
+            return None
+        if lab:
+            return "lab"
+        return None if non_v1 or wrapper else "v1"
 
 
 def lookup_output_file(store, output_id: str) -> tuple[tuple[Path, str, str] | None, bool]:
@@ -908,7 +935,8 @@ def read_history_page(store, *, surface: str, session_id: str | None = None,
                       owner_id: int | None = None, all_owners: bool = False,
                       include_mock: bool = False, limit: int = 50, offset: int = 0,
                       metrics: HistoryReadMetrics | None = None,
-                      output_id: str | None = None, favorite: bool = False) -> tuple[list[dict], int]:
+                      output_id: str | None = None, favorite: bool = False,
+                      include_legacy_public: bool = True) -> tuple[list[dict], int]:
     """Read a complete inventory snapshot, with bounded catch-up/page repair."""
     from app.repositories.sqlite_json import connect
     token = _METRICS.set(metrics)
@@ -922,6 +950,7 @@ def read_history_page(store, *, surface: str, session_id: str | None = None,
                     connection.execute("PRAGMA temp_store=FILE")
                     connection.execute("PRAGMA cache_size=-2048")
                 repair_paths: list[str] = []
+                repair_products = set()
                 if metrics is not None:
                     connection.set_progress_handler(lambda: (_metric("sqlite_vm_steps", 100), 0)[1], 100)
                 connection.execute("BEGIN")
@@ -936,12 +965,19 @@ def read_history_page(store, *, surface: str, session_id: str | None = None,
                 rows, total = _page_rows(connection, surface=surface, scope=scope,
                                          owner_id=owner_id, all_owners=all_owners,
                                          include_mock=include_mock, limit=min(200, max(0, limit)), offset=max(0, offset), output_id=output_id,
-                                         favorite=favorite, store=store)
+                                         favorite=favorite, store=store, include_legacy_public=include_legacy_public)
                 records = []
                 for row in rows:
                     source = connection.execute("SELECT * FROM v1_read_sources WHERE kind=? AND source_key=?", (row["kind"], row["source_key"])).fetchone()
                     if source is None:
                         raise HistoryIndexUnavailable("History source index requires an explicit rebuild.")
+                    if (surface == "v1" and source["session_id"].startswith("ses_lab_")
+                            and source["kind"] in ("job", "history")):
+                        # An old index may be opened before the next maintenance
+                        # run. Repair only this page via the normal bounded drain.
+                        repair_products.add(("jobs", source["job_id"]) if source["kind"] == "job"
+                                            else ("history", source["source_key"]))
+                        continue
                     if source["kind"] != "job":
                         exists, regular = _presence(Path(source["file_path"]), store=store)
                         if not (exists if surface == "lab" else regular):
@@ -970,13 +1006,15 @@ def read_history_page(store, *, surface: str, session_id: str | None = None,
                     record["veyra_user_id"] = positive_owner(row["owner_id"])
                     records.append(record)
                 connection.commit()
-                if not repair_paths:
+                if not repair_paths and not repair_products:
                     return records, total
             finally:
                 if connection is not None:
                     connection.close()
             for path in repair_paths:
                 mark_file_changed(store, Path(path))
+            if repair_products:
+                _catch_up_history_index(store, repair_products=repair_products)
         raise HistoryIndexUnavailable("History is changing or file inventory needs reconciliation; retry or prepare the index.")
     finally:
         _METRICS.reset(token)

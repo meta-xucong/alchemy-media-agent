@@ -194,7 +194,8 @@ def test_v1_passive_read_never_reconciles(native, monkeypatch):
     from app.services import primary_image_transport as transport
     job = SimpleNamespace(id="job_a", job_type="image", session_id="s1", raw_response_summary={transport.KEY:{}})
     calls = []
-    async def allow(*args): pass
+    async def allow(*args, **kwargs):
+        assert kwargs["job"] is job
     async def resume(*args):
         calls.append("resume")
         return job

@@ -6,6 +6,7 @@ from uuid import UUID
 
 from fastapi import Header, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
+from app.image_identity import belongs_to_session
 
 OrderID = Annotated[str, Query(pattern=r"^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$")]
 OrderProof = Literal["key", "history"]
@@ -54,24 +55,18 @@ def verified(product, proof, task_id, **ids):
                         headers={"Cache-Control": "private, no-store", "Vary": "Authorization"})
 
 
-def _image(repo, owner, sid, jid):
+def _image(repo, owner, sid, jid, product):
     session = repo.get_session(sid)
     if not session or session.id != sid or session.veyra_user_id != owner:
         return None
     job = repo.get_job(jid)
-    if not job or job.id != jid or job.session_id != sid or job.job_type != "image":
+    if not job or job.id != jid or not belongs_to_session(job, session, owner, product):
         return None
-    for out in job.outputs:
-        value = out.metadata.get("veyra_user_id")
-        if out.job_id != jid or (value is not None and (type(value) is not int or value != owner)):
-            return None
     return job
 
 
 def verify_v1(repo, owner, sid, jid, key):
-    if sid.startswith("ses_lab_"):
-        return False
-    job = _image(repo, owner, sid, jid)
+    job = _image(repo, owner, sid, jid, "v1")
     if not job or job.idempotency_key != key:
         return False
     return key is None or repo.jobs.unique_session_job_id(sid, key) == jid
@@ -102,7 +97,12 @@ def verify_lab(repo, store, owner, sid, key):
             continue
         if not jid or (child and child != jid):
             return None
-        job = _image(repo, owner, "ses_" + sid, jid)
+        job = _image(repo, owner, "ses_" + sid, jid, "lab")
         if not job or (asset and asset.get("output_id") not in {o.id for o in job.outputs}):
             return None
+        if job.idempotency_key:
+            variant_id = getattr(variant, "id", None)
+            prefix = f"lab:{sid}:" + (f"{variant_id}:" if variant_id else "")
+            if not job.idempotency_key.startswith(prefix):
+                return None
     return sid

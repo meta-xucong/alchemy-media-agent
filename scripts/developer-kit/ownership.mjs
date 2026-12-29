@@ -53,7 +53,7 @@ async function prove(apiKey, row) {
     requireProof(encoded.length <= 4096);
     headers["X-Alchemy-Order-Key"] = encoded;
   }
-  // This endpoint is the only allowed read before an unbound order is verified.
+  // Never substitute a status read or latest task for the original receipt.
   const result = await alchemyJson(BASE_URL, apiKey, roots[product] + "/order-ownership?" + query,
     { headers, stage: "receipt" });
   requireProof(Object.entries(expected).every(([name, value]) => result[name] === value));
@@ -80,18 +80,34 @@ export async function authorizeOrder({ apiKey, actor, orderId, store }) {
   const account = await alchemyJson(BASE_URL, apiKey, "/api/access/capabilities");
   checkAccount(account, original);
   const link = Object.freeze(identity(original));
+  // owner can be stamped BEFORE submission. It proves the account, not the
+  // task. This passive GET is mandatory for bound orders and cache hits too.
+  const receipt = await prove(apiKey, original);
   if (original.owner == null) {
-    await prove(apiKey, original);
     requireProof(await store.bindOwner(scope, original.version, account.user_id, link) === true);
   }
   // Do not serve cached files if the row was replaced or reassigned while awaiting the network.
   const current = await load();
   requireProof(current.owner === account.user_id &&
+    (original.owner == null ? current.version > original.version : current.version === original.version) &&
     ["origin", "product", "taskId", "parentId", "operationId", "kind", "submissionKey", "proof"]
       .every(k => current[k] === original[k]));
-  return { ...link, owner: account.user_id,
+  // Stable across key rotation. Old files without a matching scope must miss.
+  const cacheScope = createHash("sha256").update(JSON.stringify([
+    "alchemy/order/1", scope.tenantId, scope.customerId, orderId, current.version,
+    link.origin, account.user_id, link.product, link.taskId, receipt.parent_id,
+    receipt.operation_id, receipt.kind, receipt.proof,
+  ])).digest("hex");
+  return Object.freeze({ ...link, owner: account.user_id, version: current.version, cacheScope,
     ...(original.parentId != null && { parentId: original.parentId }),
-    ...(original.product === "v2" && { kind: original.kind ?? "creative_run" }) };
+    ...(original.product === "v3" && { operationId: receipt.operation_id }),
+    ...(original.product === "v2" && { kind: original.kind ?? "creative_run" }) });
+}
+
+// Use an output ID selected from the verified task, never the browser's path.
+export function originalCacheKey(order, outputId) {
+  requireProof(/^[0-9a-f]{64}$/.test(order?.cacheScope) && id(outputId));
+  return "alchemy:original:" + order.cacheScope + ":" + outputId;
 }
 
 // Only for private, single-operator CLI folders. Shared services must use authorizeOrder.

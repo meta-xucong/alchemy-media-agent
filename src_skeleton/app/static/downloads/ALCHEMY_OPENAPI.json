@@ -4444,7 +4444,7 @@
     },
     "/api/lab/order-ownership": {
       "get": {
-        "description": "Read-only API key account check. Proof=key (default) requires X-Alchemy-Order-Key. Use proof=history only with a trusted original server-side order and no key. Verify tenant and customer separately. No match, ambiguity or missing evidence returns 404. Never retry with weaker evidence or resubmit. Supply the original session. The returned ID is canonical even for legacy ses_lab_ aliases.",
+        "description": "Read-only API key account check. Proof=key (default) requires X-Alchemy-Order-Key. Use proof=history only with a trusted original server-side order and no key. Verify the original receipt even on bound orders and cache hits. Verify tenant and customer separately. No match, ambiguity or missing evidence returns 404. Never retry with weaker evidence or resubmit. Supply the original session. The returned ID is canonical even for legacy ses_lab_ aliases.",
         "operationId": "lab_get_order_ownership",
         "parameters": [
           {
@@ -7381,7 +7381,7 @@
     },
     "/api/v2/order-ownership": {
       "get": {
-        "description": "Read-only API key account check. Proof=key (default) requires X-Alchemy-Order-Key. Use proof=history only with a trusted original server-side order and no key. Verify tenant and customer separately. No match, ambiguity or missing evidence returns 404. Never retry with weaker evidence or resubmit. Use the original operation kind. History only supports originally unkeyed queue entries.",
+        "description": "Read-only API key account check. Proof=key (default) requires X-Alchemy-Order-Key. Use proof=history only with a trusted original server-side order and no key. Verify the original receipt even on bound orders and cache hits. Verify tenant and customer separately. No match, ambiguity or missing evidence returns 404. Never retry with weaker evidence or resubmit. Use the original operation kind. History only supports originally unkeyed queue entries.",
         "operationId": "v2_get_order_ownership",
         "parameters": [
           {
@@ -9814,7 +9814,7 @@
     },
     "/api/v3/creative-agent/order-ownership": {
       "get": {
-        "description": "Read-only API key account check. Proof=key (default) requires X-Alchemy-Order-Key. Use proof=history only with a trusted original server-side order and no key. Verify tenant and customer separately. No match, ambiguity or missing evidence returns 404. Never retry with weaker evidence or resubmit. Supply the job and parent project. Only an original operation_id together with the job key can resolve an unassigned job ID after planning completes. History requires both IDs.",
+        "description": "Read-only API key account check. Proof=key (default) requires X-Alchemy-Order-Key. Use proof=history only with a trusted original server-side order and no key. Verify the original receipt even on bound orders and cache hits. Verify tenant and customer separately. No match, ambiguity or missing evidence returns 404. Never retry with weaker evidence or resubmit. Supply the job and parent project. Only an original operation_id together with the job key can resolve an unassigned job ID after planning completes. History requires both IDs, positive server evidence of unkeyed submission and a unique completed operation for that job.",
         "operationId": "v3_get_order_ownership",
         "parameters": [
           {
@@ -12418,7 +12418,7 @@
     },
     "/v1/order-ownership": {
       "get": {
-        "description": "Read-only API key account check. Proof=key (default) requires X-Alchemy-Order-Key. Use proof=history only with a trusted original server-side order and no key. Verify tenant and customer separately. No match, ambiguity or missing evidence returns 404. Never retry with weaker evidence or resubmit. Supply the job and parent session. Encode the exact UTF-8 body key as unpadded base64url.",
+        "description": "Read-only API key account check. Proof=key (default) requires X-Alchemy-Order-Key. Use proof=history only with a trusted original server-side order and no key. Verify the original receipt even on bound orders and cache hits. Verify tenant and customer separately. No match, ambiguity or missing evidence returns 404. Never retry with weaker evidence or resubmit. Supply the job and parent session. Encode the exact UTF-8 body key as unpadded base64url.",
         "operationId": "v1_get_order_ownership",
         "parameters": [
           {
@@ -13480,6 +13480,14 @@
     "request_validation_error": {
       "en": "Some request fields are invalid.",
       "zh-CN": "请求字段校验失败。"
+    },
+    "reserved_idempotency_prefix": {
+      "en": "V1 reserves lab: and v2: prefixes for internal jobs. Check the product on old orders. Do not resubmit under another key.",
+      "zh-CN": "V1 的 idempotency_key 不能使用 lab: 或 v2: 保留前缀。旧订单请先核对原产品，不要换键重提。"
+    },
+    "reserved_project_id": {
+      "en": "The V1 project_id cannot use a reserved Lab or legacy bridge project name.",
+      "zh-CN": "V1 的 project_id 不能使用 Lab 或旧版桥接项目的保留名称。"
     },
     "run_not_found": {
       "en": "The current account cannot find this V2 run. Check run_id.",

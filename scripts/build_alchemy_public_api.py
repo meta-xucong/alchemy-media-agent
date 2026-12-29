@@ -454,13 +454,15 @@ def operation(method, path, product, source, schemas):
     if route == "order-ownership":
         notes.append("Read-only API key account check. Proof=key (default) requires X-Alchemy-Order-Key. "
                      "Use proof=history only with a trusted original server-side order and no key. "
-                     "Verify tenant and customer separately. No match, ambiguity or missing evidence returns 404. "
+                     "Verify the original receipt even on bound orders and cache hits. Verify tenant and customer "
+                     "separately. No match, ambiguity or missing evidence returns 404. "
                      "Never retry with weaker evidence or resubmit.")
         notes.append({
             "v1": "Supply the job and parent session. Encode the exact UTF-8 body key as unpadded base64url.",
             "v2": "Use the original operation kind. History only supports originally unkeyed queue entries.",
             "v3": "Supply the job and parent project. Only an original operation_id together with the job key "
-                  "can resolve an unassigned job ID after planning completes. History requires both IDs.",
+                  "can resolve an unassigned job ID after planning completes. History requires both IDs, "
+                  "positive server evidence of unkeyed submission and a unique completed operation for that job.",
             "lab": "Supply the original session. The returned ID is canonical even for legacy ses_lab_ aliases.",
         }[product])
     if product == "v1" and route.endswith("/image-submissions"):

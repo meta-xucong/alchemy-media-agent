@@ -13,7 +13,7 @@ globalThis.setTimeout = (fn,ms) => {
   assert(ms >= 250 && ms <= 30000 && ++waits <= 8);
   queueMicrotask(fn);
 };
-const { authorizeOrder } = await import(pathToFileURL(resolve("ownership.mjs")));
+const { authorizeOrder, originalCacheKey } = await import(pathToFileURL(resolve("ownership.mjs")));
 const { BASE_URL, saveImages } = await import(pathToFileURL(resolve("v3.mjs")));
 const key = "12345678-1234-4123-a123-1234567890ab";
 const scope = { tenantId:"shop", customerId:"alice", orderId:"order-1" };
@@ -82,7 +82,13 @@ const rotated=await authorize("A2");
 assert.deepEqual(first,rotated);
 assert.equal(binds,1);
 assert.equal(row.submissionKey,key);
-assert.equal(ledger.filter(s=>s.endsWith("/order-ownership")).length,1);
+assert.equal(ledger.filter(s=>s.endsWith("/order-ownership")).length,2);
+assert.equal(first.version,6);
+assert.match(first.cacheScope,/^[0-9a-f]{64}$/);
+assert.equal(originalCacheKey(first,"out1"),originalCacheKey(rotated,"out1"));
+assert.notEqual(originalCacheKey(first,"out1"),originalCacheKey(first,"out2"));
+assert.throws(()=>originalCacheKey(first,"../../out1"));
+assert.throws(()=>originalCacheKey(initial,"out1"));
 await saveImages(BASE_URL,"A2",["/api/v2/outputs/out1/download"],"verified","v2",rotated.taskId);
 assert.deepEqual(await readFile("verified-1.png"),png);
 await assert.rejects(authorize("B"));
@@ -97,6 +103,25 @@ for (const owner of [null,73]) {
   await assert.rejects(authorize());
   assert.deepEqual([ledger.length,binds,cacheReads],[0,0,0]);
 }
+// Two different customer orders can still have exactly one claim each after
+// an importer swaps their task IDs. An account stamp is not a task receipt.
+for (const change of [{taskId:"run2"},{submissionKey:key.slice(0,-1)+"d"},{submissionKey:null}]) {
+  reset({owner:73,...change});
+  await assert.rejects(authorize());
+  assert.deepEqual([binds,cacheReads],[0,0]);
+}
+for (const changed of [{version:6},{owner:92},{taskId:"run2"},{submissionKey:null}]) {
+  reset({owner:73});
+  onCheck=()=>{row={...row,...changed};};
+  await assert.rejects(authorize());
+  assert.deepEqual([binds,cacheReads],[0,0]);
+}
+reset({owner:73,version:7});
+assert.notEqual((await authorize()).cacheScope,first.cacheScope);
+reset({owner:73});
+onCheck=()=>{claims.push({...scope,customerId:"bob"});};
+await assert.rejects(authorize());
+assert.deepEqual([binds,cacheReads],[0,0]);
 for (const change of [{customerId:null},{taskId:null},{version:null},{submissionKey:null},
   {proof:"history"},{submissionKey:key.slice(0,-1)+"d"},{origin:"https://wrong.invalid"},{owner:92}]) {
   reset(change);
@@ -130,4 +155,49 @@ reset();
 const pair=await Promise.allSettled([authorize(),authorize()]);
 assert.equal(pair.filter(r=>r.status==="fulfilled").length,1);
 assert.deepEqual([binds,cacheReads],[1,1]);
+
+// Replay a migrated shared database per product. Both rows keep their own
+// original operation key and their task numbers still have unique owners.
+for (const product of ["v1","v2","v3","lab"]) {
+  const roots={v1:"/v1",v2:"/api/v2",v3:"/api/v3/creative-agent",lab:"/api/lab"};
+  const customers = ["alice","bob"].map((customerId,i)=>({
+    ...initial, product, owner:73, customerId, taskId:product==="lab"?"ses_lab_"+i:"job_"+i,
+    submissionKey:product==="v1"?" key #"+i+" ":key.slice(0,-1)+i,
+    ...(["v1","v3"].includes(product) && {parentId:"parent"}),
+    ...(product==="v3" && {operationId:"operation_"+i}),
+  }));
+  const issued = structuredClone(customers);
+  const canonical = id=>id.replace(/^ses_lab_/,"lab_");
+  const db = {
+    load: s=>customers.find(c=>c.customerId===s.customerId),
+    ownersOf: link=>customers.filter(c=>canonical(c.taskId)===link.taskId),
+    bindOwner: ()=>assert.fail("a bound row cannot be rebound"),
+  };
+  let checks=0;
+  globalThis.fetch=async (url,opts)=>{
+    assert.equal(opts.method,"GET");
+    const u = new URL(url);
+    if (u.pathname==="/api/access/capabilities")
+      return json({user_id:opts.headers.Authorization==="Bearer B"?92:73,surfaces:[product]});
+    assert.equal(u.pathname,roots[product]+"/order-ownership");
+    checks++;
+    const q=Object.fromEntries(u.searchParams);
+    const source=issued.find(c=>canonical(c.taskId)===q.task_id);
+    const key=opts.headers["X-Alchemy-Order-Key"];
+    if (!source || q.proof!=="key" || source.operationId!==q.operation_id ||
+        source.parentId!==q.parent_id ||
+        (product==="v1"?Buffer.from(key,"base64url").toString():key)!==source.submissionKey)
+      return json({detail:{code:"order_not_verified"}},404);
+    return json({verified:true,product,...q});
+  };
+  const lookup=(actor,apiKey="A2")=>authorizeOrder({apiKey, actor, orderId:actor.orderId, store:db});
+  const old=await lookup(issued[0],"A1");
+  assert.deepEqual(await lookup(issued[0]),old);
+  assert.notEqual(originalCacheKey(old,"out"),originalCacheKey(await lookup(issued[1]),"out"));
+  await assert.rejects(lookup(issued[0],"B"));
+  assert.equal(checks,3);
+  [customers[0].taskId,customers[1].taskId]=[customers[1].taskId,customers[0].taskId];
+  for(const actor of issued) await assert.rejects(lookup(actor));
+  assert.equal(checks,5);
+}
 console.log("offline ownership OK");

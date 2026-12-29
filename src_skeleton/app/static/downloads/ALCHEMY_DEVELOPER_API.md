@@ -264,7 +264,11 @@ export async function openOrder(session, orderId, store) {
 - `ownersOf({origin, product, taskId})` 从全库查询该任务的全部原始关联，返回含 `tenantId`、`customerId`、`orderId` 的数组。统一 Lab 新旧编号。结果必须只有一项且与登录客户的原单相同。
 - `bindOwner(scope, version, owner, link)` 在同一事务中复核唯一关联、版本、租户、客户、订单和原任务。只填空的账号并递增版本，仅更新一行才返回 `true`。订单关系或原始凭据发生变化时版本必须改变。用数据库唯一约束或事务锁防并发抢单。已有绑定不得改写。
 
-成功后只在服务端使用返回的 `origin`、`product`、`taskId`、`owner` 和本次同一把密钥读取原任务。仅从原任务结果选择图片。缓存也按租户、客户和订单隔离。新订单在付费提交前保存客户关系和 `GET /api/access/capabilities` 返回的账号 `user_id`，核对 `surfaces`。
+新订单在付费提交前保存客户关系和 `GET /api/access/capabilities` 返回的账号 `user_id`，核对 `surfaces`。账号可以在任务创建前就写入。即使已经有 `owner`，每次访问也要用 `authorizeOrder` 只读核验原任务。只有原始记录能够证明业务归属，迁移时请用独立业务流水核对客户与整组凭据的对应关系。
+
+成功后只在服务端使用返回的 `origin`、`product`、`taskId`、`owner` 和同一把密钥读取原任务。仅从原任务的交付结果选择图片。用同一模块的 `originalCacheKey(link, outputId)` 读写缓存。返回的 `cacheScope` 区分租户、客户、订单、版本、账号和原任务，同账号换钥后不变。缺少这些信息的旧缓存视为未命中。异步读取完成后，在返回文件前用原登录态及 `link.version` 再核对订单未变。发生冲突或无法核验时停止交付，不得返回旧缓存。
+
+V1 密钥仅能读取本账号的 V1 历史。V1 的 `project_id` 不使用保留的 `alchemy_lab_rare_style_explorer` 或 `alchemy_v2_bridge`，`idempotency_key` 不使用 `lab:` 或 `v2:` 前缀。Lab 下载请使用 `/api/lab/outputs/{output_id}/download`。旧 V1 格式的 Lab 媒体链接只对同时授权 V1 和 Lab 的密钥兼容只读访问。旧网页的公开记录不授予 API 密钥访问权限。
 
 **只读归属核验**　以下四个入口使用原产品权限。传 `task_id` 和 `proof=key`，在 `X-Alchemy-Order-Key` 请求头放原提交键，不要把键写进 URL 或日志。
 
@@ -275,7 +279,7 @@ export async function openOrder(session, orderId, store) {
 | `/api/v3/creative-agent/order-ownership` | 任务和 `parent_id`（项目）。用创建项目任务的 UUID v4，已保存 `operation_id` 时须一并核对。私有目录的旧回执若早于任务分配，可省略 `task_id`，仅在原项目、原操作编号、原键一致且规划已完成时取回任务。禁止跟随项目最新任务。多人接入需先确认该任务只关联一笔原单。 |
 | `/api/lab/order-ownership` | 探索会话和原 UUID v4。兼容 `ses_lab_`，返回规范的 `lab_` 编号。 |
 
-只有后端有可信且唯一的原始业务关系、原操作确实没有键时，才可以在库中明确标记 `proof: "history"`，使用 `proof=history` 并省略键头。V1、V2、Lab 仅限原本无键的历史记录，V2 仅支持旧队列。V3 还必须提供原操作编号。丢失键、核验失败或超时都不能降级为此模式。
+只有后端有可信且唯一的原始业务关系、原操作确实没有键时，才可以在库中明确标记 `proof: "history"`，使用 `proof=history` 并省略键头。V1、V2、Lab 仅限原本无键的历史记录，V2 仅支持旧队列。V3 还必须提供原操作编号，且服务端须明确记录原操作未使用键，只有一个完成的操作对应这项任务。无法证明原操作是否带键的旧记录，仍可持原键核验。丢失键、核验失败或超时都不能降级为此模式。
 
 只接受 `verified: true` 且产品、证据类型和全部关联编号相符的答复。404 统一表示不能核实，不代表没有提交。权限不足、身份不明、关系冲突或查询失败时，保留原单待核，禁止返回缓存、下载、改绑或重提。
 

@@ -286,6 +286,7 @@ def test_existing_integration_upgrade_is_local_and_bilingual(native, browser, pa
                         "轮换 API 密钥", "同账号", "不同账号", "旧订单", "指纹", "原幂等键")
             ownership = ("tenant", "customer", "duplicate mapping") if en else ("租户", "客户", "重复关联")
             for term in (*rotation, *ownership, "ownership.mjs", "authorizeOrder", "ownersOf", "bindOwner",
+                         "originalCacheKey(link, outputId)",
                          "GET /v1/order-ownership", "GET /api/v2/order-ownership", "GET /api/lab/order-ownership",
                          "GET /api/v3/creative-agent/order-ownership", "proof=history", "X-Alchemy-Order-Key",
                          "GET /api/access/capabilities", "user_id", "surfaces"):

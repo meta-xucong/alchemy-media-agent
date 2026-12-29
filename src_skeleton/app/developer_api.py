@@ -47,6 +47,8 @@ _CODES = {
     "workbench_scope_required": "密钥未授权此工作台。",
     "workbench_api_key_required": "请使用工作台支持的 API 密钥。",
     "invalid_submission_id": "Idempotency-Key 必须是单个标准 UUID v4。",
+    "reserved_project_id": "V1 的 project_id 不能使用 Lab 或旧版桥接项目的保留名称。",
+    "reserved_idempotency_prefix": "V1 的 idempotency_key 不能使用 lab: 或 v2: 保留前缀。旧订单请先核对原产品，不要换键重提。",
     "idempotency_conflict": "该幂等键已用于不同的请求，请核对首次保存的请求体。",
     "image_submission_conflict": "图片任务编号已绑定不同的请求。",
     "image_submission_not_found": "该会话暂未查到原图任务。请核对 session_id 和原请求体中的 idempotency_key。",

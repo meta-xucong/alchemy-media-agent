@@ -22,6 +22,8 @@ MESSAGES = {
     "workbench_scope_required": "The key does not grant access to this workbench.",
     "workbench_api_key_required": "Open the workbench with a supported Alchemy API key.",
     "invalid_submission_id": "Idempotency-Key must contain a single canonical UUID v4.",
+    "reserved_project_id": "The V1 project_id cannot use a reserved Lab or legacy bridge project name.",
+    "reserved_idempotency_prefix": "V1 reserves lab: and v2: prefixes for internal jobs. Check the product on old orders. Do not resubmit under another key.",
     "idempotency_conflict": "This key was used with a different request. Compare the saved request bodies.",
     "image_submission_conflict": "This image submission ID belongs to a different request.",
     "exploration_submission_not_found": "No Lab receipt is visible yet. Check the original account and submission ID.",
