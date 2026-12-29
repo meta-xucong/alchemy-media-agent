@@ -236,6 +236,70 @@ def test_public_platform_sections_no_auth_or_generation(native, browser, width, 
         page.close()
 
 
+@pytest.mark.parametrize("path,width", [("/open-platform", 1280), ("/open-platform", 320), ("/mcp-download", 390)])
+def test_existing_integration_upgrade_is_local_and_bilingual(native, browser, path, width):
+    page, calls, errors = open_ui(native, browser, width=width, token="private-session-marker",
+                                  path=path + "#developer")
+    page.set_default_timeout(5000)
+    try:
+        page.set_viewport_size({"width": width, "height": 800})
+        EVIDENCE.mkdir(parents=True, exist_ok=True)
+        panel = page.locator(".platform-upgrade")
+        action = panel.locator("#copyUpgrade")
+        status = panel.locator("#upgradeStatus")
+        fallback = panel.locator("#upgradeManual")
+        guide = panel.locator("#upgradeGuide")
+        expect(guide).not_to_have_attribute("open", "")
+        expect(action).to_be_in_viewport()
+        guide.locator("summary").click()
+        for lang in ("zh-CN", "en", "zh-CN"):
+            en = lang == "en"
+            page.locator("[data-alchemy-language]").select_option(lang)
+            expect(action).to_have_accessible_name("Copy upgrade instructions for Codex" if en else "复制升级指令给 Codex")
+            expect(fallback).to_be_hidden()
+            expect(status).to_be_hidden()
+            expect(panel.locator("#upgradeSteps")).to_contain_text("Custom HTTP clients" if en else "自建请求客户端")
+            assert bool(re.search(r"[\u4e00-\u9fff]", panel.inner_text())) != en
+            assert page.evaluate("document.documentElement.scrollWidth <= innerWidth + 1")
+            assert action.evaluate("e=>e.getBoundingClientRect().height>=44 && e.scrollWidth<=e.clientWidth+1")
+            page.evaluate("Object.defineProperty(navigator, 'clipboard', {configurable:true, value:{writeText:async v=>window.__clipboardValue=v}})")
+            action.click()
+            expect(status).to_contain_text("Copied" if en else "已复制")
+            prompt = page.evaluate("window.__clipboardValue")
+            kit = page.locator("#developerKit").evaluate("e=>e.href")
+            doc = page.locator('[data-section="developer"] a[href*="ALCHEMY_DEVELOPER_API"]:visible').evaluate("e=>e.href")
+            assert (".en.md?v=" in doc) == en
+            assert [line for line in prompt.splitlines() if line.startswith("https://")] == [kit, doc]
+            assert re.search(r"alchemy-developer-kit\.zip\?v=[0-9a-f]{16}$", kit)
+            assert ("Do not generate images" if en else "不要生图") in prompt
+            assert "private-session-marker" not in prompt and "alk_live_" not in prompt and "--generate" not in prompt
+            assert bool(re.search(r"[\u4e00-\u9fff]", prompt)) != en
+            with page.expect_download() as saved:
+                panel.locator("#upgradeDownload").click()
+            assert saved.value.suggested_filename == f"Alchemy-API-upgrade-{lang}.txt"
+            guide_text = saved.value.path().read_text(encoding="utf-8-sig")
+            assert bool(re.search(r"[\u4e00-\u9fff]", guide_text)) != en
+            for term in (kit, doc, "ALCHEMY_INGRESS_IPS=45.113.1.228,140.235.39.200", "TLS SNI",
+                         "V1", "V2", "V3", "Lab", "Idempotency-Key", "node check.mjs --live",
+                         "GET /api/v2/creative/submissions/{uuid}", "500", "POST"):
+                assert term in prompt and term in guide_text
+            page.evaluate("Object.defineProperty(navigator, 'clipboard', {value: {writeText:async()=>{throw Error('blocked')}}})")
+            action.click()
+            expect(status).to_contain_text("selected" if en else "已选中")
+            expect(fallback).to_have_value(prompt)
+            assert fallback.evaluate("e=>e.readOnly && e.selectionStart===0 && e.selectionEnd===e.value.length")
+            assert page.evaluate("document.documentElement.scrollWidth <= innerWidth + 1")
+            panel.screenshot(path=str(EVIDENCE / f"upgrade-{lang}-{width}.png"))
+        page.locator(".platform-links [href='#api']").click()
+        page.locator(".platform-links [href='#developer']").click()
+        expect(fallback).to_be_hidden()
+        expect(status).to_be_hidden()
+        assert not any(url.startswith("/api/") or method != "GET" for method, url in calls)
+        assert not errors
+    finally:
+        page.close()
+
+
 @pytest.mark.parametrize("section", ["v2-template-guide", "api-retry-guide", "developer-guide"])
 def test_kit_opens_requested_example_not_just_key_management(native, browser, section):
     page, calls, errors = open_ui(native, browser, width=390, path="/open-platform#developer")

@@ -71,6 +71,53 @@
 .platform-panel h2, .platform-panel h3, .platform-tool p { margin: 0; }
 .platform-panel h2 { font-size: 22px; }
 .platform-panel h3 { font-size: 16px; }
+.platform-upgrade {
+  grid-column: 1 / -1;
+  grid-row: 1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 22px;
+  background: var(--ui-inset);
+  border: 1px solid var(--ui-edge);
+  border-radius: 14px;
+  padding: 18px 22px 10px;
+}
+.upgrade-head {
+  display: flex;
+  gap: 12px 22px;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+}
+.platform-upgrade h2 { font-size: 18px; line-height: 1.4; }
+.platform-upgrade p { margin: 4px 0 0; }
+#copyUpgrade { flex: none; max-width: 100%; }
+#copyUpgrade svg { flex: none; }
+#upgradeStatus { width: 100%; font-size: 13px; }
+#upgradeManual {
+  width: 100%;
+  min-width: 0;
+  font: inherit;
+  overflow-wrap: anywhere;
+  resize: vertical;
+  padding: 10px;
+  color: var(--ui-ink);
+  background: var(--ui-solid);
+  border: 1px solid var(--ui-edge);
+  border-radius: 8px;
+}
+#upgradeGuide { min-width: 0; }
+#upgradeGuide[open] { flex-basis: 100%; }
+#upgradeGuide summary, #upgradeDownload {
+  font-size: 13px;
+  cursor: pointer;
+  padding-block: 9px;
+  width: fit-content;
+}
+#upgradeSteps { border-top: 1px solid var(--ui-edge); padding-block: 2px; }
+#upgradeSteps h3 { font-size: 15px; margin-top: 12px; }
+#upgradeSteps code { display: block; white-space: pre-wrap; font-size: 13px; margin-top: 5px; }
 .platform-guide ol {
   list-style: none;
   margin: 22px 0 0;
@@ -184,6 +231,11 @@
   .platform-guide { display: contents; }
   .platform-guide ol { gap: 14px; margin: 0; }
   .platform-tool { grid-row: 2; }
+  [data-section="developer"] .platform-tool { grid-row: 3; }
+  .platform-upgrade { gap: 3px 16px; padding: 15px 15px 6px; }
+  .upgrade-head { flex-direction: column; align-items: start; }
+  #copyUpgrade { width: 100%; padding-inline: 10px; }
+  #upgradeGuide summary, #upgradeDownload { min-height: 44px; padding-block: 11px; }
   .platform-guide li { padding-left: 34px; }
   .platform-heading { flex-wrap: wrap; }
   .platform-heading > div { display: contents; }

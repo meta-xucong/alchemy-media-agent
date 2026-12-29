@@ -118,6 +118,38 @@
     </section>
 
     <section class="access-card platform-panel" data-section="developer" aria-labelledby="developerTitle">
+      <section class="platform-upgrade" aria-labelledby="upgradeTitle" translate="no">
+        <div class="upgrade-head">
+          <div>
+            <h2 id="upgradeTitle">
+              <span data-alchemy-lang-only="zh-CN">升级已有接入</span>
+              <span data-alchemy-lang-only="en">Upgrade your integration</span>
+            </h2>
+            <p data-alchemy-lang-only="zh-CN">让后端在主线路连接超时时自动切换到 TW1。保留现有地址、密钥和历史任务。</p>
+            <p data-alchemy-lang-only="en">Switch to TW1 automatically if the primary connection times out. Keep your API URL, key and task history.</p>
+          </div>
+          <button id="copyUpgrade" type="button" class="access-button">
+            <svg aria-hidden="true" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round">
+              <rect x="8" y="8" width="13" height="13" rx="2.5"/><path d="M15 5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2"/>
+            </svg>
+            <span data-alchemy-lang-only="zh-CN">复制升级指令给 Codex</span>
+            <span data-alchemy-lang-only="en">Copy upgrade instructions for Codex</span>
+          </button>
+        </div>
+        <p id="upgradeStatus" role="status" aria-live="polite" hidden></p>
+        <textarea id="upgradeManual" aria-labelledby="copyUpgrade" rows="6" readonly hidden></textarea>
+        <details id="upgradeGuide">
+          <summary>
+            <span data-alchemy-lang-only="zh-CN">查看升级说明</span>
+            <span data-alchemy-lang-only="en">View upgrade guide</span>
+          </summary>
+          <div id="upgradeSteps"></div>
+        </details>
+        <a id="upgradeDownload" download>
+          <span data-alchemy-lang-only="zh-CN">下载说明（TXT）</span>
+          <span data-alchemy-lang-only="en">Download guide (TXT)</span>
+        </a>
+      </section>
       <div class="platform-guide">
         <h2 id="developerTitle">把生图接入自己的应用</h2>
         <ol>
@@ -142,7 +174,7 @@ node run.mjs lab --list</code></pre>
         <p>Node.js 18+ · V1 / V2 / V3 / Lab</p>
         <p data-alchemy-lang-only="zh-CN">默认离线运行。真实接入支持指定张数和画幅，断线后自动查原任务，下载前核对图片编号。</p>
         <p data-alchemy-lang-only="en">Offline by default. Set the count and aspect ratio for new orders. The kit recovers interrupted reads and verifies image IDs before downloading.</p>
-        <a class="access-button" href="/static/downloads/alchemy-developer-kit.zip?v=__DEVELOPER_KIT_VERSION__" download>下载示例包（ZIP）</a>
+        <a id="developerKit" class="access-button" href="/static/downloads/alchemy-developer-kit.zip?v=__DEVELOPER_KIT_VERSION__" download>下载示例包（ZIP）</a>
         <a class="platform-file" id="publicSpec" href="/static/downloads/ALCHEMY_OPENAPI.json?v=__PUBLIC_SPEC_VERSION__" download><span data-alchemy-lang-only="zh-CN">下载 OpenAPI 规范（JSON）</span><span data-alchemy-lang-only="en">Download OpenAPI (JSON)</span></a>
         <a class="platform-file" data-alchemy-lang-only="zh-CN" href="/static/downloads/ALCHEMY_DEVELOPER_API.md?v=__DEVELOPER_GUIDE_VERSION__" download>下载接入教程（Markdown）</a>
         <a class="platform-file" data-alchemy-lang-only="en" href="/static/downloads/ALCHEMY_DEVELOPER_API.en.md?v=__DEVELOPER_GUIDE_EN_VERSION__" download>Download guide (Markdown)</a>
