@@ -347,6 +347,8 @@ With the built-in pool, temporarily set `ALCHEMY_NETWORK_TRACE=1` on the server.
 
 The kit checks originals from V1, V2, V3 and Lab automatically, with no extra dependencies. The server decodes the image and returns the original file unchanged. For a custom client, request the full original with the same account key. Require HTTP 200, a complete response and both headers below. Check the file bytes after HTTP decompression. Decoded pixels, Base64 and re-encoded images have different hashes.
 
+API keys enable verification automatically for PNG, JPEG and WebP. The kit also sends `X-Alchemy-Verify-Original: 1` explicitly. If either header is missing or incorrect, discard the incomplete file and retry only the original download. Never regenerate or retry payment.
+
 - `X-Alchemy-Original-Bytes` gives the file length in decimal bytes.
 - `X-Alchemy-Original-SHA256` gives the SHA-256 digest in lowercase hexadecimal.
 

@@ -1,4 +1,5 @@
 """Exercise the published key contract independently of browser or provider credentials."""
+from hashlib import sha256
 from pathlib import Path
 import json
 import re
@@ -137,16 +138,62 @@ def test_private_or_missing_routes_are_never_offered(method,path):
 
 
 def test_only_content_versioned_developer_files_are_cached_long_term():
+    from scripts.build_alchemy_developer_kit import cache_config
     nginx = (Path(__file__).resolve().parents[1] / "alchemy-media-agent.nginx.conf").read_text(encoding="utf-8")
-    rules = nginx.split("map $arg_v $alchemy_developer_cache {", 1)[1].split("\n}", 1)[0]
-    assert 'default "no-store";' in rules
-    assert '"~^[a-f0-9]{16}$" "public, max-age=2592000, immutable";' in rules
+    assert nginx == cache_config(nginx, (DOWNLOADS / "alchemy-developer-kit.zip").read_bytes())
+    rules = nginx.split("map $request_uri $alchemy_developer_cache {", 1)[1].split("\n}", 1)[0]
+    entries = {}
+    for line in rules.strip().splitlines():
+        match = re.fullmatch(r' *(default|"[^"]+") "([^"]+)";', line)
+        assert match and match[1].strip('"') not in entries
+        entries[match[1].strip('"')] = match[2]
+    default = entries.pop("default")
+    assert default == "no-store"
+    assert all(e.startswith("~^") and e.endswith("$") for e in entries)
+
+    def policy(uri):
+        return next((value for expr, value in entries.items() if re.search(expr[1:], uri)), default)
+
+    names = ("ALCHEMY_DEVELOPER_API.en.md","ALCHEMY_DEVELOPER_API.md",SPEC.name,"alchemy-developer-kit.zip")
+    assert len(entries) == len(names)
     pattern, location = next((pattern, block) for pattern, block in
         re.findall(r"location ~ (\S+) \{([^}]+)\}", nginx) if "$alchemy_developer_cache" in block)
     assert "add_header Cache-Control $alchemy_developer_cache;" in location
-    for name in ("ALCHEMY_DEVELOPER_API.en.md","ALCHEMY_DEVELOPER_API.md",SPEC.name,"alchemy-developer-kit.zip"):
-        assert re.fullmatch(pattern, "/static/downloads/" + name)
+    for directive in ("open_file_cache off;", "etag off;", "if_modified_since off;"):
+        assert directive in location
+    for name in names:
+        route = "/static/downloads/" + name
+        assert re.fullmatch(pattern, route)
+        digest = sha256((DOWNLOADS / name).read_bytes()).hexdigest()[:16]
+        assert policy(route + "?v=" + digest) == "public, max-age=2592000, immutable"
+        wrong = sha256((DOWNLOADS / names[(names.index(name)+1) % len(names)]).read_bytes()).hexdigest()[:16]
+        for args in ("", "?v=stale", "?v=1f3f0b283a1157ec", "?v="+wrong, "?v="+digest+"&v="+wrong):
+            assert policy(route + args) == "no-store"
     assert not re.fullmatch(pattern, "/static/downloads/alchemy-api-mcp-v1.zip")
+
+
+def test_original_headers_and_ownership_are_discoverable_in_every_delivery_flow():
+    spec = json.loads(SPEC.read_text(encoding="utf-8"))
+    from app.developer_contract import ROOTS
+    for product in ("v1", "v2", "v3", "lab"):
+        root = ROOTS[product]
+        flow = spec["x-alchemy-recovery"][product]
+        assert flow["ownership"]["endpoint"] == "GET " + root + "/order-ownership"
+        assert flow["ownership"]["account"] == "GET /api/access/capabilities"
+        assert flow["ownership"]["on_conflict"] == "stop_without_resubmission"
+        assert "customer" in flow["ownership"]["prerequisites"]
+        assert "X-Alchemy-Order-Key" in flow["ownership"]["evidence"]
+        assert spec["paths"][root + "/order-ownership"]["get"]["x-alchemy-billing"] == "none"
+        op = spec["paths"][root + "/outputs/{output_id}/download"]["get"]
+        verify, = [p for p in op["parameters"] if p["name"] == "X-Alchemy-Verify-Original"]
+        assert verify["in"] == "header" and not verify["required"] and verify["schema"]["enum"] == ["1"]
+        headers = op["responses"]["2XX"]["headers"]
+        assert headers["X-Alchemy-Original-Bytes"]["schema"]["minimum"] == 1
+        assert headers["X-Alchemy-Original-SHA256"]["schema"]["pattern"] == "^[0-9a-f]{64}$"
+    for name in ("ALCHEMY_DEVELOPER_API.md", "ALCHEMY_DEVELOPER_API.en.md"):
+        guide = (DOWNLOADS / name).read_text(encoding="utf-8")
+        for key in (*headers, "X-Alchemy-Verify-Original", "X-Alchemy-Order-Key", "X-Alchemy-Image-Key"):
+            assert key in guide
 
 
 def test_capabilities_are_projected_by_product(native):

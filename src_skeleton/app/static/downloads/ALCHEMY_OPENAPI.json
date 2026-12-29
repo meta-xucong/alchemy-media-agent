@@ -4546,6 +4546,7 @@
     },
     "/api/lab/outputs/{output_id}/download": {
       "get": {
+        "description": "Use only an output from the verified task. Require HTTP 200 and both integrity headers for PNG, JPEG or WebP. Compare the complete file after HTTP decompression, before decoding or re-encoding. On mismatch discard the partial file and retry only the same GET.",
         "operationId": "lab_get_outputs_output_id_download",
         "parameters": [
           {
@@ -4554,6 +4555,18 @@
             "required": true,
             "schema": {
               "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Request a verified original explicitly. Product API keys enable this automatically.",
+            "in": "header",
+            "name": "X-Alchemy-Verify-Original",
+            "required": false,
+            "schema": {
+              "enum": [
+                "1"
+              ],
               "type": "string"
             }
           }
@@ -4568,7 +4581,24 @@
                 }
               }
             },
-            "description": "Check task status and diagnostic even on HTTP success."
+            "description": "Original file bytes. Both integrity headers accompany verified image responses.",
+            "headers": {
+              "X-Alchemy-Original-Bytes": {
+                "description": "Length of the original file in bytes after HTTP decompression.",
+                "schema": {
+                  "format": "int64",
+                  "minimum": 1,
+                  "type": "integer"
+                }
+              },
+              "X-Alchemy-Original-SHA256": {
+                "description": "Lowercase hexadecimal SHA-256 digest of those same original file bytes.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{64}$",
+                  "type": "string"
+                }
+              }
+            }
           },
           "default": {
             "$ref": "#/components/responses/Failure"
@@ -7506,7 +7536,7 @@
     },
     "/api/v2/outputs/{output_id}/download": {
       "get": {
-        "description": "Use direct=true for same-origin original bytes.",
+        "description": "Use only an output from the verified task. Require HTTP 200 and both integrity headers for PNG, JPEG or WebP. Compare the complete file after HTTP decompression, before decoding or re-encoding. On mismatch discard the partial file and retry only the same GET. Use direct=true for same-origin original bytes.",
         "operationId": "v2_get_outputs_output_id_download",
         "parameters": [
           {
@@ -7527,6 +7557,18 @@
               "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$",
               "type": "string"
             }
+          },
+          {
+            "description": "Request a verified original explicitly. Product API keys enable this automatically.",
+            "in": "header",
+            "name": "X-Alchemy-Verify-Original",
+            "required": false,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -7539,7 +7581,24 @@
                 }
               }
             },
-            "description": "Check task status and diagnostic even on HTTP success."
+            "description": "Original file bytes. Both integrity headers accompany verified image responses.",
+            "headers": {
+              "X-Alchemy-Original-Bytes": {
+                "description": "Length of the original file in bytes after HTTP decompression.",
+                "schema": {
+                  "format": "int64",
+                  "minimum": 1,
+                  "type": "integer"
+                }
+              },
+              "X-Alchemy-Original-SHA256": {
+                "description": "Lowercase hexadecimal SHA-256 digest of those same original file bytes.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{64}$",
+                  "type": "string"
+                }
+              }
+            }
           },
           "default": {
             "$ref": "#/components/responses/Failure"
@@ -9958,6 +10017,7 @@
     },
     "/api/v3/creative-agent/outputs/{output_id}/download": {
       "get": {
+        "description": "Use only an output from the verified task. Require HTTP 200 and both integrity headers for PNG, JPEG or WebP. Compare the complete file after HTTP decompression, before decoding or re-encoding. On mismatch discard the partial file and retry only the same GET.",
         "operationId": "v3_get_outputs_output_id_download",
         "parameters": [
           {
@@ -9966,6 +10026,18 @@
             "required": true,
             "schema": {
               "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Request a verified original explicitly. Product API keys enable this automatically.",
+            "in": "header",
+            "name": "X-Alchemy-Verify-Original",
+            "required": false,
+            "schema": {
+              "enum": [
+                "1"
+              ],
               "type": "string"
             }
           }
@@ -9980,7 +10052,24 @@
                 }
               }
             },
-            "description": "Check task status and diagnostic even on HTTP success."
+            "description": "Original file bytes. Both integrity headers accompany verified image responses.",
+            "headers": {
+              "X-Alchemy-Original-Bytes": {
+                "description": "Length of the original file in bytes after HTTP decompression.",
+                "schema": {
+                  "format": "int64",
+                  "minimum": 1,
+                  "type": "integer"
+                }
+              },
+              "X-Alchemy-Original-SHA256": {
+                "description": "Lowercase hexadecimal SHA-256 digest of those same original file bytes.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{64}$",
+                  "type": "string"
+                }
+              }
+            }
           },
           "default": {
             "$ref": "#/components/responses/Failure"
@@ -12534,6 +12623,7 @@
     },
     "/v1/outputs/{output_id}/download": {
       "get": {
+        "description": "Use only an output from the verified task. Require HTTP 200 and both integrity headers for PNG, JPEG or WebP. Compare the complete file after HTTP decompression, before decoding or re-encoding. On mismatch discard the partial file and retry only the same GET.",
         "operationId": "v1_get_outputs_output_id_download",
         "parameters": [
           {
@@ -12542,6 +12632,18 @@
             "required": true,
             "schema": {
               "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Request a verified original explicitly. Product API keys enable this automatically.",
+            "in": "header",
+            "name": "X-Alchemy-Verify-Original",
+            "required": false,
+            "schema": {
+              "enum": [
+                "1"
+              ],
               "type": "string"
             }
           }
@@ -12556,7 +12658,24 @@
                 }
               }
             },
-            "description": "Check task status and diagnostic even on HTTP success."
+            "description": "Original file bytes. Both integrity headers accompany verified image responses.",
+            "headers": {
+              "X-Alchemy-Original-Bytes": {
+                "description": "Length of the original file in bytes after HTTP decompression.",
+                "schema": {
+                  "format": "int64",
+                  "minimum": 1,
+                  "type": "integer"
+                }
+              },
+              "X-Alchemy-Original-SHA256": {
+                "description": "Lowercase hexadecimal SHA-256 digest of those same original file bytes.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{64}$",
+                  "type": "string"
+                }
+              }
+            }
           },
           "default": {
             "$ref": "#/components/responses/Failure"
@@ -13708,6 +13827,14 @@
         "GET /api/lab/rare-style-explorer/submissions/{submission_id}",
         "GET /api/lab/rare-style-explorer/sessions/{session_id}"
       ],
+      "ownership": {
+        "account": "GET /api/access/capabilities",
+        "endpoint": "GET /api/lab/order-ownership",
+        "evidence": "Send X-Alchemy-Order-Key exactly once with proof=key. Omit the header with proof=history only for a provably unkeyed order. Never retry with weaker evidence. Match the original session, normalizing only the ses_lab_ alias to lab_.",
+        "inconclusive": "Keep the original order pending. No binding, download, cache delivery or new charge.",
+        "on_conflict": "stop_without_resubmission",
+        "prerequisites": "Check the account and product scope. On a shared service require a trusted tenant, customer and order mapping. This API verifies the account only. For a missing task ID, recover the original receipt only for an already bound account and a unique submission. Require verified=true and a unique matching task before access, binding or cached delivery."
+      },
       "resume": "Confirm the paused child in the original session. Pass its job_id exactly once. Only legacy single-image sessions may omit it. Preserve delivered variants.",
       "wait": "Respect Retry-After or diagnostic.retry_after_seconds. Back off on 429, timeout and 5xx. Retry only the original lookup. A missing receipt is not proof that a request failed."
     },
@@ -13718,6 +13845,14 @@
         "GET /v1/sessions/{session_id}/image-submissions",
         "GET /v1/image/jobs/{job_id}?read_only=true"
       ],
+      "ownership": {
+        "account": "GET /api/access/capabilities",
+        "endpoint": "GET /v1/order-ownership",
+        "evidence": "Send X-Alchemy-Order-Key exactly once with proof=key. Omit the header with proof=history only for a provably unkeyed order. Never retry with weaker evidence. Match job and parent session. Use unpadded base64url of the exact UTF-8 body key.",
+        "inconclusive": "Keep the original order pending. No binding, download, cache delivery or new charge.",
+        "on_conflict": "stop_without_resubmission",
+        "prerequisites": "Check the account and product scope. On a shared service require a trusted tenant, customer and order mapping. This API verifies the account only. For a missing task ID, recover the original receipt only for an already bound account and a unique submission. Require verified=true and a unique matching task before access, binding or cached delivery."
+      },
       "resume": "Session and image keys differ. A normal job read may reconcile the original. Resume only the same eligible job.",
       "wait": "Respect Retry-After or diagnostic.retry_after_seconds. Back off on 429, timeout and 5xx. Retry only the original lookup. A missing receipt is not proof that a request failed."
     },
@@ -13727,6 +13862,14 @@
         "GET /api/v2/image/jobs/{job_id}",
         "GET /api/v2/creative/runs/{run_id}?view=compact"
       ],
+      "ownership": {
+        "account": "GET /api/access/capabilities",
+        "endpoint": "GET /api/v2/order-ownership",
+        "evidence": "Send X-Alchemy-Order-Key exactly once with proof=key. Omit the header with proof=history only for a provably unkeyed order. Never retry with weaker evidence. Match the original kind and its run_id or standalone job_id.",
+        "inconclusive": "Keep the original order pending. No binding, download, cache delivery or new charge.",
+        "on_conflict": "stop_without_resubmission",
+        "prerequisites": "Check the account and product scope. On a shared service require a trusted tenant, customer and order mapping. This API verifies the account only. For a missing task ID, recover the original receipt only for an already bound account and a unique submission. Require verified=true and a unique matching task before access, binding or cached delivery."
+      },
       "resume": "Use the returned job_id or run_id. For paused settlement use the original job with settlement_only=true. Never regenerate to retry a download.",
       "wait": "Respect Retry-After or diagnostic.retry_after_seconds. Back off on 429, timeout and 5xx. Retry only the original lookup. A missing receipt is not proof that a request failed."
     },
@@ -13737,6 +13880,14 @@
         "GET /api/v3/creative-agent/projects/{project_id}/planning-operations/{operation_id}",
         "GET /api/v3/creative-agent/jobs/{job_id}?read_only=true"
       ],
+      "ownership": {
+        "account": "GET /api/access/capabilities",
+        "endpoint": "GET /api/v3/creative-agent/order-ownership",
+        "evidence": "Send X-Alchemy-Order-Key exactly once with proof=key. Omit the header with proof=history only for a provably unkeyed order. Never retry with weaker evidence. Match project, operation and job. Only an original operation and key may resolve a pending ID.",
+        "inconclusive": "Keep the original order pending. No binding, download, cache delivery or new charge.",
+        "on_conflict": "stop_without_resubmission",
+        "prerequisites": "Check the account and product scope. On a shared service require a trusted tenant, customer and order mapping. This API verifies the account only. For a missing task ID, recover the original receipt only for an already bound account and a unique submission. Require verified=true and a unique matching task before access, binding or cached delivery."
+      },
       "resume": "Keep the project and operation pair. A normal job or full project read can wake previously authorized generation. Do not call generate to poll.",
       "wait": "Respect Retry-After or diagnostic.retry_after_seconds. Back off on 429, timeout and 5xx. Retry only the original lookup. A missing receipt is not proof that a request failed."
     }

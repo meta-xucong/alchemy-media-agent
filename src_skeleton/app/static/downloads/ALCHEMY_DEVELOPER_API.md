@@ -347,6 +347,8 @@ await useV3(transport);
 
 V1、V2、V3 和 Lab 的原图使用同一套校验。资料包自动完成，无需安装依赖。主站解码原图后直接返回原文件。自行接入时，用同一账户的密钥请求完整原图，校验 HTTP 200、完整响应和以下两个响应头。计算对象为去除 HTTP 传输压缩后的原文件字节，不要对像素、Base64 或重新编码的图片计算摘要。
 
+使用 API 密钥下载 PNG、JPEG 和 WebP 原图会自动开启校验。资料包还会显式发送 `X-Alchemy-Verify-Original: 1`。任一响应头缺失或校验不符时，丢弃不完整文件，只重试原图下载，不重新生图或扣费。
+
 - `X-Alchemy-Original-Bytes` 是原文件的十进制字节数。
 - `X-Alchemy-Original-SHA256` 是原文件 SHA-256 的小写十六进制值。
 

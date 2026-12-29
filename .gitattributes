@@ -1,5 +1,6 @@
 *.sh text eol=lf
 ops/vps-release/dns-cache/* text eol=lf
 src_skeleton/app/static/downloads/ALCHEMY_OPENAPI.json text eol=lf
+src_skeleton/app/static/downloads/ALCHEMY_DEVELOPER_API*.md text eol=lf
 src_skeleton/.media_storage export-ignore
 src_skeleton/.media_storage/** export-ignore

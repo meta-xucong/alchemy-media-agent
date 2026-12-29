@@ -1,4 +1,5 @@
-"""Rebuild the public Node kit from the exact website examples. Requires Node 18+."""
+"""Rebuild the public Node kit and its Nginx cache allowlist. Requires Node 18+."""
+from hashlib import sha256
 from io import BytesIO
 import json
 from pathlib import Path
@@ -9,6 +10,7 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[1]
 DOWNLOADS = ROOT / "src_skeleton/app/static/downloads"
 OUTPUT = DOWNLOADS / "alchemy-developer-kit.zip"
+NGINX = ROOT / "alchemy-media-agent.nginx.conf"
 V2_DATA = ROOT / "custom_media_agent_2_0/provider_data"
 EXTRACT = """
 import { guideSource, apiGenerationExample } from "./scripts/developer_api_examples.mjs";
@@ -57,5 +59,28 @@ def build():
     return buf.getvalue()
 
 
+def cache_config(source, kit):
+    # Match the full request, including exactly one version. Short anchored
+    # regexes avoid changing map_hash_bucket_size for the longer guide URLs.
+    start = "map $request_uri $alchemy_developer_cache {"
+    if source.count(start) != 1:
+        raise ValueError("Expected one developer download cache map")
+    before, block = source.split(start)
+    _, after = block.split("\n}", 1)
+    rules = ['    default "no-store";']
+    files = ("ALCHEMY_DEVELOPER_API.md", "ALCHEMY_DEVELOPER_API.en.md", "ALCHEMY_OPENAPI.json", OUTPUT.name)
+    for name in files:
+        data = kit if name == OUTPUT.name else (DOWNLOADS / name).read_bytes()
+        digest = sha256(data).hexdigest()[:16]
+        path = name.replace(".", "[.]")
+        rules.append(f'    "~^/static/downloads/{path}[?]v={digest}$" "public, max-age=2592000, immutable";')
+    return before + start + "\n" + "\n".join(rules) + "\n}" + after
+
+
 if __name__ == "__main__":
-    OUTPUT.write_bytes(build())
+    kit = build()
+    current = NGINX.read_text(encoding="utf-8")
+    updated = cache_config(current, kit)
+    OUTPUT.write_bytes(kit)
+    if current != updated:
+        NGINX.write_bytes(updated.encode("utf-8"))

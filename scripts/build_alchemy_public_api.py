@@ -125,6 +125,36 @@ RECOVERY = {
         "resume": "Confirm the paused child in the original session. Pass its job_id exactly once. Only legacy single-image sessions may omit it. Preserve delivered variants.",
     },
 }
+
+
+def recovery_index(product):
+    """Order checks precede access to an existing task, including cached downloads."""
+    return {
+        **RECOVERY[product], "wait": WAIT,
+        "ownership": {
+            "account": "GET /api/access/capabilities",
+            "endpoint": f"GET {ROOTS[product]}/order-ownership",
+            "prerequisites": (
+                "Check the account and product scope. On a shared service require a trusted tenant, "
+                "customer and order mapping. This API verifies the account only. For a missing task ID, "
+                "recover the original receipt only for an already bound account and a unique submission. "
+                "Require verified=true and a unique matching task before access, binding or cached delivery."
+            ),
+            "evidence": (
+                "Send X-Alchemy-Order-Key exactly once with proof=key. Omit the header with proof=history "
+                "only for a provably unkeyed order. Never retry with weaker evidence. "
+            ) + {
+                "v1": "Match job and parent session. Use unpadded base64url of the exact UTF-8 body key.",
+                "v2": "Match the original kind and its run_id or standalone job_id.",
+                "v3": "Match project, operation and job. Only an original operation and key may resolve a pending ID.",
+                "lab": "Match the original session, normalizing only the ses_lab_ alias to lab_.",
+            }[product],
+            "on_conflict": "stop_without_resubmission",
+            "inconclusive": "Keep the original order pending. No binding, download, cache delivery or new charge.",
+        },
+    }
+
+
 V3_BODIES = {
     "projects": "CreateProjectRequest",
     "projects/{project_id}/jobs": "CreateProjectJobRequest",
@@ -444,6 +474,13 @@ def operation(method, path, product, source, schemas):
     for name in re.findall(r"{(\w+)}", path):
         params.append({"name": name, "in": "path", "required": True,
                        "schema": {"type": "string", "pattern": "^" + PARAMETERS.get(name, ID) + "$"}})
+    original = method == "GET" and route == "outputs/{output_id}/download"
+    if original:
+        params.append({
+            "name": "X-Alchemy-Verify-Original", "in": "header", "required": False,
+            "schema": {"type": "string", "enum": ["1"]},
+            "description": "Request a verified original explicitly. Product API keys enable this automatically.",
+        })
     location = "none"
     if any(p["name"] == "Idempotency-Key" for p in params):
         location = "header.Idempotency-Key"
@@ -487,6 +524,10 @@ def operation(method, path, product, source, schemas):
     if product == "access" and route == "balance":
         notes.append("Any active product API key reads its owner's shared wallet. No user ID is needed. "
                      "Do not treat an error as zero or use a previous balance_after receipt.")
+    if original:
+        notes.append("Use only an output from the verified task. Require HTTP 200 and both integrity headers "
+                     "for PNG, JPEG or WebP. Compare the complete file after HTTP decompression, before decoding "
+                     "or re-encoding. On mismatch discard the partial file and retry only the same GET.")
     if product == "v2" and route.endswith("/download"):
         notes.append("Use direct=true for same-origin original bytes.")
     direct_v2 = product == "v2" and method == "POST" and route in {
@@ -513,6 +554,20 @@ def operation(method, path, product, source, schemas):
             "default": {"$ref": "#/components/responses/Failure"},
         },
     }
+    if original:
+        op["responses"]["2XX"].update({
+            "description": "Original file bytes. Both integrity headers accompany verified image responses.",
+            "headers": {
+                "X-Alchemy-Original-Bytes": {
+                    "description": "Length of the original file in bytes after HTTP decompression.",
+                    "schema": {"type": "integer", "format": "int64", "minimum": 1},
+                },
+                "X-Alchemy-Original-SHA256": {
+                    "description": "Lowercase hexadecimal SHA-256 digest of those same original file bytes.",
+                    "schema": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+                },
+            },
+        })
     if product == "access" and route == "balance":
         op["summary"] = "Read the current account balance"
         op["responses"]["2XX"]["description"] = "Current balance for the authenticated key owner."
@@ -575,7 +630,7 @@ def build():
             }},
         },
         "x-alchemy-mcp": mcp_index(),
-        "x-alchemy-recovery": {k: {**v, "wait": WAIT} for k, v in RECOVERY.items()},
+        "x-alchemy-recovery": {product: recovery_index(product) for product in RECOVERY},
         "x-alchemy-errors": {key: {"zh-CN": value, "en": MESSAGES[key]} for key, value in codes.items()},
         "x-alchemy-http-errors": {str(status): code for status, (code, _) in _HTTP.items()},
     }

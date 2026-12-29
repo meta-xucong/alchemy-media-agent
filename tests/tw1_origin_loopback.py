@@ -1,4 +1,5 @@
 """Linux smoke test for the real HTTPS origin. Listens and connects only on loopback."""
+from hashlib import sha256
 from http.client import HTTPSConnection
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
@@ -48,9 +49,17 @@ def run(root, exe, upstream):
     ca = ssl.create_default_context(cafile=str(cert))
     gate = root / "gate"
     maps = (TW / "origin-maps.conf").read_text(encoding="utf-8").replace("140.235.39.200", RELAY)
+    published = root / "static/downloads"
+    published.mkdir(parents=True)
+    for name in ("ALCHEMY_DEVELOPER_API.md", "ALCHEMY_DEVELOPER_API.en.md", "ALCHEMY_OPENAPI.json",
+                 "alchemy-developer-kit.zip"):
+        path = published / name
+        path.write_bytes((ROOT / "src_skeleton/app/static/downloads" / name).read_bytes())
+        path.chmod(0o644)
     candidate = (ROOT / origin.MAIN).read_text(encoding="utf-8")
     site = (candidate.replace("    listen [::]:443 ssl http2;", "")
             .replace("127.0.0.1:8017", f"{LOCAL}:{upstream}")
+            .replace("/opt/alchemy-media-agent/src_skeleton/app", str(root))
             .replace("/etc/alchemy/alchemy-media-agent-maintenance", str(gate))
             .replace(f"/etc/letsencrypt/live/{HOST}/fullchain.pem", str(cert))
             .replace(f"/etc/letsencrypt/live/{HOST}/privkey.pem", str(key))
@@ -94,13 +103,19 @@ http {{
     origin.verify(dump.replace(f"# configuration file {root}/", "# configuration file /etc/nginx/")
                   .replace(listen, "listen 443 ssl http2;"), maps, site, site)
 
-    def fetch(path="/", host=HOST, sni=HOST, source=RELAY):
+    def fetch(path="/", host=HOST, sni=HOST, source=RELAY, cache=None):
         with socket.create_connection((LOCAL, port), timeout=3, source_address=(source, 0)) as raw:
             c = HTTPSConnection(sni, timeout=3, context=ca)
             c.sock = ca.wrap_socket(raw, server_hostname=sni)
             try:
-                c.request("GET", path, headers={**FORGED, "Host": host, "X-Real-IP": "127.0.0.1"})
+                headers = {**FORGED, "Host": host, "X-Real-IP": "127.0.0.1"}
+                if cache == "no-store":
+                    headers["If-Modified-Since"] = "Thu, 01 Jan 2037 00:00:00 GMT"
+                    headers["If-None-Match"] = '"previous"'
+                c.request("GET", path, headers=headers)
                 res = c.getresponse()
+                if cache:
+                    assert res.getheader("Cache-Control") == cache, (path, res.status, res.getheaders())
                 return res.status, res.read()
             finally:
                 c.close()
@@ -138,6 +153,16 @@ http {{
         assert fetch(host=BRIDGE)[0] == fetch(host="unrelated.invalid")[0] == 421
         assert fetch(host=HOST + ":80")[0] == 421
         assert json.loads(fetch(source=LOCAL)[1])["X-Forwarded-For"] == FORGED["X-Forwarded-For"] + ", " + LOCAL
+        for path in published.iterdir():
+            data = path.read_bytes()
+            route = "/static/downloads/" + path.name
+            digest = sha256(data).hexdigest()[:16]
+            for source in (LOCAL, RELAY):
+                current = "?v=" + digest
+                for suffix in (current, "", "?v=1f3f0b283a1157ec", current + "&v=stale", current):
+                    policy = "public, max-age=2592000, immutable" if suffix == current else "no-store"
+                    assert fetch(route + suffix, source=source, cache=policy) == (200, data)
+        print("PASS 40 direct/relay HTTPS download checks, current, old, unversioned and conflicting versions")
         gate.touch()
         reload_and_check(503)
         assert fetch(host=BRIDGE)[0] == 421
