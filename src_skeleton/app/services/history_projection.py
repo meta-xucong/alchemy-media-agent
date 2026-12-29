@@ -2,6 +2,9 @@ from __future__ import annotations
 
 from app.schemas import ImageHistoryItem
 
+# The HTTP contract and the V1/Lab snapshot reader must agree on the page size.
+HISTORY_PAGE_MAX = 1000
+
 
 def positive_owner(value):
     try:

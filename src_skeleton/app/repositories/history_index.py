@@ -20,7 +20,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from app.services.history_projection import job_history_item, positive_owner
+from app.services.history_projection import HISTORY_PAGE_MAX, job_history_item, positive_owner
 from app.image_identity import (
     LAB_PROJECT_ID as LAB_PROJECT, V2_BRIDGE_PROJECT_ID as V2_PROJECT,
     image_product, is_bridge_record, is_lab_history_record as _lab,
@@ -964,7 +964,8 @@ def read_history_page(store, *, surface: str, session_id: str | None = None,
                 scope = "session:" + session_id if surface == "v1" and session_id else GLOBAL_SCOPE
                 rows, total = _page_rows(connection, surface=surface, scope=scope,
                                          owner_id=owner_id, all_owners=all_owners,
-                                         include_mock=include_mock, limit=min(200, max(0, limit)), offset=max(0, offset), output_id=output_id,
+                                         include_mock=include_mock, limit=min(HISTORY_PAGE_MAX, max(0, limit)),
+                                         offset=max(0, offset), output_id=output_id,
                                          favorite=favorite, store=store, include_legacy_public=include_legacy_public)
                 records = []
                 for row in rows:

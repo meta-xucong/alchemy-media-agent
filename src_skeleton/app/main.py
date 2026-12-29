@@ -91,6 +91,7 @@ from app.schemas import (
 )
 from app.services.original_delivery import invalid_original, verification_requested, verified_original
 from app.services.history_projection import (
+    HISTORY_PAGE_MAX,
     _job_prompt, _job_asset_intents, _job_asset_vision_profiles,
     _job_provider_input_plan, _job_work_intensity, _job_work_intensity_label,
     _job_requested_provider, _job_requested_model,
@@ -3030,13 +3031,12 @@ async def _lab_result(request: Request, session) -> dict:
 @app.get("/api/lab/history")
 async def list_alchemy_lab_history(
     request: Request,
-    limit: int = Query(default=50, ge=1, le=1000),
+    limit: int = Query(default=50, ge=1, le=HISTORY_PAGE_MAX),
     offset: Annotated[int, Query(ge=0)] = 0,
     include_mock: bool = Query(default=False),
     authorization: str = Header(default=""),
 ):
     context = await _veyra_history_context(request, authorization)
-    limit = min(limit, 200)
     history = await _run_sqlite_read_api_call(
         list_lab_history,
         limit=limit,
@@ -3103,7 +3103,7 @@ def get_lab_upload_content_endpoint(asset_id: str, request: Request, authorizati
 @app.get("/api/lab/rare-style-explorer/history")
 async def list_rare_style_explorer_history(
     request: Request,
-    limit: int = Query(default=50, ge=1, le=1000),
+    limit: int = Query(default=50, ge=1, le=HISTORY_PAGE_MAX),
     offset: Annotated[int, Query(ge=0)] = 0,
     include_mock: bool = Query(default=False),
     authorization: str = Header(default=""),
@@ -4342,7 +4342,7 @@ def _list_image_history_sync(
         owner_id=_positive_int_or_none(veyra_context.get("user_id")),
         all_owners=bool(veyra_context.get("is_admin") or not veyra_context.get("authenticated")),
         include_legacy_public=include_public,
-        limit=min(limit, 200), offset=offset, metrics=metrics, favorite=favorite,
+        limit=limit, offset=offset, metrics=metrics, favorite=favorite,
     )
     page = [_with_veyra_history_access(ImageHistoryItem(**record), veyra_context) for record in records]
     if page and favorite:
@@ -4363,7 +4363,7 @@ def _list_image_history_sync(
 async def list_image_history(
     request: Request,
     session_id: str | None = None,
-    limit: int = Query(default=50, ge=1, le=1000),
+    limit: int = Query(default=50, ge=1, le=HISTORY_PAGE_MAX),
     offset: int = Query(default=0, ge=0),
     favorite: bool = Query(default=False),
     authorization: str = Header(default=""),
@@ -4373,7 +4373,7 @@ async def list_image_history(
         _list_image_history_sync,
         veyra_context,
         session_id,
-        min(limit, 200),
+        limit,
         offset,
         favorite=favorite is True,
     )

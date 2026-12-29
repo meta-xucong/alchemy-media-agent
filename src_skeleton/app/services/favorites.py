@@ -355,16 +355,25 @@ def list_favorite_ids(
             else:
                 clauses.append("owner_id=?")
                 params.append(veyra_user_id)
-        if output_ids is not None:
-            ids = [str(item) for item in output_ids if str(item)]
-            if not ids:
-                return set()
-            clauses.append("output_id IN (" + ",".join("?" for _ in ids) + ")")
-            params.extend(ids)
         sql = "SELECT DISTINCT output_id FROM v1_favorites"
         if clauses:
             sql += " WHERE " + " AND ".join(clauses)
-        return {str(row[0]) for row in connection.execute(sql, params)}
+        if output_ids is None:
+            return {str(row[0]) for row in connection.execute(sql, params)}
+
+        # A full page plus the owner exceeds older SQLite's 999 bind slots.
+        # Only split the ID filter, keeping all favorite flags in one snapshot.
+        ids = [str(item) for item in output_ids if str(item)]
+        batch_size = 500
+        if len(ids) > batch_size and not connection.in_transaction:
+            connection.execute("BEGIN")
+        sql += " AND " if clauses else " WHERE "
+        result = set()
+        for start in range(0, len(ids), batch_size):
+            batch = ids[start:start + batch_size]
+            query = sql + "output_id IN (" + ",".join("?" for _ in batch) + ")"
+            result.update(str(row[0]) for row in connection.execute(query, [*params, *batch]))
+        return result
     finally:
         connection.close()
 
