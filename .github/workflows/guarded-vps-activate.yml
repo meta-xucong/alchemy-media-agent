@@ -545,11 +545,11 @@ jobs:
           }
 
           inspect_active_work() {
-            local scan_args=(--v3-scan-dir "$v3_scan_dir")
+            local scan_args=(--v3-scan-dir "$v3_scan_dir" --parallel-v3-scan --stop-if-busy)
             if [ "$writers_stopped" = 1 ]; then
               scan_args+=(--seed-v3-recovery)
             fi
-            python3 -B "$candidate_release/scripts/vps_cutover_guard.py" inspect-active-work \
+            nice -n 10 python3 -B "$candidate_release/scripts/vps_cutover_guard.py" inspect-active-work \
               "${scan_args[@]}" \
               --v1-database "$v1_media/repository.sqlite3" --v2-queue-database "$v2_queue_db" \
               --bridge-state-root "$bridge_state" --bridge-frozen-root "$v2_data/render_bridge_primary/requests" \

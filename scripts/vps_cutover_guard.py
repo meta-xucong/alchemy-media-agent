@@ -803,6 +803,7 @@ class _TerminalScan:
         self.verified: set[bytes] = set()
         self.seen: dict[Path, bytes | None] = {}
         self.hits = 0
+        self.parallel_pairs = 0
 
     def already_terminal(self, path: Path) -> bool:
         version = self.index.revision(path)
@@ -828,8 +829,104 @@ class _TerminalScan:
             if seed and self.jobs.is_dir():
                 seeded = self.index.write(self.jobs, self.verified)
         return {"decoded": len(self.seen) - self.hits, "reused": self.hits,
+                "parallel_pairs": self.parallel_pairs,
                 "cache_written": cached, "startup_seeded": seeded,
                 "inventory_ms": round(1000 * (time.monotonic() - self.started))}
+
+
+def _read_v3_record(path: Path, kind: str, container_started: datetime | None) -> tuple[int, int, int, str | None]:
+    """Return counts and cache eligibility only. Never pass a payload across processes."""
+    planning = 0
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError, RecursionError):
+        raise CutoverBlocked("v3_state_unreadable") from None
+    if not isinstance(payload, dict):
+        raise CutoverBlocked("v3_state_unreadable")
+    metadata_value = payload.get("metadata")
+    if metadata_value is not None and not isinstance(metadata_value, dict):
+        raise CutoverBlocked("v3_project_metadata_unreadable")
+    metadata = metadata_value if isinstance(metadata_value, dict) else {}
+    operation = metadata.get("doc277_planning_current_operation")
+    if operation is not None:
+        if not isinstance(operation, dict) or not isinstance(operation.get("state"), str):
+            raise CutoverBlocked("v3_planning_state_unreadable")
+        operation_state = operation["state"].lower()
+        if operation_state not in V3_PLANNING_STATES:
+            raise CutoverBlocked("v3_planning_state_unknown")
+        planning = int(operation_state == "planning")
+    if kind != "job":
+        return planning, 0, 0, None
+    status = payload.get("status")
+    if not isinstance(status, str):
+        raise CutoverBlocked("v3_job_state_unreadable")
+    normalized_status = status.lower()
+    if normalized_status not in V3_KNOWN:
+        raise CutoverBlocked("v3_job_state_unknown")
+    if normalized_status == "planned":
+        request = payload.get("request")
+        request_metadata = request.get("metadata", {}) if isinstance(request, dict) else None
+        if not isinstance(request_metadata, dict):
+            raise CutoverBlocked("v3_job_request_state_unreadable")
+        has_attempt_marker = any(
+            marker in request_metadata
+            for marker in ("background_generation_attempt_id", "background_generation_watchdog")
+        )
+        created_at = _parse_cutover_timestamp(payload.get("created_at"))
+        if created_at is None:
+            raise CutoverBlocked("v3_job_created_time_unreadable")
+        # ProductJobRecord persists the canonical project scope in
+        # request.metadata. Keep recognizing the legacy top-level
+        # field too, so old or adapter-produced records fail closed.
+        has_project_scope = (
+            payload.get("project_id") is not None
+            or request_metadata.get("project_id") is not None
+        )
+        active = (container_started is None or has_attempt_marker or has_project_scope
+                  or created_at >= container_started)
+        return planning, int(active), int(not active), None
+    return planning, int(normalized_status in V3_ACTIVE), 0, status if operation is None else None
+
+
+def _scan_pair_budget() -> int:
+    """Limit two full decodes together. Leave room for live services and object expansion."""
+    try:
+        if len(os.sched_getaffinity(0)) < 2 or os.getloadavg()[0] > 2.5:
+            return 0
+        with open("/proc/meminfo", encoding="ascii") as stream:
+            available = next(int(row.split()[1]) for row in stream if row.startswith("MemAvailable:"))
+        return max(0, (available - 224 * 1024) * 1024 // 10)
+    except (AttributeError, OSError, ValueError, StopIteration, IndexError):
+        return 0
+
+
+def _read_release_jobs(paths: list[Path], scan: _TerminalScan, container_started: datetime | None):
+    # The CLI is single-threaded and has already closed both SQLite connections.
+    # Size pairs before scheduling, never queue an entire directory of documents.
+    import multiprocessing
+    from bisect import bisect_right
+    from concurrent.futures import ProcessPoolExecutor
+    from concurrent.futures.process import BrokenProcessPool
+
+    pending = sorted((p.stat().st_size, p) for p in paths)
+    try:
+        with ProcessPoolExecutor(max_workers=1, mp_context=multiprocessing.get_context("fork")) as pool:
+            while pending:
+                size, path = pending.pop()
+                limit = _scan_pair_budget() - size if pending else 0
+                partner = bisect_right(pending, limit, key=lambda entry: entry[0]) - 1
+                if partner < 0:
+                    yield path, _read_v3_record(path, "job", container_started)
+                    continue
+                _, other = pending.pop(partner)
+                future = pool.submit(_read_v3_record, other, "job", container_started)
+                first = _read_v3_record(path, "job", container_started)
+                second = future.result()
+                scan.parallel_pairs += 1
+                yield path, first
+                yield other, second
+    except BrokenProcessPool:
+        raise CutoverBlocked("v3_scan_helper_failed") from None
 
 
 def inspect_active_work(
@@ -843,6 +940,8 @@ def inspect_active_work(
     v2_repository: Path | None = None,
     v3_scan_dir: Path | None = None,
     seed_v3_recovery: bool = False,
+    parallel_v3_scan: bool = False,
+    stop_if_busy: bool = False,
 ) -> dict:
     scan = _TerminalScan(v3_scan_dir, v3_projects.parent / "v3_jobs") if v3_scan_dir else None
     container_started = _parse_cutover_timestamp(v3_container_started_at)
@@ -900,86 +999,32 @@ def inspect_active_work(
     finally:
         v2.close()
 
+    # A release can stop on positive evidence of live work. Diagnostics still
+    # collect the complete inventory. Only a complete scan can return idle.
+    if stop_if_busy:
+        for key, count in counts.items():
+            if count:
+                raise CutoverBlocked("busy_" + key)
     if not v3_projects.is_dir():
         raise CutoverBlocked("v3_projects_root_missing")
     for directory_name, kind in (("v3_projects", "project"), ("v3_jobs", "job")):
         root = v3_projects.parent / directory_name
-        if not root.exists():
-            continue
-        # These are the V3 stores' authoritative record paths. Project
-        # directories also contain timeline.json and timeline backup arrays;
-        # interpreting every JSON below v3_projects as a ProjectRecord makes
-        # valid auxiliary history block a cutover. Keep malformed canonical
-        # project/job records fail-closed while ignoring non-record sidecars.
-        record_paths = (
-            root.glob("project_*/project.json") if kind == "project"
-            else root.glob("job_*.json")
-        )
-        for path in record_paths:
-            if scan is not None and kind == "job" and scan.already_terminal(path):
-                continue
-            try:
-                payload = json.loads(path.read_text(encoding="utf-8"))
-            except (OSError, json.JSONDecodeError):
-                raise CutoverBlocked("v3_state_unreadable") from None
-            if not isinstance(payload, dict):
-                raise CutoverBlocked("v3_state_unreadable")
-            metadata_value = payload.get("metadata")
-            if metadata_value is not None and not isinstance(metadata_value, dict):
-                raise CutoverBlocked("v3_project_metadata_unreadable")
-            metadata = metadata_value if isinstance(metadata_value, dict) else {}
-            operation = metadata.get("doc277_planning_current_operation")
-            if operation is not None:
-                if not isinstance(operation, dict) or not isinstance(operation.get("state"), str):
-                    raise CutoverBlocked("v3_planning_state_unreadable")
-                operation_state = operation["state"].lower()
-                if operation_state not in V3_PLANNING_STATES:
-                    raise CutoverBlocked("v3_planning_state_unknown")
-                counts["v3_planning_operations"] += operation_state == "planning"
-            if kind == "job":
-                status = payload.get("status")
-                if not isinstance(status, str):
-                    raise CutoverBlocked("v3_job_state_unreadable")
-                normalized_status = status.lower()
-                if normalized_status not in V3_KNOWN:
-                    raise CutoverBlocked("v3_job_state_unknown")
-                if normalized_status == "planned":
-                    request = payload.get("request")
-                    request_metadata = request.get("metadata", {}) if isinstance(request, dict) else None
-                    if not isinstance(request_metadata, dict):
-                        raise CutoverBlocked("v3_job_request_state_unreadable")
-                    has_attempt_marker = any(
-                        marker in request_metadata
-                        for marker in ("background_generation_attempt_id", "background_generation_watchdog")
-                    )
-                    created_at = _parse_cutover_timestamp(payload.get("created_at"))
-                    if created_at is None:
-                        raise CutoverBlocked("v3_job_created_time_unreadable")
-                    # ProductJobRecord persists the canonical project scope in
-                    # request.metadata. Keep recognizing the legacy top-level
-                    # field too, so old or adapter-produced records fail closed.
-                    has_project_scope = (
-                        payload.get("project_id") is not None
-                        or request_metadata.get("project_id") is not None
-                    )
-                    if (
-                        container_started is None
-                        or has_attempt_marker
-                        or has_project_scope
-                        or created_at >= container_started
-                    ):
-                        counts["v3_active_jobs"] += 1
-                    else:
-                        # This durable plan predates the current V3 process, so
-                        # it cannot still be in that process's in-memory queue.
-                        # Preserve and report it without treating it as active.
-                        counts["v3_preserved_planned_jobs"] += 1
-                else:
-                    counts["v3_active_jobs"] += normalized_status in V3_ACTIVE
-                    if scan is not None and operation is None:
-                        scan.remember(path, status)
-            # Do not keep the last large document resident while decoding the next one.
-            del payload, metadata, metadata_value
+        # Project timeline files are auxiliary. Never use them as project records.
+        pattern = "project_*/project.json" if kind == "project" else "job_*.json"
+        pending = [path for path in root.glob(pattern)
+                   if not (scan is not None and kind == "job" and scan.already_terminal(path))]
+        if parallel_v3_scan and scan is not None and kind == "job" and len(pending) > 1 and sys.platform == "linux":
+            results = _read_release_jobs(pending, scan, container_started)
+        else:
+            results = ((path, _read_v3_record(path, kind, container_started)) for path in pending)
+        for path, (planning, active_jobs, preserved, terminal) in results:
+            if stop_if_busy and (planning or active_jobs):
+                raise CutoverBlocked("busy_v3_planning" if planning else "busy_v3_job")
+            counts["v3_planning_operations"] += planning
+            counts["v3_active_jobs"] += active_jobs
+            counts["v3_preserved_planned_jobs"] += preserved
+            if scan is not None and terminal is not None:
+                scan.remember(path, terminal)
 
     if bridge_state_root is not None:
         counts.update(inspect_bridge_work(
@@ -1537,6 +1582,8 @@ def main(argv: list[str] | None = None) -> int:
     inspect.add_argument("--v3-projects-root", required=True, type=Path)
     inspect.add_argument("--v3-container-started-at", required=True)
     inspect.add_argument("--v3-scan-dir", type=Path, help="New private scratch directory for one release only")
+    inspect.add_argument("--parallel-v3-scan", action="store_true", help="Allow one bounded decoder for this release")
+    inspect.add_argument("--stop-if-busy", action="store_true", help="Block immediately on positive evidence of work")
     inspect.add_argument("--seed-v3-recovery", action="store_true", help="Publish hints after fencing all writers")
     inspect.add_argument("--bridge-state-root", type=Path)
     inspect.add_argument("--bridge-frozen-root", type=Path)
@@ -1615,6 +1662,8 @@ def main(argv: list[str] | None = None) -> int:
                 v2_repository=args.v2_repository,
                 v3_scan_dir=args.v3_scan_dir,
                 seed_v3_recovery=args.seed_v3_recovery,
+                parallel_v3_scan=args.parallel_v3_scan,
+                stop_if_busy=args.stop_if_busy,
             )
         elif args.command == "verify-bridge-runtime":
             result = verify_bridge_runtime(json.load(sys.stdin), [read_process_environment(pid) for pid in args.pid],

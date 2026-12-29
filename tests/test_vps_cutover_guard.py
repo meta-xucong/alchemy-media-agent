@@ -112,6 +112,20 @@ def test_fenced_terminal_scan_reuses_only_verified_files(tmp_path, monkeypatch):
         inspect()
 
 
+def test_release_busy_short_circuit_cannot_publish_or_hide_unreadable_state(tmp_path):
+    v1, v2, projects = _databases(tmp_path, v2_status="running")
+    private = tmp_path / "release"
+    private.mkdir(mode=0o700)
+    jobs = projects.parent / "v3_jobs"
+    (jobs / "job_broken.json").write_text("{")
+    with pytest.raises(_MODULE.CutoverBlocked, match="v2_queued_or_running_tasks"):
+        _MODULE.inspect_active_work(v1, v2, projects, v3_scan_dir=private,
+                                    stop_if_busy=True, seed_v3_recovery=True)
+    with pytest.raises(_MODULE.CutoverBlocked, match="v3_state_unreadable"):
+        _MODULE.inspect_active_work(v1, v2, projects)
+    assert not list(private.iterdir()) and not list(jobs.glob(".*"))
+
+
 def test_terminal_job_does_not_mask_a_new_planning_operation_or_lease(tmp_path):
     v1, v2, projects = _databases(tmp_path)
     private = tmp_path / "release"
@@ -131,6 +145,75 @@ def test_terminal_job_does_not_mask_a_new_planning_operation_or_lease(tmp_path):
     with sqlite3.connect(v2) as db:
         db.execute("INSERT INTO resource_leases VALUES('generation', 9999999999)")
     assert inspect()["status"] == "blocked"
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="release CLI uses a Linux helper")
+@pytest.mark.parametrize("allow_pair", [True, False])
+def test_release_scan_same_authority_under_concurrency_or_memory_pressure(tmp_path, monkeypatch, allow_pair):
+    v1, v2, projects = _databases(tmp_path)
+    jobs = projects.parent / "v3_jobs"
+    private = tmp_path / "scan"
+    private.mkdir(mode=0o700)
+    for i in range(6):
+        (jobs / f"job_{i}.json").write_text(json.dumps({"status": "generated", "pad": "x" * i}))
+    monkeypatch.setattr(_MODULE, "_scan_pair_budget", lambda: 1024 if allow_pair else 0)
+    options = dict(v3_container_started_at="2026-01-01T00:00:00Z")
+
+    def full():
+        return _MODULE.inspect_active_work(v1, v2, projects, **options)
+
+    def scan(**kwargs):
+        return _MODULE.inspect_active_work(v1, v2, projects, v3_scan_dir=private,
+                                           parallel_v3_scan=True, **options, **kwargs)
+
+    first = scan()
+    assert first["counts"] == full()["counts"]
+    assert first["v3_scan"]["parallel_pairs"] == (3 if allow_pair else 0)
+    assert scan()["v3_scan"]["reused"] == 6
+    (jobs / "job_1.json").write_text('{"status":"planned","request":{},"created_at":"2021-01-01T00:00:00Z"}')
+    (jobs / "job_2.json").write_text('{"status":"submitted"}')
+    (jobs / "job_3.json").write_text('{"status":"generated","metadata":{"doc277_planning_current_operation":{"state":"planning"}}}')
+    (jobs / "job_4.json").write_text('{"status":"planned","request":{"metadata":{"project_id":"p"}},"created_at":"2021-01-01T00:00:00Z"}')
+    changed = scan(seed_v3_recovery=True)
+    assert changed["counts"] == full()["counts"]
+    assert changed["active_work_items"] == 3 and not changed["v3_scan"]["startup_seeded"]
+    assert changed["counts"]["v3_preserved_planned_jobs"] == 1
+    assert changed["v3_scan"]["reused"] == 2
+    assert not list(jobs.glob(".*"))
+    for path in jobs.glob("job_*.json"):
+        path.write_text('{"status":"generated"}')
+    (jobs / "job_4.json").write_text('{"status":"?"}')
+    with pytest.raises(_MODULE.CutoverBlocked, match="v3_job_state_unknown"):
+        scan()
+    (jobs / "job_4.json").write_text('{')
+    with pytest.raises(_MODULE.CutoverBlocked, match="v3_state_unreadable"):
+        scan()
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="release CLI uses a Linux helper")
+def test_release_helper_failure_or_arrival_cannot_seed(tmp_path, monkeypatch):
+    v1, v2, projects = _databases(tmp_path)
+    jobs = projects.parent / "v3_jobs"
+    private = tmp_path / "scan"
+    private.mkdir(mode=0o700)
+    for i in range(4):
+        (jobs / f"job_{i}.json").write_text('{"status":"generated"}')
+    monkeypatch.setattr(_MODULE, "_scan_pair_budget", lambda: 1024)
+    parent = os.getpid()
+    read = Path.read_text
+    for failure in ("crash", "arrival"):
+        def replace(path, *args, **kwargs):
+            if path.parent == jobs and os.getpid() != parent:
+                if failure == "crash":
+                    os._exit(9)
+                (jobs / "job_new.json").write_text('{"status":"planning"}')
+            return read(path, *args, **kwargs)
+        monkeypatch.setattr(Path, "read_text", replace)
+        expected = "helper_failed" if failure == "crash" else "catalog_changed"
+        with pytest.raises(_MODULE.CutoverBlocked, match=expected):
+            _MODULE.inspect_active_work(v1, v2, projects, v3_scan_dir=private, parallel_v3_scan=True,
+                                        seed_v3_recovery=True)
+        assert not list(private.iterdir()) and not list(jobs.glob(".*"))
 
 
 @pytest.mark.skipif(sys.platform != "linux", reason="production release scratch permissions")
