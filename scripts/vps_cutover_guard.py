@@ -8,7 +8,10 @@ allowed to run and while all production writers remain stopped.
 from __future__ import annotations
 
 import argparse
+import base64
+from contextlib import closing
 from datetime import datetime, timezone
+import hashlib
 import json
 import os
 from pathlib import Path, PurePosixPath
@@ -456,8 +459,193 @@ def _terminal_unknown_v2_api_outcome(state: str, data: dict, native_job: dict | 
     )
 
 
-def list_unresolved_bridge_units(root: Path, v2_repository: Path | None = None) -> dict:
-    """Report unresolved Bridge unit metadata without exposing payloads or mutating stores."""
+def _b64(value: str) -> str:
+    return base64.urlsafe_b64encode(value.encode()).decode().rstrip("=")
+
+
+def _checkpoint_version(path: Path) -> str:
+    info = path.lstat()
+    if not stat.S_ISREG(info.st_mode) or not info.st_size or path.resolve() != path:
+        raise ValueError("checkpoint_unavailable")
+    return f"{info.st_ino:x}.{info.st_size:x}.{info.st_mtime_ns:x}.{info.st_ctime_ns:x}"
+
+
+def _stopped_api_batch(db, product, job_id, job, v1_database, frozen, queue):
+    """Recognize private checkpoints only behind a proven non-replayable stop.
+
+    A claim precedes the API call. Completion follows delivery of the whole
+    batch. Never synthesize completion, release a claim or retire the files.
+    """
+    if (not job or job.get("status") != "failed" or job.get("outputs") != []
+            or not re.fullmatch(r"job_[A-Za-z0-9_-]+", job_id)):
+        return {}
+    error = job["error"]
+    if error["retryable"] is not False:
+        return {}
+    if product == "v1":
+        if (job["job_type"] != "image" or job["id"] != job_id or v1_database is None
+                or error["code"] not in {"api_rejected", "api_execution_unknown"}):
+            return {}
+        summary = job["raw_response_summary"]
+        primary = summary["primary_image_transport"]
+        if (primary.get("billing_finalizing", False) is not False or primary.get("debit") is not None
+                or primary.get("delivery_pending", False) is not False or summary.get("veyra_billing") is not None):
+            return {}
+        request = primary["request"]
+        owner = request["veyra_user_id"]
+        count = request["prompt_plan"]["count"]
+        timeout = error["code"] == "api_execution_unknown"
+        end = len(primary["outputs"])
+        if set(primary["units"]) != {str(i) for i in range(end + 1)}:
+            return {}
+        with closing(_readonly(v1_database)) as native:
+            for output in primary["outputs"]:
+                if native.execute("SELECT 1 FROM v1_records WHERE namespace IN ('outputs','output_delete_claims') "
+                                  "AND record_key=?", (output["id"],)).fetchone():
+                    return {}
+    elif product == "v2":
+        if (job["job_id"] != job_id or job["provider_id"] != "render_bridge" or frozen is None
+                or error["provider"] != "render_bridge" or error["error_code"] != "bridge_terminal"):
+            return {}
+        detail = error["detail"]
+        if detail["state"] != "api_rejected" or detail["route"] != "api":
+            return {}
+
+        def cache(name):
+            return frozen / ("v2_" + _b64(name) + ".json")
+
+        binding = cache("job:" + job_id)
+        _checkpoint_version(binding)
+        record = json.loads(binding.read_text(encoding="utf-8"))
+        owner = job["veyra_user_id"]
+        count = job["prompt_plan"]["provider_parameters"]["count"]
+        if (record["job_id"] != job_id or record.get("cache_retired") or record["versioned_cache"] is not True
+                or record["request"]["veyra_user_id"] != owner
+                or record["request"]["prompt_plan"]["provider_parameters"]["count"] != count):
+            return {}
+        if queue is None:
+            return {}
+        with closing(_readonly(queue)) as tasks:
+            if tasks.execute("SELECT 1 FROM v2_bridge_finalizations WHERE job_id=?", (job_id,)).fetchone():
+                return {}
+            task_id = record["queue_task_id"]
+            if task_id is not None and tasks.execute(
+                "SELECT status,locked_by,claim_token,success_checkpoint_json FROM v2_tasks "
+                "WHERE task_id=? AND run_id=?", (task_id, job["run_id"]),
+            ).fetchall() != [("failed", None, None, None)]:
+                return {}
+        timeout = False
+    else:
+        return {}
+
+    if type(owner) is not int or owner <= 0 or type(count) is not int or not 1 <= count <= 8:
+        return {}
+    # Indexes, owners and the terminal request must agree, not just job ID.
+    rows = db.execute("SELECT key,state,data,image IS NOT NULL FROM units "
+                      "WHERE instr(json_extract(data,'$.unit_id'),?)=1", (job_id + ":",)).fetchall()
+    if product == "v2":
+        end = len(rows) - 1
+    if not 0 <= end < count or len(rows) != end + 1:
+        return {}
+    by_key = {key: (state, json.loads(raw), image) for key, state, raw, image in rows}
+    if len(by_key) != len(rows):
+        return {}
+    owner_hash = hashlib.sha256(str(owner).encode()).hexdigest()
+    classes = {}
+    for i in range(end + 1):
+        uid = f"{job_id}:{i}"
+        identity = json.dumps([product, str(owner), uid], separators=(",", ":"))
+        key = "v2_" + _b64(identity) if product == "v2" else hashlib.sha256(identity.encode()).hexdigest()
+        state, unit, has_blob = by_key[key]
+        expected = {"route": "api", "execution_key": "api_" + key, "origin_key": "rb_" + key}
+        if (has_blob or unit["product"] != product or unit["unit_id"] != uid or unit["state"] != state
+                or unit["owner_hash"] != owner_hash or unit.get("cancel_requested", False) is not False
+                or any(unit.get(n) not in (None, "") for n in ("task_id", "receipt_id", "registration_ref",
+                                                             "attempt_id", "image", "cancel_reconciled", "cache_retired"))
+                or any(unit[k] != v for k, v in expected.items())):
+            return {}
+        if product == "v1":
+            saved = primary["units"][str(i)]
+            if any(saved[k] != v for k, v in expected.items()):
+                return {}
+        if i == end and not timeout:
+            http = unit["api_http_status"]
+            if (state != "failed" or type(http) is not int
+                    or http not in {400, 401, 402, 403, 404, 405, 413, 415, 422, 429}):
+                return {}
+            if product == "v2" and (detail["api_http_status"] != http or detail["api_request_id"] != unit["execution_key"]):
+                return {}
+            if product == "v1" and saved["state"] != "failed":
+                return {}
+            break
+        if state != "api_execution_unknown" or unit.get("api_http_status") is not None or unit.get("api_not_submitted"):
+            return {}
+        if i == end:
+            if saved["state"] != state:
+                return {}
+            classes[uid] = "terminal_unknown_api_outcome"
+            break
+        if product == "v1":
+            output = primary["outputs"][i]
+            oid = "out_" + hashlib.sha256(f"{job_id}:primary:{i}".encode()).hexdigest()[:32]
+            ext = {"png": "png", "webp": "webp", "jpeg": "jpg"}[output["format"]]
+            original = v1_database.parent / "generated_images" / job_id / (oid + "." + ext)
+            if (output["id"] != oid or output["job_id"] != job_id or output["metadata"]["veyra_user_id"] != owner
+                    or output["metadata"].get("veyra_billing") is not None
+                    or primary["original_versions"][oid] != _checkpoint_version(original)):
+                return {}
+            proof = output["metadata"]["primary_provenance"]
+        else:
+            original = cache(f"result:{job_id}:{i}")
+            with closing(_readonly(frozen.parent / "cleanup.sqlite3")) as versions:
+                version = versions.execute("SELECT version FROM cache_versions WHERE job_id=? AND slot=?",
+                                           (job_id, i)).fetchall()
+            if version != [(_checkpoint_version(original),)]:
+                return {}
+            result = json.loads(original.read_text(encoding="utf-8"))
+            if len(result["outputs"]) != 1 or not result["outputs"][0]["b64_json"]:
+                return {}
+            proof = result["outputs"][0]["metadata"]["render_bridge_primary"]
+        if any(proof[k] != v for k, v in expected.items()):
+            return {}
+        classes[uid] = "terminal_unpublished_api_checkpoint"
+    return classes
+
+
+def _api_batch_evidence(db, path, v1_database, v2_jobs, frozen, queue):
+    """Use the same evidence for the diagnostic report and activation fence."""
+    product = path.parent.name
+    if product not in ("v1", "v2") or (product == "v1" and v1_database is None):
+        return {}, {}
+    classes, jobs = {}, {}
+    if not {"key", "image"} <= {x[1] for x in db.execute("PRAGMA table_info(units)")}:
+        return classes, jobs
+    # Release the SQLite reader before checking files and the other stores.
+    ids = db.execute("SELECT json_extract(data,'$.unit_id') FROM units WHERE state='api_execution_unknown'").fetchall()
+    for (uid,) in ids:
+        if not isinstance(uid, str) or ":" not in uid:
+            continue
+        job_id = uid.partition(":")[0]
+        if job_id in jobs:
+            continue
+        if product == "v1":
+            with closing(_readonly(v1_database)) as native:
+                rows = native.execute("SELECT payload FROM v1_records WHERE namespace='jobs' AND record_key=?",
+                                      (job_id,)).fetchall()
+                job = json.loads(rows[0][0]) if len(rows) == 1 else None
+        else:
+            job = v2_jobs.get(job_id)
+        jobs[job_id] = job
+        try:
+            classes.update(_stopped_api_batch(db, product, job_id, job, v1_database, frozen, queue))
+        except (KeyError, TypeError, AttributeError, IndexError, sqlite3.Error, OSError, ValueError, CutoverBlocked):
+            # Missing or changed evidence keeps every claim in this batch blocking.
+            continue
+    return classes, jobs
+
+
+def _bridge_owners(root: Path, v2_repository: Path | None) -> dict:
+    """Read the native V2 owners once for both queue and Bridge checks."""
     if root.exists() and not root.is_dir():
         raise CutoverBlocked("bridge_state_root_invalid")
 
@@ -471,12 +659,24 @@ def list_unresolved_bridge_units(root: Path, v2_repository: Path | None = None) 
                 job = json.loads(raw)
                 if not isinstance(job, dict) or not isinstance(job.get("job_id"), str):
                     raise ValueError()
+                if job["job_id"] in native_jobs:
+                    raise ValueError()
                 native_jobs[job["job_id"]] = job
         except (sqlite3.Error, ValueError, TypeError):
             raise CutoverBlocked("v2_direct_job_state_unreadable") from None
         finally:
             db.close()
+    return native_jobs
 
+
+def list_unresolved_bridge_units(root: Path, v2_repository: Path | None = None,
+                                 v1_database: Path | None = None, frozen_root: Path | None = None,
+                                 v2_queue: Path | None = None) -> dict:
+    """Report lifecycle metadata only. Never emit checkpoint or request payloads."""
+    return _bridge_report(root, _bridge_owners(root, v2_repository), v1_database, frozen_root, v2_queue)
+
+
+def _bridge_report(root, native_jobs, v1_database, frozen_root, v2_queue):
     units = []
     blocking_count = 0
     for path in sorted(root.glob("*/primary.sqlite3")) if root.exists() else ():
@@ -484,6 +684,8 @@ def list_unresolved_bridge_units(root: Path, v2_repository: Path | None = None) 
         try:
             if "units" not in _tables(db):
                 raise CutoverBlocked("bridge_ledger_unreadable")
+            version = db.execute("PRAGMA data_version").fetchone()
+            classes, owners = _api_batch_evidence(db, path, v1_database, native_jobs, frozen_root, v2_queue)
             for state, raw in db.execute("SELECT state,data FROM units"):
                 data = json.loads(raw)
                 if not isinstance(data, dict) or not isinstance(state, str):
@@ -494,19 +696,21 @@ def list_unresolved_bridge_units(root: Path, v2_repository: Path | None = None) 
                 if not isinstance(unit_id, str):
                     unit_id = None
                 job_id = unit_id.partition(":")[0] if unit_id and ":" in unit_id else unit_id
-                native = native_jobs.get(job_id) if job_id else None
-                terminal_unknown_api = _terminal_unknown_v2_api_outcome(state, data, native)
-                blocks_cutover = not terminal_unknown_api
+                native = owners.get(job_id) if path.parent.name == "v1" else native_jobs.get(job_id)
+                classification = classes.get(unit_id) if state == "api_execution_unknown" else None
+                if _terminal_unknown_v2_api_outcome(state, data, native):
+                    classification = "terminal_unknown_api_outcome"
+                blocks_cutover = classification is None
                 blocking_count += blocks_cutover
                 outputs = native.get("outputs") if isinstance(native, dict) else None
                 error = native.get("error") if isinstance(native, dict) else None
-                error_code = error.get("error_code") if isinstance(error, dict) else None
+                error_code = error.get("error_code", error.get("code")) if isinstance(error, dict) else None
                 error_provider = error.get("provider") if isinstance(error, dict) else None
                 provider_id = native.get("provider_id") if isinstance(native, dict) else None
                 units.append({
                     "unit_id": unit_id,
                     "state": state,
-                    "classification": "terminal_unknown_api_outcome" if terminal_unknown_api else "unresolved_active_work",
+                    "classification": classification or "unresolved_active_work",
                     "blocks_cutover": blocks_cutover,
                     "product": data.get("product") if isinstance(data.get("product"), str) else None,
                     "route": data.get("route") if isinstance(data.get("route"), str) else None,
@@ -524,6 +728,8 @@ def list_unresolved_bridge_units(root: Path, v2_repository: Path | None = None) 
                     "native_created_at": native.get("created_at") if isinstance(native, dict) else None,
                     "native_updated_at": native.get("updated_at") if isinstance(native, dict) else None,
                 })
+            if classes and db.execute("PRAGMA data_version").fetchone() != version:
+                raise CutoverBlocked("bridge_inventory_changed")
         except (sqlite3.Error, ValueError, TypeError):
             raise CutoverBlocked("bridge_ledger_unreadable") from None
         finally:
@@ -535,49 +741,19 @@ def list_unresolved_bridge_units(root: Path, v2_repository: Path | None = None) 
 
 
 def inspect_bridge_work(root: Path, frozen_root: Path | None = None,
-                        v2_repository: Path | None = None) -> dict[str, int]:
-    counts = {"bridge_unresolved_units": 0, "bridge_unresolved_frozen_jobs": 0,
-              "v2_direct_active_jobs": 0, "bridge_terminal_unknown_api_outcomes": 0}
-    if root.exists() and not root.is_dir():
-        raise CutoverBlocked("bridge_state_root_invalid")
-    native_terminal = set()
-    native_jobs: dict[str, dict] = {}
-    if v2_repository is not None and v2_repository.exists():
-        db = _readonly(v2_repository)
-        try:
-            for raw, in db.execute("SELECT payload FROM v2_records WHERE namespace='image_jobs'"):
-                job = json.loads(raw)
-                if not isinstance(job, dict) or not isinstance(job.get("job_id"), str):
-                    raise ValueError()
-                if job["job_id"] in native_jobs:
-                    raise ValueError()
-                native_jobs[job["job_id"]] = job
-                if job.get("status") in {"completed", "failed", "cancelled"}:
-                    native_terminal.add(job["job_id"])
-                else:
-                    counts["v2_direct_active_jobs"] += 1
-        except (sqlite3.Error, ValueError, TypeError):
-            raise CutoverBlocked("v2_direct_job_state_unreadable") from None
-        finally:
-            db.close()
-    for path in sorted(root.glob("*/primary.sqlite3")):
-        db = _readonly(path)
-        try:
-            for state, raw in db.execute("SELECT state,data FROM units"):
-                data = json.loads(raw)
-                if not isinstance(data, dict):
-                    raise ValueError()
-                unit_id = data.get("unit_id")
-                job_id = unit_id.partition(":")[0] if isinstance(unit_id, str) and ":" in unit_id else ""
-                if _terminal_unknown_v2_api_outcome(state, data, native_jobs.get(job_id)):
-                    counts["bridge_terminal_unknown_api_outcomes"] += 1
-                    continue
-                # api_ready is NOT terminal: a direct request can still dispatch.
-                counts["bridge_unresolved_units"] += not _bridge_unit_is_terminal(state, data)
-        except (sqlite3.Error, ValueError, TypeError):
-            raise CutoverBlocked("bridge_ledger_unreadable") from None
-        finally:
-            db.close()
+                        v2_repository: Path | None = None, v1_database: Path | None = None,
+                        v2_queue: Path | None = None) -> dict[str, int]:
+    jobs = _bridge_owners(root, v2_repository)
+    native_terminal = {k for k, job in jobs.items() if job.get("status") in {"completed", "failed", "cancelled"}}
+    report = _bridge_report(root, jobs, v1_database, frozen_root, v2_queue)
+    counts = {"bridge_unresolved_units": report["blocking_count"], "bridge_unresolved_frozen_jobs": 0,
+              "v2_direct_active_jobs": len(jobs) - len(native_terminal),
+              "bridge_terminal_unknown_api_outcomes": 0, "bridge_unpublished_api_checkpoints": 0}
+    for unit in report["units"]:
+        if unit["classification"] == "terminal_unpublished_api_checkpoint":
+            counts["bridge_unpublished_api_checkpoints"] += 1
+        elif unit["classification"] == "terminal_unknown_api_outcome":
+            counts["bridge_terminal_unknown_api_outcomes"] += 1
     if frozen_root and frozen_root.exists():
         pending = set()
         for path in frozen_root.glob("*.json"):
@@ -741,10 +917,11 @@ def inspect_active_work(
 
     if bridge_state_root is not None:
         counts.update(inspect_bridge_work(
-            bridge_state_root, bridge_frozen_root, v2_repository,
+            bridge_state_root, bridge_frozen_root, v2_repository, v1_database, v2_queue_database,
         ))
     active = sum(value for key, value in counts.items()
-                 if key not in {"v3_preserved_planned_jobs", "bridge_terminal_unknown_api_outcomes"})
+                 if key not in {"v3_preserved_planned_jobs", "bridge_terminal_unknown_api_outcomes",
+                                "bridge_unpublished_api_checkpoints"})
     return {"status": "idle" if active == 0 else "blocked", "scope": "durable_active_work_inventory",
             "counts": counts, "active_work_items": active}
 
@@ -1298,6 +1475,9 @@ def main(argv: list[str] | None = None) -> int:
     list_bridge_units = subparsers.add_parser("list-unresolved-bridge-units")
     list_bridge_units.add_argument("--bridge-state-root", required=True, type=Path)
     list_bridge_units.add_argument("--v2-repository", type=Path)
+    list_bridge_units.add_argument("--v1-database", type=Path)
+    list_bridge_units.add_argument("--bridge-frozen-root", type=Path)
+    list_bridge_units.add_argument("--v2-queue-database", type=Path)
     bridge_paths = subparsers.add_parser("verify-bridge-storage-configuration")
     bridge_paths.add_argument("--v1-environment", required=True, type=Path)
     bridge_paths.add_argument("--v2-environment", required=True, type=Path)
@@ -1351,7 +1531,8 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "list-v2-api-unknown-job-ids":
             result = {"status": "listed", "job_ids": list_v2_api_unknown_job_ids(args.bridge_state_root)}
         elif args.command == "list-unresolved-bridge-units":
-            result = list_unresolved_bridge_units(args.bridge_state_root, args.v2_repository)
+            result = list_unresolved_bridge_units(args.bridge_state_root, args.v2_repository,
+                                                  args.v1_database, args.bridge_frozen_root, args.v2_queue_database)
         elif args.command == "inspect-active-work":
             result = inspect_active_work(
                 args.v1_database,

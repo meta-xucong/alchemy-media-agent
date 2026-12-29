@@ -422,3 +422,27 @@ non-blocking and still reported, while running jobs, output-bearing jobs,
 provider/error mismatches, or unexpected remote artifacts remain blocking.
 The same tests verify that classification does not mutate either durable
 store.
+
+## Closed multi-image batches with private results
+
+The API claim precedes dispatch. The product confirms completed units only
+after the whole batch reaches delivery. A later rejection can therefore leave
+earlier images with a valid private checkpoint and an unresolved transport
+claim. Their presence alone says nothing about publication or billing.
+
+The preflight report and the activation fence share a read-only classification.
+For a failed, non-retryable V1 or V2 batch with no public outputs, the guard
+checks the exact owner, ordered API bindings, private file versions and the
+terminal request. It checks V1 publication and settlement state and the V2
+frozen request, queue and finalization record. A verified prefix is reported as
+`terminal_unpublished_api_checkpoint`. A V1 timeout at the end can only count
+as `terminal_unknown_api_outcome` once the native job has already closed.
+An active job, missing evidence, changed file or outstanding settlement keeps
+the fence closed. The existing V2 terminal unknown rule still applies.
+
+Never mark an API timeout rejected based on elapsed time, set an ACK to clear
+the fence, or suppress a job by ID. For a stranded generating job, independently
+check the upstream request, local workers, delivery and debit journals before
+any manual closure. Preserve the claim, private outputs and submission identity.
+The guard itself cannot close a job, retry a request, bill or publish anything.
+Use the target revision's guard for both preflight and activation.

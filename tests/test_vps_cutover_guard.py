@@ -1272,6 +1272,153 @@ def test_active_work_report_is_idle_but_counts_unknown_api_outcome(tmp_path):
     assert report['counts']['bridge_terminal_unknown_api_outcomes'] == 1
 
 
+def _stopped_batch(tmp_path, product, fault=''):
+    import base64
+    import hashlib
+    v1, queue, projects = _databases(tmp_path)
+    v2 = queue.parent / 'repository.sqlite3'
+    frozen = queue.parent / 'render_bridge_primary' / 'requests'
+    frozen.mkdir(parents=True)
+    root = tmp_path / 'ledgers'
+    ledger = root / product / 'primary.sqlite3'
+    ledger.parent.mkdir(parents=True)
+    job_id = 'job_fixture'
+    owner = 11
+    timeout = product == 'v1' and fault in {'timeout', 'generating', 'delivery', 'debit', 'timeout_gap'}
+    pending = fault == 'generating'
+    end = 1 if timeout else 2
+
+    def checkpoint(name):
+        return frozen / ('v2_' + base64.urlsafe_b64encode(name.encode()).decode().rstrip('=') + '.json')
+
+    def version(p):
+        s = p.stat()
+        return f'{s.st_ino:x}.{s.st_size:x}.{s.st_mtime_ns:x}.{s.st_ctime_ns:x}'
+
+    units, outputs, versions = {}, [], {}
+    with sqlite3.connect(ledger) as con:
+        con.execute('CREATE TABLE units(key TEXT, state TEXT, data TEXT, image BLOB)')
+        for i in range(end + 1):
+            uid = f'{job_id}:{i}'
+            raw = json.dumps([product, str(owner), uid], separators=(',', ':')).encode()
+            key = (hashlib.sha256(raw).hexdigest() if product == 'v1'
+                   else 'v2_' + base64.urlsafe_b64encode(raw).decode().rstrip('='))
+            state = 'failed' if i == end and not timeout else 'api_execution_unknown'
+            unit = dict(product=product, owner_hash=hashlib.sha256(str(owner).encode()).hexdigest(),
+                        unit_id=uid, state=state, route='api', origin_key='rb_' + key, execution_key='api_' + key)
+            if state == 'failed':
+                unit['api_http_status'] = 400
+            proof = {n: unit[n] for n in ('route', 'execution_key', 'origin_key', 'state')}
+            units[str(i)] = dict(proof)
+            if i != end:
+                if fault == 'wrong_execution' and i == 0:
+                    proof['execution_key'] = 'wrong'
+                if product == 'v1':
+                    oid = 'out_' + hashlib.sha256(f'{job_id}:primary:{i}'.encode()).hexdigest()[:32]
+                    f = v1.parent / 'generated_images' / job_id / (oid + '.png')
+                    f.parent.mkdir(parents=True, exist_ok=True)
+                    f.write_bytes(b'fixture')
+                    versions[oid] = version(f)
+                    outputs.append(dict(id=oid, format='png', job_id=job_id, metadata=dict(
+                        veyra_user_id=owner, primary_provenance=proof)))
+                else:
+                    f = checkpoint(f'result:{job_id}:{i}')
+                    f.write_text(json.dumps({'outputs': [{'metadata': {'render_bridge_primary': proof},
+                                                         'b64_json': 'private bytes'}]}), encoding='utf-8')
+                    with sqlite3.connect(frozen.parent / 'cleanup.sqlite3') as vc:
+                        vc.execute('CREATE TABLE IF NOT EXISTS cache_versions(job_id TEXT,slot INTEGER,version TEXT)')
+                        vc.execute('INSERT INTO cache_versions VALUES(?,?,?)', (job_id, i, version(f)))
+                if fault == 'changed_file' and i == 0:
+                    with f.open('ab') as stream:
+                        # Keep the JSON valid to isolate the file version fence.
+                        stream.write(b' ')
+            if i == 0 and fault in {'cancel_requested', 'task_id', 'registration_ref', 'receipt_id', 'image'}:
+                unit[fault] = True
+            if i == 0 and fault == 'different_owner':
+                unit['owner_hash'] = 'other'
+            if i == end and fault == 'bad_http':
+                unit['api_http_status'] = 502
+            if i == end and fault in ('missing_stop', 'timeout_gap'):
+                continue
+            con.execute('INSERT INTO units VALUES(?,?,?,?)', (
+                key, state, json.dumps(unit), b'unread' if fault == 'blob' and i == 0 else None))
+    job = dict(status='generating' if pending else 'failed', outputs=['published'] if fault == 'outputs' else [])
+    with sqlite3.connect(queue) as con:
+        con.execute('CREATE TABLE v2_bridge_finalizations(job_id TEXT, state TEXT)')
+        for col in ('task_id', 'run_id', 'locked_by', 'claim_token', 'success_checkpoint_json'):
+            con.execute('ALTER TABLE v2_tasks ADD COLUMN ' + col + ' TEXT')
+        con.execute("INSERT INTO v2_tasks(status,task_id,run_id) VALUES ('failed','queue_id','run_id')")
+        if fault == 'settling':
+            con.execute("INSERT INTO v2_bridge_finalizations VALUES (?, 'pending')", (job_id,))
+        if fault == 'success_receipt':
+            con.execute("UPDATE v2_tasks SET success_checkpoint_json='{}' WHERE task_id='queue_id'")
+    if product == 'v1':
+        job.update(id=job_id, job_type='image',
+                   error=dict(code='api_execution_unknown' if timeout else 'api_rejected', retryable=fault == 'retryable'),
+                   raw_response_summary={'primary_image_transport': dict(
+                       request=dict(veyra_user_id=owner, prompt_plan={'count': 4}), units=units,
+                       billing_finalizing=False, debit={'pending': True} if fault == 'debit' else None,
+                       delivery_pending=fault == 'delivery', outputs=outputs, original_versions=versions)})
+        with sqlite3.connect(v1) as con:
+            con.execute("INSERT INTO v1_records VALUES('jobs',?,?)", (job_id, json.dumps(job)))
+            if fault == 'published':
+                con.execute("INSERT INTO v1_records VALUES('outputs',?,'{}')", (outputs[0]['id'],))
+    else:
+        job.update(job_id=job_id, run_id='run_id', provider_id='render_bridge', veyra_user_id=owner,
+                   prompt_plan={'provider_parameters': {'count': 4}},
+                   error=dict(error_code='bridge_terminal', provider='render_bridge', retryable=fault == 'retryable',
+                              detail=dict(state='api_rejected', route='api', api_http_status=400,
+                                          api_request_id=units[str(end)]['execution_key'])))
+        checkpoint('job:' + job_id).write_text(json.dumps(dict(
+            job_id=job_id, versioned_cache=True, queue_task_id='queue_id',
+            request=dict(veyra_user_id=owner, prompt_plan=job['prompt_plan']))),
+            encoding='utf-8')
+    with sqlite3.connect(v2) as con:
+        con.execute('CREATE TABLE v2_records(namespace TEXT, record_key TEXT, payload TEXT)')
+        if product == 'v2':
+            con.execute("INSERT INTO v2_records VALUES('image_jobs',?,?)", (job_id, json.dumps(job)))
+    return v1, queue, projects, root, frozen, v2, ledger
+
+
+@pytest.mark.parametrize('product,fault', [('v1', ''), ('v2', ''), ('v1', 'timeout')])
+def test_verified_undelivered_prefix_is_not_active_or_rewritten(tmp_path, product, fault):
+    v1, queue, projects, root, frozen, v2, ledger = _stopped_batch(tmp_path, product, fault)
+    before = {p: p.read_bytes() for p in (v1, queue, v2, ledger)}
+    result = _MODULE.inspect_active_work(v1, queue, projects, bridge_state_root=root,
+                                         bridge_frozen_root=frozen, v2_repository=v2)
+    assert result['status'] == 'idle'
+    assert result['counts']['bridge_unpublished_api_checkpoints'] == (1 if fault else 2)
+    assert result['counts']['bridge_terminal_unknown_api_outcomes'] == int(bool(fault))
+    report = _MODULE.list_unresolved_bridge_units(root, v2, v1, frozen, queue)
+    assert report['blocking_count'] == 0
+    assert report['units'][0]['classification'] == 'terminal_unpublished_api_checkpoint'
+    if fault:
+        assert report['units'][-1]['classification'] == 'terminal_unknown_api_outcome'
+    assert 'private bytes' not in json.dumps(report) and 'execution_key' not in json.dumps(report)
+    assert all(p.read_bytes() == saved for p, saved in before.items())
+
+
+@pytest.mark.parametrize('product', ['v1', 'v2'])
+@pytest.mark.parametrize('fault', ['outputs', 'wrong_execution', 'changed_file', 'receipt_id', 'task_id', 'image',
+                                   'blob', 'cancel_requested', 'registration_ref', 'different_owner',
+                                   'retryable', 'bad_http', 'missing_stop'])
+def test_incomplete_batch_evidence_preserves_whole_fence(tmp_path, product, fault):
+    v1, queue, projects, root, frozen, v2, _ = _stopped_batch(tmp_path, product, fault)
+    report = _MODULE.list_unresolved_bridge_units(root, v2, v1, frozen, queue)
+    assert report['blocking_count'] == 2
+    assert _MODULE.inspect_active_work(v1, queue, projects, bridge_state_root=root,
+                                      bridge_frozen_root=frozen, v2_repository=v2)['status'] == 'blocked'
+
+
+@pytest.mark.parametrize('product,fault', [('v1', 'generating'), ('v1', 'delivery'), ('v1', 'debit'),
+                                           ('v1', 'timeout_gap'), ('v1', 'published'),
+                                           ('v2', 'settling'), ('v2', 'success_receipt')])
+def test_live_or_unproven_api_timeout_still_blocks(tmp_path, product, fault):
+    v1, queue, projects, root, frozen, v2, _ = _stopped_batch(tmp_path, product, fault)
+    assert _MODULE.inspect_active_work(v1, queue, projects, bridge_state_root=root,
+                                      bridge_frozen_root=frozen, v2_repository=v2)['status'] == 'blocked'
+
+
 def test_unresolved_bridge_unit_report_cli_emits_json(tmp_path, capsys):
     root, _, repository = _bridge_inventory_fixture(
         tmp_path, 'running', native_status='running', route='bridge',

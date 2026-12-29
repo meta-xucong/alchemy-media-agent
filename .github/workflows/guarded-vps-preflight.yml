@@ -152,10 +152,12 @@ jobs:
           }
           estimate_status="available"
           if ! v2_data="$(read_v2_env_value V2_DATA_DIR)" \
+            || ! v2_queue_db="$(read_v2_env_value V2_TASK_QUEUE_DB_PATH)" \
             || ! v2_history_path="$(read_v2_env_value V2_IMAGE_HISTORY_PATH)"; then
             estimate_status="v2_storage_configuration_unavailable"
           else
             v2_data="${v2_data:-$v2_storage}"
+            v2_queue_db="${v2_queue_db:-$v2_data/task_queue.sqlite3}"
             v2_history_path="${v2_history_path:-$v2_data/image_history.jsonl}"
             v2_history_dir="$(dirname "$v2_history_path")"
             guard_script="$active_release/scripts/vps_cutover_guard.py"
@@ -173,6 +175,8 @@ jobs:
               bridge_diagnostic_script="$(mktemp)"
               if git -C "$active_release" show "$expected_sha:scripts/vps_cutover_guard.py" > "$bridge_diagnostic_script"; then
                 bridge_unit_report="$(python3 "$bridge_diagnostic_script" list-unresolved-bridge-units \
+                  --v1-database "$v1_media/repository.sqlite3" --bridge-frozen-root "$v2_data/render_bridge_primary/requests" \
+                  --v2-queue-database "$v2_queue_db" \
                   --bridge-state-root "$bridge_state" --v2-repository "$v2_data/repository.sqlite3" 2>/dev/null || true)"
                 if [[ "$bridge_unit_report" == *'"status":"listed"'* ]]; then
                   printf 'GUARDED_PREFLIGHT_BRIDGE_WORK=%s\n' "$bridge_unit_report"
