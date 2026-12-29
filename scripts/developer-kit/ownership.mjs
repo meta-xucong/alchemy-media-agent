@@ -1,6 +1,6 @@
 // Server-side only. Account evidence never identifies a shared account's end customer.
 import { createHash } from "node:crypto";
-import { BASE_URL, alchemyJson } from "./v3.mjs";
+import { BASE_URL, alchemyJson, labId } from "./v3.mjs";
 
 const roots = { v1: "/v1", v2: "/api/v2", v3: "/api/v3/creative-agent", lab: "/api/lab" };
 const id = s => typeof s === "string" && /^(?!alk_|awb_)[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/.test(s);
@@ -12,7 +12,7 @@ function requireProof(ok) {
 
 function identity(row) {
   requireProof(row?.origin === BASE_URL && typeof row.product === "string" && Object.hasOwn(roots, row.product) && id(row.taskId));
-  const taskId = row.product === "lab" ? row.taskId.replace(/^ses_(?=lab_)/, "") : row.taskId;
+  const taskId = row.product === "lab" ? labId(row.taskId) : row.taskId;
   return { origin: BASE_URL, product: row.product, taskId };
 }
 
@@ -56,6 +56,7 @@ async function prove(apiKey, row) {
   // Never substitute a status read or latest task for the original receipt.
   const result = await alchemyJson(BASE_URL, apiKey, roots[product] + "/order-ownership?" + query,
     { headers, stage: "receipt" });
+  if (product === "lab") result.task_id = labId(result.task_id);
   requireProof(Object.entries(expected).every(([name, value]) => result[name] === value));
   if (product === "v3") requireProof(id(result.operation_id) && id(result.task_id));
   return result;
@@ -110,6 +111,49 @@ export function originalCacheKey(order, outputId) {
   return "alchemy:original:" + order.cacheScope + ":" + outputId;
 }
 
+// A perfectly valid receipt can belong to a different directory. Check the
+// outer request before establishing a baseline, including on already owned orders.
+function privateBody(raw) {
+  let data;
+  try { data = JSON.parse(raw); } catch { requireProof(false); }
+  requireProof(data && typeof data === "object" && !Array.isArray(data));
+  return data;
+}
+
+export async function checkPrivateInputs(saved, request, projectId, upload, apiKey) {
+  const original = saved.original;
+  const agree = (valid, ...values) => {
+    const supplied = values.filter(value => value !== undefined);
+    requireProof(supplied.every(value => valid(value) && JSON.stringify(value) === JSON.stringify(supplied[0])));
+  };
+  const text = s => typeof s === "string";
+  const assets = a => Array.isArray(a) && a.every(id);
+  const uploaded = upload == null ? undefined : [upload.asset_id];
+  if (saved.product === "v1") {
+    const image = privateBody(request.body);
+    requireProof((request.path === undefined || request.path === "/v1/image/jobs") && id(image.session_id));
+    agree(text, original.prompt, image.prompt);
+    agree(assets, original.assetIds, image.asset_ids, uploaded);
+    agree(id, original.sessionId, original.session_id, original.session?.id, image.session_id);
+    const session = original.session;
+    if (session?.headers?.["Idempotency-Key"] !== undefined) {
+      const key = session.headers["Idempotency-Key"];
+      requireProof(uuid(key) && session.path === "/v1/sessions");
+      const parent = await alchemyJson(BASE_URL, apiKey, "/v1/session-submissions/" + key, {stage:"receipt"});
+      requireProof(parent.session_id === image.session_id);
+    }
+  } else if (saved.product === "v3") {
+    const project = privateBody(request.projectBody), job = privateBody(request.jobBody);
+    agree(text, original.prompt, project.user_goal, job.user_input);
+    agree(assets, original.assetIds, project.uploaded_asset_ids, job.uploaded_asset_ids, uploaded);
+    agree(id, original.projectId, original.project_id, project.project_id, job.project_id,
+      job.metadata?.project_id, job.auto_generate?.metadata?.project_id, projectId);
+    agree(id, project.primary_template_id, job.template_id);
+    agree(uuid, original.projectKey, request.projectKey);
+    agree(uuid, original.jobKey, request.jobKey);
+  }
+}
+
 // Only for private, single-operator CLI folders. Shared services must use authorizeOrder.
 // Keep the original files byte-for-byte. A create-only sidecar pins the verified snapshot.
 export async function verifyPrivateFolder({ saved, account, apiKey, load, remember }) {
@@ -131,7 +175,7 @@ export async function verifyPrivateFolder({ saved, account, apiKey, load, rememb
     receipt = await load("receipt");
     if (row.product === "v1") {
       request = await load("image");
-      const body = JSON.parse(request?.body ?? "{}");
+      const body = privateBody(request?.body);
       row.parentId = body.session_id;
       row.submissionKey = body.idempotency_key;
     } else row.submissionKey = row.product === "v2" ? request.key : request.headers?.["Idempotency-Key"];
@@ -141,7 +185,13 @@ export async function verifyPrivateFolder({ saved, account, apiKey, load, rememb
   const digest = createHash("sha256").update(JSON.stringify([saved, request, project, receipt])).digest("hex");
   const previous = await load("verified-owner");
   if (previous) requireProof(previous.owner === account.user_id && previous.digest === digest);
+  await checkPrivateInputs(saved, request, project?.data, await load("upload"), apiKey);
   const verified = await prove(apiKey, row);
+  if (row.product === "v3") {
+    const parent = await alchemyJson(BASE_URL, apiKey,
+      "/api/v3/creative-agent/project-submissions/" + request.projectKey, {stage:"receipt"});
+    requireProof(parent.project_id === row.parentId);
+  }
   const stamp = { ...identity({ ...row, taskId: verified.task_id }), owner: account.user_id, digest };
   if (previous) requireProof(Object.keys(stamp).every(k => previous[k] === stamp[k]));
   else await remember("verified-owner", stamp);

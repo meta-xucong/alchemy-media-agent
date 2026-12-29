@@ -453,6 +453,60 @@ def test_recover_missing_receipts_and_follow_original_only(tmp_path, run_kit, pr
     assert (order / ("v3.json.job" if product == "v3" else "receipt.json")).exists()
 
 
+@pytest.mark.parametrize("product", ["v1","v3"])
+@pytest.mark.parametrize("bound", [False, True])
+@pytest.mark.parametrize("conflict", ["prompt","assets","parent"])
+def test_private_mixed_folder_never_binds_or_downloads(tmp_path, run_kit, product, bound, conflict):
+    folder = tmp_path / "mixed"
+    folder.mkdir()
+    origin = "https://alchemy.aiself.vip"
+    key = "12345678-1234-4123-a123-1234567890ab"
+    parent_key = key[:-1]+"c"
+    original = dict(prompt="A", assetIds=["one"])
+    prompt = "B" if conflict == "prompt" else "A"
+    ids = ["two"] if conflict == "assets" else ["one"]
+    files = {"request.json":dict(origin=origin, product=product, original=original)}
+    if bound:
+        files["request.json"]["owner"] = 1
+    if product == "v1":
+        old = " 订单/42 #? "
+        if conflict == "parent":
+            original["session"] = dict(path="/v1/sessions", headers={"Idempotency-Key":parent_key})
+        files["image.json"] = dict(body=json.dumps(dict(prompt=prompt, asset_ids=ids,
+                                                         session_id="s1", idempotency_key=old)))
+        files["receipt.json"] = dict(id="job1", submission=old)
+    else:
+        files["v3.json"] = dict(baseUrl=origin, projectKey=parent_key, jobKey=key, owner=1,
+            projectBody=json.dumps(dict(user_goal=prompt,uploaded_asset_ids=ids)),
+            jobBody=json.dumps(dict(user_input=prompt,uploaded_asset_ids=ids,
+                                    project_id="other" if conflict=="parent" else "p1")))
+        files["v3.json.project"] = dict(key=parent_key,data="p1")
+        files["v3.json.job"] = dict(key=key,data=dict(projectId="p1",jobId="job1",operationId="op1"))
+    for name, value in files.items():
+        (folder/name).write_text(json.dumps(value), encoding="utf-8")
+    before = {p.name:p.read_bytes() for p in folder.iterdir()}
+    msg,calls = run_kit("run.mjs",product,"--resume",folder.name, scenario="legacy-ok")
+    assert "order_not_verified" in msg
+    assert all(c=="GET /api/access/capabilities" or c.startswith("GET /v1/session-submissions/") for c in calls)
+    assert {p.name:p.read_bytes() for p in folder.iterdir()} == before
+
+
+def test_bound_lab_alias_keeps_original_receipt_and_rejects_wrong_variant(tmp_path, run_kit):
+    key = "12345678-1234-4123-a123-1234567890ab"
+    folder = tmp_path / "alias"
+    folder.mkdir()
+    (folder/"request.json").write_text(json.dumps(dict(product="lab", owner=1,
+        origin="https://alchemy.aiself.vip", original=dict(headers={"Idempotency-Key":key}))),encoding="utf-8")
+    receipt = folder/"receipt.json"
+    receipt.write_text(json.dumps(dict(id="ses_lab_old",submission=key)),encoding="utf-8")
+    before = receipt.read_bytes()
+    for ok in (False,True):
+        _, calls = run_kit("run.mjs","lab","--resume",folder.name,
+                           scenario="alias-good" if ok else "alias-bad", success=ok)
+        assert calls[:2] == ["GET /api/access/capabilities","GET /api/lab/rare-style-explorer/sessions/lab_old"]
+        assert len(calls)==2+int(ok) and receipt.read_bytes()==before
+
+
 def test_v3_pending_receipt_survives_disconnect_and_old_job_files(tmp_path, run_kit):
     output, calls = run_kit("run.mjs", "v3", "--generate", "order", "--prompt", "example", scenario="pending")
     assert "timeout" in output
@@ -486,7 +540,8 @@ def test_legacy_v1_resume_preserves_the_exact_body_key(tmp_path, run_kit):
     request["body"] = json.dumps({**json.loads(request["body"]), "idempotency_key":key})
     path.write_text(json.dumps(request), encoding="utf-8")
     _, calls = run_kit("run.mjs", "v1", "--resume", order.name, scenario="recovered", success=True)
-    assert calls == ["GET /api/access/capabilities", "GET /v1/sessions/session1/image-submissions",
+    assert calls[1].startswith("GET /v1/session-submissions/")
+    assert calls == ["GET /api/access/capabilities", calls[1], "GET /v1/sessions/session1/image-submissions",
                      "GET /v1/image/jobs/job1", "GET /v1/outputs/out1/download"]
     assert json.loads((order / "receipt.json").read_text(encoding="utf-8"))["submission"] == key
 

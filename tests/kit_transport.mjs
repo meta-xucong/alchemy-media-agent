@@ -51,8 +51,19 @@ globalThis.fetch = async (uri, opts) => {
   // Every read, including the download, must use the credential of this process.
   assert.equal(opts.headers.Authorization, "Bearer " + process.env.ALCHEMY_API_KEY);
   assert.equal(opts.redirect, download ? "manual" : "error");
+  if (scenario.startsWith("alias-")) {
+    assert.equal(opts.method,"GET");
+    if (url.pathname === "/api/access/capabilities") return reply({user_id:1,surfaces:products});
+    if (download) return originalResponse();
+    assert(route.endsWith("/sessions/lab_old"));
+    return reply({session:{id:"lab_old",status:"completed",variants:[{
+      id:"one",session_id:scenario==="alias-good"?"ses_lab_old":"ses_lab_other",
+      status:"succeeded",asset:{output_id:"out1"}}]},board:{session_id:"ses_lab_old",groups:[]}});
+  }
   if (scenario.startsWith("legacy-")) {
     assert.equal(opts.method, "GET");
+    if (route.startsWith("GET /v1/session-submissions/")) return reply({session_id:"other"});
+    if (route.startsWith("GET /api/v3/creative-agent/project-submissions/")) return reply({project_id:"p1"});
     if (route === "GET /api/access/capabilities")
       return reply({ user_id: scenario === "legacy-other" ? 2 : 1, surfaces:products });
     if (url.pathname.endsWith("/order-ownership")) {
@@ -99,6 +110,7 @@ globalThis.fetch = async (uri, opts) => {
       if (route.endsWith("/jobs")) return reply({job_id:"job1",metadata:{current_operation:{operation_id:"op1"}}});
       assert.fail("Unexpected write");
     }
+    if (route.startsWith("GET /v1/session-submissions/")) return reply({session_id:"s1"});
     if (route.includes("/image-submissions/")) return reply({session_id:"s1",job_id:"job1"});
     if (route.includes("/job-submissions/")) return reply({operation_id:"op1",project_id:"p1"});
     if (route.includes("/creative/submissions/")) return reply({run_id:"run1"});

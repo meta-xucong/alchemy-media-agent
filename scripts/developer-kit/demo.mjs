@@ -50,6 +50,8 @@ export async function simulate(product, execute, configureTransport) {
       assert(body.project_id);
       return reply({id:"session1"});
     }
+    if (path.startsWith("/v1/session-submissions/") && opts.method === "GET")
+      return reply({session_id:"session1"});
     if (path.endsWith("/projects")) return reply({project:{project_id:"project1"}});
     if (opts.method === "POST") {
       submitted++;

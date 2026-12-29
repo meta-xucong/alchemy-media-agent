@@ -3,8 +3,9 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
-import { verifyPrivateFolder } from "./ownership.mjs";
-import { BASE_URL, alchemyJson, saveImages, runV3, imageChoices, outputMismatch, useAlchemyKeepAlive } from "./v3.mjs";
+import { randomUUID } from "node:crypto";
+import { verifyPrivateFolder, checkPrivateInputs } from "./ownership.mjs";
+import { BASE_URL, alchemyJson, saveImages, runV3, imageChoices, outputMismatch, useAlchemyKeepAlive, labId, labSessionId } from "./v3.mjs";
 import { prepareV2Task, submitV2Task, recoverV2Task, waitV2Task, useAlchemyKeepAlive as useV2 } from "./v2.mjs";
 import { prepareV1Session, prepareV1Image, prepareLabSession, submitSavedTask, recoverV1Task, recoverLabTask,
   useAlchemyKeepAlive as useV1Lab } from "./v1-lab.mjs";
@@ -116,7 +117,7 @@ async function prepare(product, input, call, remember) {
   const ref = input.image ? await upload(product, input, call, remember) : null;
   const ids = ref ? [ref.asset_id] : [];
   if (product === "v1") return { session: prepareV1Session(), assetIds: ids, prompt: input.prompt };
-  if (product === "v3") return { assetIds: ids, prompt: input.prompt };
+  if (product === "v3") return { assetIds: ids, prompt: input.prompt, projectKey:randomUUID(), jobKey:randomUUID() };
   if (product === "v2") {
     const refs = ref ? [{ ...ref, reference_mode: input.mode || "preserve", notes: input.notes }] : [];
     return prepareV2Task(input.case || null, input.prompt, refs, input);
@@ -137,7 +138,7 @@ async function labResult(promise) {
 
 function labImages(data, expected) {
   const check = ok => requireValue(ok, "invalid_schema · Lab session / variant / output mismatch. Check the original receipt.");
-  check(data.session?.id === expected && (data.board?.session_id == null || data.board.session_id === expected));
+  check(labSessionId(data, expected));
   check(Array.isArray(data.session.variants) && Array.isArray(data.board?.groups ?? []));
   const cards = new Map(), variants = new Set(), outputs = new Set();
   for (const group of data.board?.groups || []) {
@@ -149,7 +150,6 @@ function labImages(data, expected) {
   }
   const paths = [];
   for (const variant of data.session.variants || []) {
-    check(variant && (variant.session_id == null || variant.session_id === expected));
     if (variant.id != null) {
       check(validId(variant.id) && !variants.has(variant.id));
       variants.add(variant.id);
@@ -201,7 +201,7 @@ async function poll(product, id, key, call, initial, sessionId) {
       const data = done.includes(initial?.session?.status) ? initial
         : await labResult(call(lab + "/sessions/" + id, { taskId: id }));
       const status = data.session?.status || data.board?.status;
-      requireValue(data.session?.id === id && status && (!data.board?.session_id || data.board.session_id === id), "invalid_schema · Lab session mismatch.");
+      requireValue(labSessionId(data, id) && status, "invalid_schema · Lab session mismatch.");
       if (done.includes(status)) return labImages(data, id);
     }
     await sleep(5000);
@@ -249,6 +249,9 @@ async function execute(product, key, action, dir, input, query = "") {
   const task = saved.original;
   if (product === "v3") {
     return runV3({ mode: action, taskFile: file("v3"), apiKey: key, verifiedAccount: account, recovered,
+      directoryKeys: fresh ? task : undefined,
+      checkDirectory: fresh || recovered ? undefined : async (request, projectId) =>
+        checkPrivateInputs(saved, request, projectId, await load("upload"), key),
       prompt: task.prompt, assetIds: task.assetIds, allowNew: fresh, options:input ?? undefined });
   }
 
@@ -264,6 +267,7 @@ async function execute(product, key, action, dir, input, query = "") {
       requireValue(validId(session.id), "Missing V1 session.id");
       request = await remember("image", prepareV1Image(session.id, task.prompt, task.assetIds, input));
     }
+    if (!fresh && !recovered) await checkPrivateInputs(saved, request, undefined, await load("upload"), key);
   }
   const submission = product === "v2" ? request.key : product === "lab"
     ? request.headers["Idempotency-Key"] : JSON.parse(request.body).idempotency_key;
@@ -279,7 +283,7 @@ async function execute(product, key, action, dir, input, query = "") {
         else if (product === "v2") id = await recoverV2Task(BASE_URL, key, request);
         else {
           initial = await labResult(recoverLabTask(BASE_URL, key, request));
-          id = initial.session.id;
+          id = labSessionId(initial);
         }
       } else {
         requireValue(action === "--generate", "Only --generate can submit.");
@@ -287,7 +291,7 @@ async function execute(product, key, action, dir, input, query = "") {
         else {
           const sent = submitSavedTask(BASE_URL, key, request);
           initial = product === "lab" ? await labResult(sent) : await sent;
-          id = product === "lab" ? initial.session.id : initial.id;
+          id = product === "lab" ? labSessionId(initial) : initial.id;
         }
       }
       requireValue(validId(id), "Invalid task receipt.");
@@ -295,13 +299,13 @@ async function execute(product, key, action, dir, input, query = "") {
     }
     requireValue(receipt.submission === submission && validId(receipt.id), "Mismatched receipt.");
     console.log(product, "task", receipt.id);
-    const taskId = recovered?.verified.task_id ?? receipt.id;
+    const taskId = recovered?.verified.task_id ?? (product === "lab" ? labId(receipt.id) : receipt.id);
     const paths = await poll(product, taskId, key, call, initial,
       product === "v1" ? JSON.parse(request.body).session_id : undefined);
     return saveImages(BASE_URL, key, paths, join(dir, "image"), product, taskId);
   } catch (error) {
     const held = error.diagnostic?.settlement;
-    if (!held || held.product !== product || (receipt && receipt.id !== held.task_id)) throw error;
+    if (!held || held.product !== product || (receipt && (product === "lab" ? labId(receipt.id) : receipt.id) !== held.task_id)) throw error;
     if (!receipt) await remember("receipt", { submission, id:held.task_id });
     // A paid sibling can already be delivered. Never download the unpaid child.
     const siblings = product === "v2" && Array.isArray(error.result.generation_jobs)

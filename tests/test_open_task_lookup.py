@@ -112,6 +112,12 @@ def test_task_recovery_is_passive_bound_and_sanitized(native, browser, width, la
         lookup("lab", "session", "lab1", "identity_mismatch", {
             LAB + "/sessions/lab1": {"session": {"id": "lab1", "status": "completed"}, "board": {"session_id": "otherJob"}},
         })
+        for child, expected in [("ses_lab_old", "lab_old"), ("lab_other", "identity_mismatch"),
+                                ("ses_ses_lab_old", "identity_mismatch")]:
+            lookup("lab", "session", "ses_lab_old", expected, {
+                LAB + "/sessions/lab_old": {"session": {"id": "lab_old", "status": "completed",
+                    "variants": [{"session_id": child}]}, "board": {"session_id": "ses_lab_old"}},
+            })
         lookup("v3", "operation", "op", "identity_mismatch", {
             V3 + "/projects/projA/planning-operations/op": {"operation_id": "op", "job_id": "job3", "state": "completed"},
             V3 + "/jobs/job3?read_only=true": {"job_id": "job3", "status": "generated", "metadata": {"project_id": "otherJob"}},

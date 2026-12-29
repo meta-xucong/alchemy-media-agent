@@ -307,11 +307,11 @@
       return finish(data, data.status);
     }
     if (p === "lab") {
+      const expected = type === "submission" ? undefined : AlchemyDeveloper.labId(key);
       const data = await get("/api/lab/rare-style-explorer/" +
-        (type === "submission" ? "submissions/" : "sessions/") + key, "generation");
-      const session = data.session?.id;
-      verify(type === "submission" || session === key);
-      verify(data.board?.session_id == null || data.board.session_id === session);
+        (type === "submission" ? "submissions/" + key : "sessions/" + expected), "generation");
+      const session = AlchemyDeveloper.labSessionId(data, expected);
+      verify(session);
       bind("session_id", session);
       return finish(data, data.session.status);
     }

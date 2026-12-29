@@ -57,7 +57,7 @@
     const helpers = ["let alchemyTransport, alchemyPool;", alchemyFetch,
       createIngressDialer, "export " + useAlchemyKeepAlive.toString(), defaultAlchemyTransport, createAlchemyPool,
       networkEvidence, responseEvidence,
-      settlementAction, transientRead, retryRead, submitOnce, requireHeaderKey,
+      labId, labSessionId, settlementAction, transientRead, retryRead, submitOnce, requireHeaderKey,
       imageChoices, requestJson, alchemyJson];
     if (downloads) helpers.push(downloadError, downloadEvidence, originalRequest, downloadOriginal, outputMismatch);
     if (en) return "const clientText = " + JSON.stringify(diagnosticText(true), null, 2) + ";\n\n" + helpers.join("\n\n");
@@ -314,6 +314,21 @@
     return {count, aspectRatio, size:sizes[aspectRatio]};
   }
 
+  // Match the server's historical media-session wrapper exactly, once.
+  function labId(id) {
+    if (typeof id !== "string" || !/^(?!alk_|awb_)[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(id)) return null;
+    return /^ses_lab_[A-Za-z0-9_-]+$/.test(id) ? id.slice(4) : id;
+  }
+
+  function labSessionId(data, expected) {
+    const id = labId(data?.session?.id), variants = data?.session?.variants;
+    if (!id || expected != null && labId(expected) !== id ||
+        data.board?.session_id != null && labId(data.board.session_id) !== id ||
+        variants != null && (!Array.isArray(variants) || variants.some(v =>
+          !v || typeof v !== "object" || v.session_id != null && labId(v.session_id) !== id))) return null;
+    return id;
+  }
+
   // Large successful responses can bypass the optional gateway diagnostic.
   // Derive the action only from native state and locally constructed paths.
   function settlementAction(path, value, expected) {
@@ -343,11 +358,12 @@
       const child = task.variants?.find(v => !["succeeded","failed"].includes(v.status));
       if (child?.status !== "running" || !held(child)) return null;
       product = "lab";
-      parent = task.id;
+      parent = labSessionId(value, expected);
+      if (!parent) return {};
+      expected = parent;
       target = child.provider_metadata?.job_id;
       read = lab + parent;
       resume = read + "/resume?job_id=" + target;
-      if (value.board?.session_id && value.board.session_id !== parent) return {};
     } else if (path.startsWith(v3) || path.startsWith("/api/v3/creative-agent/projects/")) {
       const bill = task?.metadata?.image_billing;
       if (bill?.status !== "pending" || bill.resume_required !== true) return null;
@@ -660,9 +676,9 @@ const sample = "A clean studio product image of a red apple on a white ceramic p
 ${requestSource(en, true)}
 ${publishOriginal.toString()}
 ${saveImages.toString()}
-export { alchemyJson, saveImages, imageChoices, outputMismatch };
+export { alchemyJson, saveImages, imageChoices, outputMismatch, labId, labSessionId };
 
-export async function runV3({ mode, taskFile, apiKey: API_KEY, prompt: PROMPT = sample, assetIds = [], verifiedAccount, allowNew = true, options, recovered }) {
+export async function runV3({ mode, taskFile, apiKey: API_KEY, prompt: PROMPT = sample, assetIds = [], verifiedAccount, allowNew = true, options, recovered, directoryKeys, checkDirectory }) {
   if (!["--generate", "--resume"].includes(mode)) throw new Error("Choose --resume or --generate explicitly.");
   const call = (path, options, validate) => alchemyJson(BASE_URL, API_KEY, path, options, validate);
   // The kit has already checked this account before preparing a reference upload.
@@ -689,13 +705,13 @@ export async function runV3({ mode, taskFile, apiKey: API_KEY, prompt: PROMPT = 
       ...(size ? {requested_image_size:size} : {}) };
     task = {
       baseUrl: BASE_URL, owner: account.user_id,
-      projectKey: randomUUID(),
+      projectKey: directoryKeys?.projectKey ?? randomUUID(),
       projectBody: JSON.stringify({
         user_goal: PROMPT,
         title: "${en ? "API image example" : "API \\u751f\\u56fe\\u793a\\u4f8b"}",
         primary_template_id: "general_template", uploaded_asset_ids: assetIds,
       }),
-      jobKey: randomUUID(),
+      jobKey: directoryKeys?.jobKey ?? randomUUID(),
       jobBody: JSON.stringify({
         user_input: PROMPT,
         template_id: "general_template", uploaded_asset_ids: assetIds,
@@ -722,6 +738,7 @@ export async function runV3({ mode, taskFile, apiKey: API_KEY, prompt: PROMPT = 
     return saved.data;
   }
   const id = x => typeof x === "string" && /^(?!alk_|awb_)[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/.test(x);
+  if (checkDirectory) await checkDirectory(task);
   // 1. ${en ? "Create or resume the project" : "创建或恢复项目"}
   const projectId = await receipt(".project", task.projectKey, async () => {
     const created = await call("/api/v3/creative-agent/projects", {
@@ -735,6 +752,7 @@ export async function runV3({ mode, taskFile, apiKey: API_KEY, prompt: PROMPT = 
     return result.project_id;
   }, id);
   // 2. ${en ? "Submit or resume one generation" : "提交或恢复生图任务"}
+  if (checkDirectory) await checkDirectory(task, projectId);
   const root = "/api/v3/creative-agent";
   const project = root + "/projects/" + projectId;
   // Older servers and .job files use "" before the planner assigns a job.
@@ -841,7 +859,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
 }`;
   }
 
-  globalThis.AlchemyDeveloper = Object.freeze({ apiGenerationExample, alchemyJson, settlementAction });
+  globalThis.AlchemyDeveloper = Object.freeze({ apiGenerationExample, alchemyJson, settlementAction, labId, labSessionId });
   for (const name of ["v2-api-submit-example", "v1-lab-api-submit-example"]) {
     const code = globalThis.document?.getElementById(name);
     if (!code) continue;
