@@ -4442,6 +4442,108 @@
         "x-alchemy-idempotency": "none"
       }
     },
+    "/api/lab/order-ownership": {
+      "get": {
+        "description": "Read-only API key account check. Proof=key (default) requires X-Alchemy-Order-Key. Use proof=history only with a trusted original server-side order and no key. Verify tenant and customer separately. No match, ambiguity or missing evidence returns 404. Never retry with weaker evidence or resubmit. Supply the original session. The returned ID is canonical even for legacy ses_lab_ aliases.",
+        "operationId": "lab_get_order_ownership",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$",
+              "title": "Task Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "proof",
+            "required": false,
+            "schema": {
+              "default": "key",
+              "enum": [
+                "key",
+                "history"
+              ],
+              "title": "Proof",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Original operation UUID v4. V1 only: unpadded base64url of exact UTF-8 image key.",
+            "in": "header",
+            "name": "X-Alchemy-Order-Key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Original operation UUID v4. V1 only: unpadded base64url of exact UTF-8 image key.",
+              "title": "X-Alchemy-Order-Key"
+            }
+          }
+        ],
+        "responses": {
+          "2XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "product": {
+                      "const": "lab",
+                      "type": "string"
+                    },
+                    "proof": {
+                      "enum": [
+                        "key",
+                        "history"
+                      ],
+                      "type": "string"
+                    },
+                    "task_id": {
+                      "type": "string"
+                    },
+                    "verified": {
+                      "const": true,
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "product",
+                    "proof",
+                    "task_id",
+                    "verified"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Check task status and diagnostic even on HTTP success."
+          },
+          "default": {
+            "$ref": "#/components/responses/Failure"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Lab Order Ownership",
+        "tags": [
+          "lab"
+        ],
+        "x-alchemy-billing": "none",
+        "x-alchemy-idempotency": "none"
+      }
+    },
     "/api/lab/outputs/{output_id}/download": {
       "get": {
         "operationId": "lab_get_outputs_output_id_download",
@@ -7277,6 +7379,131 @@
         "x-alchemy-idempotency": "none"
       }
     },
+    "/api/v2/order-ownership": {
+      "get": {
+        "description": "Read-only API key account check. Proof=key (default) requires X-Alchemy-Order-Key. Use proof=history only with a trusted original server-side order and no key. Verify tenant and customer separately. No match, ambiguity or missing evidence returns 404. Never retry with weaker evidence or resubmit. Use the original operation kind. History only supports originally unkeyed queue entries.",
+        "operationId": "v2_get_order_ownership",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$",
+              "title": "Task Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "kind",
+            "required": false,
+            "schema": {
+              "default": "creative_run",
+              "enum": [
+                "creative_run",
+                "revision_run",
+                "image_job"
+              ],
+              "title": "Kind",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "proof",
+            "required": false,
+            "schema": {
+              "default": "key",
+              "enum": [
+                "key",
+                "history"
+              ],
+              "title": "Proof",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Original UUID v4.",
+            "in": "header",
+            "name": "X-Alchemy-Order-Key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Original UUID v4.",
+              "title": "X-Alchemy-Order-Key"
+            }
+          }
+        ],
+        "responses": {
+          "2XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "kind": {
+                      "enum": [
+                        "creative_run",
+                        "revision_run",
+                        "image_job"
+                      ]
+                    },
+                    "product": {
+                      "const": "v2",
+                      "type": "string"
+                    },
+                    "proof": {
+                      "enum": [
+                        "key",
+                        "history"
+                      ],
+                      "type": "string"
+                    },
+                    "task_id": {
+                      "type": "string"
+                    },
+                    "verified": {
+                      "const": true,
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "product",
+                    "proof",
+                    "task_id",
+                    "verified",
+                    "kind"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Check task status and diagnostic even on HTTP success."
+          },
+          "default": {
+            "$ref": "#/components/responses/Failure"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Verify Order Ownership",
+        "tags": [
+          "v2"
+        ],
+        "x-alchemy-billing": "none",
+        "x-alchemy-idempotency": "none"
+      }
+    },
     "/api/v2/outputs/{output_id}/download": {
       "get": {
         "description": "Use direct=true for same-origin original bytes.",
@@ -9582,6 +9809,143 @@
           "v3"
         ],
         "x-alchemy-billing": "settlement",
+        "x-alchemy-idempotency": "none"
+      }
+    },
+    "/api/v3/creative-agent/order-ownership": {
+      "get": {
+        "description": "Read-only API key account check. Proof=key (default) requires X-Alchemy-Order-Key. Use proof=history only with a trusted original server-side order and no key. Verify tenant and customer separately. No match, ambiguity or missing evidence returns 404. Never retry with weaker evidence or resubmit. Supply the job and parent project. History requires the exact original operation_id.",
+        "operationId": "v3_get_order_ownership",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$",
+              "title": "Task Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "parent_id",
+            "required": true,
+            "schema": {
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$",
+              "title": "Parent Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "operation_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Operation Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "proof",
+            "required": false,
+            "schema": {
+              "default": "key",
+              "enum": [
+                "key",
+                "history"
+              ],
+              "title": "Proof",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Original operation UUID v4. V1 only: unpadded base64url of exact UTF-8 image key.",
+            "in": "header",
+            "name": "X-Alchemy-Order-Key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Original operation UUID v4. V1 only: unpadded base64url of exact UTF-8 image key.",
+              "title": "X-Alchemy-Order-Key"
+            }
+          }
+        ],
+        "responses": {
+          "2XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "operation_id": {
+                      "type": "string"
+                    },
+                    "parent_id": {
+                      "type": "string"
+                    },
+                    "product": {
+                      "const": "v3",
+                      "type": "string"
+                    },
+                    "proof": {
+                      "enum": [
+                        "key",
+                        "history"
+                      ],
+                      "type": "string"
+                    },
+                    "task_id": {
+                      "type": "string"
+                    },
+                    "verified": {
+                      "const": true,
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "product",
+                    "proof",
+                    "task_id",
+                    "verified",
+                    "parent_id",
+                    "operation_id"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Check task status and diagnostic even on HTTP success."
+          },
+          "default": {
+            "$ref": "#/components/responses/Failure"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "V3 Order Ownership",
+        "tags": [
+          "v3"
+        ],
+        "x-alchemy-billing": "none",
         "x-alchemy-idempotency": "none"
       }
     },
@@ -12045,6 +12409,122 @@
         "x-alchemy-idempotency": "body.idempotency_key"
       }
     },
+    "/v1/order-ownership": {
+      "get": {
+        "description": "Read-only API key account check. Proof=key (default) requires X-Alchemy-Order-Key. Use proof=history only with a trusted original server-side order and no key. Verify tenant and customer separately. No match, ambiguity or missing evidence returns 404. Never retry with weaker evidence or resubmit. Supply the job and parent session. Encode the exact UTF-8 body key as unpadded base64url.",
+        "operationId": "v1_get_order_ownership",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$",
+              "title": "Task Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "parent_id",
+            "required": true,
+            "schema": {
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$",
+              "title": "Parent Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "proof",
+            "required": false,
+            "schema": {
+              "default": "key",
+              "enum": [
+                "key",
+                "history"
+              ],
+              "title": "Proof",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Original operation UUID v4. V1 only: unpadded base64url of exact UTF-8 image key.",
+            "in": "header",
+            "name": "X-Alchemy-Order-Key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Original operation UUID v4. V1 only: unpadded base64url of exact UTF-8 image key.",
+              "title": "X-Alchemy-Order-Key"
+            }
+          }
+        ],
+        "responses": {
+          "2XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "parent_id": {
+                      "type": "string"
+                    },
+                    "product": {
+                      "const": "v1",
+                      "type": "string"
+                    },
+                    "proof": {
+                      "enum": [
+                        "key",
+                        "history"
+                      ],
+                      "type": "string"
+                    },
+                    "task_id": {
+                      "type": "string"
+                    },
+                    "verified": {
+                      "const": true,
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "product",
+                    "proof",
+                    "task_id",
+                    "verified",
+                    "parent_id"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Check task status and diagnostic even on HTTP success."
+          },
+          "default": {
+            "$ref": "#/components/responses/Failure"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "V1 Order Ownership",
+        "tags": [
+          "v1"
+        ],
+        "x-alchemy-billing": "none",
+        "x-alchemy-idempotency": "none"
+      }
+    },
     "/v1/outputs/{output_id}/download": {
       "get": {
         "operationId": "v1_get_outputs_output_id_download",
@@ -12933,6 +13413,14 @@
     "not_found": {
       "en": "This resource is missing or unavailable to the current account.",
       "zh-CN": "资源不存在或当前账户不可见。"
+    },
+    "order_api_key_required": {
+      "en": "Use a server-side API key with access to the order's product.",
+      "zh-CN": "请在服务端使用有对应产品权限的 API 密钥核验订单。"
+    },
+    "order_not_verified": {
+      "en": "Cannot verify this order. Keep the original order and check its task and receipt. Do not resubmit.",
+      "zh-CN": "无法核实原订单归属。请保留原单，核对原任务和提交回执，不要重新提交生图。"
     },
     "original_image_invalid": {
       "en": "The original is incomplete or unreadable. Retry the download only.",

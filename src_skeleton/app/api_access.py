@@ -203,6 +203,10 @@ def install_api_access(app, *, session_user, account_loader, admin_resolver):
 
     @app.middleware("http")
     async def resolve_api_key(request, call_next):
+        if request.url.path.endswith("/order-ownership"):
+            # Reject ambiguous evidence before the V2 proxy flattens headers.
+            if len(request.headers.getlist("X-Alchemy-Order-Key")) > 1:
+                return _error("order_not_verified", 404)
         authorization = request.headers.get("authorization", "")
         scheme, _, token = authorization.partition(" ")
         token = token.strip()
@@ -267,7 +271,7 @@ def install_api_access(app, *, session_user, account_loader, admin_resolver):
             response.headers["Vary"] = "Authorization, Cookie"
             return response
         response = await call_next(request)
-        if workbench_access:
+        if workbench_access or request.url.path.endswith("/order-ownership"):
             response.headers["Cache-Control"] = "private, no-store"
         return response
 

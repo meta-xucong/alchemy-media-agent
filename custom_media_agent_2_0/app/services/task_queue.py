@@ -192,6 +192,47 @@ def lookup_submission(task_id: str, owner: int | None, expected: Submission | No
         return _find_submission(conn, task_id, owner, expected)
 
 
+def order_receipt(resource_id: str, owner: int, kind: str, task_id: str | None) -> Receipt | None:
+    """Reverse-check exactly one persisted admission. Never create a DB, claim, or touch start_json."""
+    if not settings.task_queue_db_path.is_file():
+        return None
+    with _connect(read_only=True) as conn:
+        conn.execute("BEGIN")
+        tables = {r[0] for r in conn.execute(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name IN ('v2_submissions','v2_tasks')"
+        )}
+        index = conn.execute(
+            "SELECT task_id, owner, kind, queued FROM v2_submissions WHERE resource_id=? LIMIT 2",
+            (resource_id,),
+        ).fetchall() if "v2_submissions" in tables else []
+        queued = conn.execute(
+            "SELECT task_id, kind, payload_json FROM v2_tasks WHERE run_id=? LIMIT 2", (resource_id,),
+        ).fetchall() if "v2_tasks" in tables else []
+        if len(index) > 1 or len(queued) > 1:
+            return None
+        if index:
+            row = index[0]
+            if (row["owner"] != owner or row["kind"] != kind or row["task_id"] != task_id
+                    or row["queued"] != int(bool(queued))):
+                return None
+        if queued:
+            row = queued[0]
+            stamped = _json_loads(row["payload_json"]).get("veyra_user_id")
+            if type(stamped) is not int or stamped != owner or row["kind"] != kind:
+                return None
+            if row["task_id"] != task_id:
+                # Only truly pre-key queue entries can use the history-only path.
+                if task_id is not None or not row["task_id"].startswith("task_"):
+                    return None
+        if task_id is not None:
+            receipt = _find_submission(conn, task_id, owner, None)
+            if receipt == Receipt(kind, resource_id, bool(queued)):
+                return receipt
+        elif queued and not index:
+            return Receipt(kind, resource_id, True)
+        return None
+
+
 def _admit(conn, submission: Submission, resource_id: str, *, queued: bool) -> Receipt | None:
     # Caller holds BEGIN IMMEDIATE. The index never owns progress, outputs or billing.
     previous = _find_submission(conn, submission.task_id, submission.owner, submission)

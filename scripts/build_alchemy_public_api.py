@@ -276,6 +276,19 @@ def response_content(method, product, route):
     operation = record("operation_id", "state", job_id=optional, terminal=boolean, diagnostic=diagnostic)
 
     if method == "GET":
+        if route == "order-ownership":
+            result = record("product", "proof", "task_id", verified={"type": "boolean", "const": True})
+            fields = result["properties"]
+            fields["product"]["const"] = product
+            fields["proof"]["enum"] = ["key", "history"]
+            if product in {"v1", "v3"}:
+                fields["parent_id"] = {"type": "string"}
+            if product == "v2":
+                fields["kind"] = {"enum": ["creative_run", "revision_run", "image_job"]}
+            if product == "v3":
+                fields["operation_id"] = {"type": "string"}
+            result["required"] = list(fields)
+            return json_content(result)
         if route.endswith("/events"):
             return {"text/event-stream": {}}
         if (route.endswith(("/content", "/thumbnail", "/preview", "/download"))
@@ -438,6 +451,17 @@ def operation(method, path, product, source, schemas):
         location = "body.idempotency_key"
     cost = billing(method, product, route)
     notes = []
+    if route == "order-ownership":
+        notes.append("Read-only API key account check. Proof=key (default) requires X-Alchemy-Order-Key. "
+                     "Use proof=history only with a trusted original server-side order and no key. "
+                     "Verify tenant and customer separately. No match, ambiguity or missing evidence returns 404. "
+                     "Never retry with weaker evidence or resubmit.")
+        notes.append({
+            "v1": "Supply the job and parent session. Encode the exact UTF-8 body key as unpadded base64url.",
+            "v2": "Use the original operation kind. History only supports originally unkeyed queue entries.",
+            "v3": "Supply the job and parent project. History requires the exact original operation_id.",
+            "lab": "Supply the original session. The returned ID is canonical even for legacy ses_lab_ aliases.",
+        }[product])
     if product == "v1" and route.endswith("/image-submissions"):
         notes.append("Legacy V1 only. Send the exact original body idempotency_key as UTF-8, unpadded base64url in X-Alchemy-Image-Key. Do not trim or normalize.")
     if method == "GET" and product == "v3" and route == "projects/{project_id}":

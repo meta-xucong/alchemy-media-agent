@@ -20,6 +20,7 @@ PARAMETERS = {
 # Explicit grants only. The public schema builder checks both applications.
 _ROUTES = {
     "v1": """
+GET order-ownership
 DELETE image/history/{output_id}
 GET assets/{asset_id}
 GET assets/{asset_id}/content
@@ -50,6 +51,7 @@ PUT assets/{asset_id}/intent
 PUT image/history/{output_id}/favorite
 """,
     "v2": """
+GET order-ownership
 DELETE image/history/{output_id}
 GET case-assets/{asset_path}
 GET case-profiles/{case_id}
@@ -90,6 +92,7 @@ PUT image/history/{output_id}/favorite
 PUT uploads/{asset_id}/content
 """,
     "v3": """
+GET order-ownership
 GET jobs/{job_id}
 GET jobs/{job_id}/export
 GET outputs/{output_id}/download
@@ -114,6 +117,7 @@ POST uploads/{asset_id}/complete
 PUT uploads/{asset_id}/content
 """,
     "lab": """
+GET order-ownership
 GET history
 GET modules
 GET outputs/{output_id}/preview

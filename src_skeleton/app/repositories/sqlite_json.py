@@ -148,6 +148,15 @@ class SQLiteJsonMap(MutableMapping[str, T], Generic[T]):
             connection.close()
         return self._validator(row["payload"]) if row else None
 
+    def unique_session_job_id(self, session_id: str, key: str) -> str | None:
+        """Attribution cannot use the newest row to resolve an ambiguous legacy key."""
+        with closing(self._connect()) as connection:
+            rows = connection.execute(
+                "SELECT record_key FROM v1_records WHERE namespace=? AND session_id=? AND idempotency_key=? LIMIT 2",
+                (self._namespace, session_id, key),
+            ).fetchall()
+        return rows[0][0] if len(rows) == 1 else None
+
     def get_session_job_on(self, connection: sqlite3.Connection, key: str, session_id: str) -> T | None:
         row = connection.execute(
             "SELECT payload FROM v1_records WHERE namespace=? AND idempotency_key=? AND session_id=? "

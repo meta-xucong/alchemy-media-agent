@@ -96,6 +96,7 @@ from app.services.history_projection import (
 )
 from app.services.asset_service import complete_asset_upload, create_asset_mask, create_asset_upload, get_asset, store_asset_content, store_asset_content_bytes
 from app.services.alchemy_lab_reference_policy import LabReferencePolicyError
+from app import order_ownership as ownership
 from app.services.alchemy_lab import (
     LAB_PROJECT_ID,
     LAB_STYLE_SAMPLE_DIRECTORY,
@@ -2088,6 +2089,23 @@ def _require_submission_project(project_id: str, owner: int | None) -> None:
         raise HTTPException(404, detail={"code": "v3_resource_not_found"})
 
 
+@app.get("/api/v3/creative-agent/order-ownership")
+async def v3_order_ownership(request: Request, task_id: ownership.OrderID, parent_id: ownership.OrderID,
+                             operation_id: ownership.OrderID | None = None,
+                             proof: ownership.OrderProof = "key", key: ownership.OrderKey = None):
+    owner, key = ownership.principal(request, "v3", proof, key)
+    try:
+        operation = await run_in_threadpool(
+            v3_route_handlers.project_service.verify_project_job_receipt,
+            parent_id, task_id, owner, key, operation_id,
+        )
+    except (KeyError, ValueError):
+        raise ownership.unavailable() from None
+    if not operation:
+        raise ownership.unavailable()
+    return ownership.verified("v3", proof, task_id, parent_id=parent_id, operation_id=operation)
+
+
 @app.get("/api/v3/creative-agent/project-submissions/{key}")
 def v3_project_submission(key: str, request: Request, authorization: str = Header(default="")):
     owner = _veyra_user_id_from_request(request, authorization)
@@ -3082,6 +3100,16 @@ async def create_rare_style_explorer_session(
     return {"session": await public_exploration_session_with_bridge_status(session), "board": comparison_board(session), "async": session.status not in {"completed", "partial_success", "failed"}}
 
 
+@app.get("/api/lab/order-ownership")
+async def lab_order_ownership(request: Request, task_id: ownership.OrderID,
+                              proof: ownership.OrderProof = "key", key: ownership.OrderKey = None):
+    owner, key = ownership.principal(request, "lab", proof, key)
+    sid = await _run_sqlite_api_call(ownership.verify_lab, repository, lab_store, owner, task_id, key)
+    if not sid:
+        raise ownership.unavailable()
+    return ownership.verified("lab", proof, sid)
+
+
 @app.get("/api/lab/rare-style-explorer/submissions/{submission_id}")
 async def get_rare_style_submission(submission_id: str, request: Request, authorization: str = Header(default="")):
     """Read a lost acknowledgement without creating a session or scheduling work."""
@@ -3961,6 +3989,15 @@ def _require_submission_session(session_id: str, owner: int | None) -> None:
     session = repository.get_session(session_id)
     if session is None or session.veyra_user_id != owner:
         raise HTTPException(404, detail={"code": "session_not_found"})
+
+
+@app.get("/v1/order-ownership")
+async def v1_order_ownership(request: Request, task_id: ownership.OrderID, parent_id: ownership.OrderID,
+                             proof: ownership.OrderProof = "key", key: ownership.OrderKey = None):
+    owner, key = ownership.principal(request, "v1", proof, key)
+    if not await _run_sqlite_api_call(ownership.verify_v1, repository, owner, parent_id, task_id, key):
+        raise ownership.unavailable()
+    return ownership.verified("v1", proof, task_id, parent_id=parent_id)
 
 
 @app.get("/v1/session-submissions/{key}")

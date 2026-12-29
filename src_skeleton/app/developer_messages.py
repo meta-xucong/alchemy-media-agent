@@ -4,6 +4,8 @@ from __future__ import annotations
 import re
 
 MESSAGES = {
+    "order_not_verified": "Cannot verify this order. Keep the original order and check its task and receipt. Do not resubmit.",
+    "order_api_key_required": "Use a server-side API key with access to the order's product.",
     "invalid_authorization": "Send exactly one Authorization header with Bearer followed by your API key.",
     "api_key_invalid": "The API key is invalid, expired or revoked. Check it in Open Platform.",
     "api_key_required": "Use an Alchemy API key to read the account balance.",

@@ -29,6 +29,8 @@ ATTENTION = {
 # Only service-owned descriptions are public. Provider prose, exception strings
 # and validation inputs must never be copied into a downstream error view.
 _CODES = {
+    "order_not_verified": "无法核实原订单归属。请保留原单，核对原任务和提交回执，不要重新提交生图。",
+    "order_api_key_required": "请在服务端使用有对应产品权限的 API 密钥核验订单。",
     "invalid_authorization": "鉴权头格式不正确。请只发送一个 Authorization: Bearer <API_KEY>。",
     "api_key_invalid": "API 密钥无效、已失效或已停用，请在密钥管理页核对。",
     "api_key_required": "请使用账户的 Alchemy API 密钥查询余额。",
@@ -229,7 +231,7 @@ def _action(status, code, read):
         )
     if code in {"billing_finalization_paused", "lab_settlement_target_required"}:
         return "check_settlement", "只处理原任务结算，不要重新生图。"
-    if status < 300 or status == 409 or code in {"submission_not_found", "image_submission_not_found", "exploration_submission_not_found"}:
+    if status < 300 or status == 409 or code in {"submission_not_found", "image_submission_not_found", "exploration_submission_not_found", "order_not_verified"}:
         return "check_original", _WRITE_HINT
     if code in ("lab_asset_forbidden", "lab_reference_forbidden", "veyra_asset_forbidden", "veyra_output_forbidden"):
         return "check_access", "请使用该产品原上传账户授权的素材或结果，不要尝试切换到其他账户的资源。"

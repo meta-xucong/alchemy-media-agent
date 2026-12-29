@@ -97,6 +97,7 @@ from app.services.task_queue import (
     Submission,
     admit_direct,
     lookup_submission,
+    order_receipt,
     run_with_generation_capacity,
     get_run_snapshot,
     initialize_task_queue_async,
@@ -1116,6 +1117,50 @@ def _submission_task_id(key: str, owner: int | None) -> str:
             "Reuse the same Idempotency-Key and request body when retrying that task."
         )) from None
     return "submission_" + hashlib.sha256(f"{owner}:{submission_id}".encode()).hexdigest()
+
+
+def _order_matches(identifier, owner, kind, admission):
+    receipt = order_receipt(identifier, owner, kind, admission)
+    if receipt is None:
+        return False
+    if kind == "image_job":
+        job = repository.get_image_job(identifier)
+        if not job or job.job_id != identifier or job.veyra_user_id != owner:
+            return False
+        jobs = [job]
+    else:
+        run = get_run_snapshot(identifier) if receipt.queued else repository.get_creative_run(identifier)
+        if (not run or run.run_id != identifier or run.veyra_user_id != owner or not _run_owned_by(run, owner)
+                or any(job.run_id != identifier for job in run.generation_jobs)):
+            return False
+        jobs = run.generation_jobs
+    return all(_consistent_owner([owner, job.veyra_user_id, out.metadata.get("veyra_user_id")], owner)
+               and out.job_id == job.job_id for job in jobs for out in job.outputs)
+
+
+@app.get("/api/v2/order-ownership")
+async def verify_order_ownership(
+    request: Request, task_id: Annotated[str, Query(pattern=r"^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$")],
+    kind: Literal["creative_run", "revision_run", "image_job"] = "creative_run",
+    proof: Literal["key", "history"] = "key",
+    key: str | None = Header(default=None, alias="X-Alchemy-Order-Key", description="Original UUID v4."),
+):
+    owner = _require_veyra_user_if_enabled(request)
+    if type(owner) is not int or owner <= 0 or not getattr(request.state, "delegated_access", False):
+        raise HTTPException(401, detail={"error_code": "order_api_key_required"})
+    denied = HTTPException(404, detail={"error_code": "order_not_verified"})
+    if (len(request.headers.getlist("X-Alchemy-Order-Key")) != int(proof == "key")
+            or any(k not in {"task_id", "kind", "proof"} or len(request.query_params.getlist(k)) != 1
+                   for k in request.query_params)):
+        raise denied
+    try:
+        admission = _submission_task_id(key, owner) if key is not None else None
+    except HTTPException:
+        raise denied from None
+    if not await _run_sqlite_read_api_call(_order_matches, task_id, owner, kind, admission):
+        raise denied
+    return JSONResponse({"verified": True, "product": "v2", "proof": proof, "task_id": task_id, "kind": kind},
+                        headers={"Cache-Control": "private, no-store", "Vary": "Authorization"})
 
 
 @app.get("/api/v2/creative/submissions/{submission_id}")
