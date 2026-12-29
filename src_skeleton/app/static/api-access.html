@@ -142,10 +142,18 @@ export async function submitV2Task(baseUrl, apiKey, task, {direct = false} = {})
 }
 
 export async function recoverV2Task(baseUrl, apiKey, task, pendingReceipt = false) {
+  return (await recoverV2Receipt(baseUrl, apiKey, task, "creative_run", pendingReceipt)).run_id;
+}
+
+export async function recoverV2Receipt(baseUrl, apiKey, task, kind, pendingReceipt = false) {
+  if (!["creative_run","revision_run","image_job"].includes(kind)) throw new Error("Check V2 order kind.");
+  requireHeaderKey(task.key);
+  const job = kind === "image_job";
   const receipt = await alchemyJson(baseUrl, apiKey,
     "/api/v2/creative/submissions/" + encodeURIComponent(task.key), { stage: "receipt", pendingReceipt },
-    v2Receipt);
-  return receipt.run_id;
+    d => v2Id(job ? d.job_id : d.run_id) &amp;&amp; (job ? d.run_id : d.job_id) == null
+      &amp;&amp; (d.kind == null || d.kind === kind) ? "" : "kind / run_id / job_id");
+  return job ? {job_id:receipt.job_id} : {run_id:receipt.run_id};
 }
 
 export async function readV2Task(baseUrl, apiKey, runId) {

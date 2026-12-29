@@ -43,7 +43,8 @@ def build():
         "README.en.md": (DOWNLOADS / "ALCHEMY_DEVELOPER_API.en.md").read_text(encoding="utf-8"),
         "v2-cards.zh-CN.mjs": chinese_card_module(),
         **{name: (ROOT / "scripts/developer-kit" / name).read_text(encoding="utf-8")
-           for name in ("check.mjs", "run.mjs", "demo.mjs", "ownership.mjs")},
+           for name in ("check.mjs", "run.mjs", "demo.mjs", "ownership.mjs",
+                        "customer-orders.mjs", "sqlite-orders.mjs")},
         **examples,
     }
     buf = BytesIO()

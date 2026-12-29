@@ -245,7 +245,32 @@ Use the recovery steps below only for verified orders. If the owner is unknown, 
 
 **Private, single-operator folders.** Run the new kit with `--resume` and the original folder. No previous API key is needed for the same account. If the owner is missing, the kit checks the original task ID and submission key, then stores `verified-owner.json` separately. Original requests and receipts stay unchanged. Protect the entire directory. Never accept a customer-supplied directory or path. Recovery with only a key and no receipt requires an already bound account.
 
-**Shared services.** Alchemy verifies the API account. Your backend must verify the customer. Keep private CLI folders out of customer-facing routes. Copy `ownership.mjs` and its sibling `v3.mjs` from the kit. Run this check on the server before recovery, progress reads, downloads or cache hits. Derive the session from server-side authentication. The browser supplies only the business order ID.
+**Shared services.** Alchemy verifies the API account. Your backend must verify the customer. Keep private CLI folders out of customer-facing routes. Check orders before recovery, progress reads, downloads or cache hits. Derive the session from server-side authentication. The browser supplies only the business order ID.
+
+**Multi-customer example.** Keep the extracted kit together. Save this example as `service.mjs` beside it. Pass a private `DatabaseSync` instance from `node:sqlite` on Node.js 22.13+ to `orderService(db)`. For an existing database, supply your own `store` to `readOrder` and `downloadOrderOriginal`. The CLI continues to support Node.js 18+.
+
+```js
+import { sqliteOrders } from "./sqlite-orders.mjs";
+import { readOrder, downloadOrderOriginal } from "./customer-orders.mjs";
+
+export function orderService(db) {
+  const store = sqliteOrders(db);
+  return async function get(session, orderId, outputId) {
+    const actor = { tenantId: session.tenantId, customerId: session.customerId };
+    const opts = { actor, orderId, store, apiKey: process.env.ALCHEMY_API_KEY };
+    if (outputId === undefined) return readOrder(opts);
+    const file = await downloadOrderOriginal(opts, outputId);
+    return file.data;
+  };
+}
+```
+
+1. Call `const get = orderService(db)` in an isolated database first. This creates an empty `alchemy_orders` table. Populate the fields below only from independent backend records. Never import a customer-supplied folder. Keep missing customer links and uniqueness conflicts unresolved. Never overwrite the existing claim.
+2. Derive the session from server authentication. Call `await get(session, orderId)`. If nothing is delivered yet, check the same order later. Select an ID from the returned `outputIds`, then call `await get(session, orderId, outputIds[0])` for verified bytes. Never accept a download URL from a browser. The example rechecks the order before returning bytes. Your backend must also check the login is still valid.
+3. Recovery without a task ID requires a previously bound account, independent customer evidence and the original submission key. Implement `ownersOfSubmission(row)` across tenants and `bindTask(scope, version, owner, link, operationId)` to fill an empty task ID and increment the version by one atomically. Concurrent lookups may converge only on an identical receipt. Never guess the owner or pick the latest task.
+4. V2 uses `creative_run`, `revision_run` and `image_job` for ordinary runs, revisions and standalone images. The low-level `recoverV2Receipt(baseUrl, apiKey, task, kind)` returns either `run_id` or `job_id`. A saved V3 operation resolves only its own completed job. Leave unfinished operations pending. Lab treats `ses_lab_…` and `lab_…` as one session. All remote calls here use GET. Never resubmit or settle on an inconclusive lookup.
+
+**Basic check when the task ID is known.** This lower-level function checks the association on the server.
 
 ```js
 import { authorizeOrder } from "./ownership.mjs";

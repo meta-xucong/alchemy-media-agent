@@ -245,7 +245,32 @@ node run.mjs lab --resume order-lab
 
 **单人私有目录**　保留原订单目录，用新版资料包执行上面的 `--resume`。同账号换密钥后不需要旧密钥。缺少账号时，脚本会用原任务编号和原幂等键核验，成功后在目录中单独保存 `verified-owner.json`。原请求和回执保持不变。请保护整个目录，不要导入客户上传的目录或让用户选择服务器路径。只有已经绑定账号的订单，才可以在缺少回执时仅凭原键查询。
 
-**多人共用账号**　Alchemy 只能确认平台账号，无法识别你网站的顾客。不要给多人服务直接套用单人目录模式。在后端引入资料包的 `ownership.mjs` 和同目录的 `v3.mjs`。恢复、查进度、下载和返回缓存前都调用下面的函数。登录态由后端解析，浏览器只提供业务订单编号。
+**多人共用账号**　Alchemy 只能确认平台账号，无法识别你网站的顾客。不要给多人服务直接套用单人目录模式。恢复、查进度、下载和返回缓存前都要在后端核验。登录态由后端解析，浏览器只提供业务订单编号。
+
+**可运行的多客户示例**　保留整个资料包。将下面的代码存为同目录的 `service.mjs`。用 Node.js 22.13+ 的 `node:sqlite` 创建一个私有 `DatabaseSync` 实例，传给 `orderService(db)`。已有订单库可直接给 `readOrder` 和 `downloadOrderOriginal` 传入自己的 `store`，无需更换数据库。原有命令行工具仍支持 Node.js 18+。
+
+```js
+import { sqliteOrders } from "./sqlite-orders.mjs";
+import { readOrder, downloadOrderOriginal } from "./customer-orders.mjs";
+
+export function orderService(db) {
+  const store = sqliteOrders(db);
+  return async function get(session, orderId, outputId) {
+    const actor = { tenantId: session.tenantId, customerId: session.customerId };
+    const opts = { actor, orderId, store, apiKey: process.env.ALCHEMY_API_KEY };
+    if (outputId === undefined) return readOrder(opts);
+    const file = await downloadOrderOriginal(opts, outputId);
+    return file.data;
+  };
+}
+```
+
+1. 先在测试库调用 `const get = orderService(db)`，建立独立的 `alchemy_orders` 表。仅从可信的服务端原单写入下文列出的字段，不能导入顾客上传的任务文件。未保存客户关系或发生唯一约束冲突时，保留原单待核，不要覆盖旧记录。
+2. 由服务端解析登录态，调用 `await get(session, orderId)` 查询。尚未交付时保留原单稍后再查。收到 `outputIds` 后只能在其中选图，调用 `await get(session, orderId, outputIds[0])` 获取已验证的原图字节。不要接收客户端提供的下载地址。示例每次重新核验订单，在返回图片前再次检查关联。业务后端仍需确认登录态有效。
+3. 缺任务号时，只有原单已绑定账号、有独立客户记录和原提交键才可找回。自有数据库另实现 `ownersOfSubmission(row)` 跨租户核对原提交唯一性，以及 `bindTask(scope, version, owner, link, operationId)` 在同一事务内只补空任务号并将版本加一。竞态仅接受同一笔恢复结果。无原账号或无键时不能靠任务列表猜测。
+4. V2 普通生成、改图、独立图片任务的 `kind` 分别为 `creative_run`、`revision_run`、`image_job`。底层函数 `recoverV2Receipt(baseUrl, apiKey, task, kind)` 返回对应的 `run_id` 或 `job_id`。V3 已有操作号时只核验这个操作，尚未产生任务就保留待核。Lab 的 `ses_lab_…` 和 `lab_…` 指向同一条原始记录。所有远程找回和下载只用 GET，核验未通过时不自动补发或结算。
+
+**已有任务号的基础接法**　下列函数仅用于服务端核验关联。
 
 ```js
 import { authorizeOrder } from "./ownership.mjs";

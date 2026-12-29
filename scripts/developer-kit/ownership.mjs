@@ -54,9 +54,9 @@ async function prove(apiKey, row) {
     headers["X-Alchemy-Order-Key"] = encoded;
   }
   // Never substitute a status read or latest task for the original receipt.
-  const result = await alchemyJson(BASE_URL, apiKey, roots[product] + "/order-ownership?" + query,
+  const response = await alchemyJson(BASE_URL, apiKey, roots[product] + "/order-ownership?" + query,
     { headers, stage: "receipt" });
-  if (product === "lab") result.task_id = labId(result.task_id);
+  const result = product === "lab" ? {...response, task_id:labId(response.task_id)} : response;
   requireProof(Object.entries(expected).every(([name, value]) => result[name] === value));
   if (product === "v3") requireProof(id(result.operation_id) && id(result.task_id));
   return result;
@@ -65,44 +65,85 @@ async function prove(apiKey, row) {
 // actor comes from the authenticated backend session. Only orderId comes from the browser.
 // load() checks the immutable original customer link. ownersOf() must cover ALL tenants.
 // bindOwner() is a conditional update under the same uniqueness constraint. See README.
-export async function authorizeOrder({ apiKey, actor, orderId, store }) {
+export async function authorizeOrder(options) {
+  return (await openOrder(options)).order;
+}
+
+export async function openOrder({ apiKey, actor, orderId, store }, recoverMissing) {
   const scope = Object.freeze({ tenantId: actor?.tenantId, customerId: actor?.customerId, orderId });
   requireProof(Object.values(scope).every(present));
   const sameScope = item => Object.keys(scope).every(k => item?.[k] === scope[k]);
-  async function load() {
+  const unique = claims => Array.isArray(claims) && claims.length === 1 && sameScope(claims[0]);
+  async function load(allowMissing = false) {
     const row = await store.load(scope);
     requireProof(sameScope(row) && Number.isSafeInteger(row.version) && row.version >= 0);
     const copy = Object.freeze({ ...row });
-    const claims = await store.ownersOf(identity(copy));
-    requireProof(Array.isArray(claims) && claims.length === 1 && sameScope(claims[0]));
+    requireProof(copy.origin === BASE_URL && Object.hasOwn(roots, copy.product));
+    if (copy.taskId == null || copy.taskId === "") {
+      requireProof(allowMissing && recoverMissing && Number.isSafeInteger(copy.owner) && copy.owner > 0 &&
+        (copy.proof == null || copy.proof === "key") && typeof store.bindTask === "function" &&
+        typeof store.ownersOfSubmission === "function" &&
+        (copy.product === "v1" ? typeof copy.submissionKey === "string" && copy.submissionKey : uuid(copy.submissionKey)));
+    } else requireProof(unique(await store.ownersOf(identity(copy))));
+    if (copy.submissionKey != null && store.ownersOfSubmission)
+      requireProof(unique(await store.ownersOfSubmission(copy)));
     return copy;
   }
-  const original = await load();
+  const saved = await load(true);
   const account = await alchemyJson(BASE_URL, apiKey, "/api/access/capabilities");
-  checkAccount(account, original);
+  checkAccount(account, saved);
+  const missing = !saved.taskId;
+  const original = { ...saved };
+  if (missing) {
+    const recovered = await recoverMissing(apiKey, saved);
+    original.taskId = recovered.taskId;
+    if (saved.product === "v3") {
+      requireProof(!saved.operationId || saved.operationId === recovered.operationId);
+      original.operationId = recovered.operationId;
+    }
+  }
+  const receipt = await prove(apiKey, original);
+  if (missing) {
+    original.taskId = receipt.task_id;
+    if (original.product === "v3") original.operationId = receipt.operation_id;
+  }
   const link = Object.freeze(identity(original));
   // owner can be stamped BEFORE submission. It proves the account, not the
   // task. This passive GET is mandatory for bound orders and cache hits too.
-  const receipt = await prove(apiKey, original);
-  if (original.owner == null) {
+  if (missing) {
+    const claims = await store.ownersOf(link);
+    requireProof(Array.isArray(claims) && (!claims.length || unique(claims)));
+    if (!claims.length) {
+      const won = await store.bindTask(scope, saved.version, saved.owner, link, original.operationId);
+      // Concurrent lookups may converge only on the exact same receipt below.
+      requireProof(won === true || won === false);
+    }
+  } else if (original.owner == null) {
     requireProof(await store.bindOwner(scope, original.version, account.user_id, link) === true);
   }
   // Do not serve cached files if the row was replaced or reassigned while awaiting the network.
   const current = await load();
+  const fields = ["origin", "product", "taskId", "parentId", "operationId", "kind", "submissionKey", "proof"];
   requireProof(current.owner === account.user_id &&
-    (original.owner == null ? current.version > original.version : current.version === original.version) &&
-    ["origin", "product", "taskId", "parentId", "operationId", "kind", "submissionKey", "proof"]
-      .every(k => current[k] === original[k]));
+    (missing ? current.version === saved.version + 1 :
+      original.owner == null ? current.version > original.version : current.version === original.version) &&
+    fields.every(k => current[k] === original[k]));
   // Stable across key rotation. Old files without a matching scope must miss.
   const cacheScope = createHash("sha256").update(JSON.stringify([
     "alchemy/order/1", scope.tenantId, scope.customerId, orderId, current.version,
     link.origin, account.user_id, link.product, link.taskId, receipt.parent_id,
     receipt.operation_id, receipt.kind, receipt.proof,
   ])).digest("hex");
-  return Object.freeze({ ...link, owner: account.user_id, version: current.version, cacheScope,
+  const order = Object.freeze({ ...link, owner: account.user_id, version: current.version, cacheScope,
     ...(original.parentId != null && { parentId: original.parentId }),
     ...(original.product === "v3" && { operationId: receipt.operation_id }),
     ...(original.product === "v2" && { kind: original.kind ?? "creative_run" }) });
+  async function recheck() {
+    const latest = await load();
+    requireProof(latest.owner === order.owner && latest.version === order.version &&
+      fields.every(k => latest[k] === current[k]));
+  }
+  return { order, recheck };
 }
 
 // Use an output ID selected from the verified task, never the browser's path.

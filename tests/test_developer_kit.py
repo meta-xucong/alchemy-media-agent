@@ -18,7 +18,8 @@ def test_public_kit_matches_website_and_default_commands_are_offline(tmp_path):
     with zipfile.ZipFile(OUTPUT) as archive:
         assert sorted(archive.namelist()) == [
             "ALCHEMY_OPENAPI.json",
-            "README.en.md", "README.md", "check.mjs", "demo.mjs", "ownership.mjs", "run.mjs", "v1-lab.mjs",
+            "README.en.md", "README.md", "check.mjs", "customer-orders.mjs", "demo.mjs",
+            "ownership.mjs", "run.mjs", "sqlite-orders.mjs", "v1-lab.mjs",
             "v2-cards.zh-CN.mjs", "v2.mjs", "v3.mjs",
         ]
         archive.extractall(tmp_path)
@@ -68,6 +69,21 @@ def test_server_side_customer_scopes_and_binding_races(tmp_path):
     script = Path(__file__).with_name("kit_ownership.mjs").resolve()
     result = subprocess.run(["node", str(script)], cwd=tmp_path, timeout=25, capture_output=True, encoding="utf-8")
     assert result.returncode == 0 and "offline ownership OK" in result.stdout, result.stderr
+
+
+def test_customer_recovery_and_verified_downloads(tmp_path):
+    if subprocess.run(["node", "-e", "require('node:sqlite')"], capture_output=True).returncode:
+        pytest.skip("SQLite example requires node:sqlite")
+    with zipfile.ZipFile(OUTPUT) as archive:
+        archive.extractall(tmp_path)
+    for lang in ("", ".en"):
+        guide = (tmp_path / f"README{lang}.md").read_text(encoding="utf-8")
+        blocks = [s for s in re.findall(r"```js\n(.*?)\n```", guide, re.S) if "function orderService(" in s]
+        assert len(blocks) == 1
+        (tmp_path / f"service{lang}.mjs").write_text(blocks[0], encoding="utf-8")
+    script = Path(__file__).with_name("kit_customer_orders.mjs").resolve()
+    result = subprocess.run(["node", str(script)], cwd=tmp_path, timeout=25, capture_output=True, encoding="utf-8")
+    assert result.returncode == 0 and "customer recovery and download OK" in result.stdout, result.stderr
 
 
 def test_balance_command_never_turns_invalid_data_into_zero(tmp_path):

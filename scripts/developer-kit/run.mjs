@@ -3,6 +3,7 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
+import { labPaths } from "./customer-orders.mjs";
 import { randomUUID } from "node:crypto";
 import { verifyPrivateFolder, checkPrivateInputs } from "./ownership.mjs";
 import { BASE_URL, alchemyJson, saveImages, runV3, imageChoices, outputMismatch, useAlchemyKeepAlive, labId, labSessionId } from "./v3.mjs";
@@ -137,45 +138,11 @@ async function labResult(promise) {
 }
 
 function labImages(data, expected) {
-  const check = ok => requireValue(ok, "invalid_schema · Lab session / variant / output mismatch. Check the original receipt.");
-  check(labSessionId(data, expected));
-  check(Array.isArray(data.session.variants) && Array.isArray(data.board?.groups ?? []));
-  const cards = new Map(), variants = new Set(), outputs = new Set();
-  for (const group of data.board?.groups || []) {
-    check(Array.isArray(group?.cards));
-    for (const card of group.cards) {
-      check(validId(card?.variant_id) && !cards.has(card.variant_id));
-      cards.set(card.variant_id, card);
-    }
-  }
-  const paths = [];
-  for (const variant of data.session.variants || []) {
-    if (variant.id != null) {
-      check(validId(variant.id) && !variants.has(variant.id));
-      variants.add(variant.id);
-    }
-    if (variant.status === "failed") {
-      const code = variant.error?.code;
-      console.error("Lab item", validId(variant.id) ? variant.id : "-",
-        /^(?!alk_|awb_)[a-z0-9_]{1,64}$/.test(code || "") ? code : "task_failed");
-      continue;
-    }
-    if (variant.status && variant.status !== "succeeded") continue;
-    const asset = variant.asset, card = cards.get(variant.id);
-    check(!asset?.job_id || !variant.provider_metadata?.job_id || asset.job_id === variant.provider_metadata.job_id);
-    const ids = [asset?.output_id, card?.output_id].filter(id => id != null);
-    for (const path of [asset?.url, card?.image_url]) {
-      if (!path) continue;
-      let url;
-      try { url = new URL(path, BASE_URL); } catch { check(false); }
-      check(url.origin === new URL(BASE_URL).origin && !url.username && !url.password);
-      ids.push(/^\/(?:v1|api\/lab)\/outputs\/([A-Za-z0-9_-]+)\/(?:download|preview|thumbnail)$/.exec(url.pathname)?.[1]);
-    }
-    const [id] = ids;
-    check(validId(id) && ids.every(value => value === id) && !outputs.has(id));
-    outputs.add(id);
-    paths.push("/api/lab/outputs/" + id + "/download");
-  }
+  const paths = labPaths(data, expected, variant => {
+    const code = variant.error?.code;
+    console.error("Lab item", validId(variant.id) ? variant.id : "-",
+      /^(?!alk_|awb_)[a-z0-9_]{1,64}$/.test(code || "") ? code : "task_failed");
+  });
   if (data.session.status !== "completed") {
     console.error("Lab", data.session.status, "Keep the original session. No automatic resubmission.");
     process.exitCode = 1;

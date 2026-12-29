@@ -676,7 +676,11 @@ const sample = "A clean studio product image of a red apple on a white ceramic p
 ${requestSource(en, true)}
 ${publishOriginal.toString()}
 ${saveImages.toString()}
-export { alchemyJson, saveImages, imageChoices, outputMismatch, labId, labSessionId };
+export { alchemyJson, saveImages, imageChoices, outputMismatch, originalRequest, labId, labSessionId };
+export function readOriginal(key, path, product, taskId) {
+  const request = originalRequest(BASE_URL, path, product, taskId);
+  return retryRead(() => downloadOriginal(key, request));
+}
 
 export async function runV3({ mode, taskFile, apiKey: API_KEY, prompt: PROMPT = sample, assetIds = [], verifiedAccount, allowNew = true, options, recovered, directoryKeys, checkDirectory }) {
   if (!["--generate", "--resume"].includes(mode)) throw new Error("Choose --resume or --generate explicitly.");
