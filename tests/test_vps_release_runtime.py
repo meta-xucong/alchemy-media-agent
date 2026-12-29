@@ -164,6 +164,7 @@ def test_v2_candidate_requires_real_source_ocr_before_writing_manifest(tmp_path,
     calls = []
     monkeypatch.setattr(_MODULE, "_run", lambda args, **kwargs: calls.append((args, kwargs)))
     _MODULE.write_manifest(paths)
+    assert any("app.main.creative_manager.refresh_runtime_config()" in args[-1] for args, _ in calls)
     command, kwargs = next((args, kw) for args, kw in calls if "extract_source_text_evidence" in args[-1])
     assert command[0] == str(paths.python) and kwargs["cwd"] == paths.v2_root
     assert "LATTE28" in command[-1] and "rapidocr_onnxruntime" in command[-1]

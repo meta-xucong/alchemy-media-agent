@@ -20,7 +20,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 
-from app.agents import AGENTS_SDK_AVAILABLE, CreativeManagerRuntime
+from app.agents import CreativeManagerRuntime
 from app.agents.runtime import resolve_generation_result
 from app.config import ensure_runtime_dirs, settings
 from app.providers.evolinkai import EVOLINKAI_PROVIDER_ID
@@ -359,7 +359,7 @@ def health() -> HealthResponse:
         service=settings.service_name,
         version=settings.version,
         agent_runtime=settings.agent_runtime,
-        agents_sdk_available=AGENTS_SDK_AVAILABLE,
+        agents_sdk_available=creative_manager.sdk_available,
         isolation=HealthIsolation(
             api_prefix=settings.api_prefix,
             db_namespace=settings.db_namespace,

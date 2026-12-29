@@ -121,7 +121,10 @@ def write_manifest(paths: RuntimePaths) -> None:
     if not paths.python.is_file():
         raise RuntimeGuardError("Cannot prepare a V2 runtime without its release virtual environment.")
     _run([str(paths.python), "-m", "pip", "check"], cwd=paths.v2_root)
-    _run([str(paths.python), "-c", "import app.main; import httpx, httpcore"], cwd=paths.v2_root)
+    # Exercise the optional tool constructors before maintenance, just as the
+    # live API lifespan will. Routine pre-start checks still import the app.
+    _run([str(paths.python), "-c", "import app.main; import httpx, httpcore; "
+          "app.main.creative_manager.refresh_runtime_config()"], cwd=paths.v2_root)
     verify_bridge_install(paths)
     verify_source_ocr(paths)
     paths.manifest.write_text(

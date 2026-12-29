@@ -5,7 +5,8 @@ import json
 from concurrent.futures import ThreadPoolExecutor
 from contextvars import copy_context
 from datetime import datetime
-from functools import partial
+from functools import lru_cache, partial
+from threading import RLock
 from typing import Any
 
 from app.config import settings
@@ -46,14 +47,20 @@ _BINDING_MESSAGES = {
     "v2_reference_not_bound": "未能将必需的原图或参考图传给生图服务。请保留任务编号并联系支持。本次未提交生图。",
 }
 
-try:
-    from agents import Agent, function_tool  # type: ignore
+@lru_cache(maxsize=1)
+def _load_sdk():
+    # The domain executor and queue recovery never call these optional tools.
+    try:
+        from agents import Agent, function_tool  # type: ignore
+    except Exception:
+        return None, None
+    return Agent, function_tool
 
-    AGENTS_SDK_AVAILABLE = True
-except Exception:
-    Agent = None  # type: ignore
-    function_tool = None  # type: ignore
-    AGENTS_SDK_AVAILABLE = False
+
+def __getattr__(name: str):
+    if name == "AGENTS_SDK_AVAILABLE":
+        return _load_sdk()[0] is not None
+    raise AttributeError(name)
 
 
 class CreativeManagerRuntime:
@@ -66,14 +73,35 @@ class CreativeManagerRuntime:
     """
 
     def __init__(self) -> None:
-        self.sdk_available = AGENTS_SDK_AVAILABLE
         self.sdk_agent_name = "CreativeManagerAgent"
-        self._sdk_tools = self._build_sdk_tools_if_available()
-        self._sdk_agent = self._build_sdk_agent_if_available()
+        self._sdk_lock = RLock()
+        self._sdk_state = None
+
+    @property
+    def sdk_available(self) -> bool:
+        return _load_sdk()[0] is not None
+
+    def _sdk_objects(self):
+        with self._sdk_lock:
+            if self._sdk_state is None:
+                self.refresh_runtime_config()
+            return self._sdk_state
+
+    @property
+    def _sdk_agent(self):
+        return self._sdk_objects()[0]
+
+    @property
+    def _sdk_tools(self):
+        return self._sdk_objects()[1]
 
     def refresh_runtime_config(self) -> None:
-        self._sdk_tools = self._build_sdk_tools_if_available()
-        self._sdk_agent = self._build_sdk_agent_if_available()
+        # API lifespan always executes this after the persisted settings load.
+        # Publish the agent and its tools together, including on later refreshes.
+        with self._sdk_lock:
+            agent_type, decorator = _load_sdk()
+            tools = self._build_sdk_tools_if_available(decorator)
+            self._sdk_state = self._build_sdk_agent_if_available(agent_type, tools), tools
 
     async def run(self, request: CreateCreativeRunRequest, *, run_id: str | None = None) -> CreativeRun:
         return await self._run_deterministic_manager(request, run_id=run_id)
@@ -141,13 +169,13 @@ class CreativeManagerRuntime:
             )
             return task_queue.persist_claimed_operation(lambda: repository.save_creative_run(failed))
 
-    def _build_sdk_agent_if_available(self):
-        if not AGENTS_SDK_AVAILABLE or Agent is None:
+    def _build_sdk_agent_if_available(self, agent_type, tools):
+        if agent_type is None:
             return None
-        return Agent(
+        return agent_type(
             name="CreativeManagerAgent",
             model=settings.default_agent_model,
-            tools=self._sdk_tools,
+            tools=tools,
             instructions=(
                 "You are the central manager for Custom Media Agent 2.0. "
                 "Use tools and structured outputs to plan template customization, smart enhancement, "
@@ -156,8 +184,8 @@ class CreativeManagerRuntime:
             ),
         )
 
-    def _build_sdk_tools_if_available(self):
-        if not AGENTS_SDK_AVAILABLE or function_tool is None:
+    def _build_sdk_tools_if_available(self, function_tool):
+        if function_tool is None:
             return []
 
         @function_tool

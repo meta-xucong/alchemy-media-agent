@@ -995,7 +995,13 @@ jobs:
           check_live_v1() {
             docker exec "$v1_container" grep -Fq 'review_withheld_face_integrity' /app/app/static/app.js || { echo desktop_face_review_marker_missing >&2; return 1; }
             docker exec "$v1_container" grep -Fq 'review_withheld_face_integrity' /app/app/mobile_static/mobile.js || { echo mobile_face_review_marker_missing >&2; return 1; }
-            docker exec "$v1_container" python -c 'from alchemy_creative_agent_3_0.app.product_api.service import V3ProductApiService; assert V3ProductApiService._doc276_face_integrity_delivery_enabled()' || { echo face_gate_not_enabled >&2; return 1; }
+            # Ask the already loaded application. A stale image, a normal 200,
+            # an unreachable process and a disabled gate must all fail closed.
+            docker exec "$v1_container" python -IB -c '
+          import http.client, sys
+          conn = http.client.HTTPConnection("127.0.0.1", 8017, timeout=5)
+          conn.request("GET", "/healthz", headers={"X-Alchemy-Readiness": "face-integrity"})
+          sys.exit(0 if conn.getresponse().status == 204 else 1)' || { echo face_gate_not_enabled >&2; return 1; }
           }
           run_release_pair runtime check_v2_runtime check_live_v1 || fail_post active_v2_runtime_guard_failed_or_live_v1_invalid
           verify_v2_unit_contract || fail_post active_v2_unit_contract_invalid

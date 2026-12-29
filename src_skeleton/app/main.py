@@ -670,7 +670,13 @@ def image_share_poster(
 
 
 @app.get("/healthz")
-def healthz():
+def healthz(request: Request):
+    # The activation probe runs via docker exec on this container's loopback.
+    # An ordinary health response must never count as a release attestation.
+    if (request.client and request.client.host == "127.0.0.1"
+            and request.headers.get("x-alchemy-readiness") == "face-integrity"
+            and not any(k == "forwarded" or k.startswith("x-forwarded-") for k in request.headers)):
+        return Response(status_code=204 if V3ProductApiService._doc276_face_integrity_delivery_enabled() else 503)
     return {"ok": True, "service": "custom-media-agent", "version": app.version}
 
 

@@ -110,5 +110,7 @@ def test_script_orders_pairs_before_admission_and_keeps_all_guards():
     assert script.count("inspect_active_work || stop_pre") == 4
     assert "candidate_services_started" in script.split("rollback() {")[1].split("restore \\")[0]
     assert "verify_v2_unit_contract || fail_post" in script
-    assert "_doc276_face_integrity_delivery_enabled()" in script
+    assert 'headers={"X-Alchemy-Readiness": "face-integrity"}' in script
+    assert "sys.exit(0 if conn.getresponse().status == 204 else 1)" in script
+    assert "face_gate_not_enabled >&2; return 1" in script
     assert script.count("review_withheld_face_integrity") >= 2
