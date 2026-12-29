@@ -165,7 +165,7 @@
     if (wait !== undefined) add("p", t("建议至少等待 " + wait + " 秒再查询。", "Wait at least " + wait + " seconds before checking again."));
     add("code", [info.product.toUpperCase(), status && "HTTP " + status, stage, state, code].filter(Boolean).join(" · "));
     for (const [key, identifier] of Object.entries(ids)) add("code", key + " = " + identifier);
-    for (const field of info.fields || []) add("code", field.path + " · " + field.type);
+    for (const field of info.fields || []) add("code", field.path + " · " + (field.reason || field.type));
     if (rid) add("code", "request_id = " + rid);
     latest = JSON.stringify(info, null, 2);
     $("lookupOutput").hidden = false;
@@ -183,7 +183,8 @@
     const d = raw?.diagnostic || raw || {};
     const status = integer(read?.status ?? d.http_status, 100, 599);
     const state = read ? read.state : undefined;
-    const code = d.code || stateErrors[state] || (status >= 400 && spec["x-alchemy-http-errors"]?.[status]);
+    const code = d.code || stateErrors[state] || (status >= 400 && spec["x-alchemy-http-errors"]?.[status])
+      || (Array.isArray(raw?.detail) && raw.detail.some(f => Array.isArray(f?.loc)) && "request_validation_error");
     const known = typeof code === "string" && (Object.hasOwn(localErrors, code)
       || Object.hasOwn(spec["x-alchemy-errors"] || {}, code));
     const safe = {
@@ -195,19 +196,44 @@
       request_id: requestId(read?.requestId) || requestId(d.request_id),
       retry_after_seconds: integer(d.retry_after_seconds, 0, 9999999) ?? read?.wait,
     };
-    if (Array.isArray(d.fields)) {
+    const fields = Array.isArray(d.fields) ? d.fields : raw?.detail;
+    if (Array.isArray(fields)) {
       const names = new Set(["body", "header", "query", "path", "Idempotency-Key"]);
-      for (const model of Object.values(spec.components?.schemas || {})) {
-        for (const name of Object.keys(model.properties || {})) names.add(name);
+      // Only walk published schema properties, including inline metadata.
+      // References point to components already covered by the outer loop.
+      function collectNames(model) {
+        if (!model || typeof model !== "object") return;
+        for (const [name, property] of Object.entries(model.properties || {})) {
+          names.add(name);
+          collectNames(property);
+        }
+        if (model.items) collectNames(model.items);
+        for (const group of ["oneOf", "anyOf", "allOf"]) {
+          for (const child of model[group] || []) collectNames(child);
+        }
       }
+      for (const model of Object.values(spec.components?.schemas || {})) collectNames(model);
+      for (const item of Object.values(spec.paths || {})) {
+        for (const op of Object.values(item)) for (const param of op.parameters || []) names.add(param.name);
+      }
+      const fieldErrors = spec["x-alchemy-field-errors"] || {};
       const errors = new Set(("invalid missing too_long too_short string_too_long string_too_short " +
         "literal_error int_parsing string_type extra_forbidden uuid4 greater_than less_than " +
         "greater_than_equal less_than_equal list_type enum bool_parsing").split(" "));
-      safe.fields = d.fields.slice(0, 12).map(field => {
-        const path = field?.path;
+      safe.fields = fields.slice(0, 12).map(field => {
+        const loc = Array.isArray(field?.loc) ? field.loc : [];
+        const path = field?.path ?? loc.slice(0, 12).reduce((s, part) =>
+          Number.isSafeInteger(part) ? s + "[" + part + "]" :
+            s + (s ? "." : "") + (typeof part === "string" ? part : "?"), "");
         const valid = typeof path === "string" && path.length <= 150 && path.split(".").every(part =>
           names.has(part.replace(/(?:\[\d{1,6}\])+$/, "")));
-        return {path: valid ? path : "body", type: errors.has(field?.type) ? field.type : "invalid"};
+        const type = typeof field?.type === "string" && (Object.hasOwn(fieldErrors, field.type) || errors.has(field.type))
+          ? field.type : "invalid";
+        const bound = AlchemyDeveloper.displayBound(type, field, language() === "en");
+        const reason = fieldErrors[type]?.[language()] || (type === "missing" ? t("缺少必填字段", "Required field missing")
+          : type === "uuid4" ? t("请使用 UUID v4", "Use a UUID v4")
+          : t("请核对字段类型和取值范围", "Check the field type and allowed values"));
+        return {path: valid ? path : "body", type, reason, ...bound};
       });
     }
     return safe;

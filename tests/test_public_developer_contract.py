@@ -90,6 +90,56 @@ def test_public_parameters_and_delivery_fields_are_machine_readable():
     assert {"job_id","output_id","url"} <= child["outputs"]["items"]["properties"].keys()
 
 
+def test_receipt_keys_match_original_submission_contract_without_narrowing_legacy_image_keys():
+    spec = json.loads(SPEC.read_text(encoding="utf-8"))
+    paths = spec["paths"]
+    protected = {
+        "/v1/session-submissions/{key}", "/api/v2/creative/submissions/{submission_id}",
+        "/api/v3/creative-agent/project-submissions/{key}",
+        "/api/v3/creative-agent/projects/{project_id}/job-submissions/{key}",
+        "/api/lab/rare-style-explorer/submissions/{submission_id}",
+    }
+    headers = [param["schema"] for item in paths.values() for op in item.values()
+               for param in op.get("parameters", []) if param["name"] == "Idempotency-Key"]
+    assert headers and all(item == headers[0] for item in headers)
+    found = set()
+    for path, item in paths.items():
+        for p in item.get("get", {}).get("parameters", []):
+            if p["in"] != "path":
+                continue
+            if path in protected and p["name"] in {"key", "submission_id"}:
+                found.add(path)
+                assert p["schema"] == headers[0] and "UUID v4" in p["description"]
+                pattern = p["schema"]["pattern"]
+                for key in ("12345678-1234-4123-a123-1234567890ab", "ABCDEF01-1111-4222-8444-123456789ABC"):
+                    assert re.fullmatch(pattern, key)
+                for key in ("legacy_1", "12345678-1234-1123-a123-1234567890ab",
+                            "12345678-1234-4123-7123-1234567890ab", "a" * 32):
+                    assert not re.fullmatch(pattern, key)
+            elif path in protected or "/image-submissions/" in path:
+                assert re.fullmatch(p["schema"]["pattern"], "legacy_1")
+    assert found == protected
+    for path in ("/v1/image/history", "/api/lab/history", "/api/lab/rare-style-explorer/history"):
+        op = paths[path]["get"]
+        size = next(p["schema"] for p in op["parameters"] if p["name"] == "limit")
+        assert (size["minimum"], size["default"], size["maximum"]) == (1, 50, 1000)
+        assert "offset" in op["description"] and "items" in op["description"]
+    fields = spec["components"]["schemas"]["DeveloperDiagnostic"]["properties"]["fields"]
+    assert fields["items"]["properties"]["limit"]["type"] == "number"
+
+
+def test_field_error_catalog_matches_the_public_diagnostics_in_both_languages():
+    from app.developer_api import _FIELD_RULES, _LIMITS, _UUID_HINT, _V2_BINDING_FIELDS, _CODES
+    from app.developer_messages import FIELDS, MESSAGES
+
+    catalog = json.loads(SPEC.read_text(encoding="utf-8"))["x-alchemy-field-errors"]
+    expected = {**_FIELD_RULES, **{k: v[1] for k, v in _LIMITS.items()}, "uuid4": _UUID_HINT,
+                **{k: _CODES[k] for k in (*_V2_BINDING_FIELDS, "v3_upload_role_invalid")}}
+    assert catalog.keys() == expected.keys()
+    for kind, label in expected.items():
+        assert catalog[kind] == {"zh-CN": label, "en": FIELDS.get(kind) or MESSAGES[kind]}
+
+
 def test_published_operations_match_policy_and_packaged_tools():
     from app.api_access import key_allows
     from app.developer_contract import OPERATIONS, sample_path

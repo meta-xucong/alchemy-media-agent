@@ -199,14 +199,18 @@ def _fields(detail):
                 safe_loc.append(part)
                 path += ("." if path else "") + str(part)
         reason = _FIELD_RULES.get(kind, "字段值或格式不符合要求")
+        field = {"loc": safe_loc, "path": path or "body"}
         if kind in _LIMITS:
             key, reason = _LIMITS[kind]
             limit = _obj(item.get("ctx")).get(key)
-            if type(limit) in (float, int):
+            # Only the public constraint for this exact validation type. Do not
+            # forward arbitrary ctx, inputs or non-JSON / unsafe numeric values.
+            if type(limit) in (float, int) and abs(limit) <= 2**53 - 1:
+                field["limit"] = limit
                 reason += f" {limit}"
         if kind not in _FIELD_RULES and kind not in _LIMITS:
             kind = "invalid"
-        result.append({"loc": safe_loc, "path": path or "body", "type": kind, "reason": reason})
+        result.append({**field, "type": kind, "reason": reason})
     return result
 
 

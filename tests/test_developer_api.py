@@ -161,8 +161,28 @@ def test_validation_shows_locations_not_values(proxy):
     assert isinstance(r.json()["detail"], list)
     assert d["fields"][0]["path"] == "body.assets[0].note"
     assert "80" in d["fields"][0]["reason"] and d["fields"][1]["path"] == "body.prompt"
+    assert d["fields"][0]["limit"] == 80 and "limit" not in d["fields"][1]
+    assert PRIVATE not in json.dumps(d)
     assert d["stage"] == "validation" and d["action"] == "fix_request"
     assert d["product"] == "v2" and d["http_status"] == 422
+
+
+def test_field_bounds_are_only_finite_public_constraints():
+    from app.developer_api import _fields
+    from app.developer_messages import translate
+    fields = _fields([{"type": kind, "loc": ["body", "count"], "ctx": {key: n, "secret": PRIVATE}}
+                      for kind, key, n in [
+                          ("greater_than_equal", "ge", 1), ("less_than", "lt", 0.5),
+                          ("greater_than", "gt", 0), ("too_short", "min_length", 2),
+                          ("less_than_equal", "le", PRIVATE), ("greater_than_equal", "ge", False),
+                          ("less_than", "lt", float("inf")), ("missing", "le", 22),
+                      ]])
+    assert [f.get("limit") for f in fields] == [1, 0.5, 0, 2, None, None, None, None]
+    diagnostic = {"fields": fields, "code": "request_validation_error", "action": "fix_request"}
+    translate(diagnostic)
+    assert diagnostic["fields"][0]["reason"] == "Minimum 1"
+    assert diagnostic["fields"][2]["reason"].endswith(" 0")
+    assert PRIVATE not in json.dumps(diagnostic, allow_nan=False)
 
 
 @pytest.mark.parametrize("reply,status,code,action", [

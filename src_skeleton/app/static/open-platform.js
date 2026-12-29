@@ -57,6 +57,7 @@
   const copy = {
     "zh-CN": {
       title: "Alchemy 二开升级说明",
+      paging: ["核对历史分页和错误提示", "V1 和 Lab 历史用 readHistoryPage 或等效的只读 GET。每页默认 50 条，最多 1000 条。按 items.length 增加 offset，短页未到 total 时继续查询。按图片编号去重，不按历史列表认领客户订单。回执查询保留各自原始 UUID v4，V1 图片任务保留原始自定义键。错误展示诊断字段的 path、type 和 reason，兼容缺少 limit 的旧版，保留零值。复制时只保留已知字段和公开限制。"],
       customers: ["按客户找回原单", "参照 customer-orders.mjs 的 readOrder 和 downloadOrderOriginal。只有后台已确认客户、账号和原始提交键时，才可查缺失的回执。参照 sqlite-orders.mjs 实现跨租户唯一检查 ownersOfSubmission 和原子补录 bindTask。只按原任务列出的输出编号下载，交付前再次核验。"],
       keys: ["按原产品查回执", "V1 特殊键请保留首尾空格，使用下方无键路径和不带填充的 X-Alchemy-Image-Key。超过 3072 个 UTF-8 字节或含换行请在后端核对原始记录。V2 的 creative_run 和 revision_run 查 run_id，image_job 查 job_id。V3 先核对项目和规划操作。Lab 的 ses_lab_ 和 lab_ 前缀可指向同一会话。离线复测混放目录和旧编号。"],
       intro: "请检查并升级当前项目中调用 Alchemy API 的后端。网络连接按现有接入方式选择一种方案。所有方案都要落实下方密钥轮换、归属核验和断线恢复。保留业务逻辑、API 地址、密钥配置、未完成的订单、原请求和回执。不要在聊天、日志或代码中暴露密钥，不要改动线上服务。",
@@ -76,6 +77,7 @@
     },
     en: {
       title: "Alchemy API upgrade guide",
+      paging: ["Check history and diagnostics", "Use readHistoryPage or equivalent read-only GETs for V1 and Lab. Pages default to 50 items and allow up to 1000. Advance offset by items.length and continue past short pages until total. Deduplicate images by ID. Never infer customer ownership from history. Use each original UUID v4 for receipt lookup and preserve V1 custom image keys. Show diagnostic path, type and reason. Allow a missing limit on older servers and preserve zero. Copy only known fields and public bounds."],
       customers: ["Recover orders by customer", "Use readOrder and downloadOrderOriginal in customer-orders.mjs. Recover a missing receipt only with a trusted customer link, account and original submission key. See sqlite-orders.mjs for the cross-tenant check ownersOfSubmission and atomic bindTask. Download only outputs listed on that task. Recheck before delivery."],
       keys: ["Choose the original receipt type", "For special V1 keys, preserve spaces and use the path without a key with the unpadded X-Alchemy-Image-Key header. Check the backend record for multiline keys or keys over 3072 UTF-8 bytes. V2 creative_run and revision_run use run_id. An image_job uses job_id. Check the V3 project and operation together. Lab accepts ses_lab_ and lab_ for the same session. Test mixed folders and legacy IDs offline."],
       intro: "Inspect and upgrade the backend that calls the Alchemy API in this project. Choose one network option for the current integration. Implement key rotation, ownership checks and recovery for every option. Preserve existing business logic, API URL, key configuration, active orders, original requests and receipts. Keep secrets out of chat, logs and code. Leave production services untouched.",
@@ -107,7 +109,7 @@
     const links = [kit, guide].map(a => a.href).join("\n");
     const blocks = [
       t.kit, [...t.legacy, routes], t.custom, t.rotation, t.legacyOrders, t.bound, [...t.proof, ownership],
-      t.customers, t.retry, [...t.keys, recovery], t.rotationTest,
+      t.customers, t.retry, [...t.keys, recovery], t.paging, t.rotationTest,
       [...t.verify, "node check.mjs\nnode check.mjs --live\nnode run.mjs v2 --resume order-v2"],
     ];
     const text = blocks.map(block => block.join("\n")).join("\n\n");

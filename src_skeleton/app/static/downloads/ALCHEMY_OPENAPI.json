@@ -18,6 +18,10 @@
                     "fields": {
                       "items": {
                         "properties": {
+                          "limit": {
+                            "description": "Optional validation bound, never the submitted value. Use type for the comparison and reason for the localized message.",
+                            "type": "number"
+                          },
                           "path": {
                             "type": "string"
                           },
@@ -91,6 +95,10 @@
           "fields": {
             "items": {
               "properties": {
+                "limit": {
+                  "description": "Optional validation bound, never the submitted value. Use type for the comparison and reason for the localized message.",
+                  "type": "number"
+                },
                 "path": {
                   "type": "string"
                 },
@@ -4299,6 +4307,7 @@
     },
     "/api/lab/history": {
       "get": {
+        "description": "Keep filters unchanged. Start at offset=0 and advance by the number of returned items, not the requested limit. Stop at total. Recheck an empty page before total. Deduplicate by output ID and refresh if history changes. History is not proof of customer ownership.",
         "operationId": "lab_get_history",
         "parameters": [
           {
@@ -4662,6 +4671,7 @@
     },
     "/api/lab/rare-style-explorer/history": {
       "get": {
+        "description": "Keep filters unchanged. Start at offset=0 and advance by the number of returned items, not the requested limit. Stop at total. Recheck an empty page before total. Deduplicate by output ID and refresh if history changes. History is not proof of customer ownership.",
         "operationId": "lab_get_rare_style_explorer_history",
         "parameters": [
           {
@@ -5590,11 +5600,13 @@
         "operationId": "lab_get_rare_style_explorer_submissions_submission_id",
         "parameters": [
           {
+            "description": "Original Idempotency-Key (UUID v4). Never generate a new key for lookup.",
             "in": "path",
             "name": "submission_id",
             "required": true,
             "schema": {
-              "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$",
+              "format": "uuid",
+              "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89aAbB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$",
               "type": "string"
             }
           }
@@ -6589,11 +6601,13 @@
         "operationId": "v2_get_creative_submissions_submission_id",
         "parameters": [
           {
+            "description": "Original Idempotency-Key (UUID v4). Never generate a new key for lookup.",
             "in": "path",
             "name": "submission_id",
             "required": true,
             "schema": {
-              "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$",
+              "format": "uuid",
+              "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89aAbB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$",
               "type": "string"
             }
           }
@@ -10308,11 +10322,13 @@
         "operationId": "v3_get_project_submissions_key",
         "parameters": [
           {
+            "description": "Original Idempotency-Key (UUID v4). Never generate a new key for lookup.",
             "in": "path",
             "name": "key",
             "required": true,
             "schema": {
-              "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$",
+              "format": "uuid",
+              "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89aAbB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$",
               "type": "string"
             }
           }
@@ -10606,11 +10622,13 @@
             }
           },
           {
+            "description": "Original Idempotency-Key (UUID v4). Never generate a new key for lookup.",
             "in": "path",
             "name": "key",
             "required": true,
             "schema": {
-              "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$",
+              "format": "uuid",
+              "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89aAbB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$",
               "type": "string"
             }
           }
@@ -11898,6 +11916,7 @@
     },
     "/v1/image/history": {
       "get": {
+        "description": "Keep filters unchanged. Start at offset=0 and advance by the number of returned items, not the requested limit. Stop at total. Recheck an empty page before total. Deduplicate by output ID and refresh if history changes. History is not proof of customer ownership.",
         "operationId": "v1_get_image_history",
         "parameters": [
           {
@@ -12824,11 +12843,13 @@
         "operationId": "v1_get_session_submissions_key",
         "parameters": [
           {
+            "description": "Original Idempotency-Key (UUID v4). Never generate a new key for lookup.",
             "in": "path",
             "name": "key",
             "required": true,
             "schema": {
-              "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$",
+              "format": "uuid",
+              "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89aAbB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$",
               "type": "string"
             }
           }
@@ -13755,6 +13776,208 @@
     "workbench_submission_conflict": {
       "en": "This submission ID belongs to a different request.",
       "zh-CN": "该提交编号已绑定另一份请求。"
+    }
+  },
+  "x-alchemy-field-errors": {
+    "asset_consent_required": {
+      "en": "Confirm the permitted use and upload consent for the reference.",
+      "zh-CN": "请核对参考图用途以及上传时确认的使用授权。"
+    },
+    "asset_not_found": {
+      "en": "Check the upload account, product and asset ID.",
+      "zh-CN": "找不到该素材，请核对上传账号、产品和素材编号。"
+    },
+    "asset_not_ready": {
+      "en": "Finish uploading the asset and wait for ready status.",
+      "zh-CN": "素材还没有上传完成，请完成文件上传和确认并检查状态为 ready。"
+    },
+    "bool_parsing": {
+      "en": "Invalid boolean",
+      "zh-CN": "应为布尔值"
+    },
+    "canvas_conflict": {
+      "en": "The pixel size and aspect ratio disagree. Choose one or make them consistent",
+      "zh-CN": "像素尺寸和画幅不一致，请只指定一项或使两者一致"
+    },
+    "dict_type": {
+      "en": "Expected an object",
+      "zh-CN": "应为对象"
+    },
+    "enum": {
+      "en": "Choose a supported value",
+      "zh-CN": "不在允许的选项内"
+    },
+    "extra_forbidden": {
+      "en": "Unsupported field",
+      "zh-CN": "不支持此字段"
+    },
+    "greater_than": {
+      "en": "Must exceed",
+      "zh-CN": "须大于"
+    },
+    "greater_than_equal": {
+      "en": "Minimum",
+      "zh-CN": "最小值"
+    },
+    "int_parsing": {
+      "en": "Invalid integer",
+      "zh-CN": "无法解析为整数"
+    },
+    "int_type": {
+      "en": "Expected an integer",
+      "zh-CN": "应为整数"
+    },
+    "invalid_canvas": {
+      "en": "Specify a valid aspect ratio or pixel size",
+      "zh-CN": "请使用有效的画幅或像素尺寸"
+    },
+    "json_invalid": {
+      "en": "Invalid JSON. Check punctuation and quotes.",
+      "zh-CN": "JSON 语法有误，请检查标点和引号"
+    },
+    "lab_asset_forbidden": {
+      "en": "The current account cannot use this Lab asset.",
+      "zh-CN": "当前账户无权使用该 Lab 素材。"
+    },
+    "lab_asset_not_found": {
+      "en": "The current account cannot find this Lab asset.",
+      "zh-CN": "当前账户查不到该 Lab 素材。"
+    },
+    "lab_count_location": {
+      "en": "Use target_count for the total and images_per_style for each style",
+      "zh-CN": "请用 target_count 指定总张数，images_per_style 指定每种风格的张数"
+    },
+    "lab_reference_content_missing": {
+      "en": "Lab reference data is missing. Check the upload.",
+      "zh-CN": "Lab 参考图文件缺失，请检查上传状态。"
+    },
+    "lab_reference_forbidden": {
+      "en": "This Lab reference belongs to a different account.",
+      "zh-CN": "Lab 参考图不属于当前账户。"
+    },
+    "lab_reference_not_found": {
+      "en": "The current account cannot find this Lab reference.",
+      "zh-CN": "当前账户找不到该 Lab 参考图。"
+    },
+    "lab_reference_not_ready": {
+      "en": "Complete the Lab reference upload and wait for ready status.",
+      "zh-CN": "请先完成 Lab 参考图上传和确认，状态应为 ready。"
+    },
+    "less_than": {
+      "en": "Must be less than",
+      "zh-CN": "须小于"
+    },
+    "less_than_equal": {
+      "en": "Maximum",
+      "zh-CN": "最大值"
+    },
+    "list_type": {
+      "en": "Expected an array",
+      "zh-CN": "应为数组"
+    },
+    "literal_error": {
+      "en": "Choose a supported value",
+      "zh-CN": "不在允许的选项内"
+    },
+    "message_count_location": {
+      "en": "For image messages set preferences.count",
+      "zh-CN": "发送生图消息时请在 preferences.count 指定张数"
+    },
+    "misplaced_output": {
+      "en": "Use output or prompt_plan.provider_parameters for low-level jobs. Use aspect_ratio for the ratio",
+      "zh-CN": "请将参数放在 output 里，底层任务用 prompt_plan.provider_parameters，画幅字段为 aspect_ratio"
+    },
+    "missing": {
+      "en": "Required field",
+      "zh-CN": "缺少必填字段"
+    },
+    "model_attributes_type": {
+      "en": "Expected an object",
+      "zh-CN": "应为对象"
+    },
+    "positive_count": {
+      "en": "Image count must be a positive integer",
+      "zh-CN": "生图数量必须是正整数"
+    },
+    "string_pattern_mismatch": {
+      "en": "Incorrect format",
+      "zh-CN": "字符格式不符"
+    },
+    "string_too_long": {
+      "en": "Maximum characters",
+      "zh-CN": "最多字符数"
+    },
+    "string_too_short": {
+      "en": "Minimum characters",
+      "zh-CN": "最少字符数"
+    },
+    "string_type": {
+      "en": "Expected a string",
+      "zh-CN": "应为字符串"
+    },
+    "template_requires_creative_run": {
+      "en": "Send template_case_id to POST /api/v2/creative/runs/async.",
+      "zh-CN": "请用 POST /api/v2/creative/runs/async 提交 template_case_id。"
+    },
+    "too_long": {
+      "en": "Maximum items",
+      "zh-CN": "最多项数"
+    },
+    "too_short": {
+      "en": "Minimum items",
+      "zh-CN": "最少项数"
+    },
+    "uuid4": {
+      "en": "Generate one UUID v4 per new task with crypto.randomUUID(). Reuse the same key and unchanged body on retry.",
+      "zh-CN": "新任务用 crypto.randomUUID() 生成一次 UUID v4。重试同一任务须复用原键和原请求体。"
+    },
+    "uuid_parsing": {
+      "en": "Invalid UUID",
+      "zh-CN": "UUID 格式不正确"
+    },
+    "uuid_version": {
+      "en": "Incorrect UUID version",
+      "zh-CN": "UUID 版本不匹配"
+    },
+    "v1_count_location": {
+      "en": "Set count at the top level of the image job request",
+      "zh-CN": "请在请求体顶层使用 count 指定张数"
+    },
+    "v2_edit_source_required": {
+      "en": "This request was interpreted as an edit. Select the original with edit_source_asset_id. No image request was sent.",
+      "zh-CN": "系统将本次请求识别为原图编辑。请用 edit_source_asset_id 指定要修改的原图。尚未发起生图。"
+    },
+    "v2_edit_source_unavailable": {
+      "en": "The original selected by edit_source_asset_id is unavailable in this request or is still uploading. No image request was sent.",
+      "zh-CN": "edit_source_asset_id 指定的原图不在本次可用素材中，或上传尚未完成。尚未发起生图。"
+    },
+    "v2_image_count": {
+      "en": "Image count must be an integer from 1 to 8",
+      "zh-CN": "生图数量应为 1 至 8 的整数"
+    },
+    "v2_reference_unavailable": {
+      "en": "A reference is unavailable. Check ownership and upload status. No image request was sent.",
+      "zh-CN": "有参考图不可用。请检查素材是否属于当前账户且已上传完成。尚未发起生图。"
+    },
+    "v3_option_conflict": {
+      "en": "Planning and generation must agree. Check metadata, auto_generate.metadata and image_options.size",
+      "zh-CN": "规划和生图参数必须一致，请核对 metadata、auto_generate.metadata 和 image_options.size"
+    },
+    "v3_option_location": {
+      "en": "Use metadata.requested_image_count and metadata.requested_image_size",
+      "zh-CN": "请使用 metadata.requested_image_count 和 metadata.requested_image_size"
+    },
+    "v3_upload_role_invalid": {
+      "en": "Unsupported V3 upload role. Omit role for automatic handling or choose a value listed by the upload endpoint.",
+      "zh-CN": "V3 不支持此素材角色。请省略 role 让系统自动识别，或使用上传接口列出的角色。"
+    },
+    "value_error": {
+      "en": "Invalid value or combination of fields",
+      "zh-CN": "字段值或参数组合不符合约束"
+    },
+    "veyra_asset_forbidden": {
+      "en": "The current account cannot use this asset.",
+      "zh-CN": "当前账户无权使用该素材。"
     }
   },
   "x-alchemy-http-errors": {

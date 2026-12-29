@@ -184,13 +184,28 @@ def test_only_simultaneous_key_reads_share_verification_and_recheck_revoke(nativ
     asyncio.run(asyncio.wait_for(exercise(), timeout=5))
 
 
-def test_ledger_history_does_not_repeat_verified_key_lookup(native, upstream, monkeypatch):
+@pytest.mark.parametrize("prepared", [True, False])
+def test_ledger_history_does_not_repeat_verified_key_lookup(native, upstream, monkeypatch, tmp_path, prepared):
+    from app.repositories.history_index import prepare_history_index
+    from app.storage.local import LocalMediaStore
+
+    store = LocalMediaStore(tmp_path / "history")
+    monkeypatch.setattr(native.main, "media_store", store)
+    if prepared:
+        prepare_history_index(store)
     key = create(native)["secret"]
     monkeypatch.setattr(native.main, "load_account", bridge.load_account)
     calls, replies = upstream
     replies.append(account(role="admin"))
     response = native.client.get("/v1/image/history?limit=1", headers=headers(key))
-    assert response.status_code == 200 and len(calls) == 1
+    assert len(calls) == 1
+    if prepared:
+        assert response.status_code == 200 and response.json()["items"] == []
+    else:
+        # Key callers receive the public retry contract, never SQLite details.
+        assert response.status_code == 503 and "history_index_unavailable" not in response.text
+        diagnostic = response.json()["diagnostic"]
+        assert (diagnostic["code"], diagnostic["action"]) == ("service_unavailable", "retry_read")
 
 
 def test_disconnect_does_not_cancel_other_account_waiters(native, monkeypatch):

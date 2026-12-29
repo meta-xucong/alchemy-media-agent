@@ -149,7 +149,12 @@ globalThis.fetch = async (uri, opts) => {
   if (route === "GET " + root) return reply({
     asset_id: scenario === "wrong-id" ? "asset2" : "asset1", status: scenario === "unready" ? "stored" : "ready"
   });
-  if (scenario === "held") {
+  if (scenario === "held" || scenario === "held-wrong-parent") {
+    if (route.startsWith("GET /v1/session-submissions/")) {
+      const {original} = JSON.parse(await fs.readFile("order/request.json", "utf8"));
+      assert.equal(route, "GET /v1/session-submissions/" + original.session.headers["Idempotency-Key"]);
+      return reply({session_id:scenario === "held" ? "session1" : "other"});
+    }
     const padding = "x".repeat(1_100_000);
     const error = {detail:{state:"billing_finalization_paused"}};
     if (["POST /v1/image/jobs","GET /v1/image/jobs/job1"].includes(route))

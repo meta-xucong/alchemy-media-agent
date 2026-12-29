@@ -49,8 +49,43 @@
     missingProof: ["原图缺少校验信息。请核对主站版本和代理是否保留原图响应头。","Missing original verification headers. Check the server version and proxy settings."],
     integrity: ["原图不完整或校验失败，未保存。请只重试下载，重复失败请提供请求编号。","The original is incomplete or failed verification. Retry the download only. If it persists, provide the request ID."],
   };
+  // Pydantic context key, legacy server labels, then UI / example wording.
+  // Only localized public strings are serialized into the Node samples.
+  const bounds = {
+    greater_than_equal: ["ge", "最小值", "Minimum", "至少为", "Must be at least"],
+    less_than_equal: ["le", "最大值", "Maximum", "最多为", "Must be at most"],
+    greater_than: ["gt", "须大于", "Must exceed", "须大于", "Must exceed"],
+    less_than: ["lt", "须小于", "Must be less than", "须小于", "Must be less than"],
+    string_too_long: ["max_length", "最多字符数", "Maximum characters", "最多字符数", "Maximum characters"],
+    string_too_short: ["min_length", "最少字符数", "Minimum characters", "最少字符数", "Minimum characters"],
+    too_long: ["max_length", "最多项数", "Maximum items", "最多项数", "Maximum items"],
+    too_short: ["min_length", "最少项数", "Minimum items", "最少项数", "Minimum items"],
+  };
   function diagnosticText(en) {
-    return Object.fromEntries(Object.entries(messages).map(([id, pair]) => [id, pair[en ? 1 : 0]]));
+    const text = Object.fromEntries(Object.entries(messages).map(([id, pair]) => [id, pair[en ? 1 : 0]]));
+    text.bounds = Object.fromEntries(Object.entries(bounds).map(([type, rule]) => [type, [rule[0], rule[en ? 4 : 3]]]));
+    return text;
+  }
+  function validationBound(type, field, text = clientText) {
+    if (!Object.hasOwn(text.bounds, type)) return;
+    const [key, label] = text.bounds[type];
+    const limit = Object.hasOwn(field, "limit") ? field.limit : field.ctx?.[key];
+    if (!Number.isFinite(limit) || Math.abs(limit) > Number.MAX_SAFE_INTEGER) return;
+    return {limit, reason:label + " " + limit};
+  }
+
+  // Only the local lookup panel parses pasted text. Older diagnostics have
+  // no numeric member. Recognize their entire known label plus one number.
+  function displayBound(type, field, en) {
+    if (!Object.hasOwn(bounds, type)) return;
+    const legacy = field.reason ?? field.msg;
+    if (!Object.hasOwn(field, "limit") && !field.ctx && typeof legacy === "string" && legacy.length <= 80) {
+      const match = /^(.+) (-?\d+(?:\.\d+)?(?:e[+-]?\d+)?)$/i.exec(legacy);
+      if (match && bounds[type].slice(1, 3).includes(match[1])) {
+        field = {limit:Number(match[2])};
+      }
+    }
+    return validationBound(type, field, en ? diagnosticText(true) : clientText);
   }
   const clientText = diagnosticText(false);
   function requestSource(en, downloads = false) {
@@ -58,7 +93,7 @@
       createIngressDialer, "export " + useAlchemyKeepAlive.toString(), defaultAlchemyTransport, createAlchemyPool,
       networkEvidence, responseEvidence,
       labId, labSessionId, settlementAction, transientRead, retryRead, submitOnce, requireHeaderKey,
-      imageChoices, requestJson, alchemyJson];
+      imageChoices, validationBound, requestJson, alchemyJson];
     if (downloads) helpers.push(downloadError, downloadEvidence, originalRequest, downloadOriginal, outputMismatch);
     if (en) return "const clientText = " + JSON.stringify(diagnosticText(true), null, 2) + ";\n\n" + helpers.join("\n\n");
     const choice = 'typeof process !== "undefined" && process.env?.ALCHEMY_LANGUAGE';
@@ -457,10 +492,14 @@
       const detail = value?.detail;
       const id = detail?.code || detail?.error_code;
       const code = typeof id === "string" && /^(?!alk_|awb_)[a-z][a-z0-9_]{1,64}$/.test(id) ? id : "http_error";
-      const fields = Array.isArray(detail) ? detail.slice(0, 12).map(e => ({
-        path: e?.loc?.filter?.(k => /^[a-z0-9_]{1,40}$/i.test(k)).join(".") || "body",
-        reason: e?.type === "missing" ? clientText.missing : clientText.type,
-      })) : [];
+      const fields = Array.isArray(detail) ? detail.slice(0, 12).map(e => {
+        const parts = Array.isArray(e?.loc) ? e.loc : [];
+        const path = parts.slice(0, 12).filter(k => (typeof k === "string" &&
+          /^(?!alk_|awb_|awt_|bearer|token)[a-z0-9_]{1,40}$/i.test(k)) || Number.isSafeInteger(k)).join(".") || "body";
+        const bound = typeof e?.type === "string" && validationBound(e.type, e);
+        if (bound) return {path, type:e.type, ...bound};
+        return {path, reason:e?.type === "missing" ? clientText.missing : clientText.type};
+      }) : [];
       const invalidKey = typeof detail === "string" && detail.startsWith("Idempotency-Key");
       const reason = invalidKey ? clientText.uuid : ({
         401: clientText.auth, 403: clientText.forbidden, 404: clientText.notFound,
@@ -677,6 +716,21 @@ ${requestSource(en, true)}
 ${publishOriginal.toString()}
 ${saveImages.toString()}
 export { alchemyJson, saveImages, imageChoices, outputMismatch, originalRequest, labId, labSessionId };
+// Server-side inventory only. Never use account history to infer a customer or a missing receipt.
+export async function readHistoryPage(key, product, {limit=50, offset=0} = {}) {
+  const path = product === "v1" ? "/v1/image/history" : product === "lab" ? "/api/lab/history" : null;
+  if (!path || !Number.isSafeInteger(limit) || limit < 1 || limit > 1000 ||
+      !Number.isSafeInteger(offset) || offset < 0) throw new Error("invalid_history_page · " + clientText.invalid);
+  const {items,total} = await alchemyJson(BASE_URL, key, path+"?limit="+limit+"&offset="+offset,
+    {stage:"catalog"}, data => {
+      if (!Number.isSafeInteger(data.total) || data.total < 0 || !Array.isArray(data.items)) return "items / total";
+      const n = data.items.length;
+      if (n > Math.min(limit, Math.max(0, data.total-offset)) || (!n && offset < data.total)) return "items / total";
+      return data.items.every(item => typeof item?.id === "string" && item.id) ? "" : "items[].id";
+    });
+  const next = offset + items.length;
+  return {items, total, nextOffset:next < total ? next : null};
+}
 export function readOriginal(key, path, product, taskId) {
   const request = originalRequest(BASE_URL, path, product, taskId);
   return retryRead(() => downloadOriginal(key, request));
@@ -863,7 +917,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
 }`;
   }
 
-  globalThis.AlchemyDeveloper = Object.freeze({ apiGenerationExample, alchemyJson, settlementAction, labId, labSessionId });
+  globalThis.AlchemyDeveloper = Object.freeze({ apiGenerationExample, alchemyJson, settlementAction, labId, labSessionId, displayBound });
   for (const name of ["v2-api-submit-example", "v1-lab-api-submit-example"]) {
     const code = globalThis.document?.getElementById(name);
     if (!code) continue;

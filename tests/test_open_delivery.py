@@ -109,6 +109,15 @@ def test_kit_stops_on_native_hold_and_reopens_read_only(tmp_path, run_kit, produ
         assert all("/resume" not in c and "/export" not in c for c in calls)
         if mode[0] == "--resume":
             assert all(c.startswith("GET ") for c in calls)
+            if product == "v1":
+                parent, = [c for c in calls if c.startswith("GET /v1/session-submissions/")]
+                assert calls.index(parent) < calls.index("GET /v1/image/jobs/job1")
+                receipt = tmp_path/"order/receipt.json"
+                before = receipt.read_bytes()
+                error, denied = run_kit(*args, *mode, scenario="held-wrong-parent")
+                assert "order_not_verified" in error
+                assert denied == calls[:calls.index(parent) + 1]
+                assert receipt.read_bytes() == before
         if product == "lab":
             assert len(list((tmp_path/"order").glob("*.png"))) == 1
         if product != "v3":

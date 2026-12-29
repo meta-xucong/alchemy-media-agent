@@ -26,6 +26,7 @@ from urllib.parse import parse_qs, quote, unquote, urlencode, urlsplit
 from uuid import UUID, uuid4
 
 from fastapi import BackgroundTasks, FastAPI, Header, HTTPException, Query, Request
+from fastapi import Path as PathParameter
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
@@ -736,6 +737,12 @@ _SUBMISSION_KEY_DESCRIPTION = (
 )
 _SUBMISSION_KEY_EXAMPLE = "12345678-1234-4123-a123-1234567890ab"
 _SUBMISSION_KEY_SCHEMA = {"format": "uuid", "pattern": r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89aAbB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$"}
+# Document the original header at lookup time. Keep validation in
+# _workbench_submission_id so legacy callers retain their diagnostic response.
+SubmissionKeyPath = Annotated[str, PathParameter(
+    description="Original Idempotency-Key (UUID v4). Never generate a new key for lookup.",
+    json_schema_extra=_SUBMISSION_KEY_SCHEMA,
+)]
 SubmissionKeyHeader = Annotated[str | None, Header(
     alias="Idempotency-Key", description=_SUBMISSION_KEY_DESCRIPTION, examples=[_SUBMISSION_KEY_EXAMPLE],
     json_schema_extra=_SUBMISSION_KEY_SCHEMA,
@@ -2119,7 +2126,7 @@ async def v3_order_ownership(request: Request, parent_id: ownership.OrderID,
 
 
 @app.get("/api/v3/creative-agent/project-submissions/{key}")
-def v3_project_submission(key: str, request: Request, authorization: str = Header(default="")):
+def v3_project_submission(key: SubmissionKeyPath, request: Request, authorization: str = Header(default="")):
     owner = _veyra_user_id_from_request(request, authorization)
     project_id = _submission_resource_id("project_wb_", owner, _workbench_submission_id(key))
     _require_submission_project(project_id, owner)
@@ -2127,7 +2134,7 @@ def v3_project_submission(key: str, request: Request, authorization: str = Heade
 
 
 @app.get("/api/v3/creative-agent/projects/{project_id}/job-submissions/{key}")
-def v3_job_submission(project_id: str, key: str, request: Request, authorization: str = Header(default="")):
+def v3_job_submission(project_id: str, key: SubmissionKeyPath, request: Request, authorization: str = Header(default="")):
     owner = _veyra_user_id_from_request(request, authorization)
     _require_submission_project(project_id, owner)
     receipt = _run_v3_handler(
@@ -3156,7 +3163,7 @@ async def lab_order_ownership(request: Request, task_id: ownership.OrderID,
 
 
 @app.get("/api/lab/rare-style-explorer/submissions/{submission_id}")
-async def get_rare_style_submission(submission_id: str, request: Request, authorization: str = Header(default="")):
+async def get_rare_style_submission(submission_id: SubmissionKeyPath, request: Request, authorization: str = Header(default="")):
     """Read a lost acknowledgement without creating a session or scheduling work."""
     owner = _veyra_user_id_from_request(request, authorization)
     key = _workbench_submission_id(submission_id)
@@ -4114,7 +4121,7 @@ async def v1_order_ownership(request: Request, task_id: ownership.OrderID, paren
 
 
 @app.get("/v1/session-submissions/{key}")
-def v1_session_submission(key: str, request: Request, authorization: str = Header(default="")):
+def v1_session_submission(key: SubmissionKeyPath, request: Request, authorization: str = Header(default="")):
     owner = _veyra_user_id_from_request(request, authorization)
     session_id = _submission_resource_id("ses_wb_", owner, _workbench_submission_id(key))
     _require_submission_session(session_id, owner)

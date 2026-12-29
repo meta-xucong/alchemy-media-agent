@@ -71,6 +71,16 @@ def test_server_side_customer_scopes_and_binding_races(tmp_path):
     assert result.returncode == 0 and "offline ownership OK" in result.stdout, result.stderr
 
 
+@pytest.mark.parametrize("lang", ["zh-CN", "en"])
+def test_history_reader_and_legacy_errors_from_download(tmp_path, lang):
+    with zipfile.ZipFile(OUTPUT) as archive:
+        archive.extractall(tmp_path)
+    script = Path(__file__).with_name("kit_history.mjs").resolve()
+    result = subprocess.run(["node", str(script)], cwd=tmp_path, timeout=20, capture_output=True,
+                            encoding="utf-8", env={**os.environ, "ALCHEMY_LANGUAGE": lang})
+    assert result.returncode == 0, result.stderr
+
+
 def test_customer_recovery_and_verified_downloads(tmp_path):
     if subprocess.run(["node", "-e", "require('node:sqlite')"], capture_output=True).returncode:
         pytest.skip("SQLite example requires node:sqlite")

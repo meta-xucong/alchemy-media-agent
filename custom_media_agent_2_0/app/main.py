@@ -13,6 +13,7 @@ from uuid import UUID, uuid4
 from weakref import WeakValueDictionary
 
 from fastapi import FastAPI, Header, HTTPException, Query, Request, Response
+from fastapi import Path as PathParameter
 from fastapi.encoders import jsonable_encoder
 from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.exceptions import RequestValidationError
@@ -714,6 +715,14 @@ async def _require_output_visible(request: Request, output_id: str, authorizatio
     raise HTTPException(status_code=403, detail={"error_code": "veyra_output_forbidden", "message": "Output is not visible to this account."})
 
 
+_SUBMISSION_KEY_SCHEMA = {
+    "format": "uuid",
+    "pattern": r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89aAbB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$",
+}
+SubmissionKeyPath = Annotated[str, PathParameter(
+    description="Original Idempotency-Key (UUID v4). Never generate a new key for lookup.",
+    json_schema_extra=_SUBMISSION_KEY_SCHEMA,
+)]
 SubmissionHeader = Annotated[str | None, Header(
     alias="Idempotency-Key",
     description=(
@@ -721,10 +730,7 @@ SubmissionHeader = Annotated[str | None, Header(
         "Save and reuse the same key and body to recover the original run_id or job_id."
     ),
     examples=["12345678-1234-4123-a123-1234567890ab"],
-    json_schema_extra={
-        "format": "uuid",
-        "pattern": r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89aAbB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$",
-    },
+    json_schema_extra=_SUBMISSION_KEY_SCHEMA,
 )]
 
 
@@ -1181,7 +1187,7 @@ async def verify_order_ownership(
 
 
 @app.get("/api/v2/creative/submissions/{submission_id}")
-async def read_submission(submission_id: str, request: Request, authorization: str = Header(default="")):
+async def read_submission(submission_id: SubmissionKeyPath, request: Request, authorization: str = Header(default="")):
     owner = _require_veyra_user_if_enabled(request, authorization)
     if not owner:
         raise HTTPException(401, detail={"error_code": "veyra_session_required"})

@@ -1,8 +1,6 @@
 """English public diagnostics, keyed only by application-owned identifiers."""
 from __future__ import annotations
 
-import re
-
 MESSAGES = {
     "order_not_verified": "Cannot verify this order. Keep the original order and check its task and receipt. Do not resubmit.",
     "order_api_key_required": "Use a server-side API key with access to the order's product.",
@@ -210,8 +208,7 @@ def translate(diagnostic):
     for field in diagnostic["fields"]:
         kind = field["type"]
         reason = FIELDS.get(kind) or MESSAGES.get(kind) or "Invalid value or format"
-        number = re.search(r" (-?[0-9.eE+-]+)$", field["reason"])
-        if number:
-            reason += number[0]
+        if "limit" in field:
+            reason += f" {field['limit']}"
         translated.append({**field, "reason": reason})
     diagnostic["fields"] = translated

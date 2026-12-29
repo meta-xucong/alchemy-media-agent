@@ -179,7 +179,16 @@ def test_task_recovery_is_passive_bound_and_sanitized(native, browser, width, la
         page.locator("#switchLookup").click()
         expect(page.locator("#lookupKind")).to_have_value("diagnostic")
         page.fill("#lookupError", json.dumps({"diagnostic": {"code": "request_validation_error", "http_status": 422,
-            "fields": [{"path": "body.assets[0]", "reason": "secret", "type": "missing"}],
+            "fields": [
+                {"path": "body.assets[0]", "reason": "secret", "type": "missing"},
+                {"path": "body.count", "type": "greater_than_equal", "limit": 1, "reason": "secret 999"},
+                {"path": "query.limit", "type": "less_than_equal", "reason": "Maximum 1000"},
+                {"path": "body.prompt", "type": "string_too_long", "reason": "最多字符数 80"},
+                {"path": "body.prompt", "type": "less_than", "reason": "secret 666", "limit": "secret"},
+                {"path": "body.secret", "type": "malicious", "reason": "attacker 555"},
+                {"path": "body.metadata.requested_image_count", "type": "v3_option_location", "reason": "secret"},
+                {"path": "body.assets", "type": "v2_reference_unavailable", "reason": "secret"},
+            ],
             "message": "attacker", "request_id": "alk_live_secret"}, "body": "secret"}))
         page.locator("#lookupButton").click()
         expect(result).to_contain_text("body.assets[0]")
@@ -187,7 +196,30 @@ def test_task_recovery_is_passive_bound_and_sanitized(native, browser, width, la
         page.locator("#copyLookup").click()
         report = page.evaluate("window.__clipboardValue")
         assert "request_validation_error" in report
+        fields = json.loads(report)["fields"]
+        assert [f.get("limit") for f in fields] == [None, 1, 1000, 80, None, None, None, None]
+        assert fields[6]["path"] == "body.metadata.requested_image_count"
+        assert "metadata.requested_image_count" in fields[6]["reason"]
+        assert fields[7]["type"] == "v2_reference_unavailable"
+        assert [f["path"] for f in fields[1:3]] == ["body.count", "query.limit"]
+        for field in fields:
+            assert field["reason"] in result.inner_text()
+        assert ("at least 1" if lang == "en" else "至少为 1") in fields[1]["reason"]
+        assert "999" not in report and "666" not in report
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth + 1")
         assert all(x not in report + result.inner_text() for x in ("attacker", "secret", KEY))
+        page.fill("#lookupError", json.dumps({"detail": [
+            {"type": "greater_than_equal", "loc": ["query", "offset"], "ctx": {"ge": 0}, "input": "secret"},
+            {"type": "int_parsing", "loc": ["body", "assets", 0, "count"], "msg": "secret"},
+        ]}))
+        page.locator("#lookupButton").click()
+        expect(result).to_contain_text("query.offset")
+        page.locator("#copyLookup").click()
+        pasted = page.evaluate("window.__clipboardValue")
+        details = json.loads(pasted)["fields"]
+        assert details[0]["limit"] == 0 and details[1]["path"] == "body.assets[0].count"
+        assert ("Invalid integer" if lang == "en" else "无法解析为整数") in details[1]["reason"]
+        assert "secret" not in pasted + result.inner_text()
         assert not reads and all(method == "GET" for method, _ in calls)
         assert not errors
     finally:

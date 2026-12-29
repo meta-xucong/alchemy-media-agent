@@ -87,6 +87,26 @@ curl -sS "https://alchemy.aiself.vip/api/access/balance" -H "Authorization: Bear
 
 A successful response contains one numeric field, for example `{"balance":12.5}`, in the same units as the account page. A zero balance returns `{"balance":0}`. If the request fails or the amount is missing, display “Balance unavailable” and retry only this read later. The `balance_after` field in a usage record is a historical snapshot.
 
+### Read V1 and Lab history without skipping images
+
+`GET /v1/image/history`, `GET /api/lab/history` and the compatible `GET /api/lab/rare-style-explorer/history` default to 50 items. Set `limit` to 1–1000 and start at `offset=0`. Keep the account, product and filters fixed. **Advance by the number of items received.** An older server may return only 200 of 500 requested items. Continue at 200 even though the page is short. Stop at `total`. If an empty page contradicts the total, pause and check the original query.
+
+This server-side example counts unique images for an authorized merchant without printing customer data. Each `id` identifies an image. One task can deliver several images. A shared account's history cannot establish which customer owns an image. Use `readOrder` in section 5 for customer requests.
+
+```js
+import { readHistoryPage } from "./v3.mjs";
+const ids = new Set();
+let offset = 0;
+do {
+  const page = await readHistoryPage(process.env.ALCHEMY_API_KEY, "v1", {limit: 500, offset});
+  for (const item of page.items) ids.add(item.id);
+  offset = page.nextOffset;
+} while (offset !== null);
+console.log(ids.size);
+```
+
+For Lab use `"lab"` instead of `"v1"`. Each request reads its own snapshot. If records change while paging, reconcile from the beginning once the list is stable. On interruption, retry only the same GET and advance after receiving a complete page. Use the separate pagination contracts for V2 and V3.
+
 ## 3. Use your own reference image
 
 The example accepts one PNG, JPEG or WebP, up to 8 MiB in the kit. Place it in the extracted folder or quote its path. All four products accept `--image "./reference.png" --rights` on a new task. Pass `--rights` only if authorized. Upload occurs in the paid mode below. Missing consent, mismatched IDs or unready assets stop submission. Never pass local paths, web URLs or IDs from another account or product as generation assets.
@@ -217,6 +237,18 @@ Use `session.status` for the whole order. While it is `running`, record individu
 Each product prints `Saved` and a local path after download. Use the same key only for HTTPS download routes on the original service. Reject other hosts and redirects. Keep task folders private and out of Git. They contain prompts, IDs and images. Never save keys there.
 
 ## 5. Recover with read-only requests
+
+For these five GETs, replace `{uuid}` with **the original UUID v4 used for that creation request**. Generate it once with `crypto.randomUUID()` before submitting. Store it on your server with the original body, account and order. A project and a new job in that project have separate keys. Never generate a new key for lookup or substitute an order ID or task ID.
+
+```text
+GET /v1/session-submissions/{uuid}
+GET /api/v2/creative/submissions/{uuid}
+GET /api/v3/creative-agent/project-submissions/{uuid}
+GET /api/v3/creative-agent/projects/{project_id}/job-submissions/{uuid}
+GET /api/lab/rare-style-explorer/submissions/{uuid}
+```
+
+V1 image jobs still accept legacy custom `idempotency_key` values in the body. Use `GET /v1/sessions/{session_id}/image-submissions/{key}` for a plain key. For special keys, omit the final key segment and send the exact UTF-8 bytes as unpadded base64url in `X-Alchemy-Image-Key`. Preserve spaces and case. Never convert a legacy key into a UUID.
 
 Use the same account, product and folder. Pick the matching line. `--resume` uses GET only. It may save recovered receipts and downloads locally. Polling runs about every 5 seconds with a 20-minute window. A polling timeout does not imply a failed task.
 
@@ -370,6 +402,10 @@ Download errors have `error.diagnostic.stage` set to `download`. Identify the or
 | `file_conflict`, `file_write_failed` | Identical files are reused. Back up and move aside any conflicting file. Check available disk space and write permissions before resuming. |
 
 ## Show useful errors
+
+To switch languages locally, look up the field's `type` in `x-alchemy-field-errors` in the included OpenAPI file. Choose `zh-CN` or `en` and append any numeric bound, including zero. Use `x-alchemy-errors` for the overall error code. Keep nested paths such as `body.metadata.requested_image_count` intact.
+
+Each entry in `diagnostic.fields[]` has a `path`, a `type` and a localized `reason`. Numeric, length and count constraints can also include a numeric `limit`. This is the validation bound. For example, `body.count` with `greater_than_equal` and `limit = 1` means the image count must be at least 1. A `greater_than` rule requires a value strictly above the bound. Zero is valid. Use `reason` on older servers that omit `limit`. The Open Platform's local analyzer can copy a sanitized summary. Never send credentials, raw requests or full responses.
 
 If a V2 status check returns `Failed to fetch`, keep the `run_id` and show “Connection lost. Checking the existing task.” Retry `GET /api/v2/creative/runs/{run_id}?view=compact` on your server with the original key. The kit's `waitV2Task(baseUrl, apiKey, runId)` retries reads after brief interruptions. If the connection stays down, keep the ID for a later status check. Never resend the generation request automatically.
 

@@ -66,6 +66,8 @@
     <details id="developer-guide" class="access-card access-help">
       <summary>二开接入与错误排查</summary>
       <p>请在服务端配置密钥。错误时展示具体字段和处理建议，保留请求编号供排查。提交结果不明时先查原任务。</p>
+      <p data-alchemy-lang-only="zh-CN">V1 和 Lab 历史默认每页 50 条，最多 1,000 条。用 <code>readHistoryPage</code> 按实际返回条数翻页。回执查询使用提交时保存的 UUID v4，V1 图片任务仍支持自定义键。参数出错时查看 <code>diagnostic.fields</code> 中的字段、原因和限制。</p>
+      <p data-alchemy-lang-only="en">V1 and Lab history default to 50 items per page, up to 1,000. Use <code>readHistoryPage</code> to advance by the actual number received. Use the original UUID v4 for receipts. V1 image jobs still support custom keys. Check <code>diagnostic.fields</code> for field names, reasons and limits.</p>
       <p data-alchemy-lang-only="zh-CN">用任一产品密钥调用 <code>GET /api/access/balance</code>，读取账户当前余额 <code>balance</code>。资料包可运行 <code>node check.mjs --balance</code>，只查询，不扣费。</p>
       <p data-alchemy-lang-only="en">Use any product key with <code>GET /api/access/balance</code> to read the account’s current <code>balance</code>. In the kit, run <code>node check.mjs --balance</code>. This read is free.</p>
       <p>解压资料包后在该目录任选一行。离线示例不需要密钥，成功时显示 Offline OK。</p>

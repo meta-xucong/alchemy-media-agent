@@ -87,6 +87,26 @@ curl -sS "https://alchemy.aiself.vip/api/access/balance" -H "Authorization: Bear
 
 成功时只返回一个数字字段，例如 `{"balance":12.5}`，单位与网页账户余额一致。余额为零时返回 `{"balance":0}`。若 HTTP 请求失败或没有有效金额，请显示「余额暂不可用」，稍后仅重试本次查询。消费记录里的 `balance_after` 只表示当时的结算结果。
 
+### 只读翻页查看 V1 和 Lab 历史
+
+`GET /v1/image/history`、`GET /api/lab/history` 和 Lab 的兼容入口 `GET /api/lab/rare-style-explorer/history` 默认每页 50 条，`limit` 接受 1–1000，`offset` 从 0 开始。保持账号、产品和筛选条件不变，每次按**实际返回的条数**推进。旧服务请求 500 条可能只返回 200 条，下一页从 200 开始。不要用短页判断结束。达到 `total` 时结束，空页与总数不符时暂停并重新核对。
+
+以下示例只适合在有权限的商户后台使用。只统计唯一图片，不打印作品或客户信息。每张图的 `id` 是图片编号，同一次任务可以有多张图。共享账号的历史列表不能证明某张图属于哪个客户，客户查单请用第 5 节的 `readOrder`。
+
+```js
+import { readHistoryPage } from "./v3.mjs";
+const ids = new Set();
+let offset = 0;
+do {
+  const page = await readHistoryPage(process.env.ALCHEMY_API_KEY, "v1", {limit: 500, offset});
+  for (const item of page.items) ids.add(item.id);
+  offset = page.nextOffset;
+} while (offset !== null);
+console.log(ids.size);
+```
+
+查询 Lab 时把 `"v1"` 换成 `"lab"`。每次查询读取当时的历史快照。翻页期间若有新增或删除，请在列表稳定后从头核对。断线只重试同一页 GET，收到完整结果再推进。V2 和 V3 继续使用各自接口的分页方式。
+
 ## 3. 使用自己的参考图
 
 示例支持一张 PNG、JPEG 或 WebP，示例限制为 8 MiB。将文件放在解压目录或使用带引号的路径。四个产品都可在新任务中加 `--image "./reference.png" --rights`。仅在确认拥有使用权时添加 `--rights`。上传发生在下方付费模式中，缺少授权、编号不一致或素材未就绪时都会停止。不要把本地路径、网页 URL 或其他账户、其他产品的编号直接填入生成参数。
@@ -217,6 +237,18 @@ node run.mjs lab --generate order-lab --prompt "A blue ceramic vase" --style STY
 四个产品都以 `Saved` 和本地路径表示已下载。用同一密钥下载，只向原站 HTTPS 的产品下载接口发凭据，拒绝跨站和跳转。保留任务目录，限制访问，不要提交到 Git。目录包含提示词、编号和原图，不需要保存密钥。
 
 ## 5. 中断后只查原任务
+
+以下五个 GET 的 `{uuid}` 必须填写**对应创建操作原来使用的 UUID v4**。首次提交前用 `crypto.randomUUID()` 生成一次，在服务端与原始请求体、账号及订单一起保存。项目和项目下的新任务使用各自独立的键。找回时不生成新键，不把业务订单号或任务号当作键。
+
+```text
+GET /v1/session-submissions/{uuid}
+GET /api/v2/creative/submissions/{uuid}
+GET /api/v3/creative-agent/project-submissions/{uuid}
+GET /api/v3/creative-agent/projects/{project_id}/job-submissions/{uuid}
+GET /api/lab/rare-style-explorer/submissions/{uuid}
+```
+
+V1 图片任务的请求体字段 `idempotency_key` 仍支持旧自定义值。普通键走 `GET /v1/sessions/{session_id}/image-submissions/{key}`，特殊键走无键路径并用 `X-Alchemy-Image-Key` 传递原始 UTF-8 字节的无填充 base64url 编码。保留空格和大小写。不要将旧键改写成 UUID。
 
 同一账户、产品和目录，任选对应的一行。`--resume` 只发送 GET，不上传或提交。可写入找回的本地回执和下载文件。示例每隔约 5 秒查询，轮询窗口为 20 分钟。停止轮询不代表后台失败。
 
@@ -370,6 +402,10 @@ V1、V2、V3 和 Lab 的原图使用同一套校验。资料包自动完成，�
 | `file_conflict`、`file_write_failed` | 同名同内容文件可复用。内容不同时先备份并移开冲突文件，检查磁盘空间和写入权限后再恢复。 |
 
 ## 如何展示具体错误
+
+在本地切换语言时，可按字段的 `type` 查资料包 OpenAPI 文件的 `x-alchemy-field-errors`，选 `zh-CN` 或 `en`，再附上数值边界，包括零。整体错误码查 `x-alchemy-errors`。保留 `body.metadata.requested_image_count` 这类完整路径。
+
+`diagnostic.fields[]` 提供 `path`、`type` 和本地化的 `reason`。涉及数值、长度或数量约束时，还可读取可选数字 `limit`。它表示规则的边界，不包含用户提交值。例如 `body.count`、`greater_than_equal`、`limit = 1` 表示“图片数量至少为 1”。`greater_than` 则要求严格大于该值。零也是有效边界。旧服务缺少 `limit` 时使用 `reason`。把诊断粘贴到开放平台的本地分析栏，可复制脱敏后的字段和限制，勿发送原始请求、凭证或整份响应。
 
 V2 轮询出现 `Failed to fetch` 时，保留 `run_id`，显示“连接中断，正在查询原任务”。让你的服务端用原密钥重试 `GET /api/v2/creative/runs/{run_id}?view=compact`。资料包的 `waitV2Task(baseUrl, apiKey, runId)` 会在短暂断线后重试查询。重连仍失败时，保留编号供稍后查询，切勿重发生成请求。
 

@@ -22,8 +22,8 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from app.developer_contract import OPERATIONS, SPEC_NAME, ID, PARAMETERS, ROOTS, sample_path
-from app.developer_api import _CODES, _HTTP
-from app.developer_messages import MESSAGES
+from app.developer_api import _CODES, _FIELD_RULES, _HTTP, _LIMITS, _UUID_HINT, _V2_BINDING_FIELDS
+from app.developer_messages import FIELDS, MESSAGES
 
 
 def mcp_index():
@@ -455,8 +455,15 @@ def operation(method, path, product, source, schemas):
         raise ValueError(f"Missing native contract for {method} {path}")
     native = native or {}
     params = []
+    receipt_keys = {}
     for param in native.get("parameters", []):
-        if param["in"] == "path" or param["name"].lower() == "authorization":
+        if param["in"] == "path":
+            # Only the original UUID header receipts have this native contract.
+            # V1 image-submissions/{key} still represents a legacy body key.
+            if param["schema"].get("format") == "uuid":
+                receipt_keys[param["name"]] = param
+            continue
+        if param["name"].lower() == "authorization":
             continue
         if param["name"] == "Idempotency-Key":
             param = {**param, "schema": {"type": "string", "format": "uuid", "pattern": param["schema"]["pattern"]},
@@ -472,8 +479,13 @@ def operation(method, path, product, source, schemas):
         params.append({"in": "query", "name": "view", "schema": {"type": "string", "enum": ["compact", "full"]},
                        "description": "Omit to use the key response mode."})
     for name in re.findall(r"{(\w+)}", path):
-        params.append({"name": name, "in": "path", "required": True,
-                       "schema": {"type": "string", "pattern": "^" + PARAMETERS.get(name, ID) + "$"}})
+        param = {"name": name, "in": "path", "required": True,
+                 "schema": {"type": "string", "pattern": "^" + PARAMETERS.get(name, ID) + "$"}}
+        if name in receipt_keys:
+            key = receipt_keys[name]
+            param["schema"] = {k: key["schema"][k] for k in ("type", "format", "pattern")}
+            param["description"] = key["description"]
+        params.append(param)
     original = method == "GET" and route == "outputs/{output_id}/download"
     if original:
         params.append({
@@ -488,6 +500,11 @@ def operation(method, path, product, source, schemas):
         location = "body.idempotency_key"
     cost = billing(method, product, route)
     notes = []
+    if method == "GET" and ((product == "v1" and route == "image/history") or
+                            (product == "lab" and route in {"history", "rare-style-explorer/history"})):
+        notes.append("Keep filters unchanged. Start at offset=0 and advance by the number of returned items, "
+                     "not the requested limit. Stop at total. Recheck an empty page before total. Deduplicate by output ID "
+                     "and refresh if history changes. History is not proof of customer ownership.")
     if route == "order-ownership":
         notes.append("Read-only API key account check. Proof=key (default) requires X-Alchemy-Order-Key. "
                      "Use proof=history only with a trusted original server-side order and no key. "
@@ -601,11 +618,19 @@ def build():
     generation_schemas(schemas)
     codes = {code: message for code, message in _HTTP.values()}
     codes.update(_CODES)
+    field_errors = {
+        **_FIELD_RULES,
+        **{key: label for key, (_, label) in _LIMITS.items()},
+        **{key: codes[key] for key in (*_V2_BINDING_FIELDS, "v3_upload_role_invalid")},
+        "uuid4": _UUID_HINT,
+    }
     diagnostic = {"type": "object", "properties": {
         **{key: {"type": "string"} for key in ("request_id", "product", "stage", "code", "message", "action", "hint", "task_id")},
         "http_status": {"type": "integer"}, "retry_after_seconds": {"type": "integer"},
         "fields": {"type": "array", "items": {"type": "object", "properties": {
-            key: {"type": "string"} for key in ("path", "type", "reason")
+            **{key: {"type": "string"} for key in ("path", "type", "reason")},
+            "limit": {"type": "number", "description": "Optional validation bound, never the submitted value. "
+                      "Use type for the comparison and reason for the localized message."},
         }}},
     }}
     schemas["DeveloperDiagnostic"] = diagnostic
@@ -632,6 +657,9 @@ def build():
         "x-alchemy-mcp": mcp_index(),
         "x-alchemy-recovery": {product: recovery_index(product) for product in RECOVERY},
         "x-alchemy-errors": {key: {"zh-CN": value, "en": MESSAGES[key]} for key, value in codes.items()},
+        "x-alchemy-field-errors": {
+            key: {"zh-CN": label, "en": FIELDS.get(key) or MESSAGES[key]} for key, label in field_errors.items()
+        },
         "x-alchemy-http-errors": {str(status): code for status, (code, _) in _HTTP.items()},
     }
 
