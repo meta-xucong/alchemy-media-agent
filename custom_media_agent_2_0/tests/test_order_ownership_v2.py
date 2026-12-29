@@ -73,3 +73,69 @@ def test_missing_or_conflicting_receipts_and_unowned_history(delegate):
         db.execute("update v2_tasks set payload_json=?",(json.dumps({"veyra_user_id":25}),))
     queue.enqueue_creative_task(kind="creative_run",request_payload={"veyra_user_id":25},queued_run=run)
     assert client.get(URL+"&proof=history").status_code==404
+
+
+@pytest.mark.parametrize("kind", ["revision_run", "image_job"])
+def test_standalone_and_revision_admission_cannot_disagree_with_other_records(delegate, kind):
+    client, _ = delegate
+    run = saved_run()
+    run.veyra_user_id = 25
+    job = run.generation_jobs[0]
+    if kind == "image_job":
+        job.run_id = None
+        main.repository.save_image_job(job)
+        resource_id = job.job_id
+    else:
+        main.repository.save_creative_run(run)
+        resource_id = run.run_id
+    sub = queue.Submission.from_request(main._submission_task_id(KEY, 25), 25, kind, {})
+    queue.admit_direct(sub, resource_id)
+    path = f"/api/v2/order-ownership?kind={kind}&task_id={resource_id}"
+    h = {"X-Alchemy-Order-Key": KEY}
+    assert client.get(path, headers=h).status_code == 200
+    assert client.get(path.replace(kind, "creative_run"), headers=h).status_code == 404
+    with queue._connect() as db:
+        queue._bridge_finalization_table(db)
+        db.execute("INSERT INTO v2_bridge_finalizations VALUES (?, 'finalizing', ?)",
+                   (job.job_id, json.dumps({"billing": {"user_id": 26, "reference_id": job.job_id}})))
+    assert client.get(path, headers=h).status_code == 404
+    with queue._connect() as db:
+        db.execute("UPDATE v2_bridge_finalizations SET billing_json=?",
+                   (json.dumps({"billing": {"user_id": 25, "reference_id": "different_job"}}),))
+    assert client.get(path, headers=h).status_code == 404
+    with queue._connect() as db:
+        db.execute("UPDATE v2_bridge_finalizations SET billing_json=?",
+                   (json.dumps({"billing": {"user_id": 25, "reference_id": job.job_id}}),))
+    assert client.get(path, headers=h).status_code == 200
+
+
+@pytest.mark.parametrize("conflict", ["queued_run_json", "result_json", "job", "output"])
+def test_queue_projection_cannot_mask_a_different_persisted_account(delegate, conflict):
+    client, _ = delegate
+    run = saved_run()
+    run.veyra_user_id = 25
+    payload = {"veyra_user_id": 25}
+    sub = queue.Submission.from_request(main._submission_task_id(KEY, 25), 25, "creative_run", payload)
+    queue.enqueue_creative_task(kind="creative_run", request_payload=payload, queued_run=run, submission=sub)
+    job = run.generation_jobs[0]
+    main.repository.save_image_job(job)
+    with queue._connect() as db:
+        db.execute("UPDATE v2_tasks SET status='completed', result_json=queued_run_json")
+    h = {"X-Alchemy-Order-Key": KEY}
+    assert client.get(URL, headers=h).status_code == 200
+    if conflict in ("queued_run_json", "result_json"):
+        snapshot = run.model_dump(mode="json")
+        snapshot["veyra_user_id"] = 26
+        with queue._connect() as db:
+            db.execute(f"UPDATE v2_tasks SET {conflict}=?", (json.dumps(snapshot),))
+    else:
+        if conflict == "job":
+            job.veyra_user_id = 26
+        else:
+            job.outputs[0].metadata["veyra_user_id"] = 26
+        main.repository.save_image_job(job)
+    # Normal progress still uses the authenticated queue stamp. A migration cannot
+    # use that projection to silently discard contradictory historical evidence.
+    assert queue.get_run_snapshot(run.run_id).veyra_user_id == 25
+    assert main._submission_result(queue.Receipt("creative_run", run.run_id, True), 25).run_id == run.run_id
+    assert client.get(URL, headers=h).status_code == 404

@@ -9814,19 +9814,9 @@
     },
     "/api/v3/creative-agent/order-ownership": {
       "get": {
-        "description": "Read-only API key account check. Proof=key (default) requires X-Alchemy-Order-Key. Use proof=history only with a trusted original server-side order and no key. Verify tenant and customer separately. No match, ambiguity or missing evidence returns 404. Never retry with weaker evidence or resubmit. Supply the job and parent project. History requires the exact original operation_id.",
+        "description": "Read-only API key account check. Proof=key (default) requires X-Alchemy-Order-Key. Use proof=history only with a trusted original server-side order and no key. Verify tenant and customer separately. No match, ambiguity or missing evidence returns 404. Never retry with weaker evidence or resubmit. Supply the job and parent project. Only an original operation_id together with the job key can resolve an unassigned job ID after planning completes. History requires both IDs.",
         "operationId": "v3_get_order_ownership",
         "parameters": [
-          {
-            "in": "query",
-            "name": "task_id",
-            "required": true,
-            "schema": {
-              "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$",
-              "title": "Task Id",
-              "type": "string"
-            }
-          },
           {
             "in": "query",
             "name": "parent_id",
@@ -9835,6 +9825,23 @@
               "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$",
               "title": "Parent Id",
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "task_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Task Id"
             }
           },
           {

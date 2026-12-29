@@ -459,7 +459,8 @@ def operation(method, path, product, source, schemas):
         notes.append({
             "v1": "Supply the job and parent session. Encode the exact UTF-8 body key as unpadded base64url.",
             "v2": "Use the original operation kind. History only supports originally unkeyed queue entries.",
-            "v3": "Supply the job and parent project. History requires the exact original operation_id.",
+            "v3": "Supply the job and parent project. Only an original operation_id together with the job key "
+                  "can resolve an unassigned job ID after planning completes. History requires both IDs.",
             "lab": "Supply the original session. The returned ID is canonical even for legacy ses_lab_ aliases.",
         }[product])
     if product == "v1" and route.endswith("/image-submissions"):

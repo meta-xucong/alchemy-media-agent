@@ -51,7 +51,28 @@ globalThis.fetch = async (uri, opts) => {
   // Every read, including the download, must use the credential of this process.
   assert.equal(opts.headers.Authorization, "Bearer " + process.env.ALCHEMY_API_KEY);
   assert.equal(opts.redirect, download ? "manual" : "error");
-  if (scenario.startsWith("p1-")) {
+  if (scenario.startsWith("legacy-")) {
+    assert.equal(opts.method, "GET");
+    if (route === "GET /api/access/capabilities")
+      return reply({ user_id: scenario === "legacy-other" ? 2 : 1, surfaces:products });
+    if (url.pathname.endsWith("/order-ownership")) {
+      const product = products.find(p => url.pathname.startsWith(p === "v1" ? "/v1/" : "/api/" + p + "/"));
+      const proof = Object.fromEntries(url.searchParams);
+      assert.equal(proof.proof, "key");
+      assert.equal(opts.headers["X-Alchemy-Order-Key"], product === "v1"
+        ? Buffer.from(" 订单/42 #? ").toString("base64url") : "12345678-1234-4123-a123-1234567890ab");
+      if (scenario === "legacy-other") return reply({detail:{code:"order_not_verified"}},404);
+      if (scenario.startsWith("legacy-op")) {
+        assert.equal(proof.task_id, undefined);
+        assert.equal(proof.operation_id, "op1");
+        proof.task_id = "job1";
+        if (scenario === "legacy-op-conflict") proof.operation_id = "other";
+      }
+      if (scenario === "legacy-mismatch") proof.task_id = "unrelated";
+      return reply({ verified:true, product, ...proof });
+    }
+  }
+  if (scenario.startsWith("p1-") || scenario.startsWith("legacy-")) {
     const kind = scenario.slice(3);
     const clash = kind === "clash", flaky = kind === "flaky";
     const body = opts.body && JSON.parse(opts.body);

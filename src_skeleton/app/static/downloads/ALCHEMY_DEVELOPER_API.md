@@ -227,6 +227,8 @@ node run.mjs v3 --resume order-v3
 node run.mjs lab --resume order-lab
 ```
 
+以下恢复步骤仅适用于已核实归属的订单。缺少可信账号时，先按下节「换密钥后找回旧订单」核验。
+
 - 接入应用时，每个新操作先持久化业务编号、服务地址、产品、账户、`randomUUID()` 生成的 UUID v4 和原始 JSON 字符串。除 V1 生图外，上述提交用 `Idempotency-Key` 请求头。一经接受马上保存回执。重复点击、重启或断线继续使用原键和完全相同的请求体。更换内容或目录可能产生新费用。
 - V2 的 `POST /api/v2/creative/runs`、`/api/v2/image/jobs`、`/api/v2/outputs/{output_id}/revisions` 以及创意和改图的 `/async` 入口均支持可选的 UUID v4。直连与队列共用同一账号下的键。换操作、原图或请求体继续用旧键会返回 409。创意和改图回执返回 `run_id`，图片任务返回 `job_id`，用对应编号查进度。旧版可以不传键，但每次提交都可能新建付费任务。
 - `request.json` 保存原请求信息。V2 和 Lab 若缺 `receipt.json`，按原键请求 `GET /api/v2/creative/submissions/{uuid}` 或 `GET /api/lab/rare-style-explorer/submissions/{uuid}`。一次 404 无法判断是否入队，核对账户和编号，等待后重查。不要换键重发。
@@ -238,6 +240,44 @@ node run.mjs lab --resume order-lab
 - 缺回执时对原目录执行 `--resume`，只用 GET 找回并保存原编号。旧目录不会自动补交任务。查不到时核对账户和原键，稍后再查。历史项目缺少创建请求摘要时可按键查询，重交会返回 409。上传中断时先查 `upload.json` 的素材编号和状态。请勿重建丢失的原请求。
 - 若单独运行网页复制的 V3 脚本，保存为 `v3.mjs`。直接运行不联网。付费入口为 `node v3.mjs --generate task.json`，只读入口为 `node v3.mjs --resume task.json`。省略文件名时使用脚本旁的 `alchemy-v3-task.json`。保持原文件名，勿混用文件模式和资料包的目录模式。
 
+
+### 换密钥后找回旧订单
+
+**单人私有目录**　保留原订单目录，用新版资料包执行上面的 `--resume`。同账号换密钥后不需要旧密钥。缺少账号时，脚本会用原任务编号和原幂等键核验，成功后在目录中单独保存 `verified-owner.json`。原请求和回执保持不变。请保护整个目录，不要导入客户上传的目录或让用户选择服务器路径。只有已经绑定账号的订单，才可以在缺少回执时仅凭原键查询。
+
+**多人共用账号**　Alchemy 只能确认平台账号，无法识别你网站的顾客。不要给多人服务直接套用单人目录模式。在后端引入资料包的 `ownership.mjs` 和同目录的 `v3.mjs`。恢复、查进度、下载和返回缓存前都调用下面的函数。登录态由后端解析，浏览器只提供业务订单编号。
+
+```js
+import { authorizeOrder } from "./ownership.mjs";
+
+export async function openOrder(session, orderId, store) {
+  const apiKey = process.env.ALCHEMY_API_KEY;
+  const actor = { tenantId: session.tenantId, customerId: session.customerId };
+  const link = await authorizeOrder({ apiKey, actor, orderId, store });
+  return link;
+}
+```
+
+把 `store` 接到现有订单库，三个方法都放在后端。
+
+- `load(scope)` 按登录租户、客户和业务订单三项读取可信原单。返回 `tenantId`、`customerId`、`orderId`（非空字符串）、`version`（非负整数）、`origin`（`https://alchemy.aiself.vip`）、`product`（`v1`、`v2`、`v3`、`lab`）、`taskId`、`owner`（账号数字或空值）和 `submissionKey`（原幂等键）。按下表补充 `parentId`、`operationId`、`kind`。不可从请求体、当前密钥或密钥指纹推断这些值。
+- `ownersOf({origin, product, taskId})` 从全库查询该任务的全部原始关联，返回含 `tenantId`、`customerId`、`orderId` 的数组。统一 Lab 新旧编号。结果必须只有一项且与登录客户的原单相同。
+- `bindOwner(scope, version, owner, link)` 在同一事务中复核唯一关联、版本、租户、客户、订单和原任务。只填空的账号并递增版本，仅更新一行才返回 `true`。订单关系或原始凭据发生变化时版本必须改变。用数据库唯一约束或事务锁防并发抢单。已有绑定不得改写。
+
+成功后只在服务端使用返回的 `origin`、`product`、`taskId`、`owner` 和本次同一把密钥读取原任务。仅从原任务结果选择图片。缓存也按租户、客户和订单隔离。新订单在付费提交前保存客户关系和 `GET /api/access/capabilities` 返回的账号 `user_id`，核对 `surfaces`。
+
+**只读归属核验**　以下四个入口使用原产品权限。传 `task_id` 和 `proof=key`，在 `X-Alchemy-Order-Key` 请求头放原提交键，不要把键写进 URL 或日志。
+
+| GET 路径 | 原始证据 |
+|---|---|
+| `/v1/order-ownership` | 图像任务和 `parent_id`（会话）。将图像请求体的原键按 UTF-8 编码，再转无填充 base64url，保留空格和大小写。 |
+| `/api/v2/order-ownership` | 原 UUID v4 和 `kind`。普通任务为 `creative_run`，改图为 `revision_run`，两者传运行编号。独立图片任务为 `image_job`，传任务编号。 |
+| `/api/v3/creative-agent/order-ownership` | 任务和 `parent_id`（项目）。用创建项目任务的 UUID v4，已保存 `operation_id` 时须一并核对。私有目录的旧回执若早于任务分配，可省略 `task_id`，仅在原项目、原操作编号、原键一致且规划已完成时取回任务。禁止跟随项目最新任务。多人接入需先确认该任务只关联一笔原单。 |
+| `/api/lab/order-ownership` | 探索会话和原 UUID v4。兼容 `ses_lab_`，返回规范的 `lab_` 编号。 |
+
+只有后端有可信且唯一的原始业务关系、原操作确实没有键时，才可以在库中明确标记 `proof: "history"`，使用 `proof=history` 并省略键头。V1、V2、Lab 仅限原本无键的历史记录，V2 仅支持旧队列。V3 还必须提供原操作编号。丢失键、核验失败或超时都不能降级为此模式。
+
+只接受 `verified: true` 且产品、证据类型和全部关联编号相符的答复。404 统一表示不能核实，不代表没有提交。权限不足、身份不明、关系冲突或查询失败时，保留原单待核，禁止返回缓存、下载、改绑或重提。
 
 ### 断线时自动恢复的范围
 

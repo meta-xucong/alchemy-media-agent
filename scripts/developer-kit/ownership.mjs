@@ -1,0 +1,137 @@
+// Server-side only. Account evidence never identifies a shared account's end customer.
+import { createHash } from "node:crypto";
+import { BASE_URL, alchemyJson } from "./v3.mjs";
+
+const roots = { v1: "/v1", v2: "/api/v2", v3: "/api/v3/creative-agent", lab: "/api/lab" };
+const id = s => typeof s === "string" && /^(?!alk_|awb_)[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/.test(s);
+const uuid = s => typeof s === "string" && /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(s);
+const present = s => typeof s === "string" && s.length > 0 && s.trim() === s;
+function requireProof(ok) {
+  if (!ok) throw new Error("order_not_verified · Keep the original order. Check server records. Do not resubmit.");
+}
+
+function identity(row) {
+  requireProof(row?.origin === BASE_URL && typeof row.product === "string" && Object.hasOwn(roots, row.product) && id(row.taskId));
+  const taskId = row.product === "lab" ? row.taskId.replace(/^ses_(?=lab_)/, "") : row.taskId;
+  return { origin: BASE_URL, product: row.product, taskId };
+}
+
+function checkAccount(account, row) {
+  requireProof(Number.isSafeInteger(account?.user_id) && account.user_id > 0 &&
+    Array.isArray(account.surfaces) && account.surfaces.includes(row.product) &&
+    (row.owner == null || row.owner === account.user_id));
+}
+
+async function prove(apiKey, row) {
+  const { product, taskId } = row;
+  const { parentId, operationId, submissionKey: key } = row;
+  const history = row.proof === "history";
+  const pending = product === "v3" && !history && id(operationId) && (taskId == null || taskId === "");
+  // No task ID is acceptable only in a private pre-assignment V3 receipt.
+  const target = pending ? null : identity(row);
+  requireProof(history ? key == null : (row.proof == null || row.proof === "key") &&
+    (product === "v1" ? typeof key === "string" && key.length > 0 : uuid(key)));
+  const expected = { verified: true, product, proof: history ? "history" : "key" };
+  const query = new URLSearchParams({ proof: expected.proof });
+  if (target) query.set("task_id", expected.task_id = target.taskId);
+  if (product === "v1" || product === "v3") {
+    requireProof(id(parentId));
+    query.set("parent_id", expected.parent_id = parentId);
+  } else requireProof(parentId == null);
+  if (product === "v2") {
+    const kind = row.kind ?? "creative_run";
+    requireProof(["creative_run", "revision_run", "image_job"].includes(kind));
+    query.set("kind", expected.kind = kind);
+  } else requireProof(row.kind == null);
+  if (operationId != null || product === "v3" && history) {
+    requireProof(product === "v3" && id(operationId));
+    query.set("operation_id", expected.operation_id = operationId);
+  }
+  const headers = {};
+  if (!history) {
+    const encoded = product === "v1" ? Buffer.from(key, "utf8").toString("base64url") : key;
+    requireProof(encoded.length <= 4096);
+    headers["X-Alchemy-Order-Key"] = encoded;
+  }
+  // This endpoint is the only allowed read before an unbound order is verified.
+  const result = await alchemyJson(BASE_URL, apiKey, roots[product] + "/order-ownership?" + query,
+    { headers, stage: "receipt" });
+  requireProof(Object.entries(expected).every(([name, value]) => result[name] === value));
+  if (product === "v3") requireProof(id(result.operation_id) && id(result.task_id));
+  return result;
+}
+
+// actor comes from the authenticated backend session. Only orderId comes from the browser.
+// load() checks the immutable original customer link. ownersOf() must cover ALL tenants.
+// bindOwner() is a conditional update under the same uniqueness constraint. See README.
+export async function authorizeOrder({ apiKey, actor, orderId, store }) {
+  const scope = Object.freeze({ tenantId: actor?.tenantId, customerId: actor?.customerId, orderId });
+  requireProof(Object.values(scope).every(present));
+  const sameScope = item => Object.keys(scope).every(k => item?.[k] === scope[k]);
+  async function load() {
+    const row = await store.load(scope);
+    requireProof(sameScope(row) && Number.isSafeInteger(row.version) && row.version >= 0);
+    const copy = Object.freeze({ ...row });
+    const claims = await store.ownersOf(identity(copy));
+    requireProof(Array.isArray(claims) && claims.length === 1 && sameScope(claims[0]));
+    return copy;
+  }
+  const original = await load();
+  const account = await alchemyJson(BASE_URL, apiKey, "/api/access/capabilities");
+  checkAccount(account, original);
+  const link = Object.freeze(identity(original));
+  if (original.owner == null) {
+    await prove(apiKey, original);
+    requireProof(await store.bindOwner(scope, original.version, account.user_id, link) === true);
+  }
+  // Do not serve cached files if the row was replaced or reassigned while awaiting the network.
+  const current = await load();
+  requireProof(current.owner === account.user_id &&
+    ["origin", "product", "taskId", "parentId", "operationId", "kind", "submissionKey", "proof"]
+      .every(k => current[k] === original[k]));
+  return { ...link, owner: account.user_id,
+    ...(original.parentId != null && { parentId: original.parentId }),
+    ...(original.product === "v2" && { kind: original.kind ?? "creative_run" }) };
+}
+
+// Only for private, single-operator CLI folders. Shared services must use authorizeOrder.
+// Keep the original files byte-for-byte. A create-only sidecar pins the verified snapshot.
+export async function verifyPrivateFolder({ saved, account, apiKey, load, remember }) {
+  requireProof(saved?.origin === BASE_URL && saved.owner == null && saved.original && Object.keys(saved).every(k =>
+    ["origin", "owner", "product", "original", "keyFingerprint", "apiKeyFingerprint"].includes(k)));
+  checkAccount(account, saved);
+  const row = { origin: saved.origin, product: saved.product };
+  let request = saved.original, receipt, project;
+  if (row.product === "v3") {
+    request = await load("v3");
+    project = await load("v3", ".project");
+    receipt = await load("v3", ".job");
+    requireProof(request?.baseUrl === BASE_URL && (request.owner == null || request.owner === account.user_id) &&
+      uuid(request.projectKey) && request.projectKey === project?.key && request.jobKey === receipt?.key &&
+      request.projectBody && request.jobBody && project?.data && project.data === receipt?.data?.projectId);
+    Object.assign(row, { taskId: receipt.data.jobId, operationId: receipt.data.operationId,
+      parentId: project.data, submissionKey: request.jobKey });
+  } else {
+    receipt = await load("receipt");
+    if (row.product === "v1") {
+      request = await load("image");
+      const body = JSON.parse(request?.body ?? "{}");
+      row.parentId = body.session_id;
+      row.submissionKey = body.idempotency_key;
+    } else row.submissionKey = row.product === "v2" ? request.key : request.headers?.["Idempotency-Key"];
+    requireProof(receipt && row.submissionKey && row.submissionKey === receipt.submission);
+    row.taskId = receipt.id;
+  }
+  const digest = createHash("sha256").update(JSON.stringify([saved, request, project, receipt])).digest("hex");
+  const previous = await load("verified-owner");
+  if (previous) requireProof(previous.owner === account.user_id && previous.digest === digest);
+  const verified = await prove(apiKey, row);
+  const stamp = { ...identity({ ...row, taskId: verified.task_id }), owner: account.user_id, digest };
+  if (previous) requireProof(Object.keys(stamp).every(k => previous[k] === stamp[k]));
+  else await remember("verified-owner", stamp);
+  if (row.product === "v3") {
+    // Use this completed job directly. Never poll a planning route that could start generation.
+    receipt = { ...receipt, data: { ...receipt.data, jobId: verified.task_id, operationId: verified.operation_id } };
+  }
+  return { verified, request, receipt, project };
+}

@@ -154,6 +154,13 @@ def test_v3_only_exact_completed_operation_not_latest(history, monkeypatch):
     proof={**a,KEY:K}
     path=f"/api/v3/creative-agent/order-ownership?parent_id={pid}&task_id={job}"
     assert h.client.get(path,headers=proof).json()["operation_id"]==op
+    # Some original .job files only recorded the operation before planning completed.
+    legacy=f"/api/v3/creative-agent/order-ownership?parent_id={pid}&operation_id={op}"
+    assert h.client.get(legacy,headers=proof).json() == h.client.get(path,headers=proof).json()
+    assert h.client.get(legacy+"&proof=history",headers=a).status_code == 404
+    assert h.client.get(legacy,headers={**a,KEY:K[:-1]+"c"}).status_code == 404
+    assert h.client.get(legacy.split("&")[0],headers=proof).status_code == 404
+    assert h.client.get(legacy+"&task_id=",headers=proof).status_code >= 400
     assert h.client.get(path+"&proof=history",headers=a).status_code >= 400
     assert h.client.get(path+"&operation_id=op_other",headers=proof).status_code == 404
     assert h.client.get(path.replace(job,"job_latest"),headers=proof).status_code == 404

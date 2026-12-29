@@ -662,7 +662,7 @@ ${publishOriginal.toString()}
 ${saveImages.toString()}
 export { alchemyJson, saveImages, imageChoices, outputMismatch };
 
-export async function runV3({ mode, taskFile, apiKey: API_KEY, prompt: PROMPT = sample, assetIds = [], verifiedAccount, allowNew = true, options }) {
+export async function runV3({ mode, taskFile, apiKey: API_KEY, prompt: PROMPT = sample, assetIds = [], verifiedAccount, allowNew = true, options, recovered }) {
   if (!["--generate", "--resume"].includes(mode)) throw new Error("Choose --resume or --generate explicitly.");
   const call = (path, options, validate) => alchemyJson(BASE_URL, API_KEY, path, options, validate);
   // The kit has already checked this account before preparing a reference upload.
@@ -672,7 +672,16 @@ export async function runV3({ mode, taskFile, apiKey: API_KEY, prompt: PROMPT = 
 
   let task, fresh = false;
   try {
-    task = JSON.parse(await readFile(taskFile, "utf8"));
+    // A private kit migration reuses only the snapshot just verified. Never reopen another receipt.
+    if (recovered) {
+      if (mode !== "--resume" || allowNew || !verifiedAccount || recovered.verified?.product !== "v3" ||
+          recovered.verified.verified !== true || recovered.verified.proof !== "key" ||
+          recovered.verified.operation_id !== recovered.receipt.data.operationId || !recovered.verified.task_id ||
+          recovered.verified.parent_id !== recovered.project.data || recovered.verified.task_id !== recovered.receipt.data.jobId ||
+          recovered.request.owner != null && recovered.request.owner !== account.user_id)
+        throw new Error("Unverified V3 order.");
+      task = { ...recovered.request, owner: account.user_id };
+    } else task = JSON.parse(await readFile(taskFile, "utf8"));
   } catch (error) {
     if (error.code !== "ENOENT" || mode !== "--generate" || !allowNew) throw error;
     const { count, size } = imageChoices("v3", options);
@@ -702,7 +711,7 @@ export async function runV3({ mode, taskFile, apiKey: API_KEY, prompt: PROMPT = 
   async function receipt(suffix, key, send, recover, valid) {
     const path = typeof taskFile === "string" ? taskFile + suffix : new URL(taskFile.href + suffix);
     let saved;
-    try { saved = JSON.parse(await readFile(path, "utf8")); }
+    try { saved = recovered ? (suffix === ".project" ? recovered.project : recovered.receipt) : JSON.parse(await readFile(path, "utf8")); }
     catch (e) {
       if (e.code !== "ENOENT") throw e;
       saved = { key, data: fresh ? await submitOnce(send, () => recover(true)) : await recover(false) };

@@ -18,7 +18,7 @@ def test_public_kit_matches_website_and_default_commands_are_offline(tmp_path):
     with zipfile.ZipFile(OUTPUT) as archive:
         assert sorted(archive.namelist()) == [
             "ALCHEMY_OPENAPI.json",
-            "README.en.md", "README.md", "check.mjs", "demo.mjs", "run.mjs", "v1-lab.mjs",
+            "README.en.md", "README.md", "check.mjs", "demo.mjs", "ownership.mjs", "run.mjs", "v1-lab.mjs",
             "v2-cards.zh-CN.mjs", "v2.mjs", "v3.mjs",
         ]
         archive.extractall(tmp_path)
@@ -60,6 +60,14 @@ process.on('exit', () => assert.equal(count, ['--live','--balance'].includes(pro
         assert expected in run.stdout and "fixture-secret" not in run.stdout + run.stderr
     assert list(tmp_path.glob("*.json")) == [tmp_path / "ALCHEMY_OPENAPI.json"]
     assert (tmp_path / "ALCHEMY_OPENAPI.json").read_bytes() == (OUTPUT.parent / "ALCHEMY_OPENAPI.json").read_bytes()
+
+
+def test_server_side_customer_scopes_and_binding_races(tmp_path):
+    with zipfile.ZipFile(OUTPUT) as archive:
+        archive.extractall(tmp_path)
+    script = Path(__file__).with_name("kit_ownership.mjs").resolve()
+    result = subprocess.run(["node", str(script)], cwd=tmp_path, timeout=25, capture_output=True, encoding="utf-8")
+    assert result.returncode == 0 and "offline ownership OK" in result.stdout, result.stderr
 
 
 def test_balance_command_never_turns_invalid_data_into_zero(tmp_path):
@@ -280,6 +288,89 @@ def test_v2_rotation_recovers_original_without_binding_the_order_to_a_secret(tmp
             "id": "run1", "submission": submission,
         }
         assert (order / "image-1.png").read_bytes() == PNG
+
+
+@pytest.mark.parametrize("product", ["v1", "v2", "v3", "lab"])
+def test_resume_unbound_private_folder_only_after_exact_history_match(tmp_path, run_kit, product):
+    d = tmp_path / "old"
+    d.mkdir()
+    key = "12345678-1234-4123-a123-1234567890ab"
+    base = "https://alchemy.aiself.vip"
+
+    def save(name, value):
+        (d / name).write_text(json.dumps(value), encoding="utf-8")
+
+    save("request.json", {"origin": base, "product": product,
+        "original": {"key": key, "body": "{}", "headers": {"Idempotency-Key": key}}})
+    if product == "v1":
+        key = " 订单/42 #? "
+        save("image.json", {"body": json.dumps({"session_id":"s1","idempotency_key":key})})
+    if product == "v3":
+        project = key[:-1] + "c"
+        save("v3.json", {"baseUrl":base, "projectKey":project, "jobKey":key, "jobBody":"{}", "projectBody":"{}"})
+        save("v3.json.project", {"key":project, "data":"p1"})
+        save("v3.json.job", {"key":key,"data":{"projectId":"p1","jobId":"job1","operationId":"op1"}})
+    else:
+        save("receipt.json", {"id":{"v1":"job1","v2":"run1","lab":"lab1"}[product], "submission":key})
+    before = {f.name:f.read_bytes() for f in d.iterdir()}
+    args = ["run.mjs", product, "--resume", d.name]
+    for mode in ("legacy-other", "legacy-mismatch"):
+        _, calls = run_kit(*args, scenario=mode)
+        assert len(calls)==2 and calls[-1].endswith("/order-ownership")
+        assert {f.name:f.read_bytes() for f in d.iterdir()} == before
+    for suffix in ("a1","a2"):
+        _, calls = run_kit(*args, scenario="legacy-ok", key="fixture-secret-"+suffix, success=True)
+        assert calls[1].endswith("/order-ownership") and all(c.startswith("GET ") for c in calls)
+        assert any("/download" in c for c in calls)
+        assert all((d/f).read_bytes()==raw for f,raw in before.items())
+        assert next(d.glob("*.png")).read_bytes() == PNG
+    stamp = (d/"verified-owner.json").read_text(encoding="utf-8")
+    assert json.loads(stamp)["owner"]==1 and "fixture-secret" not in stamp and key not in stamp
+    _, calls = run_kit(*args, scenario="legacy-other")
+    assert calls==["GET /api/access/capabilities"]
+    # A conflicting owner added later must not bypass the verified snapshot.
+    save("request.json", {**json.loads(before["request.json"]), "owner": 2})
+    _, calls = run_kit(*args, scenario="legacy-other")
+    assert calls==["GET /api/access/capabilities"]
+    assert (d/"verified-owner.json").read_text(encoding="utf-8")==stamp
+
+
+@pytest.mark.parametrize("empty", ["", None])
+def test_v3_original_private_operation_recovers_only_completed_job(tmp_path, run_kit, empty):
+    d = tmp_path / "op"
+    d.mkdir()
+    key = "12345678-1234-4123-a123-1234567890ab"
+    base = "https://alchemy.aiself.vip"
+    task = {"baseUrl":base, "projectKey":key[:-1]+"c", "jobKey":key, "jobBody":"{}", "projectBody":"{}"}
+    for name, data in {
+        "request.json": {"origin":base, "product":"v3", "original":{"prompt":"archived"}},
+        "v3.json":task, "v3.json.project":{"key":task["projectKey"], "data":"p1"},
+        "v3.json.job":{"key":key,"data":{"projectId":"p1","jobId":empty,"operationId":"op1"}},
+    }.items():
+        (d/name).write_text(json.dumps(data), encoding="utf-8")
+    before = (d/"v3.json.job").read_bytes()
+    args = ["run.mjs","v3","--resume",d.name]
+    _, calls = run_kit(*args,scenario="legacy-op-conflict")
+    assert len(calls)==2 and not (d/"verified-owner.json").exists()
+    _, calls = run_kit(*args,scenario="legacy-op",success=True)
+    assert calls[1].endswith("/order-ownership") and all(c.startswith("GET ") for c in calls)
+    assert not any("planning-operations" in c for c in calls)
+    assert (d/"v3.json.job").read_bytes()==before
+    assert json.loads((d/"verified-owner.json").read_bytes())["taskId"]=="job1"
+
+
+def test_private_folder_never_treats_unknown_business_records_as_a_claim(tmp_path, run_kit):
+    d = tmp_path / "unbound"
+    d.mkdir()
+    for extra in ({}, {"tenantId":"t","customerId":"customer"}):
+        saved = {"original":{"key":"12345678-1234-4123-a123-1234567890ab"},
+                 "origin":"https://alchemy.aiself.vip","product":"v2",**extra}
+        (d/"request.json").write_text(json.dumps(saved),encoding="utf-8")
+        if extra:
+            (d/"receipt.json").write_text(json.dumps({"id":"run1","submission":saved["original"]["key"]}),encoding="utf-8")
+        _, calls = run_kit("run.mjs","v2","--resume",d.name,scenario="legacy-ok")
+        assert calls == ["GET /api/access/capabilities"]
+        assert not (d/"verified-owner.json").exists()
 
 
 def test_delayed_v2_download_and_failed_transfer_only_read_the_original_order(tmp_path, run_kit):

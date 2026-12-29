@@ -3,6 +3,7 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
+import { verifyPrivateFolder } from "./ownership.mjs";
 import { BASE_URL, alchemyJson, saveImages, runV3, imageChoices, outputMismatch, useAlchemyKeepAlive } from "./v3.mjs";
 import { prepareV2Task, submitV2Task, recoverV2Task, waitV2Task, useAlchemyKeepAlive as useV2 } from "./v2.mjs";
 import { prepareV1Session, prepareV1Image, prepareLabSession, submitSavedTask, recoverV1Task, recoverLabTask,
@@ -211,7 +212,8 @@ async function poll(product, id, key, call, initial, sessionId) {
 async function execute(product, key, action, dir, input, query = "") {
   const call = (path, opts, validate) => alchemyJson(BASE_URL, key, path, opts, validate);
   const account = await call("/api/access/capabilities");
-  requireValue(account.user_id && account.surfaces?.includes(product), "Key lacks " + product + " access. Check /api-access.");
+  requireValue(Number.isSafeInteger(account.user_id) && account.user_id > 0 &&
+    Array.isArray(account.surfaces) && account.surfaces.includes(product), "Key lacks " + product + " access. Check /api-access.");
   if (action === "--list") {
     const entries = await catalog(product, query, call);
     if (!entries.length) console.log("No results. Try a different search.");
@@ -225,8 +227,8 @@ async function execute(product, key, action, dir, input, query = "") {
     await writeFile(file(name), JSON.stringify(obj, null, 2), { flag: "wx", mode: 0o600 });
     return obj;
   }
-  async function load(name) {
-    try { return JSON.parse(await readFile(file(name), "utf8")); }
+  async function load(name, suffix = "") {
+    try { return JSON.parse(await readFile(file(name) + suffix, "utf8")); }
     catch (e) { if (e.code === "ENOENT") return null; throw e; }
   }
   const fresh = !!input;
@@ -237,17 +239,22 @@ async function execute(product, key, action, dir, input, query = "") {
     await remember("request", { origin: BASE_URL, owner: account.user_id, product, original });
   }
   const saved = await load("request");
-  requireValue(saved && saved.owner === account.user_id && saved.product === product && saved.origin === BASE_URL,
+  requireValue(saved && (saved.owner === account.user_id || saved.owner == null && action === "--resume") &&
+    saved.product === product && saved.origin === BASE_URL,
     "Missing request.json or wrong account, product or origin. Check your original directory.");
+  if (!fresh && saved.owner != null)
+    requireValue(await load("verified-owner") === null, "Conflicting order records. Check your original directory.");
+  const recovered = saved.owner == null
+    ? await verifyPrivateFolder({ saved, account, apiKey: key, load, remember }) : null;
   const task = saved.original;
   if (product === "v3") {
-    return runV3({ mode: action, taskFile: file("v3"), apiKey: key, verifiedAccount: account,
+    return runV3({ mode: action, taskFile: file("v3"), apiKey: key, verifiedAccount: account, recovered,
       prompt: task.prompt, assetIds: task.assetIds, allowNew: fresh, options:input ?? undefined });
   }
 
   let request = task;
   if (product === "v1") {
-    request = await load("image");
+    request = recovered?.request ?? await load("image");
     if (!request) {
       if (!fresh) {
         const { session_id } = await recoverV1Task(BASE_URL, key, task.session);
@@ -262,7 +269,7 @@ async function execute(product, key, action, dir, input, query = "") {
     ? request.headers["Idempotency-Key"] : JSON.parse(request.body).idempotency_key;
   requireValue(product === "v1" && !fresh ? typeof submission === "string" && submission.length > 0 : validId(submission),
     "Missing original submission key.");
-  let receipt = await load("receipt"), initial;
+  let receipt = recovered?.receipt ?? await load("receipt"), initial;
   try {
     if (!receipt) {
       let id;
@@ -288,9 +295,10 @@ async function execute(product, key, action, dir, input, query = "") {
     }
     requireValue(receipt.submission === submission && validId(receipt.id), "Mismatched receipt.");
     console.log(product, "task", receipt.id);
-    const paths = await poll(product, receipt.id, key, call, initial,
+    const taskId = recovered?.verified.task_id ?? receipt.id;
+    const paths = await poll(product, taskId, key, call, initial,
       product === "v1" ? JSON.parse(request.body).session_id : undefined);
-    return saveImages(BASE_URL, key, paths, join(dir, "image"), product, receipt.id);
+    return saveImages(BASE_URL, key, paths, join(dir, "image"), product, taskId);
   } catch (error) {
     const held = error.diagnostic?.settlement;
     if (!held || held.product !== product || (receipt && receipt.id !== held.task_id)) throw error;

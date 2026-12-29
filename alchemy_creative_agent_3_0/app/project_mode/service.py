@@ -4163,14 +4163,18 @@ class V3ProjectModeService:
         return stable_id("doc277_project_planning", project_id, key)
 
     def verify_project_job_receipt(
-        self, project_id: str, job_id: str, owner: int, key: str | None, operation_id: str | None,
-    ) -> str | None:
+        self, project_id: str, job_id: str | None, owner: int, key: str | None, operation_id: str | None,
+    ) -> tuple[str, str] | None:
         """Prove an exact operation, without resolving a latest job or starting a handoff."""
+        # Older receipts can precede job assignment. Require BOTH the independently
+        # recorded operation and its original submission key in that case.
+        if job_id is None and not (key and operation_id):
+            return None
         expected = self._planning_operation_id(project_id, key) if key else operation_id
         if not expected or (operation_id is not None and expected != operation_id):
             return None
         project = self.project_store.get_project(project_id)
-        if not project or project.project_id != project_id or job_id not in project.job_ids:
+        if not project or project.project_id != project_id:
             return None
         principal = project.metadata.get("veyra_user_id")
         if type(principal) is not int or principal != owner:
@@ -4182,8 +4186,11 @@ class V3ProjectModeService:
             return None
         # Reuse the authoritative binding and identity digest checks.
         op = self.get_project_planning_operation(project_id, expected)
-        if op.get("state") != "completed" or op.get("job_id") != job_id:
+        assigned = op.get("job_id")
+        if (op.get("state") != "completed" or not assigned or assigned not in project.job_ids
+                or (job_id is not None and assigned != job_id)):
             return None
+        job_id = assigned
         record = self.product_service.get_job_record(job_id)
         if not record or record.job_id != job_id:
             return None
@@ -4197,7 +4204,7 @@ class V3ProjectModeService:
             billed = bill.get("user_id") if isinstance(bill, dict) else bill.user_id
             if type(billed) is not int or billed != owner:
                 return None
-        return expected
+        return expected, job_id
 
     def lookup_project_job_submission(self, project_id: str, key: str) -> dict[str, str]:
         # Read the exact private receipt. Never follow the project's latest job

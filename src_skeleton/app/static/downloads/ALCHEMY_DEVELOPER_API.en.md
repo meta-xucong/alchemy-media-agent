@@ -227,6 +227,8 @@ node run.mjs v3 --resume order-v3
 node run.mjs lab --resume order-lab
 ```
 
+Use the recovery steps below only for verified orders. If the owner is unknown, follow the legacy order checks in the next section first.
+
 - In your app persist the order ID, origin, product, account, UUID v4 from `randomUUID()` and exact JSON string before each new operation. Use the `Idempotency-Key` header for the submissions above except V1 image jobs. Save receipts immediately. Reuse the same key and body across repeated clicks, restarts and timeouts. Changing content or folders may incur a new charge.
 - V2 accepts an optional UUID v4 on `POST /api/v2/creative/runs`, `/api/v2/image/jobs`, `/api/v2/outputs/{output_id}/revisions` and the `/async` variants of runs and revisions. The direct and queued variants share the same account and key. Reusing it for a different operation, source or body returns 409. A receipt contains `run_id` for runs and revisions or `job_id` for image jobs. Poll the corresponding resource. Older clients can omit the header, but each POST can start a new paid task.
 - `request.json` stores the original request information. If `receipt.json` is missing, V2 and Lab use `GET /api/v2/creative/submissions/{uuid}` or `GET /api/lab/rare-style-explorer/submissions/{uuid}`. One 404 cannot rule out an accepted task. Check the account and key, wait and look up the original again. Do not send with a new key.
@@ -238,6 +240,44 @@ node run.mjs lab --resume order-lab
 - Use `--resume` on the original directory to recover and save missing receipts with GET only. Reopening a directory never submits another task. If the receipt is missing, check the account and original key and look up the task later. Older keyed projects without a creation digest allow lookup but reject replay with 409. After an upload interruption, check the asset ID in `upload.json` and its status. Never recreate a missing request automatically.
 - For the standalone V3 copy, save as `v3.mjs`. Running it alone stays offline. The paid command is `node v3.mjs --generate task.json`. Read only with `node v3.mjs --resume task.json`. The default file is `alchemy-v3-task.json` next to the script. Keep the original name and do not mix standalone files with kit task directories.
 
+
+### Recover older orders after rotating an API key
+
+**Private, single-operator folders.** Run the new kit with `--resume` and the original folder. No previous API key is needed for the same account. If the owner is missing, the kit checks the original task ID and submission key, then stores `verified-owner.json` separately. Original requests and receipts stay unchanged. Protect the entire directory. Never accept a customer-supplied directory or path. Recovery with only a key and no receipt requires an already bound account.
+
+**Shared services.** Alchemy verifies the API account. Your backend must verify the customer. Keep private CLI folders out of customer-facing routes. Copy `ownership.mjs` and its sibling `v3.mjs` from the kit. Run this check on the server before recovery, progress reads, downloads or cache hits. Derive the session from server-side authentication. The browser supplies only the business order ID.
+
+```js
+import { authorizeOrder } from "./ownership.mjs";
+
+export async function openOrder(session, orderId, store) {
+  const apiKey = process.env.ALCHEMY_API_KEY;
+  const actor = { tenantId: session.tenantId, customerId: session.customerId };
+  const link = await authorizeOrder({ apiKey, actor, orderId, store });
+  return link;
+}
+```
+
+Connect the three `store` methods to your backend.
+
+- `load(scope)` reads the original order by authenticated tenant, customer and order. Return `tenantId`, `customerId`, `orderId` (nonempty strings), `version` (nonnegative integer), `origin` (`https://alchemy.aiself.vip`), `product` (`v1`, `v2`, `v3`, `lab`), `taskId`, `owner` (numeric account ID or null) and `submissionKey` (the original idempotency key). Include `parentId`, `operationId` and `kind` where applicable below. Never infer them from request input, the current API key or a fingerprint.
+- `ownersOf({origin, product, taskId})` returns all original associations across tenants as an array of `tenantId`, `customerId`, `orderId` records. Normalize both Lab ID formats. Exactly one association must match the authenticated customer's order.
+- `bindOwner(scope, version, owner, link)` rechecks uniqueness, version, tenant, customer, order and original task in one transaction. Set only a missing owner and increment the version. Return `true` only for one updated row. Changes to the original evidence or association must change the version. Enforce uniqueness or lock the mapping during the transaction. Never replace an existing owner.
+
+Only use the returned `origin`, `product`, `taskId` and `owner` on your backend. Read the task using the same verified credential and select images only from its result. Partition caches by tenant, customer and order. For new orders, check `surfaces` and persist the customer relationship and `user_id` from `GET /api/access/capabilities` before submitting.
+
+**Read-only ownership checks.** Each route requires the corresponding product scope. Send `task_id` and `proof=key`. Pass the original submission key in `X-Alchemy-Order-Key`. Keep it out of URLs and logs.
+
+| GET path | Original evidence |
+|---|---|
+| `/v1/order-ownership` | Image job and session as `parent_id`. Encode the exact UTF-8 body key as unpadded base64url, preserving spaces and case. |
+| `/api/v2/order-ownership` | Original UUID v4 and `kind`. Send the run ID for `creative_run` or `revision_run`, or the standalone job ID for `image_job`. |
+| `/api/v3/creative-agent/order-ownership` | Job and project as `parent_id`. Use the job submission UUID v4. Include the original `operation_id` when available. A private receipt saved before job assignment may omit `task_id` only if the original project, operation ID and key agree and planning has completed. Never use the latest job. Shared services must verify that the resolved job maps to exactly one original order. |
+| `/api/lab/order-ownership` | Exploration session and original UUID v4. Old `ses_lab_` aliases resolve to canonical `lab_` IDs. |
+
+Only mark a stored order with `proof: "history"` if the backend holds a unique, trusted original association and there was never a key. Send `proof=history` without a key header. V1, V2 and Lab require originally unkeyed records. V2 supports old queue entries only. V3 requires the exact original operation ID. Never downgrade after losing a key, a failed check or a timeout.
+
+Require `verified: true` and an exact match for the product, proof and linked identifiers. A 404 means unverified and cannot rule out a submission. Missing permissions, unknown customers, conflicts or read failures must preserve the order for reconciliation. Do not serve cached files, download, reassign or resubmit.
 
 ### What recovers automatically
 

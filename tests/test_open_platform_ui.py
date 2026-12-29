@@ -284,7 +284,11 @@ def test_existing_integration_upgrade_is_local_and_bilingual(native, browser, pa
             rotation = ("Rotate API keys", "same account", "different account", "legacy orders",
                         "fingerprint", "original idempotency key") if en else (
                         "轮换 API 密钥", "同账号", "不同账号", "旧订单", "指纹", "原幂等键")
-            for term in (*rotation, "GET /api/access/capabilities", "user_id", "surfaces"):
+            ownership = ("tenant", "customer", "duplicate mapping") if en else ("租户", "客户", "重复关联")
+            for term in (*rotation, *ownership, "ownership.mjs", "authorizeOrder", "ownersOf", "bindOwner",
+                         "GET /v1/order-ownership", "GET /api/v2/order-ownership", "GET /api/lab/order-ownership",
+                         "GET /api/v3/creative-agent/order-ownership", "proof=history", "X-Alchemy-Order-Key",
+                         "GET /api/access/capabilities", "user_id", "surfaces"):
                 assert all(term in text for text in (rendered, prompt, guide_text))
             for paragraph in panel.locator("#upgradeSteps p").all_text_contents():
                 assert paragraph in prompt and paragraph in guide_text

@@ -210,6 +210,10 @@ def order_receipt(resource_id: str, owner: int, kind: str, task_id: str | None) 
         ).fetchall() if "v2_tasks" in tables else []
         if len(index) > 1 or len(queued) > 1:
             return None
+        if task_id and "v2_tasks" in tables and conn.execute(
+            "SELECT 1 FROM v2_tasks WHERE task_id=? AND run_id<>?", (task_id, resource_id)
+        ).fetchone():
+            return None
         if index:
             row = index[0]
             if (row["owner"] != owner or row["kind"] != kind or row["task_id"] != task_id
@@ -231,6 +235,39 @@ def order_receipt(resource_id: str, owner: int, kind: str, task_id: str | None) 
         elif queued and not index:
             return Receipt(kind, resource_id, True)
         return None
+
+
+def order_finalizations_consistent(owner: int, receipt: Receipt, job_ids: list[str]) -> bool:
+    """A persisted bridge charge can contradict a receipt, never establish one."""
+    if not job_ids:
+        return True
+    with _connect(read_only=True) as conn:
+        conn.execute("BEGIN")
+        if not conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='v2_bridge_finalizations'"
+        ).fetchone():
+            return True
+        queue_id = None
+        if receipt.queued:
+            tasks = conn.execute("SELECT task_id FROM v2_tasks WHERE run_id=? LIMIT 2",
+                                 (receipt.resource_id,)).fetchall()
+            if len(tasks) != 1:
+                return False
+            queue_id = tasks[0]["task_id"]
+        for job_id in job_ids:
+            row = conn.execute("SELECT billing_json FROM v2_bridge_finalizations WHERE job_id=?", (job_id,)).fetchone()
+            if row is None:
+                continue
+            try:
+                billing = _json_loads(row["billing_json"]).get("billing")
+            except ValueError:
+                return False
+            if billing is None:  # Free or cancelled, no billing evidence.
+                continue
+            if (not isinstance(billing, dict) or type(billing.get("user_id")) is not int
+                    or billing["user_id"] != owner or billing.get("reference_id") != (queue_id or job_id)):
+                return False
+    return True
 
 
 def _admit(conn, submission: Submission, resource_id: str, *, queued: bool) -> Receipt | None:
@@ -1013,7 +1050,7 @@ def resume_bridge_owned_task(*, task_id: str, run_id: str, job_id: str, settleme
         return queued_job
 
 
-def get_run_snapshot(run_id: str) -> CreativeRun | None:
+def get_run_snapshot(run_id: str, *, receipt_owner: int | None = None) -> CreativeRun | None:
     # API startup and queue writes own migration. A reader must never take a
     # writer lock, even when the only local data belongs to direct runs.
     if not settings.task_queue_db_path.is_file():
@@ -1041,6 +1078,8 @@ def get_run_snapshot(run_id: str) -> CreativeRun | None:
                 expected_snapshot=expected_snapshot,
             ).model_dump(mode="json")
         except Exception:
+            if receipt_owner is not None:
+                return None
             payload = queued_payload
     else:
         payload = queued_payload
@@ -1062,6 +1101,16 @@ def get_run_snapshot(run_id: str) -> CreativeRun | None:
     try:
         # Recover the server-stamped account even for older receipts with no jobs.
         owner = _json_loads(row["payload_json"]).get("veyra_user_id")
+        if receipt_owner is not None:
+            # Progress views rehydrate an excluded field. Attribution must check
+            # for conflicting durable evidence before that projection replaces it.
+            if type(owner) is not int or owner != receipt_owner:
+                return None
+            for raw in (queued_payload, payload):
+                stamped = raw.get("veyra_user_id")
+                if (raw.get("run_id") != run_id or
+                        (stamped is not None and (type(stamped) is not int or stamped != receipt_owner))):
+                    return None
         return CreativeRun.model_validate({**payload, "veyra_user_id": owner})
     except Exception:
         return None

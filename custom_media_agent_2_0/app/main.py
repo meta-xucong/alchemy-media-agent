@@ -97,6 +97,7 @@ from app.services.task_queue import (
     Submission,
     admit_direct,
     lookup_submission,
+    order_finalizations_consistent,
     order_receipt,
     run_with_generation_capacity,
     get_run_snapshot,
@@ -1129,13 +1130,29 @@ def _order_matches(identifier, owner, kind, admission):
             return False
         jobs = [job]
     else:
-        run = get_run_snapshot(identifier) if receipt.queued else repository.get_creative_run(identifier)
+        run = (get_run_snapshot(identifier, receipt_owner=owner) if receipt.queued
+               else repository.get_creative_run(identifier))
         if (not run or run.run_id != identifier or run.veyra_user_id != owner or not _run_owned_by(run, owner)
                 or any(job.run_id != identifier for job in run.generation_jobs)):
             return False
         jobs = run.generation_jobs
-    return all(_consistent_owner([owner, job.veyra_user_id, out.metadata.get("veyra_user_id")], owner)
-               and out.job_id == job.job_id for job in jobs for out in job.outputs)
+    # The delivery store can outlive a queue snapshot. Missing copies are not
+    # new evidence, but an explicit contradiction must veto attribution.
+    for job in jobs:
+        stored = job if kind == "image_job" else repository.get_image_job(job.job_id)
+        if stored and (stored.job_id != job.job_id or stored.run_id != job.run_id or
+                       not _consistent_owner([owner, stored.veyra_user_id,
+                                              *(o.metadata.get("veyra_user_id") for o in stored.outputs)], owner)):
+            return False
+        for out in job.outputs:
+            delivery = repository.get_output(out.output_id)
+            if delivery and (delivery.output_id != out.output_id or delivery.job_id != job.job_id):
+                return False
+            if (out.job_id != job.job_id or not _consistent_owner(
+                    [owner, out.metadata.get("veyra_user_id"),
+                     delivery.metadata.get("veyra_user_id") if delivery else None], owner)):
+                return False
+    return order_finalizations_consistent(owner, receipt, [job.job_id for job in jobs])
 
 
 @app.get("/api/v2/order-ownership")

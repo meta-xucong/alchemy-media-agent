@@ -2090,7 +2090,8 @@ def _require_submission_project(project_id: str, owner: int | None) -> None:
 
 
 @app.get("/api/v3/creative-agent/order-ownership")
-async def v3_order_ownership(request: Request, task_id: ownership.OrderID, parent_id: ownership.OrderID,
+async def v3_order_ownership(request: Request, parent_id: ownership.OrderID,
+                             task_id: ownership.OrderID | None = None,
                              operation_id: ownership.OrderID | None = None,
                              proof: ownership.OrderProof = "key", key: ownership.OrderKey = None):
     owner, key = ownership.principal(request, "v3", proof, key)
@@ -2103,7 +2104,8 @@ async def v3_order_ownership(request: Request, task_id: ownership.OrderID, paren
         raise ownership.unavailable() from None
     if not operation:
         raise ownership.unavailable()
-    return ownership.verified("v3", proof, task_id, parent_id=parent_id, operation_id=operation)
+    operation_id, job_id = operation
+    return ownership.verified("v3", proof, job_id, parent_id=parent_id, operation_id=operation_id)
 
 
 @app.get("/api/v3/creative-agent/project-submissions/{key}")
