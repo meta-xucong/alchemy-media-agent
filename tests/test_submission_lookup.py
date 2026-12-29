@@ -219,7 +219,7 @@ def test_conflicting_concurrent_creation_has_one_owner(scope, v3):
 
 def test_read_only_job_poll_cannot_start_a_lost_handoff_or_expire_work(scope, monkeypatch):
     service = scope.main.v3_route_handlers.service
-    record = Mock(status="planned")
+    record = Mock(job_id="held", status="planned", account_image_billing=None)
     record.request.metadata = {"veyra_user_id": 101}
     status = {"job_id": "held", "status": "planned", "metadata": {"project_id": "project1"}}
     projection = Mock()

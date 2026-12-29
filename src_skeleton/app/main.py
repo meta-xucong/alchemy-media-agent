@@ -2132,8 +2132,8 @@ def v3_job_submission(project_id: str, key: str, request: Request, authorization
     receipt = _run_v3_handler(
         v3_route_handlers.project_service.lookup_project_job_submission, project_id, _workbench_submission_id(key),
     )
-    if receipt.get("job_id") and not v3_route_handlers.project_service.has_project_job(project_id, receipt["job_id"], owner):
-        raise HTTPException(404, detail={"code": "v3_resource_not_found"})
+    if receipt.get("job_id"):
+        _check_v3_project_job(project_id, receipt["job_id"], owner)
     return _submission_receipt(**receipt)
 
 
@@ -2195,12 +2195,17 @@ async def v3_get_project_planning_operation_endpoint(
     request: Request,
     authorization: str = Header(default=""),
 ):
-    await _require_v3_project_read_visible(request, project_id, authorization)
-    return _run_v3_handler(
+    owner = await _require_v3_project_read_visible(request, project_id, authorization)
+    operation = await _run_v3_handler_threaded(
         v3_route_handlers.get_project_planning_operation,
         project_id,
         operation_id,
     )
+    if operation.get("job_id"):
+        if owner is None and settings.veyra_auth_enabled:  # read-only admin on another account's project
+            owner = await run_in_threadpool(_v3_project_owner_id, project_id)
+        await run_in_threadpool(_check_v3_project_job, project_id, operation["job_id"], owner)
+    return operation
 
 
 @app.post("/api/v3/creative-agent/projects/{project_id}/archive")
@@ -2600,6 +2605,8 @@ async def v3_create_project_job_endpoint(
         validate_new=lambda: _require_v3_uploaded_assets_visible(request, asset_ids, authorization),
     )
     replayed = operation.pop("workbench_replayed", False)
+    if operation.get("job_id"):
+        await run_in_threadpool(_check_v3_project_job, project_id, operation["job_id"], user_id)
     started = not replayed and not operation.get("terminal") and _start_v3_project_planning_background(
         project_id,
         str(operation.get("operation_id") or ""),
@@ -2849,7 +2856,7 @@ async def v3_get_job_endpoint(
 
 @app.post("/api/v3/creative-agent/jobs/{job_id}/resume")
 async def v3_resume_settlement(job_id: str, request: Request, authorization: str = Header(default="")):
-    owner = _require_v3_job_visible(request, job_id, authorization)
+    owner = await run_in_threadpool(_require_v3_job_visible, request, job_id, authorization)
     if not owner or not await run_in_threadpool(v3_route_handlers.service.resume_account_settlement, job_id, owner):
         raise HTTPException(409, detail={"code": "settlement_not_paused"})
     return await _run_v3_handler_threaded(v3_route_handlers.get_job, job_id)
@@ -2957,7 +2964,7 @@ async def v3_export_job_download_endpoint(job_id: str, request: Request, authori
 
 @app.post("/api/v3/creative-agent/jobs/{job_id}/generate")
 async def v3_generate_job_endpoint(job_id: str, request: Request, authorization: str = Header(default="")):
-    user_id = _require_v3_job_visible(request, job_id, authorization)
+    user_id = await run_in_threadpool(_require_v3_job_visible, request, job_id, authorization)
     payload = await _v3_json_payload(request)
     check_v3_request(payload)
     _require_v3_uploaded_assets_visible(request, payload.get("uploaded_asset_ids"), authorization)
@@ -2967,7 +2974,7 @@ async def v3_generate_job_endpoint(job_id: str, request: Request, authorization:
 
 @app.post("/api/v3/creative-agent/jobs/{job_id}/render-bridge/cancel")
 async def v3_cancel_primary_bridge_endpoint(job_id: str, request: Request, authorization: str = Header(default="")):
-    user_id = _require_v3_job_visible(request, job_id, authorization)
+    user_id = await run_in_threadpool(_require_v3_job_visible, request, job_id, authorization)
     try:
         return await v3_route_handlers.service.cancel_primary_bridge_generation(job_id, owner_user_id=user_id)
     except ValueError:
@@ -2976,7 +2983,7 @@ async def v3_cancel_primary_bridge_endpoint(job_id: str, request: Request, autho
 
 @app.post("/api/v3/creative-agent/jobs/{job_id}/select")
 async def v3_select_job_endpoint(job_id: str, request: Request, authorization: str = Header(default="")):
-    _require_v3_job_visible(request, job_id, authorization)
+    await run_in_threadpool(_require_v3_job_visible, request, job_id, authorization)
     payload = await _v3_json_payload(request)
     return _run_v3_handler(v3_route_handlers.post_select, job_id, payload)
 
@@ -3971,7 +3978,7 @@ async def _require_v3_job_read_visible(
     if not settings.veyra_auth_enabled:
         return
     user_id = _veyra_user_id_from_request(request, authorization)
-    if _v3_job_owner_id(job_id) == user_id:
+    if await run_in_threadpool(_v3_job_owner_id, job_id) == user_id:
         return user_id
     if await _v3_is_admin_request(request, user_id):
         return None
@@ -3998,7 +4005,16 @@ def _v3_job_owner_id(job_id: str) -> int | None:
     if record is None:
         return None
     metadata = dict(getattr(record.request, "metadata", None) or {})
-    return _positive_int_or_none(metadata.get("veyra_user_id"))
+    owner = metadata.get("veyra_user_id")
+    if owner is None or not V3ProductApiService.matches_job_owner(record, job_id, owner):
+        return None
+    # Standalone legacy tasks have no project. A project task must also be
+    # listed by its parent, even on direct status, export and settlement URLs.
+    project_id = metadata.get("project_id")
+    if project_id not in (None, "") and (not isinstance(project_id, str)
+            or not v3_route_handlers.project_service.project_lists_job(project_id, job_id, owner)):
+        return None
+    return owner
 
 
 def _require_v3_job_visible(request: Request, job_id: str, authorization: str = "") -> int | None:
@@ -4046,10 +4062,14 @@ def _public_uploaded_asset_record(record) -> dict:
     return public_uploaded_asset_record(record)
 
 
+def _check_v3_project_job(project_id: str, job_id: str, owner: int | None) -> None:
+    if not v3_route_handlers.project_service.has_project_job(project_id, job_id, owner):
+        raise HTTPException(404, detail={"code": "v3_resource_not_found", "message": "V3 resource not found."})
+
+
 async def _require_v3_project_job(request: Request, project_id: str, job_id: str, authorization: str) -> int | None:
     owner = _veyra_user_id_from_request(request, authorization)
-    if not await run_in_threadpool(v3_route_handlers.project_service.has_project_job, project_id, job_id, owner):
-        raise HTTPException(404, detail={"code": "v3_resource_not_found", "message": "V3 resource not found."})
+    await run_in_threadpool(_check_v3_project_job, project_id, job_id, owner)
     return owner
 
 

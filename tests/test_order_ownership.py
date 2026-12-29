@@ -237,6 +237,55 @@ def test_v3_rejects_wrong_job_before_status_enqueue_or_selection(history, monkey
                      ["post_project_job_generate"] if body else ["queue", "get_job"])
 
 
+@pytest.mark.parametrize("route", ["status", "read_only", "resume", "operation", "replay"])
+def test_v3_receipt_and_direct_routes_share_project_admission(history, monkeypatch, route):
+    main = history.main
+    handlers = main.v3_route_handlers
+    pid, jid = "project_one", "job_one"
+    project = Obj(project_id=pid, job_ids=[jid], metadata={"veyra_user_id": 101})
+    meta = dict(project.metadata, project_id=pid)
+    record = Obj(job_id=jid, request=Obj(metadata=meta), account_image_billing={"user_id": 101})
+    monkeypatch.setattr(handlers.project_service.project_store, "get_project", lambda _: project)
+    monkeypatch.setattr(handlers.service, "get_job_record", lambda _: record)
+    calls = []
+    for name in ("get_job", "read_job_status"):
+        monkeypatch.setattr(handlers, name, lambda *args, n=name: calls.append(n) or {"job_id": jid, "status": "generated"})
+    monkeypatch.setattr(handlers.service, "resume_account_settlement", lambda *a: calls.append("settle") or True)
+    op = {"operation_id": "op_one", "job_id": jid, "state": "completed", "terminal": True}
+    monkeypatch.setattr(handlers, "get_project_planning_operation", lambda *a: dict(op))
+    monkeypatch.setattr(handlers, "begin_project_planning_operation", lambda *a, **kw: dict(op, workbench_replayed=True))
+    monkeypatch.setattr(main, "_start_v3_project_planning_background", lambda *a: pytest.fail("unexpected planning"))
+    base = "/api/v3/creative-agent"
+    key = auth(history, "v3")
+    def query():
+        if route == "operation":
+            return history.client.get(f"{base}/projects/{pid}/planning-operations/op_one", headers=key)
+        if route == "replay":
+            return history.client.post(f"{base}/projects/{pid}/jobs", headers={**key, "Idempotency-Key": K},
+                                       json={"user_input": "test", "auto_generate": {}})
+        if route == "resume":
+            return history.client.post(f"{base}/jobs/{jid}/resume", headers=key)
+        return history.client.get(f"{base}/jobs/{jid}" + ("?read_only=true" if route == "read_only" else ""), headers=key)
+
+    for target, field, invalid in [
+        (vars(project), "job_ids", []), (project.metadata, "veyra_user_id", 202),
+        (vars(record), "job_id", "other"), (record.account_image_billing, "user_id", 202),
+    ]:
+        with monkeypatch.context() as patch:
+            patch.setitem(target, field, invalid)
+            response = query()
+            assert (response.status_code, calls) == (404, []), (field, response.text)
+    assert query().status_code == 200
+    assert calls == {"status": ["get_job"], "read_only": ["read_job_status"],
+                     "resume": ["settle", "get_job"]}.get(route, [])
+    if route == "read_only":
+        # Pre-project standalone jobs still have a durable task and an account.
+        meta.pop("project_id")
+        assert query().status_code == 200
+        record.account_image_billing["user_id"] = 202
+        assert query().status_code == 404
+
+
 def test_v3_worker_admission_checks_single_and_terminal_jobs(history, monkeypatch):
     service = history.main.v3_route_handlers.service
     meta = dict(project_id="project_one", veyra_user_id=101)

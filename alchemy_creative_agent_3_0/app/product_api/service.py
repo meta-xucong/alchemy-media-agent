@@ -3582,22 +3582,27 @@ class V3ProductApiService:
         )
 
     @staticmethod
-    def matches_project_job(record: ProductJobRecord | None, project_id: str, job_id: str, owner: int | None) -> bool:
+    def matches_job_owner(record: ProductJobRecord | None, job_id: str, owner: int | None) -> bool:
         """Use the private receipt, never a public status read (which can advance a job)."""
-        if not project_id or not job_id or record is None or record.job_id != job_id:
+        if not job_id or record is None or getattr(record, "job_id", None) != job_id:
             return False
         metadata = record.request.metadata or {}
         principal = metadata.get("veyra_user_id")
         # Only standalone projects with no account on either side may be anonymous.
         if owner is not None and (type(owner) is not int or owner <= 0):
             return False
-        if metadata.get("project_id") != project_id or type(principal) is not type(owner) or principal != owner:
+        if type(principal) is not type(owner) or principal != owner:
             return False
         bill = getattr(record, "account_image_billing", None)
         if bill is None:
             return True
         billed = bill.get("user_id") if isinstance(bill, dict) else getattr(bill, "user_id", None)
         return type(billed) is int and billed == owner
+
+    @classmethod
+    def matches_project_job(cls, record: ProductJobRecord | None, project_id: str, job_id: str, owner: int | None) -> bool:
+        return (bool(project_id) and cls.matches_job_owner(record, job_id, owner)
+                and (record.request.metadata or {}).get("project_id") == project_id)
 
     def admit_background_batch(self, project_id: str, job_id: str, payload: dict) -> bool:
         """Reject terminal planning receipts and freeze accepted batch options before enqueue."""
@@ -4633,9 +4638,8 @@ class V3ProductApiService:
             return False
         try:
             record = self.job_store.get(job_id)
-            if (not record or not self._billing_owns_finalization(record)
-                    or record.generation_result is None or record.request.metadata.get("veyra_user_id") != owner
-                    or record.account_image_billing.user_id != owner
+            if (not self.matches_job_owner(record, job_id, owner) or not self._billing_owns_finalization(record)
+                    or record.generation_result is None or record.account_image_billing is None
                     or not record.account_image_billing.settlement_paused):
                 return False
             self._finalize_reviewed_image_delivery(record)

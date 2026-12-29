@@ -30,9 +30,9 @@ def _request() -> object:
     return object()
 
 
-def _job_record(owner_id: int | None):
+def _job_record(owner_id: int | None, job_id: str = "job_owned"):
     metadata = {} if owner_id is None else {"veyra_user_id": owner_id}
-    return SimpleNamespace(request=SimpleNamespace(metadata=metadata))
+    return SimpleNamespace(job_id=job_id, request=SimpleNamespace(metadata=metadata))
 
 
 def _upload_record(owner_id: int | None):
@@ -43,7 +43,7 @@ def test_authenticated_job_visibility_rejects_foreign_and_ownerless_records(monk
     monkeypatch.setattr(settings, "veyra_auth_enabled", True)
     monkeypatch.setattr(main_module, "_veyra_user_id_from_request", lambda request, authorization: 101)
 
-    for record in (_job_record(202), _job_record(None)):
+    for record in (_job_record(202, "job_foreign"), _job_record(None, "job_foreign")):
         monkeypatch.setattr(main_module.v3_route_handlers.service, "get_job_record", lambda job_id, record=record: record)
         with pytest.raises(HTTPException) as exc_info:
             main_module._require_v3_job_visible(_request(), "job_foreign")
@@ -134,7 +134,10 @@ def test_authenticated_v3_output_route_reads_ownerless_legacy_files_through_owne
         for url in (legacy_record.thumbnail_url, legacy_record.preview_url, legacy_record.download_url):
             response = client.get(url, headers={"Authorization": "Bearer legacy-owner"})
             assert response.status_code == 200
-            assert response.content.startswith(b"\x89PNG")
+            if url == legacy_record.thumbnail_url and response.headers["content-type"] == "image/webp":
+                assert response.content.startswith(b"RIFF") and response.content[8:12] == b"WEBP"
+            else:
+                assert response.headers["content-type"] == "image/png" and response.content.startswith(b"\x89PNG")
 
         foreign_response = client.get(
             foreign_record.thumbnail_url,
@@ -186,7 +189,7 @@ def test_http_foreign_job_is_rejected_before_handler_execution(monkeypatch):
     monkeypatch.setattr(
         main_module.v3_route_handlers.service,
         "get_job_record",
-        lambda job_id: _job_record(202),
+        lambda job_id: _job_record(202, job_id),
     )
 
     def unexpected_handler(*args, **kwargs):
@@ -225,7 +228,7 @@ def test_http_foreign_upload_content_is_rejected_before_storage(monkeypatch):
     assert response.json()["detail"]["code"] == "v3_resource_not_found"
 
 
-def test_http_project_creation_rejects_foreign_upload_before_handler(monkeypatch):
+def test_http_project_creation_rejects_foreign_upload_before_persistence(monkeypatch):
     monkeypatch.setattr(settings, "veyra_auth_enabled", True)
     monkeypatch.setattr(main_module, "_veyra_user_id_from_request", lambda request, authorization: 101)
     monkeypatch.setattr(
@@ -237,7 +240,9 @@ def test_http_project_creation_rejects_foreign_upload_before_handler(monkeypatch
     def unexpected_handler(*args, **kwargs):
         raise AssertionError("foreign upload reached project creation")
 
-    monkeypatch.setattr(main_module, "_run_v3_handler", unexpected_handler)
+    # Replays look up the original receipt before validating new inputs.
+    # Let the normal entry point run and guard the actual creation boundary.
+    monkeypatch.setattr(main_module.v3_route_handlers.project_service, "_create_project", unexpected_handler)
     response = TestClient(main_module.app).post(
         "/api/v3/creative-agent/projects",
         headers={"Authorization": "Bearer account-a"},
@@ -575,11 +580,11 @@ def test_project_detail_forwards_authenticated_owner_to_summary_and_output_proje
     service._build_context = lambda value, **kwargs: None
     captured: dict[str, int | None] = {}
 
-    def fake_summary(value, *, owner_user_id=None):
+    def fake_summary(value, *, owner_user_id=None, **output_reads):
         captured["summary"] = owner_user_id
         return None
 
-    def fake_response(value, *, owner_user_id=None, context_override=None):
+    def fake_response(value, *, owner_user_id=None, context_override=None, **output_reads):
         captured["response"] = owner_user_id
         captured["context_override"] = context_override
         return {"project_id": value.project_id}

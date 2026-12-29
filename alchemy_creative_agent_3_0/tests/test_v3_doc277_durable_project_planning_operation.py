@@ -219,9 +219,13 @@ def test_doc277_operation_lookup_is_exposed_for_the_exact_project_operation(monk
         operation["operation_id"],
         job_id="job_exact_operation",
     )
-    completed = client.get(
-        f"/api/v3/creative-agent/projects/{project_id}/planning-operations/{operation['operation_id']}"
-    )
+    path = f"/api/v3/creative-agent/projects/{project_id}/planning-operations/{operation['operation_id']}"
+    assert client.get(path).status_code == 404  # a project list alone cannot prove the task
+    handlers.service.job_store.save(ProductJobRecord(
+        request=CreateCreativeJobRequest(user_input="Create two images.", metadata={"project_id": project_id}),
+        status=ProductJobStatusValue.PLANNED, job_id_value="job_exact_operation",
+    ))
+    completed = client.get(path)
     assert completed.status_code == 200
     assert completed.json()["state"] == "completed"
     assert completed.json()["job_id"] == "job_exact_operation"
@@ -442,7 +446,7 @@ def test_general_auto_generation_handoff_rejects_a_second_submission_until_termi
 
     def fake_plan(pid, payload):
         record = ProductJobRecord(
-            request=CreateCreativeJobRequest(user_input=body["user_input"], metadata=payload["metadata"]),
+            request=CreateCreativeJobRequest(user_input=body["user_input"], metadata={**payload["metadata"], "project_id": pid}),
             status=ProductJobStatusValue.PLANNED, job_id_value="job_planned_handoff",
         )
         host.service.job_store.save(record)
@@ -599,6 +603,10 @@ def test_doc277_background_brain_failure_preserves_job_bound_terminal_projection
     job_id = "job_doc277_remote_brain_unavailable"
 
     def blocked_job(project_id: str, _payload: dict) -> dict:
+        handlers.service.job_store.save(ProductJobRecord(
+            request=CreateCreativeJobRequest(user_input=_payload["user_input"], metadata={"project_id": project_id}),
+            status=ProductJobStatusValue.BLOCKED, job_id_value=job_id,
+        ))
         project = handlers.project_service.project_store.get_project(project_id)
         project.job_ids.append(job_id)
         handlers.project_service.project_store.save_project(project)
@@ -669,9 +677,12 @@ def test_doc277_background_brain_failure_preserves_job_bound_terminal_projection
     assert operation["job_id"] == job_id
     assert operation["failure_code"] == "remote_brain_unavailable"
     assert project["project"]["job_ids"] == [job_id]
-    operation_detail = client.get(
+    detail_response = client.get(
         f"/api/v3/creative-agent/projects/{project_id}/planning-operations/{operation['operation_id']}"
-    ).json()
+    )
+    assert detail_response.status_code == 200
+    operation_detail = detail_response.json()
+    assert operation_detail["job_id"] == job_id
     assert "failure_diagnostics" not in operation_detail
     assert "prompt_validation" not in operation_detail
     expected_diagnostics = {

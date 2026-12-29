@@ -88,7 +88,8 @@ def test_mcp_old_scoped_export_and_separate_processing_states():
 def test_scoped_export_keeps_review_separate_without_loading_siblings(native, monkeypatch):
     routes = native.main.v3_route_handlers
     key = headers(create(native)["secret"])
-    p = SimpleNamespace(project_id="p1", job_ids=["j1"] + [f"other{i}" for i in range(70)])
+    p = SimpleNamespace(project_id="p1", job_ids=["j1"] + [f"other{i}" for i in range(70)],
+                        metadata={"veyra_user_id": 101})
     p.model_copy = lambda update: SimpleNamespace(project_id="p1", **update)
     record = SimpleNamespace(job_id="j1",request=SimpleNamespace(metadata={"veyra_user_id":101,"project_id":"p1"}))
     monkeypatch.setattr(routes.service, "get_job_record", lambda job:record)

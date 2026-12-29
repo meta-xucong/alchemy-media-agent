@@ -863,7 +863,7 @@ def test_cookie_session_management_requires_ui_write_header(native):
 def test_keys_do_not_grant_other_accounts_jobs(native, monkeypatch):
     key = create(native)["secret"]
     monkeypatch.setattr(native.main.v3_route_handlers.service, "get_job_record",
-        lambda job_id: SimpleNamespace(request=SimpleNamespace(metadata={"veyra_user_id":202})))
+        lambda job_id: SimpleNamespace(job_id=job_id, request=SimpleNamespace(metadata={"veyra_user_id":202})))
     assert native.client.get("/api/v3/creative-agent/jobs/job_foreign",headers=headers(key)).status_code == 404
 
 
