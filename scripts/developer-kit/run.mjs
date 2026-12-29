@@ -309,11 +309,17 @@ async function execute(product, key, action, dir, input, query = "") {
   }
 }
 
+async function configureTransport(shared) {
+  const transport = await useAlchemyKeepAlive(shared);
+  await useV2(transport);
+  await useV1Lab(transport);
+}
+
 async function main([product, action, dir, ...rest]) {
   requireValue(products.includes(product), usage);
   if (!action) {
     const { simulate } = await import("./demo.mjs");
-    return simulate(product, execute);
+    return simulate(product, execute, configureTransport);
   }
   if (action === "--list") {
     requireValue(["lab", "v2"].includes(product) && !rest.length && !dir?.startsWith("--"), usage);
@@ -324,9 +330,7 @@ async function main([product, action, dir, ...rest]) {
   const input = rest.length ? options(product, rest) : null;
   const key = process.env.ALCHEMY_API_KEY;
   requireValue(key && key === key.trim() && !/^Bearer\s/i.test(key), "Set ALCHEMY_API_KEY to the raw key on your server. See README.");
-  const transport = await useAlchemyKeepAlive();
-  await useV2(transport);
-  await useV1Lab(transport);
+  await configureTransport();
   const files = await execute(product, key, action, dir, input, dir || "");
   if (files) console.log("Saved", ...files);
 }

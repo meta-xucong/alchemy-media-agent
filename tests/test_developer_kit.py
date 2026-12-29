@@ -25,7 +25,13 @@ def test_public_kit_matches_website_and_default_commands_are_offline(tmp_path):
     guard = tmp_path / "guard.mjs"
     guard.write_text("""
 import assert from 'node:assert/strict';
-process.env.ALCHEMY_TRANSPORT = 'fetch';
+import net from 'node:net';
+// Commands with no action must stay offline even with the new default dialer.
+net.Socket.prototype.connect = () => { throw new Error('Unexpected external connection'); };
+delete process.env.ALCHEMY_INGRESS_IPS;
+delete process.env.NODE_USE_ENV_PROXY;
+delete process.env.ALCHEMY_TRANSPORT;
+if (process.argv[2] === '--live' || process.argv[2] === '--balance') process.env.ALCHEMY_TRANSPORT = 'fetch';
 let count = 0;
 globalThis.fetch = async (url, opts) => {
   const balance = process.argv[2] === '--balance';

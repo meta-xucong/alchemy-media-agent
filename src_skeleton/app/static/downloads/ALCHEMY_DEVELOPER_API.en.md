@@ -249,7 +249,9 @@ node run.mjs lab --resume order-lab
 
 ### Diagnose connect ETIMEDOUT
 
-Reuse connections in one long-running server process. The kit enables HTTPS pooling for `run.mjs`, online checks and the standalone V3 command. For imported modules, initialize once at startup. V2 alone needs only the first two lines.
+**The new Node kit enables automatic failover by default.** No routing variables are required. Both CLI commands and directly imported modules use an HTTPS pool for requests to `https://alchemy.aiself.vip`. Importing a module alone sends no requests. Older API and MCP clients can keep the same URL and key.
+
+If your service uses multiple product modules, you can share a single pool at startup. Skip this step if you only import one module.
 
 ```js
 import { useAlchemyKeepAlive } from "./v2.mjs";
@@ -260,9 +262,11 @@ await useV1Lab(transport);
 await useV3(transport);
 ```
 
-The pool keeps connections separate by origin and retires idle sockets after at most 30 seconds. DNS, TCP and TLS share a 10-second connection budget. If you rely on a fetch proxy or a custom transport, keep the default import behavior or set `ALCHEMY_TRANSPORT=fetch`. Node's environment proxy mode also keeps fetch. Keep certificate verification enabled.
+If the primary hits a network connection error or its handshake takes over 500 ms, the client tries the other route. Both share a 10-second connection budget and verify the official hostname and certificate. Only the winning connection sends the HTTP request. When the standby wins, new connections prefer it for 30 seconds, then prefer the primary again. The pool keeps connections separate by origin and retires idle sockets after at most 30 seconds.
 
-**Optional standby routing is off by default.** Once the operator confirms both routes are active, set `ALCHEMY_INGRESS_IPS` for the Node process using the pool above. Use the two operator-supplied IPv4 addresses separated by a comma, primary first, and restart. This applies only to `https://alchemy.aiself.vip`. Keep the service URL, download URLs and credentials unchanged. If the first connection fails or the handshake takes over 500 ms, the client tries the other route. Only one verified connection gets the request. A winning standby is preferred for 30 seconds, then new connections prefer the primary again. Remove the variable and restart to reset. Older clients continue using DNS. After a timeout or disconnect, use `--resume` with the original receipt. Never submit the task again.
+**Failover only selects a connection before sending the request.** If the response is lost after submission, run `--resume` with the original directory. Do not resubmit or change the download URL.
+
+Optional Node settings apply on restart. Set `ALCHEMY_INGRESS_IPS=dns` to keep the HTTPS pool and use DNS. Existing pairs of comma-separated IPv4 addresses still work, primary first. Set `ALCHEMY_TRANSPORT=fetch` to use your own fetch proxy. Node's environment proxy mode also keeps fetch. Leave certificate verification enabled.
 
 With the built-in pool, temporarily set `ALCHEMY_NETWORK_TRACE=1` on the server. Run the read-only `node check.mjs --live` command or use `--resume` on your original directory. JSON timings on stderr include UTC, connection reuse, phase durations and status. They omit URLs, credentials and bodies. Turn tracing off afterwards. Errors can also include `error.diagnostic.network_phase` and `network_code`.
 

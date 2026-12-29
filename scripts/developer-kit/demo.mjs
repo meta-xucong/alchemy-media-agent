@@ -5,7 +5,7 @@ import { mkdtemp, readFile, readdir, rmdir, unlink, writeFile } from "node:fs/pr
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-export async function simulate(product, execute) {
+export async function simulate(product, execute, configureTransport) {
   const dir = await mkdtemp(join(tmpdir(), "alchemy-offline-"));
   const task = join(dir, "task"), image = join(dir, "fixture.png");
   const bytes = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=", "base64");
@@ -13,9 +13,8 @@ export async function simulate(product, execute) {
   const resource = root + "/asset1";
   const url = root.slice(0, root.lastIndexOf("/")) + "/outputs/out1/download";
   const reply = obj => new Response(JSON.stringify(obj), { headers: { "Content-Type": "application/json" } });
-  const original = globalThis.fetch;
   let readsOnly = false, submitted = 0, confirmed = false, lostKey;
-  globalThis.fetch = async (uri, opts) => {
+  const mock = async (uri, opts) => {
     const path = uri.pathname;
     assert.equal(opts.headers.Authorization, "Bearer mock-key");
     assert.equal(opts.redirect, path === url ? "manual" : "error");
@@ -89,6 +88,7 @@ export async function simulate(product, execute) {
     throw new Error("Unknown offline route: " + path);
   };
   try {
+    await configureTransport(mock);
     await writeFile(image, bytes);
     const input = { prompt:"Sample poster", image, rights:true };
     if (product === "v2") Object.assign(input, { case:"case1", mode:"extract_content" });
@@ -101,7 +101,6 @@ export async function simulate(product, execute) {
     assert.deepEqual(await readFile(files[0]), bytes);
     console.log("Offline OK", product, "· upload → ready → task → resume → download · no network or charges");
   } finally {
-    globalThis.fetch = original;
     for (const name of await readdir(task).catch(() => [])) await unlink(join(task, name));
     await rmdir(task).catch(() => {});
     await unlink(image);

@@ -54,8 +54,9 @@
   }
   const clientText = diagnosticText(false);
   function requestSource(en, downloads = false) {
-    const helpers = ["let alchemyFetch = (...args) => globalThis.fetch(...args);",
-      createIngressDialer, "export " + useAlchemyKeepAlive.toString(), networkEvidence, responseEvidence,
+    const helpers = ["let alchemyTransport, alchemyPool;", alchemyFetch,
+      createIngressDialer, "export " + useAlchemyKeepAlive.toString(), defaultAlchemyTransport, createAlchemyPool,
+      networkEvidence, responseEvidence,
       settlementAction, transientRead, retryRead, submitOnce, requireHeaderKey,
       imageChoices, requestJson, alchemyJson];
     if (downloads) helpers.push(downloadError, downloadEvidence, originalRequest, downloadOriginal, outputMismatch);
@@ -66,9 +67,15 @@
       + JSON.stringify(diagnosticText(false), null, 2) + ";\n\n" + helpers.join("\n\n");
   }
 
-  // The browser and importers with an existing transport keep their own fetch.
-  // The Node CLI opts in once and passes the same pool to all product modules.
-  let alchemyFetch = (...args) => globalThis.fetch(...args);
+  // Imports are inert. Only an actual request to the official Node endpoint
+  // initializes a pool. Browsers and custom origins keep their existing fetch.
+  let alchemyTransport, alchemyPool;
+  async function alchemyFetch(url, options) {
+    if (!alchemyTransport && url.origin !== "https://alchemy.aiself.vip")
+      return globalThis.fetch(url, options);
+    const send = await (alchemyTransport ?? defaultAlchemyTransport());
+    return send(url, options);
+  }
   // Only the winning, authenticated socket is attached to the HTTP request.
   // The dialer has no access to headers, request bytes or idempotency keys.
   function createIngressDialer(ips, connect) {
@@ -130,13 +137,20 @@
   }
 
   async function useAlchemyKeepAlive(shared) {
-    if (shared) {
-      alchemyFetch = shared;
-      return shared;
-    }
-    if (process.env.ALCHEMY_TRANSPORT === "fetch" || process.env.NODE_USE_ENV_PROXY === "1" ||
+    if (shared) alchemyTransport = shared;
+    return alchemyTransport ??= defaultAlchemyTransport();
+  }
+
+  function defaultAlchemyTransport() {
+    if (typeof process === "undefined" || !process.versions?.node ||
+        process.env.ALCHEMY_TRANSPORT === "fetch" || process.env.NODE_USE_ENV_PROXY === "1" ||
         process.execArgv.includes("--use-env-proxy") || process.env.NODE_OPTIONS?.includes("--use-env-proxy"))
-      return alchemyFetch;
+      return (...args) => globalThis.fetch(...args);
+    // Concurrent first callers share the same in-flight initialization.
+    return alchemyPool ??= createAlchemyPool();
+  }
+
+  async function createAlchemyPool() {
     const { Agent, request } = await import("node:https");
     const { isIP } = await import("node:net");
     const { createGunzip } = await import("node:zlib");
@@ -144,8 +158,8 @@
     const { buffer } = await import("node:stream/consumers");
     const agent = new Agent({ keepAlive:true, maxSockets:8, maxFreeSockets:4, maxTotalSockets:32,
       scheduling:"lifo", timeout:30000 });
-    const routes = process.env.ALCHEMY_INGRESS_IPS?.trim();
-    if (routes) {
+    const routes = process.env.ALCHEMY_INGRESS_IPS?.trim() || "45.113.1.228,140.235.39.200";
+    if (routes.toLowerCase() !== "dns") {
       const ips = routes.split(",").map(x => x.trim());
       if (ips.length !== 2 || ips[0] === ips[1] || ips.some(ip => isIP(ip) !== 4))
         throw new Error("ALCHEMY_INGRESS_IPS requires two distinct IPv4 addresses");
@@ -155,7 +169,7 @@
       agent.createConnection = (opts, cb) =>
         opts.host === "alchemy.aiself.vip" && Number(opts.port) === 443 ? dial(opts, cb) : ordinary(opts, cb);
     }
-    alchemyFetch = (url, options) => {
+    return (url, options) => {
       if (url.protocol !== "https:") return globalThis.fetch(url, options);
       return new Promise((resolve, reject) => {
         const start = performance.now();
@@ -214,7 +228,6 @@
         req.end(options.body);
       });
     };
-    return alchemyFetch;
   }
 
   function networkEvidence(error, evidence) {

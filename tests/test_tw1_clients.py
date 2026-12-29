@@ -7,6 +7,7 @@ import socket
 import ssl
 import subprocess
 import threading
+import zipfile
 
 import pytest
 
@@ -177,10 +178,18 @@ def test_opt_in_and_authority_boundaries(monkeypatch):
             ingress.routes()
 
 
-def test_node_transport(tmp_path):
+@pytest.mark.parametrize("source,override", [("web", PAIR), ("web", None), ("zip", None)])
+def test_node_transport(tmp_path, source, override):
     write_loopback_cert(tmp_path, HOST)
     env = {k: v for k, v in os.environ.items() if k.upper() in ("PATH", "SYSTEMROOT", "TEMP", "TMP", "HOME")}
-    env.update(NODE_EXTRA_CA_CERTS=str(tmp_path / "cert.pem"), ALCHEMY_INGRESS_IPS=PAIR)
+    env.update(NODE_EXTRA_CA_CERTS=str(tmp_path / "cert.pem"))
+    if override:
+        env["ALCHEMY_INGRESS_IPS"] = override
+    if source == "zip":
+        archive = Path(__file__).resolve().parents[1] / "src_skeleton/app/static/downloads/alchemy-developer-kit.zip"
+        with zipfile.ZipFile(archive) as kit:
+            kit.extractall(tmp_path)
+        env["TW1_TEST_KIT"] = "1"
     result = subprocess.run(["node", str(Path(__file__).with_name("tw1_clients.mjs").resolve())],
                             cwd=tmp_path, env=env, capture_output=True, encoding="utf-8", timeout=32)
     assert result.returncode == 0, result.stdout + result.stderr[-1200:]

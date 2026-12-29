@@ -2,6 +2,8 @@
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 import net from "node:net";
 import tls from "node:tls";
 import https from "node:https";
@@ -10,7 +12,9 @@ import { syncBuiltinESMExports } from "node:module";
 import { apiGenerationExample, guideSource, loadGuideExample } from "../scripts/developer_api_examples.mjs";
 import { originalResponse, png } from "./original_fixture.mjs";
 const host = "alchemy.aiself.vip", base = "https://" + host;
-const ips = process.env.ALCHEMY_INGRESS_IPS.split(",");
+const ips = process.env.ALCHEMY_INGRESS_IPS?.split(",") ?? ["45.113.1.228","140.235.39.200"];
+const packaged = process.env.TW1_TEST_KIT === "1";
+const fromZip = (name, variant="") => import(pathToFileURL(resolve(name)).href + variant);
 const source = guideSource("v2-api-submit-example");
 const start = source.indexOf("function createIngressDialer(");
 assert.ok(start > 0);
@@ -74,7 +78,7 @@ console.log("35 public timeouts, 11 backhaul failures, ties, double stall and ce
 
 const seen=[], dials=[], waiting=[];
 const v3Root="/api/v3/creative-agent";
-let downloads=0;
+let downloads=0, dnsOnly=false;
 const silent = net.createServer(s=>{waiting.push(s);s.resume()});
 const server = https.createServer({cert:readFileSync("cert.pem"),key:readFileSync("key.pem")},(req,res)=>{
   assert.equal(req.socket.servername,host);
@@ -85,6 +89,7 @@ const server = https.createServer({cert:readFileSync("cert.pem"),key:readFileSyn
   req.on("end",()=>{
     seen.push([req.method,req.url,req.headers["idempotency-key"] || (body && JSON.parse(body).idempotency_key)]);
     if (req.method==="POST") return req.socket.destroy();
+    if (req.url==="/api/access/capabilities") return res.end('{"surfaces":["v1","v2","v3","lab"]}');
     if (req.url.includes("image-submissions/")) return res.end('{"session_id":"s1","job_id":"j1"}');
     if (req.url.includes("creative/submissions/")) return res.end('{"run_id":"r1"}');
     if (req.url.includes("rare-style-explorer/submissions/")) return res.end('{"session":{"id":"lab_1"}}');
@@ -110,6 +115,8 @@ const server = https.createServer({cert:readFileSync("cert.pem"),key:readFileSyn
 });
 for(const s of [silent,server]) await new Promise(r=>s.listen(0,"127.0.0.1",r));
 const original = tls.connect;
+const originalFetch = globalThis.fetch;
+globalThis.fetch = async () => { throw new Error("unexpected network transport"); };
 const netConnect = net.Socket.prototype.connect;
 net.Socket.prototype.connect = function(...args) {
   const opts = Array.isArray(args[0]) ? args[0][0] : args[0];
@@ -117,17 +124,22 @@ net.Socket.prototype.connect = function(...args) {
   return netConnect.apply(this,args);
 };
 tls.connect = options => {
-  assert.ok(ips.includes(options.host));
+  assert.ok(dnsOnly ? options.host === host : ips.includes(options.host));
   dials.push(options.host);
   return original({...options,host:"127.0.0.1",port:(options.host===ips[0]?silent:server).address().port});
 };
 syncBuiltinESMExports();
 try {
-  const v2=await loadGuideExample("v2-api-submit-example"), mixed=await loadGuideExample("v1-lab-api-submit-example");
-  const key="offline-only", shared=await v2.useAlchemyKeepAlive();
-  await mixed.useAlchemyKeepAlive(shared);
+  const v2=await (packaged ? fromZip("v2.mjs") : loadGuideExample("v2-api-submit-example"));
+  const mixed=await (packaged ? fromZip("v1-lab.mjs") : loadGuideExample("v1-lab-api-submit-example"));
+  const key="offline-only";
+  // Exercise the CLI's explicit pool on the website and a direct import with no setup in the kit.
+  if (!packaged) await mixed.useAlchemyKeepAlive();
+  assert.equal(dials.length,0);
   const v1=mixed.prepareV1Image("s1","offline");
   assert.equal((await mixed.submitSavedTask(base,key,v1)).id,"j1");
+  const shared=await mixed.useAlchemyKeepAlive();
+  await v2.useAlchemyKeepAlive(shared);
   for (const direct of [true,false]) {
     assert.equal(await v2.submitV2Task(base,key,v2.prepareV2Task(null,"offline"),{direct}),"r1");
   }
@@ -139,7 +151,8 @@ try {
     assert.equal(seen[i][0],"POST");assert.equal(seen[i+1][0],"GET");
     assert.ok(seen[i][2] && seen[i+1][1].endsWith(seen[i][2]));
   }
-  const v3 = await import("data:text/javascript;base64," + Buffer.from(apiGenerationExample(base)).toString("base64"));
+  const v3 = await (packaged ? fromZip("v3.mjs") :
+    import("data:text/javascript;base64," + Buffer.from(apiGenerationExample(base)).toString("base64")));
   await v3.useAlchemyKeepAlive(shared);
   const opts = {taskFile:"offline-order.json",apiKey:key,verifiedAccount:{user_id:1,surfaces:["v3"]}};
   for (const mode of ["--generate","--resume"]) {
@@ -150,9 +163,45 @@ try {
   }
   assert.equal(downloads,3);
   for (const i of [8,10]) assert.ok(seen[i][2] && seen[i+1][1].endsWith(seen[i][2]));
+  if (packaged) {
+    const endpoint="/api/access/capabilities";
+    const before=dials.length;
+    // The packaged online check also runs under the loopback-only socket guard.
+    process.env.ALCHEMY_API_KEY=key;
+    process.argv=[process.execPath,"check.mjs","--live"];
+    await fromZip("check.mjs");
+    delete process.env.ALCHEMY_API_KEY;
+    assert.deepEqual(seen.at(-1).slice(0,2),["GET",endpoint]);
+    assert.equal(dials.length,before); // shared connection from the download
+    process.env.ALCHEMY_INGRESS_IPS="192.0.2.1,192.0.2.1";
+    const bad=await fromZip("v2.mjs","?invalid");
+    await assert.rejects(bad.useAlchemyKeepAlive(),/two distinct IPv4/);
+    assert.equal(dials.length,before);
+    process.env.ALCHEMY_INGRESS_IPS="dns";
+    dnsOnly=true;
+    const normal=await fromZip("v3.mjs","?dns");
+    await normal.alchemyJson(base,key,endpoint);
+    assert.deepEqual(dials.slice(before),[host]);
+    delete process.env.ALCHEMY_INGRESS_IPS;
+    dnsOnly=false;
+    const fetched=[];
+    globalThis.fetch=async url=>{ fetched.push(url.origin); return Response.json({ok:true}); };
+    // A lazy official pool must not take over a second origin in the same module.
+    await normal.alchemyJson("https://self-hosted.invalid",key,endpoint);
+    const custom=await fromZip("v3.mjs","?proxy");
+    await custom.alchemyJson("https://other.invalid",key,endpoint);
+    await custom.alchemyJson(base+":8443",key,endpoint);
+    process.env.NODE_USE_ENV_PROXY="1";
+    await custom.alchemyJson(base,key,endpoint);
+    delete process.env.NODE_USE_ENV_PROXY;
+    assert.deepEqual(fetched,["https://self-hosted.invalid","https://other.invalid",base+":8443",base]);
+    assert.equal(dials.length,before+1);
+    console.log("Packaged check, DNS opt-out, malformed override, custom origins and proxy passed");
+  }
   console.log("V3 lost project + job acknowledgements, truncated download and resume passed");
   console.log("Verified standby TLS, exact Host, original receipts and no HTTP on losing socket");
 } finally {
+  globalThis.fetch=originalFetch;
   tls.connect=original;
   net.Socket.prototype.connect=netConnect;
   syncBuiltinESMExports();
