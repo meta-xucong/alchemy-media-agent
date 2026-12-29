@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""Read-only work fence inspection and bounded SQLite cutover snapshots.
+"""Work fence inspection and bounded SQLite cutover snapshots.
+
+Inspection is read-only by default. Activation opts into private per-release
+file revisions and can seed a disposable restart index once writers stop.
 
 This utility never starts services, imports the application, runs providers, or
 prints database payloads. Restore is intended only before candidate writers are
@@ -775,6 +778,60 @@ def inspect_bridge_work(root: Path, frozen_root: Path | None = None,
     return counts
 
 
+class _TerminalScan:
+    """Reuse only files fully read during this release, never application hints."""
+
+    def __init__(self, directory: Path, jobs: Path):
+        # This script also runs standalone from stdin for read-only diagnostics.
+        # Only the opt-in release invocation needs this stdlib-only helper.
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+        try:
+            from alchemy_creative_agent_3_0.app import terminal_jobs
+        finally:
+            sys.path.pop(0)
+
+        self.index = terminal_jobs
+        self.directory = directory
+        self.jobs = jobs
+        self.started = time.monotonic()
+        info = directory.lstat()
+        if (not stat.S_ISDIR(info.st_mode) or directory.resolve() != directory.absolute()
+                or directory.resolve() == jobs.resolve()
+                or (sys.platform == "linux" and (info.st_uid != os.geteuid() or info.st_mode & 0o077))):
+            raise CutoverBlocked("v3_scan_directory_not_private")
+        self.previous = self.index.read(self.directory)
+        self.verified: set[bytes] = set()
+        self.seen: dict[Path, bytes | None] = {}
+        self.hits = 0
+
+    def already_terminal(self, path: Path) -> bool:
+        version = self.index.revision(path)
+        self.seen[path] = version
+        if version is None or version not in self.previous:
+            return False
+        self.verified.add(version)
+        self.hits += 1
+        return True
+
+    def remember(self, path: Path, status: str) -> None:
+        version = self.seen[path]
+        if version is not None and status in self.index.TERMINAL:
+            self.verified.add(version)
+
+    def finish(self, *, idle: bool, seed: bool) -> dict:
+        # A replace or arrival during a long pass must not yield a stale idle.
+        if {p: self.index.revision(p) for p in self.jobs.glob("job_*.json")} != self.seen:
+            raise CutoverBlocked("v3_job_catalog_changed_during_scan")
+        cached = seeded = False
+        if idle:
+            cached = self.index.write(self.directory, self.verified)
+            if seed and self.jobs.is_dir():
+                seeded = self.index.write(self.jobs, self.verified)
+        return {"decoded": len(self.seen) - self.hits, "reused": self.hits,
+                "cache_written": cached, "startup_seeded": seeded,
+                "inventory_ms": round(1000 * (time.monotonic() - self.started))}
+
+
 def inspect_active_work(
     v1_database: Path,
     v2_queue_database: Path,
@@ -784,7 +841,10 @@ def inspect_active_work(
     bridge_state_root: Path | None = None,
     bridge_frozen_root: Path | None = None,
     v2_repository: Path | None = None,
+    v3_scan_dir: Path | None = None,
+    seed_v3_recovery: bool = False,
 ) -> dict:
+    scan = _TerminalScan(v3_scan_dir, v3_projects.parent / "v3_jobs") if v3_scan_dir else None
     container_started = _parse_cutover_timestamp(v3_container_started_at)
     if v3_container_started_at is not None and container_started is None:
         raise CutoverBlocked("v3_container_start_time_unreadable")
@@ -856,6 +916,8 @@ def inspect_active_work(
             else root.glob("job_*.json")
         )
         for path in record_paths:
+            if scan is not None and kind == "job" and scan.already_terminal(path):
+                continue
             try:
                 payload = json.loads(path.read_text(encoding="utf-8"))
             except (OSError, json.JSONDecodeError):
@@ -914,6 +976,10 @@ def inspect_active_work(
                         counts["v3_preserved_planned_jobs"] += 1
                 else:
                     counts["v3_active_jobs"] += normalized_status in V3_ACTIVE
+                    if scan is not None and operation is None:
+                        scan.remember(path, status)
+            # Do not keep the last large document resident while decoding the next one.
+            del payload, metadata, metadata_value
 
     if bridge_state_root is not None:
         counts.update(inspect_bridge_work(
@@ -922,8 +988,11 @@ def inspect_active_work(
     active = sum(value for key, value in counts.items()
                  if key not in {"v3_preserved_planned_jobs", "bridge_terminal_unknown_api_outcomes",
                                 "bridge_unpublished_api_checkpoints"})
-    return {"status": "idle" if active == 0 else "blocked", "scope": "durable_active_work_inventory",
-            "counts": counts, "active_work_items": active}
+    result = {"status": "idle" if active == 0 else "blocked", "scope": "durable_active_work_inventory",
+              "counts": counts, "active_work_items": active}
+    if scan is not None:
+        result["v3_scan"] = scan.finish(idle=active == 0, seed=seed_v3_recovery)
+    return result
 
 
 _V2_STORAGE_KEYS = (
@@ -1467,6 +1536,8 @@ def main(argv: list[str] | None = None) -> int:
     inspect.add_argument("--v2-queue-database", required=True, type=Path)
     inspect.add_argument("--v3-projects-root", required=True, type=Path)
     inspect.add_argument("--v3-container-started-at", required=True)
+    inspect.add_argument("--v3-scan-dir", type=Path, help="New private scratch directory for one release only")
+    inspect.add_argument("--seed-v3-recovery", action="store_true", help="Publish hints after fencing all writers")
     inspect.add_argument("--bridge-state-root", type=Path)
     inspect.add_argument("--bridge-frozen-root", type=Path)
     inspect.add_argument("--v2-repository", type=Path)
@@ -1542,6 +1613,8 @@ def main(argv: list[str] | None = None) -> int:
                 bridge_state_root=args.bridge_state_root,
                 bridge_frozen_root=args.bridge_frozen_root,
                 v2_repository=args.v2_repository,
+                v3_scan_dir=args.v3_scan_dir,
+                seed_v3_recovery=args.seed_v3_recovery,
             )
         elif args.command == "verify-bridge-runtime":
             result = verify_bridge_runtime(json.load(sys.stdin), [read_process_environment(pid) for pid in args.pid],

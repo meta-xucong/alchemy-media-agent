@@ -21,7 +21,8 @@ LOCK = Path("/run/lock/alchemy-media-agent-release.lock")
 MAINTENANCE = Path("/etc/alchemy/alchemy-media-agent-maintenance")
 V2_ENV = Path("/etc/alchemy/alchemy-v2.env")
 COOLDOWN = Path("/var/lib/alchemy-media-agent-watchdog/last-restart")
-STARTUP_GRACE = 120
+# The activation and rollback probes allow five minutes for a cold V1 boot.
+STARTUP_GRACE = 300
 RESTART_INTERVAL = 300
 log = logging.getLogger("alchemy-main-watchdog")
 
@@ -97,13 +98,13 @@ def restart_if_idle() -> None:
         ["docker", "restart", "--time", "15", container_id],
         check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=35,
     )
-    deadline = time.monotonic() + 90
-    while time.monotonic() < deadline:
-        if healthy():
-            log.warning("Main service responded after restart.")
-            return
-        time.sleep(3)
-    log.error("Main service did not become healthy after restart.")
+    # Do not hold the deployment lock during synchronous startup recovery.
+    # The timer probes every 20s. Docker's new StartedAt protects this boot
+    # even if the watchdog itself is restarted or the cooldown file is lost.
+    if healthy():
+        log.warning("Main service responded after restart.")
+    else:
+        log.info("Restart requested. The next timer tick will check readiness.")
 
 
 def main() -> None:

@@ -1799,9 +1799,9 @@ def _recover_v3_interrupted_background_generations() -> int:
     """Restore paid delivery or verified local batches, never replay unproven attempts."""
 
     job_store = v3_route_handlers.service.job_store
-    iter_all_records = getattr(job_store, "iter_all_records", None)
+    scan = getattr(job_store, "iter_recovery_records", None) or getattr(job_store, "iter_all_records", None)
     try:
-        records = iter_all_records() if callable(iter_all_records) else job_store.list_recent(limit=100)
+        records = scan() if callable(scan) else job_store.list_recent(limit=100)
     except Exception:
         logger.exception("V3 background restart recovery could not list persisted jobs")
         return 0
@@ -1882,14 +1882,22 @@ app.on_event("startup")(start_account_client)
 app.on_event("shutdown")(close_account_client)
 
 
+def _log_startup_time(phase: str, started: float) -> None:
+    logging.getLogger("uvicorn.error").info(
+        "alchemy_startup phase=%s elapsed_ms=%.0f", phase, (time.monotonic() - started) * 1000,
+    )
+
+
 @app.on_event("startup")
 def _recover_interrupted_v1_and_lab_work_on_startup() -> None:
+    started = time.monotonic()
     try:
         jobs = repository.recover_interrupted_jobs()
         lab_sessions = lab_store.recover_interrupted_sessions()
     except Exception:
         logger.exception("V1/Lab restart recovery failed before serving requests")
         raise
+    _log_startup_time("v1_lab_interrupted", started)
     if jobs or lab_sessions:
         logger.warning(
             "Closed interrupted V1 work: jobs=%s lab_sessions=%s; providers were not replayed.",
@@ -1900,8 +1908,10 @@ def _recover_interrupted_v1_and_lab_work_on_startup() -> None:
 
 @app.on_event("startup")
 async def _start_image_recovery() -> None:
+    started = time.monotonic()
     from app.services.image_recovery import start
     await start()
+    _log_startup_time("image_recovery", started)
 
 
 @app.on_event("shutdown")
@@ -1912,14 +1922,18 @@ async def _stop_image_recovery() -> None:
 
 @app.on_event("startup")
 def _recover_v3_interrupted_background_generations_on_startup() -> None:
+    started = time.monotonic()
     _write_v3_local_runtime_descriptor()
     recovered_planning = _recover_v3_interrupted_project_planning_operations()
+    _log_startup_time("v3_planning", started)
     if recovered_planning:
         logger.warning(
             "V3 restart recovery closed %s interrupted planning operation(s) without replay.",
             recovered_planning,
         )
+    started = time.monotonic()
     recovered = _recover_v3_interrupted_background_generations()
+    _log_startup_time("v3_jobs", started)
     if recovered:
         logger.warning(
             "V3 restart recovery handled %s interrupted background generation attempt(s).",

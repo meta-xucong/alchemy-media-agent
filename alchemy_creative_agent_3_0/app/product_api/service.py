@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from ..reference_input_plan import ReferenceInputPlan, PLAN_KEY, plan_from_metadata
 from ..source_requirements import SOURCE_IMAGE_REQUIRED
+from .. import terminal_jobs
 
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
@@ -1240,6 +1241,34 @@ class PersistentProductJobStore(InMemoryProductJobStore):
             if restored is not None:
                 yield restored
 
+    def iter_recovery_records(self) -> Iterator[ProductJobRecord]:
+        """Enumerate every job, decoding only revisions not proven terminal.
+
+        This is only the process-start scan. History, billing, and individual
+        reads always use the original record, including its delivery evidence.
+        """
+        known = terminal_jobs.read(self.storage_root)
+        verified: set[bytes] = set()
+        for path in self._job_record_paths(newest_first=False):
+            version = terminal_jobs.revision(path)
+            if version is not None and version in known:
+                verified.add(version)
+                continue
+            payload = self._read_payload(path)
+            if (isinstance(payload, dict) and payload.get("schema_version") == self.schema_version
+                    and payload.get("job_id") == path.stem and isinstance(payload.get("status"), str)
+                    and payload["status"] in terminal_jobs.TERMINAL):
+                if version is not None and terminal_jobs.revision(path) == version:
+                    verified.add(version)
+                del payload
+                continue
+            record = deserialize_product_job_record(payload, schema_version=self.schema_version)
+            del payload
+            if record is not None:
+                yield record
+        if verified != known:
+            terminal_jobs.write(self.storage_root, verified)
+
     def _job_record_paths(self, *, newest_first: bool) -> list[Path]:
         if not self.storage_root.exists():
             return []
@@ -1413,14 +1442,15 @@ class PersistentProductJobStore(InMemoryProductJobStore):
     def _read_record(self, job_id: str) -> ProductJobRecord | None:
         if not _valid_product_job_id(job_id):
             return None
-        path = self._record_path(job_id)
-        if not path.exists():
-            return None
+        payload = self._read_payload(self._record_path(job_id))
+        return deserialize_product_job_record(payload, schema_version=self.schema_version)
+
+    @staticmethod
+    def _read_payload(path: Path) -> object:
         try:
-            payload = json.loads(path.read_text(encoding="utf-8"))
+            return json.loads(path.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError):
             return None
-        return deserialize_product_job_record(payload, schema_version=self.schema_version)
 
     def _write_record(self, record: ProductJobRecord) -> None:
         if not _valid_product_job_id(record.job_id):

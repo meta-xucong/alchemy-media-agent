@@ -526,13 +526,11 @@ configure_nginx_if_present() {
 
 health_check() {
   local url="http://127.0.0.1:${APP_PORT}/healthz"
-  for _ in $(seq 1 30); do
-    if curl -fsS "${url}" >/dev/null 2>&1; then
-      echo "Alchemy Media Agent is running: http://127.0.0.1:${APP_PORT}/"
-      return
-    fi
-    sleep 2
-  done
+  source "${DEPLOY_DIR}/scripts/vps_v1_readiness.sh"
+  if wait_for_v1_ready "$url"; then
+    echo "Alchemy Media Agent is running: http://127.0.0.1:${APP_PORT}/"
+    return
+  fi
   echo "Service did not pass health check. Recent logs:" >&2
   if docker compose version >/dev/null 2>&1; then
     docker compose -f "${DEPLOY_DIR}/docker-compose.yml" logs --tail=80 alchemy-media-agent >&2 || true

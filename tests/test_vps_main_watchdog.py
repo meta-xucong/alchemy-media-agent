@@ -58,6 +58,26 @@ def test_idle_hang_restarts_exact_container_once_and_recovers(runtime, monkeypat
     assert len(runtime[1]) == 1
 
 
+def test_startup_grace_tracks_activation_without_waiting_under_release_lock(runtime, monkeypatch):
+    info, restarts = runtime
+    now = time.time()
+    monkeypatch.setattr(watchdog.time, "time", lambda: now)
+    monkeypatch.setattr(watchdog, "healthy", iter([False] * 5 + [True]).__next__)
+    info["State"]["StartedAt"] = dt.datetime.fromtimestamp(now - 160, dt.timezone.utc).isoformat()
+    watchdog.main()
+    assert not restarts
+    assert watchdog.STARTUP_GRACE == 300
+    now += 141
+    # The timer, not a long-running subprocess holding the release lock,
+    # will probe readiness again while the new container starts.
+    sleeps = []
+    monkeypatch.setattr(watchdog.time, "sleep", sleeps.append)
+    monkeypatch.setattr(watchdog, "healthy", iter([False] * 6).__next__)
+    watchdog.main()
+    assert len(restarts) == 1
+    assert sleeps == [3, 3]
+
+
 @pytest.mark.parametrize("condition", ["maintenance", "cutover", "active", "unreadable", "new", "stopped", "changed"])
 def test_restart_deferred(runtime, monkeypatch, condition):
     info, restarts = runtime

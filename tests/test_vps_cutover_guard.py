@@ -56,6 +56,118 @@ def test_inspect_active_work_reports_idle_without_mutating(tmp_path):
     assert {path: path.read_bytes() for path in (v1, v2)} == before
 
 
+@pytest.mark.skipif(sys.platform != "linux", reason="production file change times and private cache")
+def test_fenced_terminal_scan_reuses_only_verified_files(tmp_path, monkeypatch):
+    v1, v2, projects = _databases(tmp_path)
+    jobs = projects.parent / "v3_jobs"
+    private = tmp_path / "release"
+    private.mkdir(mode=0o700)
+    inactive = jobs / "job_old.json"
+    inactive.write_text('{"status":"generated","text":"not-in-cache"}', encoding="utf-8")
+    plan = jobs / "job_plan.json"
+    plan.write_text('{"status":"planned","request":{},"created_at":"2023-01-01T00:00:00Z"}', encoding="utf-8")
+    reads = []
+    read = Path.read_text
+
+    def track(self, *args, **kwargs):
+        if self.parent == jobs and self.name.startswith("job_"):
+            reads.append(self.name)
+        return read(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", track)
+
+    def inspect(**kwargs):
+        reads.clear()
+        return _MODULE.inspect_active_work(v1, v2, projects, v3_scan_dir=private,
+                                           v3_container_started_at="2026-01-01T00:00:00Z", **kwargs)
+
+    assert inspect()["status"] == "idle"
+    assert set(reads) == {inactive.name, plan.name}
+    assert inspect()["status"] == "idle"
+    assert reads == [plan.name]
+    assert not any(p.name.startswith(".") for p in jobs.iterdir())
+    assert inspect(seed_v3_recovery=True)["status"] == "idle"
+    assert reads == [plan.name]
+    assert set(jobs.iterdir()) - {inactive, plan}
+    for p in (set(jobs.iterdir()) - {inactive, plan}) | set(private.iterdir()):
+        assert b"not-in-cache" not in p.read_bytes()
+        assert p.stat().st_mode & 0o077 == 0
+    # No trust transfer in the opposite direction or across releases.
+    for p in private.iterdir():
+        p.write_bytes(b"corrupt")
+    assert inspect()["status"] == "idle"
+    assert inactive.name in reads
+    new = jobs / "job_new.json"
+    new.write_text('{"status":"finalizing"}', encoding="utf-8")
+    assert inspect()["counts"]["v3_active_jobs"] == 1
+    new.unlink()
+    old = inactive.stat()
+    replacement = jobs / "tmp"
+    replacement.write_bytes(inactive.read_bytes().replace(b"generated", b"submitted"))
+    os.utime(replacement, ns=(old.st_atime_ns, old.st_mtime_ns))
+    replacement.replace(inactive)
+    assert inspect()["status"] == "blocked"
+    inactive.write_text("{", encoding="utf-8")
+    with pytest.raises(_MODULE.CutoverBlocked, match="v3_state_unreadable"):
+        inspect()
+
+
+def test_terminal_job_does_not_mask_a_new_planning_operation_or_lease(tmp_path):
+    v1, v2, projects = _databases(tmp_path)
+    private = tmp_path / "release"
+    private.mkdir(mode=0o700)
+    job = projects.parent / "v3_jobs" / "job_existing.json"
+    job.write_text('{"status":"selected"}', encoding="utf-8")
+
+    def inspect():
+        return _MODULE.inspect_active_work(v1, v2, projects, v3_scan_dir=private)
+
+    assert inspect()["status"] == "idle"
+    job.write_text(json.dumps({"status": "selected", "metadata": {
+        "doc277_planning_current_operation": {"state": "planning"}}}), encoding="utf-8")
+    assert inspect()["status"] == inspect()["status"] == "blocked"
+    job.write_text('{"status":"selected"}', encoding="utf-8")
+    assert inspect()["status"] == "idle"
+    with sqlite3.connect(v2) as db:
+        db.execute("INSERT INTO resource_leases VALUES('generation', 9999999999)")
+    assert inspect()["status"] == "blocked"
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="production release scratch permissions")
+def test_scan_refuses_changed_inventory_and_untrusted_workspaces(tmp_path, monkeypatch):
+    v1, v2, projects = _databases(tmp_path)
+    jobs = projects.parent / "v3_jobs"
+    private = tmp_path / "release"
+    private.mkdir()
+    private.chmod(0o755)
+    job = jobs / "job_done.json"
+    job.write_text('{"status":"generated"}', encoding="utf-8")
+
+    def inspect():
+        return _MODULE.inspect_active_work(v1, v2, projects, v3_scan_dir=private, seed_v3_recovery=True)
+
+    with pytest.raises(_MODULE.CutoverBlocked, match="not_private"):
+        inspect()
+    jobs.chmod(0o700)
+    with pytest.raises(_MODULE.CutoverBlocked, match="not_private"):
+        _MODULE.inspect_active_work(v1, v2, projects, v3_scan_dir=jobs)
+    private.chmod(0o700)
+    original = _MODULE._TerminalScan.finish
+
+    def arrived(self, **kwargs):
+        (jobs / "job_arrived.json").write_text('{"status":"generating"}', encoding="utf-8")
+        return original(self, **kwargs)
+
+    monkeypatch.setattr(_MODULE._TerminalScan, "finish", arrived)
+    with pytest.raises(_MODULE.CutoverBlocked, match="catalog_changed"):
+        inspect()
+    assert not list(private.iterdir())
+    assert not list(jobs.glob(".*"))
+    monkeypatch.setattr(_MODULE._TerminalScan, "finish", original)
+    assert inspect()["status"] == "blocked"
+    assert not list(jobs.glob(".*"))
+
+
 @pytest.mark.parametrize("v1_status,v2_status", [("generating", "completed"), ("ready", "queued"), ("ready", "running")])
 def test_inspect_active_work_blocks_durable_work(tmp_path, v1_status, v2_status):
     v1, v2, projects = _databases(tmp_path, v1_status=v1_status, v2_status=v2_status)

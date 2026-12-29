@@ -85,6 +85,29 @@ activation path. The guarded workflows take a target commit and verify that the
 prepared and active release matches it. Activation also has a planned V1/V2
 maintenance window and requires its target commit and disk-reserve inputs.
 
+### V1 startup and the maintenance window
+
+The V1 container recovers V1, Lab and V3 work before serving HTTP. Activation
+and rollback wait up to 300 seconds for a successful local HTTP 200. The main
+watchdog grants the same startup grace. A timeout keeps the existing failure
+and recovery rules in force.
+
+All four work checks still run. The first check reads the full V3 job catalog
+while public traffic is open. Each later check lists the files again and reuses
+only unchanged terminal jobs verified in a fresh private directory for that
+release. Active and planned jobs, projects, databases, leases and Bridge state
+are checked every time. A change during inventory stops the cutover.
+
+Once writers have stopped and the final check is idle, the guard can seed
+`v3_jobs/.v3-terminal-revisions-v1` for startup. This disposable file contains
+only digests of file revisions. A missing or invalid index triggers full reads.
+Preflight never writes this file. Activation never imports it as proof of idle.
+
+Compare `v3_scan` counts and `inventory_ms` with the V1 log entries for
+`alchemy_startup`, `ALCHEMY_V1_READY_SECONDS` and
+`GUARDED_ACTIVATE_MAINTENANCE_SECONDS`. The last figure includes all work
+between entering maintenance and reopening the public gate.
+
 ## Step-by-step rollout
 
 | Phase | Work | Exit evidence | Status |

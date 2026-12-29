@@ -1,9 +1,80 @@
 from __future__ import annotations
 
 from pathlib import Path
+import shutil
+import subprocess
+import sys
+import textwrap
+
+import pytest
 
 
 ROOT = Path(__file__).parents[1]
+
+
+@pytest.mark.skipif(sys.platform != "linux" or not shutil.which("bash"), reason="Linux activation shell")
+def test_cold_v1_requires_real_readiness_and_has_a_deadline():
+    source = (ROOT / ".github/workflows/guarded-vps-activate.yml").read_text(encoding="utf-8")
+    start = source.index("          wait_for_200() {")
+    fn = textwrap.dedent(source[start:source.index("          probe_maintenance_gate()", start)])
+    # Actual workflow function. Advance Bash's clock without sleeping or networking.
+    scenario = """
+set -euo pipefail
+candidate_release="$PWD"
+sleep() { SECONDS=$((SECONDS+$1)); }
+curl() { if [ "$SECONDS" -ge "$ready" ]; then echo 200; else echo 503; fi; }
+SECONDS=0
+ready=77
+wait_for_200 http://127.0.0.1:8017/healthz
+test "$SECONDS" -ge 77 && test "$SECONDS" -lt 85 || exit 10
+SECONDS=0
+ready=999
+if wait_for_200 http://127.0.0.1:8017/healthz; then exit 11; fi
+test "$SECONDS" -ge 298 && test "$SECONDS" -le 303 || exit 12
+SECONDS=0
+curl() { echo 200; return 28; }
+if wait_for_200 http://127.0.0.1:8017/healthz; then exit 14; fi
+test "$SECONDS" -ge 298 && test "$SECONDS" -le 303 || exit 15
+curl() { echo 503; }
+SECONDS=0
+if wait_for_200 http://127.0.0.1:8020/api/v2/health; then exit 13; fi
+test "$SECONDS" -le 63
+"""
+    subprocess.run(["bash", "-c", fn + scenario], cwd=ROOT, check=True, timeout=8)
+
+
+@pytest.mark.skipif(sys.platform != "linux" or not shutil.which("bash"), reason="Linux installer shell")
+def test_direct_installer_uses_the_same_cold_start_check():
+    source = (ROOT / "scripts/deploy_vps.sh").read_text(encoding="utf-8")
+    fn = source[source.index("health_check() {"):source.index("\ninstall_docker_if_needed\n")]
+    scenario = """
+set -euo pipefail
+DEPLOY_DIR="$PWD"
+APP_PORT=8999
+sleep() { SECONDS=$((SECONDS+$1)); }
+docker() { return 1; }
+curl() {
+  if [ "${!#}" != "http://127.0.0.1:8999/healthz" ]; then return 1; fi
+  if [ "$SECONDS" -ge 76 ]; then echo 200; else return 7; fi
+}
+SECONDS=0
+health_check
+test "$SECONDS" -ge 76 && test "$SECONDS" -le 80
+"""
+    subprocess.run(["bash", "-c", fn + scenario], cwd=ROOT, check=True, timeout=8)
+
+
+def test_fences_share_private_scratch_only_and_publish_after_stop():
+    workflow = (ROOT / ".github/workflows/guarded-vps-activate.yml").read_text(encoding="utf-8")
+    assert 'mktemp -d /run/alchemy-v3-scan.' in workflow
+    assert '--v3-scan-dir "$v3_scan_dir"' in workflow
+    assert 'if [ "$writers_stopped" = 1 ]; then' in workflow.split("inspect_active_work() {", 1)[1].split("\n          }", 1)[0]
+    assert workflow.count("--seed-v3-recovery") == 1
+    assert workflow.count("inspect_active_work || stop_pre") == 4
+    preflight = (ROOT / ".github/workflows/guarded-vps-preflight.yml").read_text(encoding="utf-8")
+    assert "--seed-v3-recovery" not in preflight
+    assert "--v3-scan-dir" not in preflight
+    assert workflow.count("wait_for_200 http://127.0.0.1:8017/healthz") == 2
 
 
 def test_activation_requires_explicit_maintenance_and_disk_budget() -> None:

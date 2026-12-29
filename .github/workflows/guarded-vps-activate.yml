@@ -495,6 +495,11 @@ jobs:
 
           wait_for_200() {
             local url="$1"
+            if [ "$url" = http://127.0.0.1:8017/healthz ]; then
+              source "$candidate_release/scripts/vps_v1_readiness.sh" || return 1
+              wait_for_v1_ready "$url"
+              return $?
+            fi
             local attempt=1
             local status
             while [ "$attempt" -le 30 ]; do
@@ -540,7 +545,12 @@ jobs:
           }
 
           inspect_active_work() {
-            python3 "$candidate_release/scripts/vps_cutover_guard.py" inspect-active-work \
+            local scan_args=(--v3-scan-dir "$v3_scan_dir")
+            if [ "$writers_stopped" = 1 ]; then
+              scan_args+=(--seed-v3-recovery)
+            fi
+            python3 -B "$candidate_release/scripts/vps_cutover_guard.py" inspect-active-work \
+              "${scan_args[@]}" \
               --v1-database "$v1_media/repository.sqlite3" --v2-queue-database "$v2_queue_db" \
               --bridge-state-root "$bridge_state" --bridge-frozen-root "$v2_data/render_bridge_primary/requests" \
               --v2-repository "$v2_data/repository.sqlite3" \
@@ -753,6 +763,7 @@ jobs:
           [ "$(git -C "$candidate_release" rev-parse HEAD)" = "$expected_sha" ] || stop_pre candidate_head_mismatch
           verify_release_source_tree "$old_release" || stop_pre active_release_source_tree_changed
           verify_release_source_tree "$candidate_release" || stop_pre candidate_release_source_tree_changed
+          bash -n "$candidate_release/scripts/vps_v1_readiness.sh" || stop_pre v1_readiness_check_unavailable
           verify_origin || stop_pre tw1_origin_policy_invalid
           if [ -d /etc/alchemy/resolver ]; then
             systemctl is-active --quiet alchemy-dns-cache.service || stop_pre resolver_unavailable
@@ -814,6 +825,9 @@ jobs:
           require_disk_floor "$maintenance_backup_root" || stop_pre backup_disk_floor_not_met
           verify_v3_runtime_storage_roots "$old_env" || stop_pre v3_storage_roots_unverified
           verify_v3_runtime_storage_roots "$candidate_release/src_skeleton/.env" || stop_pre candidate_v3_storage_roots_unverified
+          # Never reuse an application index or a prior deployment's scan.
+          v3_scan_dir="$(mktemp -d /run/alchemy-v3-scan.XXXXXXXX)" || stop_pre v3_scan_workspace_unavailable
+          trap 'rm -f -- "$v3_scan_dir/.v3-terminal-revisions-v1" && rmdir -- "$v3_scan_dir" || true' EXIT
           inspect_active_work || stop_pre active_or_unknown_work_requires_drain
           systemctl is-active --quiet alchemy-v3-storage-maintenance.service && stop_pre storage_maintenance_service_active
           maintenance_timer_was_active=0
@@ -884,6 +898,7 @@ jobs:
           inspect_active_work || stop_pre active_or_unknown_work_requires_drain
           verify_origin --installed "$nginx_config_backup" || stop_pre tw1_origin_changed_before_maintenance
           maintenance_active=1
+          gate_started=$SECONDS
           install -m 644 "$candidate_release/alchemy-media-agent.nginx.conf" "$nginx_config" || stop_pre candidate_nginx_install_failed
           touch "$maintenance_flag"
           chmod 644 "$maintenance_flag"
@@ -1013,6 +1028,7 @@ jobs:
           rm -f "$maintenance_flag" || fail_post public_gate_open_failed
           systemctl reload nginx || fail_public_open nginx_reload_after_gate_open_failed
           maintenance_active=0
+          printf 'GUARDED_ACTIVATE_MAINTENANCE_SECONDS=%s\n' "$((SECONDS - gate_started))"
           wait_for_200 "$public_base_url/api/v2/health" || fail_public_open v2_public_health_failed
           desktop_status="$(curl -ksS --connect-timeout 10 --max-time 20 -o /dev/null -w '%{http_code}' "$public_base_url/creative-agent-v3?workspace=professional" || true)"
           route_ok "$desktop_status" || fail_public_open desktop_route_unhealthy

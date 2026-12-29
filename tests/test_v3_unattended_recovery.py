@@ -6,6 +6,7 @@ import hashlib
 from io import BytesIO
 import json
 from pathlib import Path
+import sys
 from types import SimpleNamespace
 
 import httpx
@@ -24,6 +25,76 @@ from alchemy_creative_agent_3_0.tests.ecommerce_test_support import (
 from alchemy_creative_agent_3_0.tests.test_v3_general_canvas_authority import LAKE_PAIR
 from render_bridge_primary import PrimaryTransport
 from render_bridge_primary.http import BridgeClient, BridgeError
+
+
+def test_restart_index_never_filters_nonterminal_or_changes_full_history(tmp_path, monkeypatch):
+    from alchemy_creative_agent_3_0.app.product_api.service import (
+        ProductJobRecord, ProductJobStatusValue, CreateCreativeJobRequest,
+    )
+
+    store = PersistentProductJobStore(tmp_path / "v3_jobs")
+    for status in ProductJobStatusValue:
+        store.save(ProductJobRecord(
+            request=CreateCreativeJobRequest(user_input="offline"),
+            status=status, job_id_value=f"job_{status.value}",
+        ))
+    expected = {"planned", "generating", "finalizing"}
+    assert {r.status.value for r in store.iter_recovery_records()} == expected
+    other = PersistentProductJobStore(store.storage_root)
+    assert {r.status.value for r in other.iter_recovery_records()} == expected
+    assert {r.status for r in other.iter_all_records()} == set(ProductJobStatusValue)
+    # Even a formerly terminal job can have a later authoritative revision.
+    record = store.get("job_generated")
+    record.status = ProductJobStatusValue.FINALIZING
+    store.save(record)
+    assert "job_generated" in {r.job_id for r in other.iter_recovery_records()}
+    assert other.get("job_selected").status == ProductJobStatusValue.SELECTED
+    # The actual startup hook must not fall back to bulk loading history.
+    monkeypatch.setattr(main.v3_route_handlers.service, "job_store", other)
+    monkeypatch.setattr(other, "iter_all_records", lambda: pytest.fail("full history read"))
+    assert main._recover_v3_interrupted_background_generations() == 0
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="Linux release to runtime handoff")
+def test_startup_uses_verified_seed_only_for_unchanged_terminal_versions(tmp_path, monkeypatch):
+    from alchemy_creative_agent_3_0.app import terminal_jobs
+    from alchemy_creative_agent_3_0.app.product_api.service import (
+        ProductJobRecord, ProductJobStatusValue, CreateCreativeJobRequest,
+    )
+    from scripts.vps_cutover_guard import _TerminalScan
+
+    store = PersistentProductJobStore(tmp_path / "v3_jobs")
+    private = tmp_path / "release"
+    private.mkdir(mode=0o700)
+    record = ProductJobRecord(
+        request=CreateCreativeJobRequest(user_input="offline"),
+        status=ProductJobStatusValue.SELECTED, job_id_value="job_selected",
+    )
+    store.save(record)
+    path = store.storage_root / "job_selected.json"
+    scan = _TerminalScan(private, store.storage_root)
+    assert not scan.already_terminal(path)
+    scan.remember(path, "selected")
+    assert scan.finish(idle=True, seed=True)["startup_seeded"]
+    reads = []
+    read = store._read_payload
+    monkeypatch.setattr(store, "_read_payload", lambda p: reads.append(p.name) or read(p))
+    assert list(store.iter_recovery_records()) == []
+    assert reads == []
+    index = store.storage_root / terminal_jobs.INDEX
+    index.write_bytes(index.read_bytes()[:-1])
+    assert list(store.iter_recovery_records()) == []
+    assert reads == [path.name]
+    assert list(store.iter_recovery_records()) == []
+    assert reads == [path.name]
+    record.status = ProductJobStatusValue.GENERATING
+    store.save(record)
+    assert [r.job_id for r in store.iter_recovery_records()] == ["job_selected"]
+    assert reads == [path.name, path.name]
+    # A read-only cache, missing index, or reboot cannot suppress a live job.
+    index.unlink(missing_ok=True)
+    monkeypatch.setattr(terminal_jobs, "write", lambda *_args: False)
+    assert [r.job_id for r in store.iter_recovery_records()] == ["job_selected"]
 
 
 class WorkerStopped(BaseException):
