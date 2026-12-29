@@ -290,12 +290,19 @@ def test_workbench_v3_http_replays_the_original_operation_after_terminal(native,
     opened = native.client.post(path, headers=upper_owner, json=request)
     assert opened.status_code == 200
     operation = opened.json()["metadata"]["current_operation"]["operation_id"]
+    from alchemy_creative_agent_3_0.app.project_mode.service import _DOC277_PRIVATE_PLANNING_NAMESPACE
+    private = handlers.project_service.project_store.list_private_records(project_id, _DOC277_PRIVATE_PLANNING_NAMESPACE)
+    assert private[0]["submission_keyed"] is True and "submission_keyed" not in opened.text
     assert native.client.post(path, headers=owner, json=request).json()["metadata"]["current_operation"]["operation_id"] == operation
     handlers.project_service.fail_project_planning_operation(project_id, operation, failure_code="test_failure")
     terminal = native.client.post(path, headers=owner, json=request)
     assert terminal.json()["metadata"]["current_operation"]["terminal"] is True
     assert len(scheduled) == 1
     assert native.client.get(f"{base}/{project_id}/planning-operations/{operation}", headers=owner).json()["terminal"] is True
+    unkeyed = native.client.post(path, headers=headers(key), json=request)
+    assert unkeyed.status_code == 200 and "submission_keyed" not in unkeyed.text
+    private = handlers.project_service.project_store.list_private_records(project_id, _DOC277_PRIVATE_PLANNING_NAMESPACE)
+    assert private[-1]["submission_keyed"] is False
 
 
 def test_v3_legacy_sync_planning_does_not_parse_unused_idempotency_header(native, monkeypatch):
@@ -723,7 +730,9 @@ def test_v3_only_reads_private_handoff_intent_for_planned_status(native, monkeyp
     admitted = []
     service = native.main.v3_route_handlers.service
     intent = {"quality_mode": "standard", "metadata": {"require_real_images": True}}
-    record = SimpleNamespace(status="planned", request=SimpleNamespace(metadata={"_v3_auto_generation_intent": intent}))
+    record = SimpleNamespace(job_id="job-follow", status="planned", request=SimpleNamespace(
+        metadata={"_v3_auto_generation_intent": intent, "project_id": "project-1"}))
+    monkeypatch.setattr(native.main.v3_route_handlers.project_service, "project_lists_job", lambda *_: True)
     monkeypatch.setattr(service.job_store, "get", lambda job_id: reads.append(job_id) or record)
     monkeypatch.setattr(native.main, "_start_v3_project_generation_background", lambda *args: admitted.append(args) or True)
     monkeypatch.setattr(native.main.v3_route_handlers, "get_job", lambda job_id: {"job_id": job_id, "status": "generating"})

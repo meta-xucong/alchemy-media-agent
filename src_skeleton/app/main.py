@@ -836,7 +836,9 @@ def _recover_v3_planned_auto_generation(project_id: str, status: dict) -> dict:
         if saved is None or getattr(saved.status, "value", saved.status) != "planned":
             return status
         private = saved.request.metadata or {}
-        if private.get("project_id") and private["project_id"] != project_id:
+        owner = private.get("veyra_user_id")
+        if (not V3ProductApiService.matches_project_job(saved, project_id, job_id, owner)
+                or not v3_route_handlers.project_service.project_lists_job(project_id, job_id, owner)):
             return status
         intent = _v3_auto_generation_payload_from_status({"status": "planned", "metadata": private})
         if intent is None:
@@ -1694,6 +1696,8 @@ def _start_v3_project_generation_background(
 ) -> bool:
     key = f"{project_id}:{job_id}"
     metadata = dict((payload or {}).get("metadata") or {})
+    if not v3_route_handlers.project_service.project_lists_job(project_id, job_id, metadata.get("veyra_user_id")):
+        return False
     owner_id = str(metadata.get("veyra_user_id") or "").strip() or "__anonymous__"
     background_attempt_id = uuid4().hex
     worker_payload, continuation = _v3_background_generation_payload_and_continuation(
@@ -1824,6 +1828,12 @@ def _recover_v3_interrupted_background_generations() -> int:
                 continue
             if (admitted or paid_single) and prior_runtime_id:
                 try:
+                    # interrupted_batch_payload can persist a state transition. Validate
+                    # membership before that write, independently for each restart candidate.
+                    owner = metadata.get("veyra_user_id")
+                    if (not V3ProductApiService.matches_project_job(record, project_id, record.job_id, owner)
+                            or not v3_route_handlers.project_service.project_lists_job(project_id, record.job_id, owner)):
+                        continue
                     if v3_route_handlers.service._billing_owns_finalization(record):
                         from app.services.image_recovery import tasks
 
@@ -2118,10 +2128,13 @@ def v3_project_submission(key: str, request: Request, authorization: str = Heade
 
 @app.get("/api/v3/creative-agent/projects/{project_id}/job-submissions/{key}")
 def v3_job_submission(project_id: str, key: str, request: Request, authorization: str = Header(default="")):
-    _require_submission_project(project_id, _veyra_user_id_from_request(request, authorization))
+    owner = _veyra_user_id_from_request(request, authorization)
+    _require_submission_project(project_id, owner)
     receipt = _run_v3_handler(
         v3_route_handlers.project_service.lookup_project_job_submission, project_id, _workbench_submission_id(key),
     )
+    if receipt.get("job_id") and not v3_route_handlers.project_service.has_project_job(project_id, receipt["job_id"], owner):
+        raise HTTPException(404, detail={"code": "v3_resource_not_found"})
     return _submission_receipt(**receipt)
 
 
@@ -2167,7 +2180,7 @@ def _read_full_v3_project(project_id: str, user_id: int | None, view: str):
     project = response.get("project") if isinstance(response, dict) else None
     job_ids = project.get("job_ids") if isinstance(project, dict) else None
     job_id = str(job_ids[-1] or "").strip() if isinstance(job_ids, list) and job_ids else ""
-    if job_id:
+    if job_id and v3_route_handlers.project_service.has_project_job(project_id, job_id, user_id):
         status = _run_v3_handler(v3_route_handlers.get_job, job_id)
         # A cross-account admin inspection remains read-only: do not let
         # opening another account's project trigger background generation.
@@ -2691,7 +2704,7 @@ async def v3_generate_project_job_endpoint(
     background_tasks: BackgroundTasks,
     authorization: str = Header(default=""),
 ):
-    user_id = _require_v3_project_visible(request, project_id, authorization)
+    user_id = await _require_v3_project_job(request, project_id, job_id, authorization)
     payload = await _v3_json_payload(request)
     check_v3_request(payload)
     _require_v3_uploaded_assets_visible(request, payload.get("uploaded_asset_ids"), authorization)
@@ -2706,7 +2719,7 @@ async def v3_generate_project_job_endpoint(
 
 @app.post("/api/v3/creative-agent/projects/{project_id}/jobs/{job_id}/select")
 async def v3_select_project_job_endpoint(project_id: str, job_id: str, request: Request, authorization: str = Header(default="")):
-    _require_v3_project_visible(request, project_id, authorization)
+    await _require_v3_project_job(request, project_id, job_id, authorization)
     payload = await _v3_json_payload(request)
     return _run_v3_handler(v3_route_handlers.post_project_job_select, project_id, job_id, payload)
 
@@ -3962,6 +3975,13 @@ def _require_v3_uploaded_assets_visible(
 
 def _public_uploaded_asset_record(record) -> dict:
     return public_uploaded_asset_record(record)
+
+
+async def _require_v3_project_job(request: Request, project_id: str, job_id: str, authorization: str) -> int | None:
+    owner = _veyra_user_id_from_request(request, authorization)
+    if not await run_in_threadpool(v3_route_handlers.project_service.has_project_job, project_id, job_id, owner):
+        raise HTTPException(404, detail={"code": "v3_resource_not_found", "message": "V3 resource not found."})
+    return owner
 
 
 def _v3_project_owner_id(project_id: str) -> int | None:

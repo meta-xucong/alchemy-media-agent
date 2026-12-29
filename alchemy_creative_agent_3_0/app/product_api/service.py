@@ -3581,20 +3581,37 @@ class V3ProductApiService:
             and len(record.planning_result.generation_plans) > 1
         )
 
+    @staticmethod
+    def matches_project_job(record: ProductJobRecord | None, project_id: str, job_id: str, owner: int | None) -> bool:
+        """Use the private receipt, never a public status read (which can advance a job)."""
+        if not project_id or not job_id or record is None or record.job_id != job_id:
+            return False
+        metadata = record.request.metadata or {}
+        principal = metadata.get("veyra_user_id")
+        # Only standalone projects with no account on either side may be anonymous.
+        if owner is not None and (type(owner) is not int or owner <= 0):
+            return False
+        if metadata.get("project_id") != project_id or type(principal) is not type(owner) or principal != owner:
+            return False
+        bill = getattr(record, "account_image_billing", None)
+        if bill is None:
+            return True
+        billed = bill.get("user_id") if isinstance(bill, dict) else getattr(bill, "user_id", None)
+        return type(billed) is int and billed == owner
+
     def admit_background_batch(self, project_id: str, job_id: str, payload: dict) -> bool:
         """Reject terminal planning receipts and freeze accepted batch options before enqueue."""
         record = self.job_store.get(job_id)
-        if record is None or self._blocked_planning_reentry_requires_explicit_resume(record):
+        owner = (payload.get("metadata") or {}).get("veyra_user_id")
+        if not self.matches_project_job(record, project_id, job_id, owner):
             return False
-        if (record.status == ProductJobStatusValue.PLANNED and record.generation_result is None
-                and record.request.metadata.get("project_id") == project_id
-                and record.request.metadata.get("veyra_user_id") == (payload.get("metadata") or {}).get("veyra_user_id")):
+        if self._blocked_planning_reentry_requires_explicit_resume(record):
+            return False
+        if record.status == ProductJobStatusValue.PLANNED and record.generation_result is None:
             _check_render_size(record.request.metadata, (payload.get("image_options") or {}).get("size"))
         if (record.status != ProductJobStatusValue.PLANNED or record.generation_result is not None
                 or not self._is_primary_project_batch(record, project_id)):
             return True
-        if record.request.metadata.get("veyra_user_id") != payload["metadata"].get("veyra_user_id"):
-            raise ValueError("background_generation_owner_mismatch")
         if record.background_generation_request is None:
             record.background_generation_request = payload
             self.job_store.save(record)
@@ -3612,7 +3629,8 @@ class V3ProductApiService:
                                                  ProductJobStatusValue.FINALIZING}
                 or finalizing != (record.generation_result is not None) or self._billing_owns_finalization(record)
                 or not self._is_primary_project_batch(record, project_id)
-                or record.request.metadata.get("veyra_user_id") != payload["metadata"].get("veyra_user_id")
+                or not self.matches_project_job(record, project_id, record.job_id,
+                                                (payload.get("metadata") or {}).get("veyra_user_id"))
                 or not resumable_project_batch(record, self.output_store)):
             return None
         if record.status != ProductJobStatusValue.PLANNED:

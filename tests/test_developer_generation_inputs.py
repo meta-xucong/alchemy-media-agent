@@ -140,14 +140,15 @@ def test_v3_background_rejects_size_conflict_before_saving_or_queuing(monkeypatc
     from app import main
     from alchemy_creative_agent_3_0.app.product_api.service import V3ProductApiService, ProductJobStatusValue
     metadata = {"requested_image_size":"1152x1536", "project_id":"project1","veyra_user_id":101}
-    record = SimpleNamespace(request=SimpleNamespace(metadata=metadata), status=ProductJobStatusValue.PLANNED,
+    record = SimpleNamespace(job_id="job1", request=SimpleNamespace(metadata=metadata), status=ProductJobStatusValue.PLANNED,
                              generation_result=None, background_generation_request=None)
     def forbidden(*args, **kwargs):
         pytest.fail("Conflict leaked to storage or background executor")
     service = V3ProductApiService()
     monkeypatch.setattr(service, "job_store", SimpleNamespace(get=lambda _:record, save=forbidden))
     monkeypatch.setattr(service, "_blocked_planning_reentry_requires_explicit_resume", lambda *_:False)
-    monkeypatch.setattr(main, "v3_route_handlers", SimpleNamespace(service=service))
+    monkeypatch.setattr(main, "v3_route_handlers", SimpleNamespace(
+        service=service, project_service=SimpleNamespace(project_lists_job=lambda *_: True)))
     monkeypatch.setattr(main, "_v3_generation_executor", SimpleNamespace(submit=forbidden))
     monkeypatch.setattr(main, "_v3_background_generation_timeout_plan", lambda *_:(60, "test"))
     with pytest.raises(HTTPException) as error:

@@ -4162,6 +4162,18 @@ class V3ProjectModeService:
     def _planning_operation_id(project_id: str, key: str) -> str:
         return stable_id("doc277_project_planning", project_id, key)
 
+    def project_lists_job(self, project_id: str, job_id: str, owner: int | None) -> bool:
+        project = self.project_store.get_project(project_id)
+        if project is None or project.project_id != project_id or job_id not in project.job_ids:
+            return False
+        principal = (project.metadata or {}).get("veyra_user_id")
+        return type(principal) is type(owner) and principal == owner
+
+    def has_project_job(self, project_id: str, job_id: str, owner: int | None) -> bool:
+        return self.project_lists_job(project_id, job_id, owner) and V3ProductApiService.matches_project_job(
+            self.product_service.get_job_record(job_id), project_id, job_id, owner,
+        )
+
     def verify_project_job_receipt(
         self, project_id: str, job_id: str | None, owner: int, key: str | None, operation_id: str | None,
     ) -> tuple[str, str] | None:
@@ -4180,9 +4192,18 @@ class V3ProjectModeService:
         if type(principal) is not int or principal != owner:
             return None
         records = self.project_store.list_private_records(project_id, _DOC277_PRIVATE_PLANNING_NAMESPACE)
-        kinds = [r.get("record_kind") for r in records
-                 if r.get("project_id") == project_id and r.get("operation_id") == expected]
-        if kinds != ["opened", "completed"]:
+        matches = [r for r in records if r.get("project_id") == project_id and r.get("operation_id") == expected]
+        if [r.get("record_kind") for r in matches] != ["opened", "completed"]:
+            return None
+        # A missing legacy marker is unknown. It can still be proved with the
+        # original key but must never be downgraded to history-only evidence.
+        if key is None:
+            if matches[0].get("submission_keyed") is not False or any(
+                row.get("record_kind") == "completed" and row.get("job_id") == job_id
+                and row.get("operation_id") != expected for row in records
+            ):
+                return None
+        elif matches[0].get("submission_keyed", True) is not True:
             return None
         # Reuse the authoritative binding and identity digest checks.
         op = self.get_project_planning_operation(project_id, expected)
@@ -4192,18 +4213,8 @@ class V3ProjectModeService:
             return None
         job_id = assigned
         record = self.product_service.get_job_record(job_id)
-        if not record or record.job_id != job_id:
+        if not V3ProductApiService.matches_project_job(record, project_id, job_id, owner):
             return None
-        metadata = record.request.metadata or {}
-        if metadata.get("project_id") != project_id or type(metadata.get("veyra_user_id")) is not int:
-            return None
-        if metadata["veyra_user_id"] != owner:
-            return None
-        bill = record.account_image_billing
-        if bill:
-            billed = bill.get("user_id") if isinstance(bill, dict) else bill.user_id
-            if type(billed) is not int or billed != owner:
-                return None
         return expected, job_id
 
     def lookup_project_job_submission(self, project_id: str, key: str) -> dict[str, str]:
@@ -4282,14 +4293,12 @@ class V3ProjectModeService:
                 "pending": True,
                 "next_actions": [],
             }
+            identity = {"project_id": project.project_id, "operation_id": operation_id,
+                        "record_kind": "opened", "submission_keyed": bool(submission_id)}
             opening = {
                 "schema_version": "doc277_project_planning_operation_v1",
-                "record_kind": "opened",
-                "identity_digest": self._doc277_digest(
-                    {"project_id": project.project_id, "operation_id": operation_id, "record_kind": "opened"}
-                ),
-                "project_id": project.project_id,
-                "operation_id": operation_id,
+                **identity,
+                "identity_digest": self._doc277_digest(identity),
                 "template_id": template_manifest.template_id,
                 "request_digest": request_digest,
                 "render_digest": render_digest,
@@ -4419,6 +4428,10 @@ class V3ProjectModeService:
             "operation_id": clean_operation_id,
             "record_kind": "opened",
         }
+        if isinstance(opened, dict) and "submission_keyed" in opened:
+            if type(opened["submission_keyed"]) is not bool:
+                raise KeyError("doc277_planning_operation_not_found")
+            expected_open_identity["submission_keyed"] = opened["submission_keyed"]
         if (
             not isinstance(opened, dict)
             or opened.get("identity_digest") != self._doc277_digest(expected_open_identity)

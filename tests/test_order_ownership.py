@@ -162,6 +162,7 @@ def test_v3_only_exact_completed_operation_not_latest(history, monkeypatch):
     assert h.client.get(legacy.split("&")[0],headers=proof).status_code == 404
     assert h.client.get(legacy+"&task_id=",headers=proof).status_code >= 400
     assert h.client.get(path+"&proof=history",headers=a).status_code >= 400
+    assert h.client.get(path+"&operation_id="+op+"&proof=history",headers=a).status_code == 404
     assert h.client.get(path+"&operation_id=op_other",headers=proof).status_code == 404
     assert h.client.get(path.replace(job,"job_latest"),headers=proof).status_code == 404
     assert h.client.get(path,headers={**auth(h,"v3",202),KEY:K}).status_code == 404
@@ -173,3 +174,76 @@ def test_v3_only_exact_completed_operation_not_latest(history, monkeypatch):
     meta["veyra_user_id"]=101
     rows.append(rows[1])
     assert h.client.get(path,headers=proof).status_code == 404
+
+
+def test_v3_history_needs_positive_unkeyed_evidence_and_unique_completion(history, monkeypatch):
+    service = history.main.v3_route_handlers.project_service
+    pid, job = "project_old", "job_original"
+    op = service._planning_operation_id(pid, K)
+    project = Obj(project_id=pid, job_ids=[job], metadata={"veyra_user_id": 101})
+    record = Obj(job_id=job, request=Obj(metadata=dict(project.metadata, project_id=pid)))
+    monkeypatch.setattr(service.project_store, "get_project", lambda _: project)
+    monkeypatch.setattr(service.product_service, "get_job_record", lambda _: record)
+    def receipt(kind, **extra):
+        row = dict(project_id=pid, operation_id=op, record_kind=kind, **extra)
+        return dict(row, identity_digest=service._doc277_digest(row))
+    rows = [receipt("opened"), receipt("completed", job_id=job)]
+    monkeypatch.setattr(service.project_store, "list_private_records", lambda *args: rows)
+    path = f"/api/v3/creative-agent/order-ownership?parent_id={pid}&task_id={job}&operation_id={op}"
+    a = auth(history, "v3")
+    def check(keyed=False):
+        return history.client.get(path if keyed else path+"&proof=history",
+                                  headers={**a, KEY: K} if keyed else a).status_code
+    assert check() == 404 and check(True) == 200
+    rows[0] = receipt("opened", submission_keyed=True)
+    assert check() == 404 and check(True) == 200
+    rows[0]["submission_keyed"] = False  # altered provenance must invalidate the receipt
+    assert check() == 404
+    rows[0] = receipt("opened", submission_keyed=False)
+    assert check() == 200 and check(True) == 404
+    rows.append(dict(rows[1], operation_id="another"))
+    assert check() == 404
+
+
+@pytest.mark.parametrize("action,body", [("generate", {}), ("generate", {"sync_wait": True}), ("select", {})])
+def test_v3_rejects_wrong_job_before_status_enqueue_or_selection(history, monkeypatch, action, body):
+    main = history.main
+    handlers = main.v3_route_handlers
+    service = handlers.project_service
+    pid, jid = "project_one", "job_one"
+    project = Obj(project_id=pid, job_ids=[jid], metadata={"veyra_user_id": 101})
+    meta = dict(project.metadata, project_id=pid)
+    record = Obj(job_id=jid, request=Obj(metadata=meta), account_image_billing={"user_id": 101})
+    monkeypatch.setattr(service.project_store, "get_project", lambda _: project)
+    monkeypatch.setattr(service.product_service, "get_job_record", lambda _: record)
+    calls = []
+    monkeypatch.setattr(main, "_start_v3_project_generation_background", lambda *args: calls.append("queue") or True)
+    for name in ("get_job", "post_project_job_generate", "post_project_job_select"):
+        monkeypatch.setattr(handlers, name, lambda *args, n=name: calls.append(n) or {"status": "planned"})
+    url = f"/api/v3/creative-agent/projects/{pid}/jobs/{jid}/{action}"
+    a = auth(history, "v3")
+    for target, field, invalid in [
+        (vars(project), "job_ids", []), (vars(project), "project_id", "other"),
+        (vars(record), "job_id", "job_other"), (meta, "project_id", "other"),
+        (meta, "veyra_user_id", 202), (meta, "veyra_user_id", None),
+        (record.account_image_billing, "user_id", 202),
+    ]:
+        with monkeypatch.context() as patch:
+            patch.setitem(target, field, invalid)
+            result = history.client.post(url, headers=a, json=body)
+            assert (result.status_code, calls) == (404, []), (field, result.text)
+    assert history.client.post(url, headers=a, json=body).status_code == 200
+    assert calls == (["post_project_job_select"] if action == "select" else
+                     ["post_project_job_generate"] if body else ["queue", "get_job"])
+
+
+def test_v3_worker_admission_checks_single_and_terminal_jobs(history, monkeypatch):
+    service = history.main.v3_route_handlers.service
+    meta = dict(project_id="project_one", veyra_user_id=101)
+    record = Obj(job_id="job_one", request=Obj(metadata=meta), status="generated", generation_result=object())
+    monkeypatch.setattr(service.job_store, "get", lambda _: record)
+    monkeypatch.setattr(service.job_store, "save", lambda *_: pytest.fail("unexpected write"))
+    monkeypatch.setattr(service, "_blocked_planning_reentry_requires_explicit_resume", lambda _: False)
+    for pid, job, uid in [("other", "job_one", 101), ("project_one", "other", 101),
+                          ("project_one", "job_one", 202), ("project_one", "job_one", None)]:
+        assert not service.admit_background_batch(pid, job, {"metadata": {"veyra_user_id": uid}})
