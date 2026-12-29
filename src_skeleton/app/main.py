@@ -4145,10 +4145,8 @@ def v1_image_submission(session_id: str, key: str, request: Request, authorizati
     owner = _veyra_user_id_from_request(request, authorization)
     session = _require_submission_session(session_id, owner)
     # V1 image jobs keep the exact body key, including legacy non-UUID keys.
-    job = repository.get_job_by_idempotency_key(key, session_id=session_id, owner_id=owner)
-    if (job is None or job.idempotency_key != key
-            or not belongs_to_session(job, session, owner, "v1")
-            or repository.jobs.unique_session_job_id(session_id, key) != job.id):
+    job = ownership.v1_receipt(repository, owner, session, key)
+    if job is None:
         raise HTTPException(404, detail={"code": "image_submission_not_found"})
     return _submission_receipt(session_id=session_id, job_id=job.id)
 

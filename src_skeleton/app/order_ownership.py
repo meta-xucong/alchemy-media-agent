@@ -65,11 +65,22 @@ def _image(repo, owner, sid, jid, product):
     return job
 
 
+def v1_receipt(repo, owner, session, key):
+    if not key or not session or session.veyra_user_id != owner:
+        return None
+    job = repo.jobs.unique_session_job(session.id, key)
+    if job and job.idempotency_key == key and belongs_to_session(job, session, owner, "v1"):
+        return job
+    return None
+
+
 def verify_v1(repo, owner, sid, jid, key):
-    job = _image(repo, owner, sid, jid, "v1")
-    if not job or job.idempotency_key != key:
-        return False
-    return key is None or repo.jobs.unique_session_job_id(sid, key) == jid
+    if key is None:
+        job = _image(repo, owner, sid, jid, "v1")
+        return bool(job and job.idempotency_key is None)
+    session = repo.get_session(sid)
+    job = v1_receipt(repo, owner, session, key) if session and session.id == sid else None
+    return bool(job and job.id == jid)
 
 
 def verify_lab(repo, store, owner, sid, key):

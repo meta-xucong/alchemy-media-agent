@@ -57,6 +57,32 @@ def test_v1_rotation_and_ambiguous_keys(history):
     assert h.client.get(URL, headers={**b, **proof}).status_code == 404
 
 
+@pytest.mark.parametrize("key", [K, " 旧订单/42 #? "])
+def test_v1_receipts_never_pick_a_latest_job(history, monkeypatch, key):
+    h = history
+    h.add("ses_A", "job_A", key)
+    h.add("ses_other", "job_other", key)
+    token = auth(h, "v1")
+    encoded = base64.urlsafe_b64encode(key.encode()).decode().rstrip("=")
+    path = "/v1/sessions/ses_A/image-submissions"
+    reads = [(path, {**token, "X-Alchemy-Image-Key": encoded})]
+    if key == K:
+        reads.append((path + "/" + key, token))
+    monkeypatch.setattr(h.main.repository, "get_job_by_idempotency_key",
+                        lambda *a, **kw: pytest.fail("read-only receipt used latest-job lookup"))
+    for ambiguous in (False, True):
+        if ambiguous:
+            h.add("ses_A", "job_duplicate", key)
+        for endpoint, hdr in reads:
+            result = h.client.get(endpoint, headers=hdr)
+            assert result.status_code == (404 if ambiguous else 200)
+            if ambiguous:
+                assert "job_A" not in result.text and "job_duplicate" not in result.text
+            else:
+                assert result.json()["job_id"] == "job_A"
+        assert h.client.get(URL, headers={**token, KEY: encoded}).status_code == (404 if ambiguous else 200)
+
+
 def test_unkeyed_v1_requires_owned_session_and_explicit_history(history):
     h = history
     key = auth(h,"v1")
