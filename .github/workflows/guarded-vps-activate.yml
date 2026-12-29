@@ -584,12 +584,16 @@ jobs:
             docker inspect "$v1_container" --format '{{.State.Running}}'
           }
 
+          verify_origin() {
+            python3 -IB "$candidate_release/ops/vps-release/public-https/tw1/origin.py" "$candidate_release" "$@"
+          }
+
           keep_closed() {
             local reason="$1"
             local gate_confirmed=0 writers_stopped=1 unit nginx_state v1_running
             touch "$maintenance_flag" || gate_confirmed=0
             chmod 644 "$maintenance_flag" || gate_confirmed=0
-            if [ -f "$candidate_release/alchemy-media-agent.nginx.conf" ]; then
+            if verify_origin; then
               install -m 644 "$candidate_release/alchemy-media-agent.nginx.conf" "$nginx_config" || gate_confirmed=0
             elif [ -n "$nginx_config_backup" ] && [ -f "$nginx_config_backup" ]; then
               install -m 644 "$nginx_config_backup" "$nginx_config" || gate_confirmed=0
@@ -661,6 +665,7 @@ jobs:
                   echo GUARDED_ACTIVATE_ABORT_WARNING=old_maintenance_timer_restore_failed >&2
               fi
               if install -m 644 "$nginx_config_backup" "$nginx_config" \
+                && verify_origin --installed "$nginx_config_backup" \
                 && nginx -t && rm -f "$maintenance_flag" && systemctl reload nginx \
                 && wait_for_200 "$public_base_url/api/v2/health"; then
                 printf 'GUARDED_ACTIVATE_ADMISSION_RESTORED=1|reason=%s\n' "$reason"
@@ -714,6 +719,7 @@ jobs:
             fi
             [ -n "$nginx_config_backup" ] && [ -f "$nginx_config_backup" ] || { keep_closed old_nginx_backup_missing; exit 1; }
             install -m 644 "$nginx_config_backup" "$nginx_config" || { keep_closed old_nginx_restore_failed; exit 1; }
+            verify_origin --installed "$nginx_config_backup" || { keep_closed old_tw1_policy_invalid; exit 1; }
             nginx -t >/dev/null 2>&1 && systemctl reload nginx || { keep_closed old_nginx_reload_failed; exit 1; }
             rm -f "$maintenance_flag" || { keep_closed stale_maintenance_flag_remove_failed; exit 1; }
             nginx -t >/dev/null 2>&1 && systemctl reload nginx || { keep_closed old_public_open_reload_failed; exit 1; }
@@ -747,6 +753,7 @@ jobs:
           [ "$(git -C "$candidate_release" rev-parse HEAD)" = "$expected_sha" ] || stop_pre candidate_head_mismatch
           verify_release_source_tree "$old_release" || stop_pre active_release_source_tree_changed
           verify_release_source_tree "$candidate_release" || stop_pre candidate_release_source_tree_changed
+          verify_origin || stop_pre tw1_origin_policy_invalid
           if [ -d /etc/alchemy/resolver ]; then
             systemctl is-active --quiet alchemy-dns-cache.service || stop_pre resolver_unavailable
             systemctl is-active --quiet alchemy-dns-routes.timer || stop_pre resolver_timer_unavailable
@@ -875,10 +882,12 @@ jobs:
             || stop_pre nginx_worker_inventory_unavailable
           [ -n "$previous_nginx_workers" ] || stop_pre nginx_worker_inventory_unavailable
           inspect_active_work || stop_pre active_or_unknown_work_requires_drain
+          verify_origin --installed "$nginx_config_backup" || stop_pre tw1_origin_changed_before_maintenance
           maintenance_active=1
           install -m 644 "$candidate_release/alchemy-media-agent.nginx.conf" "$nginx_config" || stop_pre candidate_nginx_install_failed
           touch "$maintenance_flag"
           chmod 644 "$maintenance_flag"
+          verify_origin --installed "$candidate_release/alchemy-media-agent.nginx.conf" || stop_pre tw1_origin_install_invalid
           nginx -t || stop_pre maintenance_nginx_config_invalid
           systemctl reload nginx || stop_pre maintenance_nginx_reload_failed
           wait_for_maintenance_gate || stop_pre public_maintenance_gate_not_active
@@ -1000,6 +1009,7 @@ jobs:
           [[ "$api_pid" =~ ^[1-9][0-9]*$ ]] || fail_post candidate_v2_api_pid_unavailable_after_admission
           python3 "$candidate_release/scripts/vps_cutover_guard.py" verify-v2-api-no-background-writers \
             --pid "$api_pid" || fail_post candidate_v2_api_background_writer_enabled_after_admission
+          verify_origin --installed "$candidate_release/alchemy-media-agent.nginx.conf" || fail_post tw1_origin_changed_before_admission
           rm -f "$maintenance_flag" || fail_post public_gate_open_failed
           systemctl reload nginx || fail_public_open nginx_reload_after_gate_open_failed
           maintenance_active=0

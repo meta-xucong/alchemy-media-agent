@@ -495,6 +495,12 @@ configure_nginx_if_present() {
   if ! command -v nginx >/dev/null 2>&1; then
     return
   fi
+  # --local must not replace a working development vhost with a production
+  # template whose shared TW1 maps and sibling vhost are absent.
+  if ! run_as_root python3 -IB "${DEPLOY_DIR}/ops/vps-release/public-https/tw1/origin.py" "${DEPLOY_DIR}"; then
+    echo "Keeping local nginx configuration. Shared Alchemy origin policy not verified." >&2
+    return 0
+  fi
   local target_conf="/etc/nginx/conf.d/alchemy-media-agent.conf"
   if [[ -d "/etc/nginx/sites-available" ]]; then
     target_conf="/etc/nginx/sites-available/alchemy-media-agent"

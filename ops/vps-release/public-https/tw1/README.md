@@ -1,6 +1,13 @@
-# TW1 备用入口（未启用）
+# TW1 备用入口与源站发布检查
 
-仅用于已核验的 Alchemy 主域名。仓库发布脚本不安装本目录，不修改 TW1、DNS 或任何客户端设置。部署前先核对运行中的 Nginx、实际源站和 DNS 托管能力，不能直接把整个目录放进自动加载的配置目录。
+仅用于已核验的 Alchemy 主域名。应用发布只更新源站的 Alchemy 站点，检查共享配置，不更改 TW1、RenderBridge、DNS 或本机 MCP 设置。下面的源站配置已经在首轮启用 TW1 时安装。不要把整个目录放进 Nginx 的自动加载目录。
+
+## 源站发布与回滚
+
+- 在 Debian 源站，`/etc/nginx/conf.d/alchemy-tw1-origin.conf` 须与本目录的 `origin-maps.conf` 一致，并在两个 HTTPS 站点前加载。它只在连接来自 TW1 出口且 SNI 为 Alchemy 时启用隔离。保留原有诊断标记和日志格式，避免前一版回滚时缺少变量。
+- 在 `sites-enabled/alchemy-media-agent` 和 `sites-enabled/render-bridge-vps` 对应的 TLS `server` 中，监听声明后、所有路由之前均须有 `if ($tw1_alien) { return 421; }`。两个站点共用 443，仅在主站检查无法拦住选择了另一个虚拟主机的 Host。主站的所有应用代理继承同一组 `proxy_set_header`，不要在单条路由中覆盖。
+- 发布预检通过 Git 读取目标版本的策略和模板。激活在进入维护前、安装后和重新开放前检查 `nginx -T` 实际包含的文件。中止切换和回滚也会检查还原的配置。可在候选目录中只读运行 `python3 -IB ops/vps-release/public-https/tw1/origin.py .`。如提示映射或虚拟主机不符合要求，先由对应站点维护者核对来源地址、加载顺序和隔离规则，切勿直接替换另一个站点。
+- 上线复验时通过两个入口分别请求 `/healthz` 和 `/api/v2/health`，核对证书与 JSON。在 TW1 保持 Alchemy SNI 并改用其他 Host 时应返回 421，正常的 RenderBridge 域名仍走原站点。禁止对生成接口做探活。
 
 ## 数据路径
 
@@ -19,5 +26,7 @@
 - 回滚时先停写和客户端择路，再将单条 A 记录恢复原值。等缓存过期、已有连接排空后，只移除新增的 map 条目与 stream include。不要清除任务或更换幂等键。
 
 ## 离线复验
+
+Linux 在项目根运行 `python3 -B tests/tw1_origin_loopback.py /path/to/nginx`。使用启用 HTTP/2 和 gzip_static 的 Nginx 测试源站配置、七条代理路由、跨域拦截和维护重载。运行 `python -m pytest tests/test_tw1_origin.py` 验证发布与回滚保护。
 
 `python -m pytest tests/test_tw1_health.py` 使用模拟 DNS。Linux 在项目根运行 `python3 -B tests/tw1_stream_loopback.py /path/to/nginx /path/to/ngx_stream_module.so`，静态模块可省略最后一个参数。只启动临时回环服务，使用临时证书并模拟回源拒绝、受理后断线和非 Alchemy 路由。
