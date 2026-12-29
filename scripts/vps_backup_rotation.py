@@ -9,12 +9,12 @@ from datetime import datetime
 from pathlib import Path
 import stat
 import sys
+import tempfile
 
 if __name__ == '__main__':
-    sys.path.insert(0, str(Path(__file__).resolve().parent))
-    import vps_prune_backup_snapshots as guard
-else:
-    from . import vps_prune_backup_snapshots as guard
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from scripts import vps_prune_backup_snapshots as guard
 
 
 LOCK = Path('/run/lock/alchemy-media-agent-release.lock')
@@ -104,7 +104,60 @@ def rotate(root: Path, active: str, previous: str, *, apply: bool) -> dict:
             'bytes': result['freed_snapshot_bytes'], 'keep': keep['name']}
 
 
-def scheduled(*, apply: bool) -> dict:
+def run_cycle(root: Path, *, apply: bool, system_cleanup: bool) -> dict:
+    """The snapshot count cannot tell us whether release cleanup also ran."""
+    snapshots = [p for p in root.iterdir() if p.name.startswith('pr29-')]
+    if apply and not system_cleanup and len(snapshots) < 2:
+        return {'status': 'current', 'delete_count': 0}
+    active = guard.command('git', '-C', str(guard.ACTIVE), 'rev-parse', 'HEAD').strip()
+    previous = guard.command('docker', 'image', 'inspect', '--format',
+                             '{{index .Config.Labels "org.opencontainers.image.revision"}}',
+                             'alchemy-media-agent:rollback-pr29').strip()
+    receipt = root / '.last-system-cleanup-v1'
+
+    def identity(snapshot: Path) -> str:
+        info = snapshot.lstat()
+        return f'{active} {previous} {snapshot.name} {info.st_dev} {info.st_ino} {info.st_ctime_ns}\n'
+
+    if apply and system_cleanup and os.path.lexists(receipt):
+        info = receipt.lstat()
+        if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_uid != root.stat().st_uid
+                or info.st_size > 512 or info.st_dev != root.stat().st_dev):
+            raise guard.SnapshotBlocked('unsafe_cleanup_receipt')
+        if len(snapshots) == 1 and receipt.read_text(encoding='utf-8') == identity(snapshots[0]):
+            return {'status': 'current', 'delete_count': 0}
+
+    report = rotate(root, active, previous, apply=apply)
+    if not system_cleanup:
+        return report
+
+    from scripts import vps_post_release_cleanup as releases
+
+    keep = report['keep']
+    before = identity(root / keep)
+    try:
+        result = releases.cleanup(active, previous, keep, apply=apply)
+    except (releases.CleanupBlocked, releases.runtime_guard.ArchiveBlocked) as exc:
+        raise guard.SnapshotBlocked('system_cleanup_blocked: ' + str(exc)) from exc
+    report['system'] = result
+    if not apply:
+        return report
+    if result['status'] != 'complete' or any(result[k] for k in (
+            'images_preserved', 'releases_preserved', 'caches_preserved')):
+        report['status'] = 'partial'
+        return report
+    if before != identity(root / keep):
+        raise guard.SnapshotBlocked('snapshot_changed_during_system_cleanup')
+    with tempfile.NamedTemporaryFile(mode='w', encoding='utf-8', dir=root, delete=False) as stream:
+        stream.write(before)
+        stream.flush()
+        os.fsync(stream.fileno())
+    os.replace(stream.name, receipt)
+    report['status'] = 'complete'
+    return report
+
+
+def scheduled(*, apply: bool, system_cleanup: bool = False) -> dict:
     import fcntl
     with LOCK.open('rb') as lock:
         try:
@@ -117,25 +170,22 @@ def scheduled(*, apply: bool) -> dict:
         root = guard.ROOT
         if root.resolve() != root or not root.samefile(SOURCE) or root.stat().st_uid != 0 or root.stat().st_mode & 0o022:
             raise guard.SnapshotBlocked('unsafe_backup_root')
-        if apply and sum(p.name.startswith('pr29-') for p in root.iterdir()) < 2:
-            return {'status': 'current', 'delete_count': 0}
-        active = guard.command('git', '-C', str(guard.ACTIVE), 'rev-parse', 'HEAD').strip()
-        previous = guard.command('docker', 'image', 'inspect', '--format',
-                                 '{{index .Config.Labels "org.opencontainers.image.revision"}}',
-                                 'alchemy-media-agent:rollback-pr29').strip()
-        return rotate(root, active, previous, apply=apply)
+        return run_cycle(root, apply=apply, system_cleanup=system_cleanup)
 
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--apply', action='store_true', help='Retire verified older snapshots. Default is read-only.')
+    parser.add_argument('--system-cleanup', action='store_true', help='Also check replaceable releases, images and caches.')
     parser.add_argument('--quiet', action='store_true', help='Only report removals and failures.')
     args = parser.parse_args()
     try:
-        report = scheduled(apply=args.apply)
+        report = scheduled(apply=args.apply, system_cleanup=args.system_cleanup)
     except (guard.SnapshotBlocked, OSError, ValueError, KeyError, TypeError) as exc:
         reason = str(exc) if isinstance(exc, guard.SnapshotBlocked) else type(exc).__name__
         print(json.dumps({'status': 'blocked', 'reason': reason}))
         sys.exit(1)
-    if not args.quiet or report['status'] == 'complete':
+    if not args.quiet or report['status'] in ('complete', 'partial'):
         print(json.dumps(report, sort_keys=True))
+    if report['status'] == 'partial':
+        sys.exit(1)

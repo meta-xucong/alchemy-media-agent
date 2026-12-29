@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path, PurePosixPath
 import shutil
+import stat
 import subprocess
 
 from scripts import vps_archive_inactive_runtime as runtime_guard
@@ -145,10 +146,29 @@ def verify_release(release: Path, revision: str, protected: tuple[Path, Path]) -
             raise CleanupBlocked('worktree_contains_unowned_content')
 
 
+def check_download_cache(root: Path) -> None:
+    """A package cache can be in use or mounted independently of its parent."""
+    if (not root.is_dir() or root.resolve(strict=True) != root
+            or any(Path(mount).is_relative_to(root) for mount in backup_guard.mount_points())):
+        raise CleanupBlocked('unsafe_download_cache')
+    owner = root.stat().st_uid
+    for path in root.rglob('*'):
+        info = path.lstat()
+        # APT normally assigns the partial directory to the _apt sandbox.
+        if stat.S_ISDIR(info.st_mode) and (info.st_uid == owner or path == APT_CACHE / 'partial'):
+            continue
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_uid != owner:
+            raise CleanupBlocked('unexpected_cache_entry')
+    backup_guard.assert_unreferenced([root])
+
+
 def clear_caches() -> tuple[list[str], list[str]]:
     cleared, preserved = [], []
-    if PIP_CACHE.is_dir() and PIP_CACHE.resolve() == PIP_CACHE and PIP_CACHE.stat().st_uid == 0:
+    if os.path.lexists(PIP_CACHE):
         try:
+            if PIP_CACHE.lstat().st_uid != 0:
+                raise CleanupBlocked('unexpected_pip_cache_owner')
+            check_download_cache(PIP_CACHE)
             if command('python3', '-m', 'pip', 'cache', 'dir').strip() != str(PIP_CACHE):
                 raise CleanupBlocked('unexpected_pip_cache')
             command('python3', '-m', 'pip', '--cache-dir', str(PIP_CACHE), 'cache', 'purge')
@@ -156,10 +176,13 @@ def clear_caches() -> tuple[list[str], list[str]]:
             preserved.append(str(PIP_CACHE))
         else:
             cleared.append(str(PIP_CACHE))
-    if APT_CACHE.is_dir() and APT_CACHE.resolve() == APT_CACHE and APT_CACHE.stat().st_uid == 0:
+    if os.path.lexists(APT_CACHE):
         # Let APT acquire its standard lock. A concurrent package operation
         # can refuse cleanup without jeopardizing the already healthy release.
         try:
+            if APT_CACHE.lstat().st_uid != 0:
+                raise CleanupBlocked('unexpected_apt_cache_owner')
+            check_download_cache(APT_CACHE)
             command('apt-get', '-o', 'DPkg::Lock::Timeout=0', '-o', f'Dir::Cache::archives={APT_CACHE}', 'clean')
         except BLOCKED:
             preserved.append(str(APT_CACHE))

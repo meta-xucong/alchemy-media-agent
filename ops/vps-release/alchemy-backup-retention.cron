@@ -1,4 +1,4 @@
 SHELL=/bin/bash
 PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 # Host maintenance only. Never wait for a deployment, stop services, or create a snapshot.
-7,22,37,52 * * * * root set -o pipefail; /usr/bin/ionice -c 3 /usr/bin/nice -n 19 /usr/bin/python3 -IB /usr/local/lib/alchemy/backup-retention/scripts/vps_backup_rotation.py --apply --quiet 2>&1 | /usr/bin/logger -t alchemy-backup-retention
+7,22,37,52 * * * * root set -o pipefail; /usr/bin/ionice -c 3 /usr/bin/nice -n 19 /usr/bin/python3 -IB /usr/local/lib/alchemy/backup-retention/scripts/vps_backup_rotation.py --apply --system-cleanup --quiet 2>&1 | /usr/bin/logger -t alchemy-backup-retention

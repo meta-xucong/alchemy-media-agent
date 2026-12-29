@@ -4,6 +4,7 @@ import os
 import pytest
 
 from scripts import vps_backup_rotation as rotation
+from scripts import vps_post_release_cleanup as release_cleanup
 
 
 active = 'a' * 40
@@ -138,3 +139,92 @@ def test_mount_check_first_and_no_docker_when_current(layout, monkeypatch):
     else:
         assert rotation.scheduled(apply=True)['status'] == 'current'
     assert calls == ['bash']
+
+
+@pytest.fixture
+def system_cycle(layout, monkeypatch):
+    root, old, keep = layout
+    calls = []
+
+    def cleanup(a, b, snapshot_name, *, apply):
+        assert (a, b, snapshot_name) == (active, previous, keep.name)
+        if apply:
+            assert not old.exists()
+        calls.append(apply)
+        return dict(status='complete' if apply else 'plan', images_removed=['old'], releases_removed=[],
+                    images_preserved=[], releases_preserved=[], caches_cleared=[], caches_preserved=[],
+                    system_freed_bytes=1234)
+
+    monkeypatch.setattr(release_cleanup, 'cleanup', cleanup)
+    monkeypatch.setattr(rotation.guard, 'command', lambda exe, *args: active if exe == 'git' else previous)
+    return root, old, keep, calls
+
+
+@pytest.mark.parametrize('skipped_rotation', [False, True])
+def test_host_catches_missed_system_cleanup_with_one_or_many_snapshots(system_cycle, skipped_rotation):
+    root, old, keep, calls = system_cycle
+    if not skipped_rotation:
+        old.rename(root / 'unmanaged')
+    plan = rotation.run_cycle(root, apply=False, system_cleanup=True)
+    assert plan['status'] == 'plan' and calls == [False] and old.exists() == skipped_rotation
+    done = rotation.run_cycle(root, apply=True, system_cleanup=True)
+    assert done['status'] == 'complete' and calls == [False, True] and keep.exists()
+    assert done['system']['system_freed_bytes'] == 1234
+    assert rotation.run_cycle(root, apply=True, system_cleanup=True)['status'] == 'current'
+    assert calls == [False, True]
+
+
+def test_partial_or_busy_cleanup_is_not_recorded_as_complete(system_cycle, monkeypatch):
+    root, old, keep, calls = system_cycle
+    cleanup = release_cleanup.cleanup
+
+    def busy(*args, **kwargs):
+        return dict(cleanup(*args, **kwargs), caches_preserved=['busy'])
+
+    monkeypatch.setattr(release_cleanup, 'cleanup', busy)
+    assert rotation.run_cycle(root, apply=True, system_cleanup=True)['status'] == 'partial'
+    monkeypatch.setattr(release_cleanup, 'cleanup', cleanup)
+    assert rotation.run_cycle(root, apply=True, system_cleanup=True)['status'] == 'complete'
+    assert calls == [True, True]
+
+
+def test_no_cleanup_without_verified_rollback_and_no_early_receipt(system_cycle):
+    root, old, keep, calls = system_cycle
+    (keep / 'stores/manifest.json').unlink()
+    with pytest.raises(rotation.guard.SnapshotBlocked):
+        rotation.run_cycle(root, apply=True, system_cleanup=True)
+    assert not calls and old.exists()
+
+
+def test_backup_only_operator_does_not_trigger_system_cleanup(system_cycle):
+    root, old, keep, calls = system_cycle
+    assert rotation.run_cycle(root, apply=True, system_cleanup=False)['retired_count'] == 1
+    assert not calls
+    assert rotation.run_cycle(root, apply=True, system_cleanup=True)['status'] == 'complete'
+    assert calls == [True]
+
+
+def test_receipt_is_per_cutover_and_changes_on_next_release(system_cycle, monkeypatch):
+    root, old, keep, calls = system_cycle
+    rotation.run_cycle(root, apply=True, system_cleanup=True)
+    rev = 'c' * 40
+    current = snapshot(root, rev, 3)
+    monkeypatch.setattr(rotation.guard, 'command', lambda cmd, *args: rev if cmd == 'git' else active)
+
+    def check(a, b, name, *, apply):
+        assert (a, b, name, apply) == (rev, active, current.name, True)
+        assert not keep.exists() and current.exists()
+        calls.append(apply)
+        return dict(status='complete', images_preserved=[], releases_preserved=[], caches_preserved=[])
+
+    monkeypatch.setattr(release_cleanup, 'cleanup', check)
+    rotation.run_cycle(root, apply=True, system_cleanup=True)
+    assert calls == [True, True]
+
+
+def test_unsafe_receipt_is_not_followed(system_cycle):
+    root, old, keep, calls = system_cycle
+    (root / '.last-system-cleanup-v1').hardlink_to(root / 'audit.jsonl')
+    with pytest.raises(rotation.guard.SnapshotBlocked, match='unsafe_cleanup_receipt'):
+        rotation.run_cycle(root, apply=True, system_cleanup=True)
+    assert not calls and old.exists() and (root / 'audit.jsonl').read_bytes() == b'evidence'

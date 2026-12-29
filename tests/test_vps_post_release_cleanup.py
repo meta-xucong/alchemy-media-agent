@@ -136,3 +136,24 @@ def test_cleanup_reclaims_only_retired_candidate_build_chain(release_series, mon
     # Classic Docker leaves a full chain of dangling parents with --no-prune.
     assert calls == ([('docker', 'image', 'rm', tag)] if still_eligible else [])
     assert result['images_removed'] == ([tag] if still_eligible else [])
+
+
+@pytest.mark.parametrize('condition', ['in_use', 'mounted', 'linked'])
+def test_download_cache_guard_refuses_busy_or_redirected_trees(tmp_path, monkeypatch, condition):
+    root = tmp_path.resolve() / 'downloads'
+    root.mkdir()
+    item = root / 'pkg'
+    item.write_bytes(b'package')
+    monkeypatch.setattr(guard.backup_guard, 'mount_points', lambda: {str(item)} if condition == 'mounted' else set())
+
+    def busy(paths):
+        assert paths == [root]
+        if condition == 'in_use':
+            raise guard.backup_guard.SnapshotBlocked('snapshot_still_referenced')
+
+    monkeypatch.setattr(guard.backup_guard, 'assert_unreferenced', busy)
+    if condition == 'linked':
+        (tmp_path / 'elsewhere').hardlink_to(item)
+    with pytest.raises(guard.BLOCKED):
+        guard.check_download_cache(root)
+    assert item.read_bytes() == b'package'
