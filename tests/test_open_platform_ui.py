@@ -279,6 +279,15 @@ def test_existing_integration_upgrade_is_local_and_bilingual(native, browser, pa
             assert saved.value.suggested_filename == f"Alchemy-API-upgrade-{lang}.txt"
             guide_text = saved.value.path().read_text(encoding="utf-8-sig")
             assert bool(re.search(r"[\u4e00-\u9fff]", guide_text)) != en
+            # The UI, saved guide and both copy methods must teach the same recovery contract.
+            rendered = panel.locator("#upgradeSteps").inner_text()
+            rotation = ("Rotate API keys", "same account", "different account", "legacy orders",
+                        "fingerprint", "original idempotency key") if en else (
+                        "轮换 API 密钥", "同账号", "不同账号", "旧订单", "指纹", "原幂等键")
+            for term in (*rotation, "GET /api/access/capabilities", "user_id", "surfaces"):
+                assert all(term in text for text in (rendered, prompt, guide_text))
+            for paragraph in panel.locator("#upgradeSteps p").all_text_contents():
+                assert paragraph in prompt and paragraph in guide_text
             for term in (kit, doc, "ALCHEMY_INGRESS_IPS=45.113.1.228,140.235.39.200", "TLS SNI",
                          "V1", "V2", "V3", "Lab", "Idempotency-Key", "node check.mjs --live",
                          "GET /api/v2/creative/submissions/{uuid}", "500", "POST"):

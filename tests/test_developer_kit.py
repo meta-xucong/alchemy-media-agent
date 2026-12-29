@@ -252,6 +252,36 @@ def test_v2_from_guide_only_submits_with_a_confirmed_asset_and_reuses_receipt(tm
     assert all("fixture-secret" not in p.read_text(encoding="utf-8") for p in (tmp_path / "order-v2").glob("*.json"))
 
 
+def test_v2_rotation_recovers_original_without_binding_the_order_to_a_secret(tmp_path, run_kit):
+    order = tmp_path / "order-direct"
+    order.mkdir()
+    submission = "184c1583-3897-43d8-88cc-f4b06a5fe389"
+    request = order / "request.json"
+    saved = json.dumps({
+        "origin": "https://alchemy.aiself.vip", "owner": 1, "product": "v2",
+        "original": {"key": submission, "body": '{"user_prompt":"unchanged"}'},
+    }).encode()
+    request.write_bytes(saved)
+    args = ["run.mjs", "v2", "--resume", order.name]
+    capabilities = "GET /api/access/capabilities"
+    for has_receipt in (False, True):
+        before = {file.name: file.read_bytes() for file in order.iterdir()}
+        for scenario in ("other-owner", "denied"):
+            _, calls = run_kit(*args, scenario=scenario, key="fixture-secret-" + scenario)
+            assert calls == [capabilities]
+            assert {file.name: file.read_bytes() for file in order.iterdir()} == before
+        _, calls = run_kit(*args, scenario="direct-loss", success=True,
+                           key="fixture-secret-second" if has_receipt else "fixture-secret-first")
+        receipt = [] if has_receipt else ["GET /api/v2/creative/submissions/" + submission]
+        assert calls == [capabilities, *receipt, "GET /api/v2/creative/runs/run1",
+                         "GET /api/v2/outputs/out1/download?direct=true"]
+        assert request.read_bytes() == saved
+        assert json.loads((order / "receipt.json").read_text(encoding="utf-8")) == {
+            "id": "run1", "submission": submission,
+        }
+        assert (order / "image-1.png").read_bytes() == PNG
+
+
 def test_delayed_v2_download_and_failed_transfer_only_read_the_original_order(tmp_path, run_kit):
     import json
 

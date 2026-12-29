@@ -48,7 +48,8 @@ globalThis.fetch = async (uri, opts) => {
   const download = url.pathname.endsWith("/download");
   appendFileSync("calls.log", route + (download ? url.search : "") + "\n");
   assert.equal(url.origin, "https://alchemy.aiself.vip");
-  assert.equal(opts.headers.Authorization, "Bearer fixture-secret");
+  // Every read, including the download, must use the credential of this process.
+  assert.equal(opts.headers.Authorization, "Bearer " + process.env.ALCHEMY_API_KEY);
   assert.equal(opts.redirect, download ? "manual" : "error");
   if (scenario.startsWith("p1-")) {
     const kind = scenario.slice(3);
