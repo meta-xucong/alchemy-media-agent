@@ -1745,9 +1745,6 @@ dialog[open]{animation:rise .25s var(--ease)}
 
 
 /*@part:技能入口*/
-.arrows .installSkill{white-space:nowrap;flex:none;gap:.5em;padding:.55em .95em;line-height:1.26;border-radius:2em;border:1px solid color-mix(in srgb,var(--accent) 40%,transparent);background:color-mix(in srgb,var(--accent) 9%,transparent);color:var(--accent);font-weight:650}
-.arrows .installSkill:hover{background:color-mix(in srgb,var(--accent) 19%,transparent)}
-.arrows .installSkill svg{width:1.25em;height:1.25em;fill:none;stroke:currentColor;stroke-width:1.65}
 #modal.installFX{width:min(550px,94vw);background:var(--paper);color:var(--ink);max-height:92dvh;overflow:auto;border-radius:20px;overscroll-behavior:contain;font-size:15px}
 #modal.installFX .modalHead{position:sticky;top:0;z-index:1;background:var(--paper)}
 #modal.installFX .skillBody{line-height:1.65;color:var(--ink);text-align:left}
@@ -1772,7 +1769,6 @@ dialog[open]{animation:rise .25s var(--ease)}
 .skillExample{margin-top:17px;padding:12px 16px;border-radius:10px;background:color-mix(in srgb,var(--accent) 6%,transparent);border-left:3px solid var(--accent)}
 .skillExample b{font-size:13px;color:var(--accent)}
 @media(max-width:920px){
- .arrows .installSkill{font-size:12px;padding:.5em .7em}
  .arrows>span{margin-inline:.18em}
  .arrows{gap:5px}
 }
@@ -1783,12 +1779,10 @@ dialog[open]{animation:rise .25s var(--ease)}
 }
 @media(max-width:378px),(max-width:800px) and (orientation:landscape){
  .arrows>span{display:none}
- .arrows .installSkill{font-size:11px;gap:3px}
 }
 @media(max-width:660px) and (orientation:landscape){
- .arrows .installSkill svg,.arrows .autoFx svg{display:none}
+ .arrows .autoFx svg{display:none}
  .arrows .autoFx{font-size:11px}
- .arrows .installSkill{padding:.35em .45em}
 }
 
 @media(max-height:418px) and (orientation:landscape){
@@ -1962,11 +1956,10 @@ dialog[open]{animation:rise .25s var(--ease)}
 #app.theater .reelToolbar .filters small,#app.theater .arrows>span{
  font-variant-numeric:tabular-nums;letter-spacing:.035em;color:var(--ui-sub);opacity:.85
 }
-#app.theater .arrows .installSkill,#app.theater .arrows .autoFx{
+#app.theater .arrows .autoFx{
  gap:.55em;white-space:nowrap;line-height:1.3;font-weight:550;border:1px solid transparent;
  background:transparent;letter-spacing:.015em;color:var(--ui-sub);border-radius:3em
 }
-#app.theater .arrows .installSkill{font-weight:600;color:var(--ui-key);border-color:var(--ui-hair);background:var(--ui-mist)}
 #app.theater .arrows .autoFx[aria-pressed=true]{background:var(--ui-mist);color:var(--ui-key)}
 #app.theater .arrows .autoFx[aria-pressed=true]:before{display:none}
 #app.theater .arrows>.tool{color:var(--ui-text);background:transparent;border-color:var(--ui-hair)}
@@ -1982,7 +1975,6 @@ dialog[open]{animation:rise .25s var(--ease)}
  #app.gallery header .tools .layoutPick:after{content:"";width:1px;height:1.2em;background:var(--ui-hair);position:absolute;right:0}
  #app.theater .reelToolbar{font-size:clamp(13px,.99vw,21px);min-height:clamp(52px,7.3dvh,90px)}
  #app.theater .arrows{gap:.82em}
- #app.theater .arrows .installSkill{padding:.57em 1.05em}
  #app.theater .arrows .autoFx{padding:.57em .76em}
  #app.theater .arrows>span{margin-left:.62em;margin-right:.46em;padding-left:1.55em;border-left:1px solid var(--ui-hair)}
  #app.theater .filmReel{gap:1.24vw;padding-inline:5px}
@@ -1991,7 +1983,7 @@ dialog[open]{animation:rise .25s var(--ease)}
 @media(min-width:721px) and (max-width:1020px){
  #app.gallery header .modes{gap:1.15vw}
  #app.gallery header .modes button{letter-spacing:.01em}
- #app.theater .arrows .autoFx,#app.theater .arrows .installSkill{font-size:12px;padding-inline:.68em}
+ #app.theater .arrows .autoFx{font-size:12px;padding-inline:.68em}
  #app.theater .reelToolbar .filters button{letter-spacing:0}
 }
 @media(max-width:720px) and (min-height:541px),(max-width:540px) and (orientation:portrait){
@@ -1999,7 +1991,7 @@ dialog[open]{animation:rise .25s var(--ease)}
  #app.gallery header .modes button{font-size:clamp(12px,3.49vw,15px);padding:0 .3em}
  #app.theater header .caseHome{font-size:13px;gap:.38em}
  #app.theater .reelToolbar .filters button{font-size:clamp(11px,3.06vw,14px);letter-spacing:0}
- #app.theater .arrows .installSkill,#app.theater .arrows .autoFx{font-size:12px;gap:.36em;padding:.57em .8em}
+ #app.theater .arrows .autoFx{font-size:12px;gap:.36em;padding:.57em .8em}
  #app.theater .arrows{gap:.6em}
  #app.theater .arrows>span{margin:0;font-size:12px}
  #app.theater .filmReel{padding-inline:5px}
@@ -2007,7 +1999,7 @@ dialog[open]{animation:rise .25s var(--ease)}
 @media(max-height:540px) and (orientation:landscape){
  #app.gallery header .modes{gap:.6em}
  #app.gallery header .modes button{padding-inline:.25em;font-size:12px;letter-spacing:0}
- #app.theater .arrows .installSkill,#app.theater .arrows .autoFx{padding:.35em .55em;gap:.3em}
+ #app.theater .arrows .autoFx{padding:.35em .55em;gap:.3em}
  #app.theater .reelToolbar .filters button{letter-spacing:0}
  #app.theater .filmReel .posterFx i{font-size:9px}
 }
@@ -2028,8 +2020,8 @@ dialog[open]{animation:rise .25s var(--ease)}
 @media(hover:hover) and (pointer:fine){
  #app.gallery header .modes button:hover{color:var(--ui-key)}
  #app.gallery header .modes button:not([aria-pressed=true]):hover:after{transform:scaleX(.56);opacity:.4}
- #app.gallery header .tools :is(.tool,.layoutPick):hover,#app.theater .arrows :is(.autoFx,.installSkill,.tool):hover,#app.theater .enlargeFx:hover,#modal .modalHead .tool:hover{color:var(--ui-key);background-color:var(--ui-mist)}
- #app.theater .arrows :is(.installSkill,.tool):hover{border-color:var(--ui-key)}
+ #app.gallery header .tools :is(.tool,.layoutPick):hover,#app.theater .arrows :is(.autoFx,.tool):hover,#app.theater .enlargeFx:hover,#modal .modalHead .tool:hover{color:var(--ui-key);background-color:var(--ui-mist)}
+ #app.theater .arrows .tool:hover{border-color:var(--ui-key)}
  #app.theater .arrows>.tool:hover .ico{transform:translateX(1.5px)}
  #app.theater .arrows>[data-act=prevFx]:hover .ico{transform:translateX(-1.5px)}
  #app.theater .arrows .ico{transition:transform .22s var(--ui-snap)}
@@ -2070,6 +2062,91 @@ dialog[open]{animation:rise .25s var(--ease)}
 }
 @media(max-height:710px) and (orientation:portrait){
  #app.theater .introFx .reuseKit{margin-top:2px}
+}
+
+/* 顶栏的整套技能入口独立于画面控制和巡演。 */
+#app.theater header .installSkill{
+ --gem:#493010;--glint:#fff6d5;--edge:#fff2bd91;--glow:#ffb44a22;
+ display:inline-flex;position:relative;isolation:isolate;flex:none;overflow:hidden;
+ margin-left:clamp(13px,1.25vw,32px);padding:0 1.38em 0 1.1em;height:2.82em;gap:.62em;
+ font-size:clamp(13px,1vw,19px);font-weight:660;line-height:1;letter-spacing:.04em;
+ border:0;border-radius:.92em;color:#34200c;white-space:nowrap;
+ background:radial-gradient(ellipse 68% 160% at 2% 0%,#fff2ca,transparent),linear-gradient(112deg,#ecc383,#ffe6af 52%,#e9b66c);
+ box-shadow:inset 0 0 0 1px var(--edge),inset 0 1px 0 #ffffff40,0 4px 14px -3px var(--glow);
+}
+[data-theme=light] #app.theater header .installSkill{
+ --gem:#ffe5a5;--glint:#fffadf;--edge:#2449733d;--glow:#0a3a6947;
+ color:#fff;background:radial-gradient(ellipse 74% 148% at 100% 0%,#09829577,transparent),linear-gradient(112deg,#122b52,#143e71 55%,#0c536e)
+}
+.installSkill .skillGem{height:1.75em;width:1.75em;color:var(--gem);overflow:visible;flex:none}
+.skillGem .spark{transform-origin:23px 5px;fill:var(--glint);filter:drop-shadow(0 0 1.5px #ffc95799)}
+.skillGem .facet,.skillGem .spark{transition:transform .44s var(--ui-snap)}
+.installSkill .skillLip{position:absolute;width:3.2em;height:2.9em;right:0;bottom:0;z-index:-1;pointer-events:none;color:var(--gem);opacity:.55}
+.installSkill:before{
+ content:"";position:absolute;inset:0;transform:translateX(-100%);z-index:-1;
+ background:linear-gradient(110deg,transparent 22%,#fff3be00 32%,#fff7e139 52%,transparent 70%)
+}
+@media(hover:hover) and (pointer:fine) and (prefers-reduced-motion:no-preference){
+ #app.theater header .installSkill:hover{
+  transform:translateY(-1px);box-shadow:inset 0 0 0 1px var(--edge),inset 0 1px 0 #fff5,0 7px 19px -2px var(--glow)
+ }
+ .installSkill:hover .facet{transform:translateY(-1.7px)}
+ .installSkill:hover .spark{transform:rotate(90deg) scale(1.2)}
+ .installSkill:hover:before{animation:installSheen .78s var(--ui-snap) both}
+}
+@keyframes installSheen{to{transform:translateX(100%)}}
+@media(min-width:721px) and (min-height:541px){
+ #app.theater.gallery header{grid-template-columns:minmax(max-content,1fr) auto minmax(max-content,1fr);gap:clamp(16px,calc(10vw - 58px),108px)}
+}
+@media(min-width:721px) and (max-width:1299px) and (min-height:541px){
+ #app.theater header .installSkill{margin-left:1.12vw;height:2.7em;font-size:13px;padding:0 1.22em 0 .95em;gap:.48em}
+}
+@media(min-width:1240px) and (max-width:1349px){
+ #app.theater header .tools .tool.toneChoice{padding-inline:.4em}
+ #app.theater header .tools{gap:2px}
+}
+@media(max-width:920px){
+ #app.theater header .installSkill{font-size:12px;gap:.45em;margin-left:10px;padding:0 1.1em 0 .88em;height:2.75em}
+}
+@media(max-width:800px){
+ #app.theater header .tools .layoutPick{padding-inline:.36em}
+ #app.theater header .tools .layoutPick .ico:first-child{display:none}
+}
+@media(max-width:720px) and (min-height:541px),(max-width:540px) and (orientation:portrait){
+ #app.theater header .installSkill{font-size:12px;gap:.4em;margin-left:clamp(9px,3vw,18px);height:2.74em;padding-inline:.85em 1.04em;letter-spacing:.015em}
+ #app.theater header .tools .tool{width:clamp(28px,8vw,34px)}
+ #app.theater header .tools{gap:.42vw}
+ #app.theater header .tools .layoutPick{margin:0;padding-inline:.3em}
+ #app.theater header .returnPage{font-size:11px;gap:2px;margin:0}
+ #app.theater header .returnPage .ico{width:1.05em}
+}
+@media(max-width:438px) and (orientation:portrait){
+ #app.theater header .returnVerb{display:none}
+}
+@media(max-width:400px) and (orientation:portrait){
+ #app.theater header .tools .layoutPick span{display:none}
+ #app.theater header .tools .layoutPick .ico:first-child{display:block}
+ #app.theater header .tools .layoutPick{gap:.1em;padding:0}
+}
+@media(max-width:369px) and (orientation:portrait){
+ #app.theater header .installSkill{margin-left:7px;font-size:11.5px;gap:.36em;padding-inline:.72em .9em}
+ #app.theater header .tools{gap:0}
+ #app.theater header .tools .tool{width:27px}
+ #app.theater header .returnPage{font-size:10.5px;gap:1px;letter-spacing:0}
+ #app.theater header .returnPage .ico{display:block}
+}
+@media(max-height:540px) and (orientation:landscape){
+ #app.theater header .installSkill{font-size:11.5px;height:2.65em;margin-left:10px;padding-inline:.88em 1.12em;gap:.42em}
+ #app.theater:has(.returnPage) header .tools .layoutPick{padding-inline:0}
+ #app.theater:has(.returnPage) header .returnPage{font-size:10.5px;letter-spacing:0;margin-left:6px}
+}
+@media(max-width:625px) and (orientation:landscape){
+ #app.theater header .returnVerb{display:none}
+ #app.theater header .tools .tool{width:27px}
+ #app.theater header .installSkill{font-size:11px;margin-left:7px;padding-inline:.72em 1em}
+ #app.theater header:has(.returnPage) .layoutPick span{display:none}
+ #app.theater header:has(.returnPage) .layoutPick .ico:first-child{display:block}
+ #app.theater header:has(.returnPage) .layoutPick{gap:.1em}
 }
 
 /*@end*/
@@ -5433,8 +5510,8 @@ function topbar(){
  const brand=siteView&&showroom?`<a class="brand caseHome" aria-label="返回 AISELF 案例台" href="../">${icon('prev')}案例台</a>`:gallery&&campusMap?`<button class="brand campusBrand" data-act="layouts" title="换版式">${uniMarks[13]}<span>大学生版 · 校园导图</span>${icon('down')}</button>`:gallery?`<div class="brand">${icon('logo')}<span>演讲 H5 <b>案例馆</b></span></div>`:jump(-1,icon(skin)+esc(content.署名),'brand','回到全图')
  const themes=gallery?navModes():''
  const previous=gallery&&showroom&&pos>=0&&pos<cap()&&reel!==getFx()
- const resume=previous?`<button class="returnPage" data-act="resumePage" title="回到第 ${pos+1} 页 · ${esc(content.章节[ci()].名称)}">${icon('prev')}回到第 ${pos+1} 页</button>`:brand
- return `<header>${resume}${themes}<div class="tools">${gallery&&!campusMap?layoutButton():''}${tool('replay','reset','重播动效 (R)','replay')}${campusMap?skyToggle():toneControl()}${tool('motion',still?'play':'pause',still?'播放动效':'暂停动效')}${tool('full',document.fullscreenElement?'exit':'full',document.fullscreenElement?'退出全屏':'全屏','fs')}${gallery&&!showroom?`<button data-act="edit" class="reuse">${icon('edit')}套用模板</button>`:''}</div></header>`
+ const resume=previous?`<button class="returnPage" data-act="resumePage" aria-label="回到第 ${pos+1} 页" title="回到第 ${pos+1} 页 · ${esc(content.章节[ci()].名称)}">${icon('prev')}<span><span class="returnVerb">回到第 </span>${pos+1} 页</span></button>`:brand
+ return `<header>${resume}${themes}<div class="tools">${gallery&&!campusMap?layoutButton():''}${tool('replay','reset','重播动效 (R)','replay')}${campusMap?skyToggle():toneControl()}${tool('motion',still?'play':'pause',still?'播放动效':'暂停动效')}${tool('full',document.fullscreenElement?'exit':'full',document.fullscreenElement?'退出全屏':'全屏','fs')}${gallery&&showroom?installSkillButton():''}${gallery&&!showroom?`<button data-act="edit" class="reuse">${icon('edit')}套用模板</button>`:''}</div></header>`
 }
 const scenes=['entry','choice','desk','schedule','boards','demo','choice','openbook','mentor','catalog','reel','incubate']
 const studyImages=['campus-dark-entry','fx-pacific','fx-shuffle','fx-manager','campus-dark-maker','fx-horizon']
@@ -8382,7 +8459,7 @@ function theaterHtml(){
  <div class="reelSection">
  <div class="reelToolbar">
  <div class="filters">${filters()}</div>
- <div class="arrows"><button class="installSkill" data-act="installSkill" title="整套特效安装到本地 Codex"><svg viewBox="0 0 24 24" aria-hidden="true" stroke-linejoin="round"><path d="m12 2 9 5v10l-9 5-9-5V7zM3 7l9 5 9-5m-9 5v10M7.5 4.5l9 5"/></svg>安装 Skill</button><button class="autoFx" data-act="tour" aria-pressed="${autoplay}">${icon(autoplay?'pause':'play')}${autoplay?'停止巡演':'自动巡演'}</button>
+ <div class="arrows"><button class="autoFx" data-act="tour" aria-pressed="${autoplay}">${icon(autoplay?'pause':'play')}${autoplay?'停止巡演':'自动巡演'}</button>
  <span>${pad(at+1)} / ${available.length}</span>${tool('prevFx','prev','上一个特效')}${tool('nextFx','next','下一个特效')}</div></div>
  <nav class="filmReel" data-list="${railId()}" aria-label="特效选择">${oldFrame?.dataset.list===railId()?'':available.map((v,i)=>`<button data-pick="${v.id}" aria-pressed="${f===v}"><div class="posterFx">${posterFor(v)?`<img alt="" src="${posterFor(v)}">`:icon(v.origin)}<i>${pad(i+1)}</i></div><span>${v.title}</span></button>`).join('')}</nav></div></main>`
 }
@@ -9028,6 +9105,16 @@ icons.codeBox='M7 6 1 12l6 6m10-12 6 6-6 6M14 3l-4 18'
 
 
 /*@part:技能入口*/
+function installSkillButton(){
+ return `<button type="button" class="installSkill" data-act="installSkill" aria-label="安装 Skill，获取全部 49 款特效" title="把整套特效安装到本地 Codex" aria-haspopup="dialog" aria-controls="modal">
+ <svg class="skillGem" aria-hidden="true" viewBox="0 0 28 28" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round">
+  <path d="m3 18 10 5.8L23 18" opacity=".7"/><path d="m3 13.5 10 5.8 10-5.8"/>
+  <g class="facet"><path d="M3 9 13 3.3 23 9l-10 5.8Z" fill="currentColor" fill-opacity=".17"/><path d="M3.1 9 13 8.1l.1-4.7L23 9l-10 5.8L13 8Z" stroke="none" fill="currentColor" opacity=".85"/></g>
+  <path class="spark" stroke="none" d="M23 0c.55 3.6 1.2 4.25 4.8 4.9-3.6.55-4.25 1.2-4.8 4.8-.62-3.6-1.28-4.25-4.9-4.8C21.72 4.25 22.38 3.6 23 0Z"/>
+ </svg><span>安装 Skill</span>
+ <svg class="skillLip" aria-hidden="true" viewBox="0 0 50 44" fill="none" stroke="currentColor" stroke-width=".65"><path d="M0 47Q37 42 52 15M21 46Q42 41 54 9" opacity=".62"/><path d="M10 46Q40 41 53 12"/></svg>
+ </button>`
+}
 const fxVersion={"digest":"65ded4238334f3b7eb94f3166c9d909c9eeb1e8907fc01759cc3199817656d65","mb":17.8,"version":"1.0.0"}
 const skillIndex=libraryHome+'skill/index.json'
 function installMessage(){
