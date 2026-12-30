@@ -1745,37 +1745,207 @@ dialog[open]{animation:rise .25s var(--ease)}
 
 
 /*@part:技能入口*/
-#modal.installFX{width:min(550px,94vw);background:var(--paper);color:var(--ink);max-height:92dvh;overflow:auto;border-radius:20px;overscroll-behavior:contain;font-size:15px}
-#modal.installFX .modalHead{position:sticky;top:0;z-index:1;background:var(--paper)}
-#modal.installFX .skillBody{line-height:1.65;color:var(--ink);text-align:left}
-.installFX .skillLead,.installFX .skillSteps{padding:20px 26px}
-.installFX .skillLead{background:radial-gradient(ellipse 64% 170% at 94% 10%,#cc8a2d24,transparent),linear-gradient(108deg,#558dda1a,#23c9c71a);border-bottom:1px solid var(--stroke)}
-.installFX .skillLine,.skillBtns{display:flex;align-items:center;justify-content:space-between;gap:10px}
-.installFX .skillLine{font-size:13px;color:var(--accent);font-weight:650}
-.installFX .skillLead h3{font-size:clamp(20px,4.4vw,27px);margin:8px 0 3px;line-height:1.5;letter-spacing:-.035em}
-.installFX .skillSteps h4{font-size:16px;margin:0 0 4px}
-.skillBody p{font-size:14px;margin:0;color:var(--faint)}
-.skillBody code{font-family:Consolas,monospace;color:var(--accent);overflow-wrap:anywhere}
-.skillBtns{margin:17px 0 8px}
-.skillBtns>*{flex:1;text-align:center;display:inline-flex;gap:6px;text-decoration:none;align-items:center;justify-content:center;min-height:44px;border:1px solid var(--stroke);border-radius:9px;color:var(--ink);font-size:14px;font-weight:650}
-.skillBtns button:first-child{background:var(--accent);color:var(--on);border-color:transparent}
-.skillBtns button:disabled{opacity:.55;cursor:progress}
-.skillBtns .ico{width:17px;height:17px}
-.skillBody .skillTransfer{color:var(--accent);font-size:13px}
-.skillBody textarea{width:100%;height:120px;color:var(--ink);background:var(--paper);border:1px solid var(--stroke);font-size:13px;line-height:1.6}
-.skillBody details{margin:10px 0;font-size:13px;line-height:1.8}
-.skillBody summary{cursor:pointer;color:var(--faint)}
-.skillBody details p{padding:8px 0}
-.skillExample{margin-top:17px;padding:12px 16px;border-radius:10px;background:color-mix(in srgb,var(--accent) 6%,transparent);border-left:3px solid var(--accent)}
-.skillExample b{font-size:13px;color:var(--accent)}
+/* 原生 dialog 负责焦点与退出，正文在小屏和横屏可独立滚动。 */
+#modal.installFX{
+ --sk-base:#0c1421;--sk-hero:linear-gradient(145deg,#0b1628,#112941 67%,#0b1f2e);
+ --sk-ink:#f5f6fa;--sk-copy:#bbcadd;--sk-dim:#9caec4;--sk-line:#9bb4d12e;
+ --sk-surface:#ffffff06;--sk-highlight:#f6d296;--sk-color:#e5b567;--sk-tag:#f6cc82;
+ --sk-frame:#ffffff32;--sk-sheet:#6685a933;--sk-wash:#ecc38010;
+ width:min(920px,94vw);color:var(--sk-ink);border-radius:24px;
+ background:var(--sk-base);border:1px solid var(--sk-frame);box-shadow:0 40px 120px #0007,0 3px 16px #0002;
+ overflow:hidden;max-height:calc(100dvh - 26px);font-size:15px;
+}
+[data-theme=light] #modal.installFX.useDialog{
+ --sk-base:#fff;--sk-hero:linear-gradient(140deg,#f5f9ff,#e9f3fe 60%,#edf9fa);
+ --sk-ink:#102c49;--sk-copy:#435b75;--sk-dim:#536d85;--sk-line:#17496f23;
+ --sk-surface:#f5f8fc;--sk-highlight:#075a88;--sk-color:#ab7027;--sk-tag:#805526;
+ --sk-frame:#fff;--sk-sheet:#b6cfdf66;--sk-wash:#b88c2611;
+ background:var(--sk-base);color:var(--sk-ink)
+}
+#modal.installFX::backdrop{background:#020b1bb0;backdrop-filter:blur(8px)}
+[data-theme=light] #modal.installFX::backdrop{background:#14283f68}
+#modal.installFX .modalHead{padding:0;border:none;position:absolute;right:14px;top:14px;z-index:8}
+.installFX .modalHead h2{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
+#modal.installFX .modalHead .tool{
+ background:color-mix(in srgb,var(--sk-base) 82%,transparent);color:var(--sk-dim);
+ border:1px solid var(--sk-line);width:32px;height:32px;border-radius:50%
+}
+#modal.installFX .modalHead .tool:hover{color:var(--sk-ink);background:var(--sk-surface)}
+#modal.installFX .modalHead .ico{width:16px;height:16px}
+#modal.installFX .skillBody{
+ display:grid;grid-template-columns:44% 56%;text-align:left;line-height:1.6;max-height:calc(100dvh - 28px);
+ overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:var(--sk-line) transparent
+}
+.skillStudio,.skillGuide{min-width:0}
+.skillStudio{position:relative;isolation:isolate;overflow:hidden;display:flex;flex-direction:column;
+ background:radial-gradient(ellipse 75% 43% at 5% 30%,var(--sk-wash),transparent),var(--sk-hero);
+ padding:37px 8.4% 33px;border-right:1px solid var(--sk-line)}
+.skillStudio:before{content:"";position:absolute;inset:-3% -12% auto auto;width:65%;height:38%;z-index:-1;
+ opacity:.47;background:radial-gradient(circle at 60% 50%,#eeb86068 0,transparent 3px),
+ radial-gradient(circle at 68% 55%,#ebc275a8 0,transparent 2px),radial-gradient(circle at 35% 16%,var(--sk-color) 0,transparent 2px),
+ radial-gradient(ellipse at top right,color-mix(in srgb,var(--sk-color) 32%,transparent),transparent 66%)}
+.studioBrand{display:flex;align-items:center;gap:10px;font-size:14px;color:var(--sk-ink);letter-spacing:.02em;font-weight:680}
+.studioBrand .skillGem{width:28px;height:28px;color:var(--sk-highlight);--glint:var(--sk-color)}
+.studioBrand i{width:1px;height:13px;background:var(--sk-line);margin:0 1px}
+.studioBrand small{font:600 10.5px/1.2 "Segoe UI",sans-serif;letter-spacing:.145em;color:var(--sk-tag)}
+.skillStudio>h3{font-size:clamp(26px,3.36vw,34px);line-height:1.28;font-weight:740;letter-spacing:-.04em;margin:29px 0 13px;text-wrap:balance}
+.skillStudio>h3 em{color:var(--sk-highlight);font-style:normal;letter-spacing:.017em}
+.skillStudio .studioDesc{color:var(--sk-copy);font-size:14px;line-height:1.8;max-width:24em;text-wrap:balance}
+.studioThread{position:absolute;z-index:-1;left:0;bottom:2.5%;width:100%;height:49%;color:var(--sk-color);pointer-events:none;opacity:.8}
+.studioShow{margin:auto 0 0;padding-top:34px}
+.studioFrame{
+ width:100%;aspect-ratio:16/9;isolation:isolate;position:relative;border-radius:13px;
+ background:var(--sk-sheet);box-shadow:0 19px 32px -14px #06193360,0 2px 6px #06142814;
+}
+.studioFrame:before,.studioFrame:after{
+ content:"";position:absolute;z-index:-1;inset:-7px 9px 10px;border:1px solid var(--sk-frame);
+ border-radius:13px;background:var(--sk-sheet);pointer-events:none}
+.studioFrame:before{inset:-14px 20px 25px;opacity:.56}
+.studioFrame>.fxStage,.studioFrame>.skillFoil{
+ position:relative;aspect-ratio:16/9;width:100%;border:1px solid var(--sk-frame);border-radius:inherit;overflow:hidden
+}
+.studioFrame>.fxStage{--side:var(--sk-highlight)}
+.studioFrame .fxStage .uniGraduates h3{font-size:6.2cqw;letter-spacing:.01em}
+.studioFrame .fxStage .uniGraduates small{font-size:2.35cqw}
+.studioFrame .fxStage .uniGraduates p{font-size:2.52cqw;line-height:1.5}
+.studioFrame .fxStage .uniGraduates b{font-size:4.22cqw}
+.studioFrame .skillFoil{
+ container-type:inline-size;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;
+ background:radial-gradient(ellipse at 86% 106%,#053d51,transparent 63%),linear-gradient(120deg,#3e2613,#07172c 54%,#091826);
+ color:#ffe5b2
+}
+[data-theme=light] .studioFrame .skillFoil{background:linear-gradient(145deg,#ffeac5,#fffefa 45%,#d0f5f8);color:#112f48}
+.skillFoil canvas{position:absolute;inset:0;width:100%;height:100%}
+.skillFoil b{z-index:1;font:700 9cqw/1.42 "STSong","SimSun",serif;letter-spacing:.06em}
+.skillFoil small{color:var(--sk-tag);font-size:3.3cqw;font-weight:700;letter-spacing:.18em}
+.studioSwitch{display:flex;justify-content:space-between;align-items:center;gap:4px;margin:24px 0 0}
+.studioSwitch button{
+ font-size:13px;letter-spacing:.016em;position:relative;white-space:nowrap;border:1px solid transparent;
+ border-radius:99px;min-height:34px;flex:1;color:var(--sk-copy);transition:color .2s,background .2s
+}
+.studioSwitch button[aria-pressed=true]{
+ border-color:var(--sk-line);color:var(--sk-highlight);font-weight:650;
+ background:color-mix(in srgb,var(--sk-base) 73%,transparent);box-shadow:0 2px 9px #051e3f0a
+}
+.skillGuide{padding:44px 8.2% 24px;align-self:center}
+.skillStep h3{display:flex;align-items:center;gap:13px;font-weight:680;font-size:20px;line-height:1.4;letter-spacing:-.018em;margin:0}
+.skillStep h3 i{color:var(--sk-color);font:italic 26px/1 Georgia,"Times New Roman",serif;letter-spacing:-.03em}
+.skillStep>p{font-size:14px;line-height:1.75;color:var(--sk-copy);margin:10px 0 0;text-wrap:pretty}
+#modal.installFX .skillBtns{margin:18px 0 6px}
+#modal.installFX .skillBtns button{
+ position:relative;display:flex;isolation:isolate;overflow:hidden;width:100%;min-height:46px;gap:10px;
+ border-radius:11px;background:var(--kit-bg);font-size:15px;letter-spacing:.038em;
+ color:var(--kit-ink);box-shadow:0 5px 14px var(--kit-shade);font-weight:630;transition:transform .22s,filter .22s
+}
+.skillBtns button span{position:relative;z-index:2}
+.skillBtns .kitFoil{width:29%;height:100%;position:absolute;z-index:-1;right:0;top:0;color:var(--kit-gilt);mask-image:linear-gradient(to right,transparent,#000 45%);opacity:.87}
+.offlineRow,.skillPrompt>div,.skillFoot{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.offlineRow{min-height:38px}
+.offlineRow button,.offlineRow a,.skillPrompt button{display:inline-flex;align-items:center;gap:.4em;min-height:32px;white-space:nowrap;
+ font-size:13px;line-height:1.4;text-decoration:none;border-radius:5px;background:transparent;color:var(--sk-highlight);font-weight:560}
+.offlineRow .ico,.skillPrompt .ico{width:1.15em;height:1.15em}
+.offlineRow small{font:400 12px/1.4 "Segoe UI",sans-serif;color:var(--sk-dim)}
+.offlineRow button[data-offline]{color:var(--sk-copy);font-size:12.5px;font-weight:450}
+.offlineRow button[aria-expanded=true] .ico{transform:rotate(180deg)}
+.offlineRow button:disabled{opacity:.58;cursor:progress}
+.installFX #offlineHelp{padding:12px 14px;margin-top:6px;background:var(--sk-surface);color:var(--sk-copy);
+ border-radius:10px;font-size:13px;line-height:1.75;overflow-wrap:anywhere}
+.skillStep .skillTransfer{font-size:12px;color:var(--sk-highlight);margin-top:3px}
+.skillStep .skillTransfer:empty{display:none}
+.skillStep+.skillStep{margin-top:17px;padding-top:23px;border-top:1px solid var(--sk-line)}
+.skillPrompt{background:var(--sk-surface);padding:11px 17px 15px;border:1px solid var(--sk-line);border-radius:13px;margin:13px 0 0}
+.skillPrompt strong{font-size:12px;color:var(--sk-dim);letter-spacing:.035em;font-weight:500}
+.skillPrompt p{font-size:14px;line-height:1.74;letter-spacing:.01em;margin:4px 0 0;color:var(--sk-ink);text-wrap:pretty}
+.skillStep p.explicitSkill{font-size:13px;color:var(--sk-copy);margin-top:13px}
+.installFX code{font:500 .98em Consolas,monospace;color:var(--sk-highlight);user-select:all}
+.skillStep code{border:1px solid var(--sk-line);background:var(--sk-surface);border-radius:5px;padding:2px 6px}
+.skillFoot{margin-top:24px;justify-content:center;gap:12px;font-size:11.5px;color:var(--sk-dim)}
+.skillFoot i{height:3px;width:3px;border-radius:50%;background:var(--sk-color)}
+.installFX textarea{width:100%;display:block;padding:12px;border:1px solid var(--sk-line);font-size:13px;line-height:1.6;
+ height:103px;resize:vertical;border-radius:8px;color:var(--sk-ink);background:var(--sk-surface);margin:10px 0}
+.installFX textarea[hidden]{display:none}
+#modal.installFX .skillBody :is(a,button):focus-visible{outline:2px solid var(--sk-highlight);outline-offset:2px}
+@media(hover:hover){
+ .studioSwitch button:hover,.offlineRow :is(button,a):hover,.skillPrompt button:hover{color:var(--sk-highlight);background-color:color-mix(in srgb,var(--sk-highlight) 6%,transparent)}
+ #modal.installFX .skillBtns button:hover{filter:brightness(1.08)}
+}
+@media(prefers-reduced-motion:no-preference){
+ .studioFrame>:is(.fxStage,.skillFoil){animation:skillFade .3s ease-out both}
+ @keyframes skillFade{from{opacity:.15;transform:translateY(3px)}to{opacity:1;transform:none}}
+}
+@media(max-width:900px){
+ .skillStudio{padding:34px 7.4% 28px}
+ .skillGuide{padding:42px 7.4% 24px}
+ .skillStep h3{font-size:18px}
+ .skillStudio>h3{font-size:clamp(24px,3.44vw,31px)}
+ .studioBrand{gap:8px;font-size:13px}
+ .studioBrand small{font-size:10px}
+ .skillFoot{font-size:11px;gap:9px}
+ .studioSwitch button{font-size:12px}
+}
+@media(min-width:761px) and (max-height:650px){
+ .skillGuide{padding-block:25px 19px}
+ .skillStudio{padding-block:26px 23px}
+ .skillStudio>h3{margin:20px 0 10px;font-size:29px}
+ .skillStep>p{margin-top:6px}
+ .skillStep+.skillStep{margin-top:9px;padding-top:14px}
+ #modal.installFX .skillBtns{margin-top:11px}
+ .skillFoot{margin-top:15px}
+ .studioSwitch{margin-top:16px}
+}
+@media(max-width:760px){
+ #modal.installFX{width:min(500px,94vw);border-radius:19px}
+ #modal.installFX .skillBody{display:block}
+ #modal.installFX .modalHead{right:10px;top:10px}
+ #modal.installFX .modalHead .tool{width:29px;height:29px}
+ .skillStudio{border:0;border-bottom:1px solid var(--sk-line);padding:18px 6.2% 12px}
+ .studioBrand .skillGem{width:23px;height:23px}
+ .skillStudio>h3{margin:10px 0 4px;font-size:clamp(19px,5.15vw,24px);line-height:1.5;letter-spacing:-.035em}
+ .skillStudio>h3 br{display:none}
+ .skillStudio>h3 em{letter-spacing:-.035em;margin-left:.22em}
+ .skillStudio .studioDesc{line-height:1.55;font-size:13px;max-width:none}
+ .studioShow{padding-top:22px}
+ .studioFrame{width:min(78%,25dvh,253px);margin:auto}
+ .studioSwitch{margin:11px auto 0;max-width:340px}
+ .studioSwitch button{min-height:30px}
+ .studioThread{bottom:1%;height:52%}
+ .skillGuide{padding:18px 6.2% 16px}
+ .skillStep h3{font-size:17px;gap:10px}
+ .skillStep h3 i{font-size:22px}
+ .skillStep>p{font-size:13px;line-height:1.52;margin-top:6px}
+ #modal.installFX .skillBtns{margin:12px 0 2px}
+ #modal.installFX .skillBtns button{min-height:42px;font-size:14px}
+ .offlineRow{min-height:36px}
+ .skillStep+.skillStep{margin-top:7px;padding-top:15px}
+ .skillPrompt{padding:6px 12px 10px;margin-top:9px}
+ .skillPrompt p{font-size:13px;line-height:1.64;margin-top:2px}
+ .skillStep p.explicitSkill{font-size:12px;margin-top:10px}
+ .skillFoot{margin-top:14px;gap:8px;font-size:10.5px}
+}
+@media(max-width:363px){
+ .skillStudio>h3{font-size:17px}
+ .skillStudio,.skillGuide{padding-inline:15px}
+ .skillFoot{gap:5px;font-size:10px}
+ .offlineRow{gap:4px}
+ .offlineRow button,.offlineRow a,.offlineRow button[data-offline]{font-size:12px}
+ .offlineRow small{font-size:10px}
+}
+@media(max-height:685px) and (max-width:760px){
+ .skillStudio{padding-block:13px 6px}
+ .studioShow{padding-top:4px}
+ .studioFrame,.studioThread{display:none}
+ .studioSwitch{margin-top:5px}
+ .skillGuide{padding-block:13px}
+ .skillStudio>h3{margin:6px 0 3px}
+ .skillFoot{margin-top:8px}
+}
+@media(prefers-reduced-motion:reduce){
+ #modal.installFX[open]{animation:none}
+ #modal.installFX .studioFrame *{animation:none!important;transition:none!important}
+}
 @media(max-width:920px){
  .arrows>span{margin-inline:.18em}
  .arrows{gap:5px}
-}
-@media(max-width:440px){
- .installFX .skillLead,.installFX .skillSteps{padding:14px 16px}
- .skillBtns>*{font-size:13px;line-height:1.4}
- .skillExample{padding:10px 12px}
 }
 @media(max-width:378px),(max-width:800px) and (orientation:landscape){
  .arrows>span{display:none}
@@ -2010,11 +2180,6 @@ dialog[open]{animation:rise .25s var(--ease)}
  #app.theater header .caseHome{font-size:12px}
  #app.theater .arrows{gap:5px}
 }
-#modal.installFX .skillBtns button,#modal.installFX .skillBtns a{border-radius:10px;font-weight:550}
-#modal.installFX .skillBtns button:first-child{background:var(--kit-bg);color:var(--kit-ink);box-shadow:0 5px 14px var(--kit-shade);border:0}
-#modal.installFX .skillBtns button+button,#modal.installFX .skillBtns a{border-color:var(--ui-hair)}
-#modal.installFX .skillBtns{margin-top:1.42em;gap:1em}
-#modal.installFX .skillExample{border:0;border-radius:12px}
 #modal .modalHead .tool{border:0;color:var(--ui-sub);background:transparent}
 #modal .assignBody .action{letter-spacing:.045em;font-weight:570;border-radius:10px}
 @media(hover:hover) and (pointer:fine){
@@ -2025,7 +2190,6 @@ dialog[open]{animation:rise .25s var(--ease)}
  #app.theater .arrows>.tool:hover .ico{transform:translateX(1.5px)}
  #app.theater .arrows>[data-act=prevFx]:hover .ico{transform:translateX(-1.5px)}
  #app.theater .arrows .ico{transition:transform .22s var(--ui-snap)}
- #modal.installFX .skillBtns button:hover{transform:translateY(-1px);filter:brightness(1.07)}
 }
 @media(prefers-reduced-motion:reduce){
  #app.gallery :is(header,.introFx,.reelToolbar,.dock) :is(button,svg,.kitStar),#app.gallery header .modes button:after,#modal button{transition:none!important}
@@ -2147,6 +2311,12 @@ dialog[open]{animation:rise .25s var(--ease)}
  #app.theater header:has(.returnPage) .layoutPick span{display:none}
  #app.theater header:has(.returnPage) .layoutPick .ico:first-child{display:block}
  #app.theater header:has(.returnPage) .layoutPick{gap:.1em}
+}
+
+/* 单文件版左上角是馆名，在线版对应位置是返回案例台。 */
+@media(max-width:490px) and (orientation:portrait){
+ #app.theater header div.brand>span{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
+ #app.theater header div.brand>.ico{display:inline-block;width:1.3em;height:1.3em}
 }
 
 /*@end*/
@@ -9105,13 +9275,14 @@ icons.codeBox='M7 6 1 12l6 6m10-12 6 6-6 6M14 3l-4 18'
 
 
 /*@part:技能入口*/
-function installSkillButton(){
- return `<button type="button" class="installSkill" data-act="installSkill" aria-label="安装 Skill，获取全部 49 款特效" title="把整套特效安装到本地 Codex" aria-haspopup="dialog" aria-controls="modal">
- <svg class="skillGem" aria-hidden="true" viewBox="0 0 28 28" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round">
+function skillEmblem(){return `<svg class="skillGem" aria-hidden="true" viewBox="0 0 28 28" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round">
   <path d="m3 18 10 5.8L23 18" opacity=".7"/><path d="m3 13.5 10 5.8 10-5.8"/>
   <g class="facet"><path d="M3 9 13 3.3 23 9l-10 5.8Z" fill="currentColor" fill-opacity=".17"/><path d="M3.1 9 13 8.1l.1-4.7L23 9l-10 5.8L13 8Z" stroke="none" fill="currentColor" opacity=".85"/></g>
   <path class="spark" stroke="none" d="M23 0c.55 3.6 1.2 4.25 4.8 4.9-3.6.55-4.25 1.2-4.8 4.8-.62-3.6-1.28-4.25-4.9-4.8C21.72 4.25 22.38 3.6 23 0Z"/>
- </svg><span>安装 Skill</span>
+ </svg>`}
+function installSkillButton(){
+ return `<button type="button" class="installSkill" data-act="installSkill" aria-label="安装 Skill，获取全部 49 款特效" title="把整套特效安装到本地 Codex" aria-haspopup="dialog" aria-controls="modal">
+ ${skillEmblem()}<span>安装 Skill</span>
  <svg class="skillLip" aria-hidden="true" viewBox="0 0 50 44" fill="none" stroke="currentColor" stroke-width=".65"><path d="M0 47Q37 42 52 15M21 46Q42 41 54 9" opacity=".62"/><path d="M10 46Q40 41 53 12"/></svg>
  </button>`
 }
@@ -9124,45 +9295,145 @@ function installMessage(){
 先检查 SKILL.md、agents/openai.yaml 和 scripts/fx.py，确认安全后用 Python 3.9 或以上运行 python -B -X utf8 scripts/fx.py check。通过后将整个目录安装到当前用户的 CODEX_HOME/skills/h5-fx，未设置 CODEX_HOME 时用 ~/.codex/skills/h5-fx。若已安装且文件一致则复用，有本地修改请保留并说明差异。不要覆盖同名目录，不修改全局设置。
 从安装位置再次运行 check 和 pick "毕业典礼收尾" --theme light。告诉我安装结果和在新会话中使用的方法。无法联网时可改用我下载的 h5-fx.zip，解压后按同样步骤检查和安装。`
 }
-let skillDownload=null,skillProgress=''
+const skillExamples=[
+ {key:'day-wings',label:'毕业谢幕',title:'毕业展翼',text:'做一页毕业典礼的谢幕 H5，标题用「世界很大，等你出发」。点击画面，让纸飞机飞向远方。'},
+ {key:'meter',label:'数据对比',title:'流光数据柱',text:'做一页互动 H5，用流光柱状图对比 A 到 E 五个小组的得分，依次是 38、79、50、93、65。点击一组时突出它的得分。'},
+ {key:'foil',label:'年会开场',title:'流动鎏金',text:'设计一页年会开场 H5，标题是「让创意抵达现场」。用流动的金色光带衬托标题，画面中央多留些空白。'}
+]
+let skillDownload=null,skillProgress='',skillPreview=null
 function openSkill(){
  stopTour()
  const s=fxVersion
- openPanel('useDialog installFX','安装 H5 特效展厅',`<div class="skillBody">
- <div class="skillLead"><div class="skillLine"><span>Codex Skill</span><span>v${s.version} · 49 款特效</span></div>
- <h3>让 Codex 按内容挑选动效</h3>
- <p>开场、数据对比、毕业谢幕，按页面用途和配色自动选用。安装一次，之后可离线使用。</p></div>
- <div class="skillSteps">
- <h4>把安装指令发给本地 Codex</h4>
- <p>安装完成后开一个新对话，直接描述要做的 H5。若未自动选用，输入 <code>$h5-fx</code> 即可指定。</p>
- <div class="skillBtns"><button data-act="installCopy">${icon('copy')}复制安装指令</button>
- ${siteView?`<button data-act="skillZip">${icon('save')}下载离线包</button>`:`<a href="${libraryHome}?skill=1" target="_blank" rel="noopener">${icon('save')}在线下载离线包</a>`}</div>
- <p class="skillTransfer" role="status" aria-live="polite"></p>
- <textarea aria-label="安装指令" hidden readonly></textarea>
- <details><summary>离线安装 · ${s.mb} MB · Python 3.9+</summary>
- <p>下载并解压 ZIP，将整个 <code>h5-fx</code> 文件夹交给 Codex，告诉它“检查并安装这个本地 Skill”。也可以将文件夹放入 <code>~/.codex/skills/</code>。自定义过 CODEX_HOME 时，放入该目录的 skills 子目录。已有同名技能请先保留原版本。</p></details>
- <div class="skillExample"><b>安装后试试这样说</b><p>做一份深色年会 H5，开场用黑金光带，第二页用互动柱状图展示我给的五组数据。</p></div>
- </div></div>`)
+ const offline=siteView?`<button type="button" data-act="skillZip">${icon('save')}下载离线包 <small>${s.mb} MB</small></button>`:`<a href="${libraryHome}?skill=1" target="_blank" rel="noopener">${icon('save')}在线获取离线包</a>`
+ openPanel('useDialog installFX','安装 H5 特效展厅 Skill',`<div class="skillBody">
+  <section class="skillStudio" aria-label="功能与效果预览">
+   <div class="studioBrand">${skillEmblem()}<span>H5 特效展厅</span><i></i><small>CODEX SKILL</small></div>
+   <h3>让 Codex 为你的 H5<br><em>自动搭配特效</em></h3>
+   <p class="studioDesc">按内容和配色从 49 款特效中挑选，<br>将动效源码和素材直接加入你的项目。</p>
+   <div class="studioShow">
+    <div class="studioFrame"></div>
+    <div class="studioSwitch" role="group" aria-label="切换预览与示例指令">
+     ${skillExamples.map(({label},i)=>`<button type="button" data-scene="${i}" aria-pressed="${i===0}">${label}</button>`).join('')}
+    </div>
+   </div>
+   <svg class="studioThread" viewBox="0 0 480 260" preserveAspectRatio="none" fill="none" aria-hidden="true">
+    <g stroke="currentColor" stroke-width=".75"><path d="M-17 105C107 12 278 246 496 57M-14 78C140 8 300 252 511 42M-10 58C114 25 321 246 497 24" opacity=".54"/><path d="M-19 92C168 -4 310 247 509 16"/><path d="M-14 46C119 43 311 259 506 -9M-12 36C169 53 261 241 516 -26M-15 200Q40 48 264 114T501 70" opacity=".4"/></g>
+    <path fill="currentColor" d="M42 60Q43 71 53 72Q43 73 42 85Q41 73 31 72Q41 71 42 60M434 86Q435 94 443 95Q435 96 434 105Q433 96 425 95Q433 94 434 86"/>
+   </svg>
+  </section>
+  <section class="skillGuide" aria-label="安装与使用">
+   <div class="skillStep">
+    <h3><i>01</i>安装到本地 Codex</h3>
+    <p>在电脑上打开 Codex，粘贴安装指令并发送。</p>
+    <div class="skillBtns"><button type="button" data-act="installCopy">${icon('copy')}<span aria-live="polite">复制安装指令</span>${kitFlourish()}</button></div>
+    <div class="offlineRow">${offline}<button type="button" data-offline aria-expanded="false" aria-controls="offlineHelp">离线安装说明 ${icon('down')}</button></div>
+    <p class="skillTransfer" role="status"></p>
+    <div id="offlineHelp" hidden>下载并解压 ZIP，在本地 Codex 中选中 <code>h5-fx</code> 文件夹，发送「检查并安装这个本地 Skill」。也可以将它放入 <code>~/.codex/skills/</code>。若设置了 CODEX_HOME，请使用该目录的 skills 文件夹，保留已有的同名版本。</div>
+   </div>
+   <div class="skillStep">
+    <h3><i>02</i>新建对话，试做一页 H5</h3>
+    <p>安装完成后，直接描述需求，或发送下方示例。</p>
+    <div class="skillPrompt">
+     <div><strong class="skillSceneName"></strong><button type="button" data-example-copy>${icon('copy')}<span aria-live="polite">复制示例</span></button></div>
+     <p class="sampleText" aria-live="polite"></p>
+    </div>
+    <p class="explicitSkill">想指定使用这套特效？在需求前加上 <code>$h5-fx</code></p>
+   </div>
+   <div class="skillFoot">v${s.version}<i></i>需要 Python 3.9+<i></i>安装后可离线使用</div>
+   <textarea aria-label="手动复制指令" hidden readonly></textarea>
+  </section>
+ </div>`)
+ const panel=modal.querySelector('.skillBody')
+ modal.querySelector('.modalHead h2').id='skillDialogTitle'
+ modal.setAttribute('aria-labelledby','skillDialogTitle')
+ panel.querySelector('[data-offline]').onclick=e=>{
+  const help=panel.querySelector('#offlineHelp')
+  help.hidden=!help.hidden
+  e.currentTarget.setAttribute('aria-expanded',String(!help.hidden))
+  if(!help.hidden)help.scrollIntoView({block:'nearest'})
+ }
+ panel.querySelectorAll('[data-scene]').forEach(b=>b.onclick=()=>setSkillScene(panel,+b.dataset.scene))
+ panel.querySelector('[data-example-copy]').onclick=()=>copyInstall(true)
+ modal.addEventListener('close',()=>{
+  if(!modal.open||!modal.contains(panel)){
+   if(skillPreview?.panel===panel)disposeSkillPreview()
+   if(modal.getAttribute('aria-labelledby')==='skillDialogTitle'&&!modal.open)modal.removeAttribute('aria-labelledby')
+   if(!modal.open&&modal.contains(panel))modal.replaceChildren()
+  }
+ },{once:true})
  showTransfer()
+ setSkillScene(panel,0)
+ panel.scrollTop=0
+}
+function disposeSkillPreview(){
+ skillPreview?.dispose()
+ skillPreview=null
+}
+function setSkillScene(panel,index){
+ const entry=skillExamples[index]
+ if(!entry||!modal.open||!modal.contains(panel))return
+ disposeSkillPreview()
+ panel.querySelectorAll('[data-scene]').forEach(b=>b.setAttribute('aria-pressed',String(+b.dataset.scene===index)))
+ panel.querySelector('.skillSceneName').textContent=entry.title+' · 示例指令'
+ panel.querySelector('.sampleText').textContent=entry.text
+ const example=panel.querySelector('[data-example-copy]')
+ example.querySelector('span').textContent='复制示例'
+ panel.querySelector('textarea').hidden=true
+ const box=panel.querySelector('.studioFrame')
+ const stop=still||reduced.matches
+ if(entry.key==='foil'){
+  box.innerHTML='<div class="skillFoil"><canvas aria-hidden="true"></canvas><small>年 度 盛 典</small><b>让创意抵达现场</b></div>'
+  const painter=foilPainter.paintRims(box.querySelector('canvas'),theme==='dark')
+  let raf=0,prev=0
+  const start=performance.now()
+  const draw=t=>{
+   if(!modal.open||!box.isConnected)return
+   if(!prev||t-prev>36){painter?.draw(5+(t-start)/1000);prev=t}
+   if(!stop)raf=requestAnimationFrame(draw)
+  }
+  const ro=new ResizeObserver(()=>{painter?.resize();painter?.draw(5)})
+  ro.observe(box);painter?.resize();draw(start)
+  skillPreview={panel,dispose(){cancelAnimationFrame(raf);ro.disconnect()}}
+ }else{
+  box.innerHTML=frameHost(entry.key)
+  const host=box.firstElementChild
+  const destroy=engine(host,entry.key,stop)
+  skillPreview={panel,dispose:destroy}
+  if(entry.key==='day-wings'){
+   const words=box.querySelector('.uniGraduates')
+   words.querySelector('small').lastChild.textContent='　毕业典礼'
+   words.querySelector('h3').innerHTML='世界很大，<br><em>等你出发。</em>'
+   words.querySelector('p').innerHTML='从这片操场起飞，<br>去看更远的风景。'
+   words.querySelector('b').firstChild.textContent='毕业快乐'
+  }
+ }
 }
 function showTransfer(){
- const dialog=$('#modal.installFX')
+ const dialog=$('#modal.installFX[open]')
  if(!dialog)return
  const p=dialog.querySelector('.skillTransfer')
  if(p)p.textContent=skillProgress
  const b=dialog.querySelector('[data-act=skillZip]')
  if(b)b.disabled=!!skillDownload
 }
-async function copyInstall(){
- const text=installMessage()
+async function copyInstall(example=false){
+ const panel=$('#modal.installFX[open] .skillBody')
+ if(!panel)return
+ const btn=panel.querySelector(example?'[data-example-copy]':'[data-act=installCopy]')
+ const text=example?panel.querySelector('.sampleText').textContent:installMessage()
  let ok=false
  try{await navigator.clipboard.writeText(text);ok=true}catch{ok=copyFallback(text)}
- const ui=$('#modal.installFX')
- if(!ui)return
- if(ok){ui.querySelector('[data-act=installCopy]').textContent='已复制，去 Codex 粘贴';return}
- const field=ui.querySelector('textarea')
- field.hidden=false;field.value=text;field.focus();field.select()
- ui.querySelector('[data-act=installCopy]').textContent='请手动复制下方指令'
+ if(!modal.open||!modal.contains(panel))return
+ const field=panel.querySelector('textarea'),label=btn.querySelector('span')
+ field.hidden=ok
+ if(!ok){
+  const target=btn.closest(example?'.skillPrompt':'.skillBtns')
+  target.after(field)
+  field.value=text;field.focus();field.select()
+ }
+ label.textContent=ok?(example?'已复制':'已复制，请到 Codex 粘贴发送'):'请手动复制下方文字'
+ clearTimeout(btn.resetText)
+ btn.resetText=setTimeout(()=>{label.textContent=example?'复制示例':'复制安装指令'},3400)
 }
 async function skillBytes(url,hash,signal){
  const u=new URL(url)
@@ -9204,11 +9475,11 @@ async function downloadSkill(){
   await Promise.all(Array.from({length:6},run))
   saveAs(asZip(output.sort((a,b)=>a[0].localeCompare(b[0]))),'application/zip','h5-fx.zip')
   skillProgress='已生成 h5-fx.zip，解压后交给本地 Codex 安装。'
-  if(!$('#modal.installFX'))toast(skillProgress)
+  if(!$('#modal.installFX[open]'))toast(skillProgress)
  }catch(e){
   ctrl.abort()
   skillProgress='未能取齐并验证文件，请刷新页面重试，或复制安装指令。'
-  if(!$('#modal.installFX'))toast(skillProgress)
+  if(!$('#modal.installFX[open]'))toast(skillProgress)
  }finally{skillDownload=null;showTransfer()}
 }
 
