@@ -1447,7 +1447,6 @@ dialog[open]{animation:rise .25s var(--ease)}
  background:linear-gradient(140deg,#edf6ff,#fffefa 69%,#fff6e8);color:var(--ink)
 }
 [data-theme=light] #app.theater header{background:#f8fbff;border-color:#225d922b}
-[data-theme=light] #app.theater .modes [aria-pressed=true],[data-theme=light] #app.theater .fxUse button:first-child{color:#fff;background:linear-gradient(115deg,#1552b6,#2369c4);box-shadow:0 4px 13px #206cc824}
 [data-theme=light] #app.theater .modes button:not([aria-pressed=true]):hover{color:#1552b6}
 [data-theme=light] .theater .layoutPick{border-color:#98accd;background:#fff;color:var(--accent)}
 [data-theme=light] .theater .layoutPick:hover{background:#e9f4ff}
@@ -1736,49 +1735,11 @@ dialog[open]{animation:rise .25s var(--ease)}
 
 
 /*@part:设计复用*/
-
-#app.theater .introFx .reuseKit{display:grid;grid-template-columns:1.14fr 1fr;width:min(100%,21em);column-gap:.7em;row-gap:.65em;align-items:center}
-#app.theater .introFx .reuseKit button{min-width:0;padding-inline:.4em;gap:.44em;justify-content:center;transition:transform .18s,background .18s,border-color .18s}
-#app.theater .introFx .reuseKit button+button:hover{border-color:currentColor}
-#app.theater .introFx .reuseKit button:nth-child(n+3){height:2.66em;background:transparent;box-shadow:none}
-#app.theater .introFx .reuseKit button .ico{flex:none;width:1.16em;height:1.16em}
 .caseHome{display:inline-flex;gap:.45em;align-items:center;text-decoration:none;color:inherit;font-weight:700;justify-self:start;white-space:nowrap}
 .caseHome:hover{color:var(--accent)}
 .manualRecipe{width:min(640px,94vw)}
 .manualRecipe textarea{resize:vertical;height:min(42vh,22em);font-size:14px;line-height:1.63;border:1px solid var(--stroke);border-radius:10px;background:var(--paper);color:var(--ink);padding:1em}
-@media(max-width:1120px){
- #app.theater .introFx .reuseKit button{font-size:12px;gap:.32em}
-}
-@media(max-width:960px),(orientation:portrait){
- #app.theater .introFx .reuseKit{width:100%;column-gap:.65em;row-gap:.44em;grid-template-columns:1fr 1fr}
- #app.theater .introFx .reuseKit button{font-size:clamp(12px,3.5vw,15px)}
- #app.theater .caseHome{font-size:13px}
-}
-@media(max-height:710px) and (orientation:portrait){
- #app.theater .introFx .reuseKit button{height:2.32em}
- #app.theater .introFx .reuseKit{gap:5px}
-}
-@media(max-height:540px) and (orientation:landscape){
- #app.theater .introFx .reuseKit{width:100%;gap:4px;grid-template-columns:1.12fr 1fr}
- #app.theater .introFx .reuseKit button{font-size:clamp(10px,1.37vw,12px);height:2.25em;padding:0;letter-spacing:0}
- #app.theater .introFx .reuseKit .ico{display:none}
-}
-@media(max-height:365px) and (orientation:landscape){
- #app.theater .introFx p{font-size:10px;line-height:1.27}
- #app.theater .introFx .reuseKit{margin-top:4px}
- #app.theater .introFx .reuseKit button{height:2em}
- #app.theater .introFx h1{font-size:17px}
- #app.theater .introFx .useLink{margin-top:2px}
-}
-@media(max-width:365px) and (orientation:portrait){#app.theater .caseHome{font-size:12px;gap:.2em}}
-@media(max-height:540px) and (max-width:650px) and (orientation:landscape){#app.theater .caseHome{font-size:11px;margin-left:auto}}
 
-
-@media(max-width:700px) and (orientation:landscape){
- #app.theater .introFx .reuseKit{width:27vw;grid-template-columns:1.14fr 1fr;gap:4px}
- #app.theater .introFx .reuseKit button{padding-inline:0;letter-spacing:-.02em;font-size:clamp(9px,1.76vw,11px);height:2.2em}
- #app.theater .introFx .reuseKit button:nth-child(n+3){height:2.18em}
-}
 
 /*@end*/
 
@@ -1836,6 +1797,281 @@ dialog[open]{animation:rise .25s var(--ease)}
  #app.theater .introFx h1{font-size:17px}
  #app.theater .introFx .reuseKit{margin-top:5px}
 }
+/*@end*/
+
+
+/*@part:控件*/
+/* 展厅操作区。作用范围限于外层控件，保留作品的每一层原色。 */
+#app.gallery, #modal {
+ --ui-key:var(--accent);--ui-text:var(--ink);--ui-sub:var(--faint);
+ --ui-hair:color-mix(in srgb,var(--ink) 14%,transparent);
+ --ui-mist:color-mix(in srgb,var(--accent) 7%,transparent);
+ --ui-ring:color-mix(in srgb,var(--accent) 74%,var(--ink));
+ --ui-snap:cubic-bezier(.22,.74,.2,1);
+}
+#app.gallery.theater,[data-theme=dark] #modal.installFX{
+ --ui-key:#f2ce92;--ui-sub:#b5bfd2;--ui-text:#f4f2ef;
+ --ui-hair:#d9d6ca29;--ui-mist:#ffc9700d;
+ --kit-bg:linear-gradient(108deg,#ffe5b6,#f6cd90 54%,#c38b4e);
+ --kit-ink:#301f0d;--kit-gilt:#693812;--kit-shade:#eda4381c;--kit-glow:#fff9db;
+}
+[data-theme=light] #app.gallery.theater,[data-theme=light] #modal.installFX{
+ --ui-key:#14578b;--ui-sub:#415b75;--ui-text:#183a59;
+ --ui-hair:#305e842e;--ui-mist:#1561970c;
+ --kit-bg:linear-gradient(112deg,#102e54 3%,#134677 55%,#0b6577 108%);
+ --kit-ink:#fffefa;--kit-gilt:#ffe4ae;--kit-shade:#16477224;--kit-glow:#ffcf7f;
+}
+#app.gallery :is(header,.introFx,.reelToolbar,.dock) button,#modal :is(.modalHead,.skillBtns,.assignBody) button {
+ transition:background-color .22s,color .22s,box-shadow .22s,transform .22s var(--ui-snap),border-color .22s;
+ -webkit-tap-highlight-color:transparent;touch-action:manipulation
+}
+#app.gallery :is(header,.introFx,.reelToolbar,.dock) button:focus-visible,#modal button:focus-visible {
+ outline:2px solid var(--ui-ring);outline-offset:3px
+}
+#app.gallery :is(header,.introFx,.reelToolbar,.dock) button:active:not(:disabled),
+#modal :is(.modalHead,.skillBtns,.assignBody) button:active:not(:disabled){transform:scale(.966)}
+/* 一条鎏金主操作，下方三项以留白分组。 */
+#app.theater .introFx .reuseKit{
+ display:grid;grid-template-columns:repeat(3,minmax(0,1fr));width:min(100%,clamp(270px,21.25vw,420px));
+ margin:clamp(18px,3.5dvh,46px) 0 0;column-gap:0;row-gap:clamp(12px,1.9dvh,25px);
+ align-items:stretch;pointer-events:none;font-size:clamp(13px,1.05vw,21px)
+}
+#app.theater .introFx .reuseKit button{
+ padding:0;min-width:0;pointer-events:auto;position:relative;isolation:isolate;
+ border:0;letter-spacing:.02em;background:none;color:var(--ui-text);box-shadow:none
+}
+#app.theater .introFx .reuseKit .kitMain{
+ grid-column:1/-1;justify-content:flex-start;overflow:hidden;gap:.75em;
+ border-radius:clamp(11px,.95vw,18px);height:clamp(43px,3.45vw,68px);
+ padding-inline:1.35em;font-size:1em;font-weight:600;letter-spacing:.075em;
+ color:var(--kit-ink);background:var(--kit-bg);
+ box-shadow:inset 0 1px 0 #ffffff36,inset 0 0 0 1px #ffffff0d,0 6px 16px -4px var(--kit-shade)
+}
+.kitGlyph{display:block;flex:none;width:1.32em;height:1.32em}
+.kitMain .kitGlyph{stroke-width:1.65}
+.kitMain span,.kitMain .kitGlyph{position:relative;z-index:2}
+.kitMain .kitFoil{position:absolute;top:0;right:-1px;height:100%;width:49%;pointer-events:none;
+ color:var(--kit-gilt);mask-image:linear-gradient(90deg,transparent,#000 38%);
+ transition:transform .7s var(--ui-snap),opacity .44s;transform-origin:80% 50%}
+.kitMain .kitStar{filter:drop-shadow(0 0 3px var(--kit-glow));transition:filter .4s}
+.kitMain:before{content:"";position:absolute;inset:0;pointer-events:none;opacity:0;
+ background:linear-gradient(108deg,transparent 34%,#ffffff26 50%,transparent 66%);transform:translateX(-65%)}
+#app.theater .introFx .reuseKit .kitItem{
+ flex-direction:column;gap:.57em;height:auto;min-height:3.95em;line-height:1.4;
+ border-radius:.65em;font-weight:500;font-size:clamp(12px,.94vw,19px);
+ letter-spacing:.025em;color:var(--ui-sub)
+}
+.kitItem .kitGlyph{width:1.57em;height:1.57em;color:var(--ui-key);transition:transform .26s var(--ui-snap)}
+.kitItem+.kitItem:before{content:"";position:absolute;top:20%;bottom:20%;left:0;
+ width:1px;background:linear-gradient(transparent,var(--ui-hair) 18% 82%,transparent)}
+#app.theater .introFx .reuseKit .kitItem:disabled{opacity:.5;cursor:progress}
+#app.theater .introFx .origin{font-weight:550;letter-spacing:.06em;font-size:clamp(13px,1.02vw,20px)}
+#app.theater .origin .toneFilter{height:1.9em;padding:0 .72em;letter-spacing:.03em;
+ border-radius:2em;border-color:var(--ui-hair);font-weight:500;
+ color:var(--ui-sub);background:transparent}
+#app.theater .origin .toneFilter[aria-pressed=true]{color:var(--ui-key);border-color:color-mix(in srgb,var(--ui-key) 24%,transparent);background:var(--ui-mist)}
+#app.theater .introFx .useLink{color:var(--ui-key);font-weight:520;gap:.46em;border-radius:.3em}
+#app.theater .introFx .foilRename{color:var(--ui-sub);text-decoration:none}
+#app.theater .introFx .foilLinks{gap:1.65em}
+#app.theater .introFx .useLink .ico{width:1.16em;height:1.16em}
+@media(hover:hover) and (pointer:fine){
+ #app.theater .introFx .reuseKit .kitMain:hover{transform:translateY(-1.5px);box-shadow:inset 0 1px 0 #ffffff55,0 9px 23px var(--kit-shade)}
+ .kitMain:hover .kitFoil{transform:scale(1.12) rotate(-3deg)}
+ .kitMain:hover .kitStar{filter:drop-shadow(0 0 6px var(--kit-glow))}
+ .kitMain:hover:before{animation:kitBrush .85s var(--ui-snap) both}
+ #app.theater .introFx .reuseKit .kitItem:hover{transform:none;color:var(--ui-key);background:var(--ui-mist)}
+ .kitItem:hover .kitGlyph{transform:translateY(-2px)}
+ #app.theater .introFx .useLink:hover,#app.theater .origin .toneFilter:hover{color:var(--ui-key);filter:brightness(1.13)}
+}
+@keyframes kitBrush{0%{opacity:0;transform:translateX(-65%)}35%{opacity:1}100%{opacity:0;transform:translateX(68%)}}
+@media(min-width:721px) and (max-width:1100px) and (orientation:landscape){
+ #app.theater .introFx .reuseKit .kitMain{font-size:13px;padding-inline:1.1em;gap:.55em}
+ #app.theater .introFx .reuseKit .kitItem{font-size:clamp(11px,1.29vw,12px);letter-spacing:0}
+ #app.theater .introFx .foilLinks{gap:.8em}
+ #app.theater .introFx .useLink{font-size:12px}
+}
+@media(max-width:720px),(max-aspect-ratio:1/1){
+ #app.theater .introFx .reuseKit{width:100%;margin:6px 0 0;gap:12px 0;grid-column:1/-1}
+ #app.theater .introFx .reuseKit .kitMain{font-size:clamp(14px,3.55vw,17px);height:clamp(43px,5.4dvh,56px);padding-inline:1.44em}
+ #app.theater .introFx .reuseKit .kitItem{font-size:clamp(12px,3.14vw,15px);min-height:3.8em;gap:.47em}
+ #app.theater .introFx .origin{font-size:clamp(11px,3vw,14px);letter-spacing:.025em}
+ #app.theater .introFx .foilLinks{gap:1em}
+}
+@media(orientation:portrait) and (min-width:630px){
+ #app.theater .introFx .reuseKit{grid-template-columns:2.7fr repeat(3,1fr);align-items:center;column-gap:.7em}
+ #app.theater .introFx .reuseKit .kitMain{grid-column:auto;font-size:16px}
+}
+@media(max-height:710px) and (orientation:portrait){
+ #app.theater .introFx .reuseKit{row-gap:6px;margin-top:2px}
+ #app.theater .introFx .reuseKit .kitMain{height:37px;font-size:13px;padding-left:1.33em}
+ #app.theater .introFx .reuseKit .kitItem{font-size:11.5px;min-height:3.5em;gap:.32em}
+ #app.theater .introFx .origin{font-size:10.5px}
+}
+@media(max-height:680px) and (orientation:landscape){
+ #app.theater .introFx .reuseKit{row-gap:8px;margin-top:14px}
+ #app.theater .introFx .reuseKit .kitMain{height:39px}
+ #app.theater .introFx .reuseKit .kitItem{min-height:3.6em;gap:.36em}
+}
+@media(max-height:540px) and (orientation:landscape){
+ #app.theater .introFx .reuseKit{width:28vw;max-width:28vw;margin:7px 0 0;row-gap:4px;grid-template-columns:repeat(3,minmax(0,1fr))}
+ #app.theater .introFx .reuseKit .kitMain{height:clamp(27px,7dvh,36px);font-size:11px;gap:.5em;letter-spacing:.03em;border-radius:8px;padding-inline:.92em}
+ #app.theater .introFx .reuseKit .kitItem{font-size:clamp(9px,1.46vw,11px);min-height:3.32em;letter-spacing:0;gap:.28em}
+ .kitItem .kitGlyph{width:1.32em;height:1.32em}
+ #app.theater .introFx .origin{font-size:11px}
+ #app.theater .introFx .foilLinks{gap:.5em}
+ #app.theater .introFx .useLink{font-size:10px}
+}
+@media(max-height:346px) and (orientation:landscape){
+ #app.theater .introFx .reuseKit{margin-top:5px;row-gap:1px}
+ #app.theater .introFx .reuseKit .kitItem{flex-direction:row;min-height:24px}
+ #app.theater .introFx .reuseKit .kitItem .kitGlyph{display:none}
+}
+/* 共享的导航和播放控件 */
+#app.gallery header .modes{background:none;border:0;box-shadow:none;padding:0;gap:clamp(9px,1.8vw,42px)}
+#app.gallery header .modes button{
+ padding-inline:.4em;letter-spacing:.035em;font-weight:500;box-shadow:none;border:0;background:none;
+ position:relative;color:var(--ui-sub);border-radius:.4em;gap:.58em;min-height:2.55em
+}
+#app.gallery header .modes button .ico{height:1.2em;width:1.2em}
+#app.gallery header .modes button[aria-pressed=true]{color:var(--ui-key);font-weight:660;background:transparent;box-shadow:none}
+#app.gallery header .modes button:after{
+ content:"";position:absolute;bottom:-.2em;left:10%;right:10%;height:2px;border-radius:2px;pointer-events:none;
+ background:var(--ui-key);opacity:0;transform:scaleX(.25);transition:transform .32s var(--ui-snap),opacity .26s
+}
+#app.gallery header .modes button[aria-pressed=true]:after{opacity:1;transform:scaleX(1)}
+#app.gallery header .modes button[aria-pressed=true]:before{
+ content:"";position:absolute;bottom:calc(-.2em - 1.6px);left:50%;height:5px;width:5px;z-index:1;
+ background:var(--ui-key);box-shadow:0 0 0 2.5px var(--paper);transform:translateX(-50%) rotate(45deg)
+}
+#app.gallery header .tools .layoutPick,#app.gallery header .tools .toneChoice{
+ background:transparent;border-color:transparent;color:var(--ui-text);font-weight:550;
+ border-radius:9px;box-shadow:none
+}
+#app.gallery header .tools .toneChoice span{font-weight:500;letter-spacing:.025em}
+#app.gallery header .tools .tool{color:var(--ui-sub)}
+#app.gallery header .tools .tool .ico{width:1.16em;height:1.16em}
+#app.gallery header .tools .reuse{letter-spacing:.045em;border-radius:10px;font-weight:600}
+#app.theater header .caseHome{font-size:1em;font-weight:600;color:var(--ui-text);letter-spacing:.06em}
+#app.theater header .caseHome .ico{font-size:1.12em;transition:transform .24s var(--ui-snap)}
+#app.theater header .caseHome:hover .ico{transform:translateX(-3px)}
+#app.theater .reelToolbar .filters button{font-weight:500;letter-spacing:.02em}
+#app.theater .reelToolbar .filters button[aria-pressed=true]{font-weight:660;color:var(--ui-key)}
+#app.theater .reelToolbar .filters button[aria-pressed=true]:after{
+ height:2px;left:0;bottom:.18em;border-radius:2px;width:1.62em;background:var(--ui-key)
+}
+#app.theater .reelToolbar .filters small,#app.theater .arrows>span{
+ font-variant-numeric:tabular-nums;letter-spacing:.035em;color:var(--ui-sub);opacity:.85
+}
+#app.theater .arrows .installSkill,#app.theater .arrows .autoFx{
+ gap:.55em;white-space:nowrap;line-height:1.3;font-weight:550;border:1px solid transparent;
+ background:transparent;letter-spacing:.015em;color:var(--ui-sub);border-radius:3em
+}
+#app.theater .arrows .installSkill{font-weight:600;color:var(--ui-key);border-color:var(--ui-hair);background:var(--ui-mist)}
+#app.theater .arrows .autoFx[aria-pressed=true]{background:var(--ui-mist);color:var(--ui-key)}
+#app.theater .arrows .autoFx[aria-pressed=true]:before{display:none}
+#app.theater .arrows>.tool{color:var(--ui-text);background:transparent;border-color:var(--ui-hair)}
+#app.theater .arrows>.tool .ico{width:1.12em;height:1.12em}
+#app.theater .filmReel button>span{font-weight:520;letter-spacing:.03em}
+#app.theater .filmReel [aria-pressed=true]>span{font-weight:680;color:var(--ui-key)}
+#app.theater .filmReel [aria-pressed=true] .posterFx{outline:1.5px solid var(--ui-key);outline-offset:3px}
+#app.theater .filmReel .posterFx i{font-weight:550;font-size:11px;letter-spacing:.04em;border-radius:5px}
+#app.theater .enlargeFx{box-shadow:0 4px 13px #071d3614;background:color-mix(in srgb,var(--paper) 78%,transparent);color:var(--ui-key);border-color:var(--ui-hair)}
+@media(min-width:1021px) and (min-height:541px){
+ #app.gallery header .tools{gap:clamp(2px,.4vw,11px)}
+ #app.gallery header .tools .layoutPick{position:relative;margin-right:.28em;padding:0 1.2em 0 .67em}
+ #app.gallery header .tools .layoutPick:after{content:"";width:1px;height:1.2em;background:var(--ui-hair);position:absolute;right:0}
+ #app.theater .reelToolbar{font-size:clamp(13px,.99vw,21px);min-height:clamp(52px,7.3dvh,90px)}
+ #app.theater .arrows{gap:.82em}
+ #app.theater .arrows .installSkill{padding:.57em 1.05em}
+ #app.theater .arrows .autoFx{padding:.57em .76em}
+ #app.theater .arrows>span{margin-left:.62em;margin-right:.46em;padding-left:1.55em;border-left:1px solid var(--ui-hair)}
+ #app.theater .filmReel{gap:1.24vw;padding-inline:5px}
+ #app.theater .filmReel button>span{padding-top:.68em;font-size:clamp(13px,.99vw,22px)}
+}
+@media(min-width:721px) and (max-width:1020px){
+ #app.gallery header .modes{gap:1.15vw}
+ #app.gallery header .modes button{letter-spacing:.01em}
+ #app.theater .arrows .autoFx,#app.theater .arrows .installSkill{font-size:12px;padding-inline:.68em}
+ #app.theater .reelToolbar .filters button{letter-spacing:0}
+}
+@media(max-width:720px) and (min-height:541px),(max-width:540px) and (orientation:portrait){
+ #app.gallery header .modes{gap:1.8vw;justify-content:space-around}
+ #app.gallery header .modes button{font-size:clamp(12px,3.49vw,15px);padding:0 .3em}
+ #app.theater header .caseHome{font-size:13px;gap:.38em}
+ #app.theater .reelToolbar .filters button{font-size:clamp(11px,3.06vw,14px);letter-spacing:0}
+ #app.theater .arrows .installSkill,#app.theater .arrows .autoFx{font-size:12px;gap:.36em;padding:.57em .8em}
+ #app.theater .arrows{gap:.6em}
+ #app.theater .arrows>span{margin:0;font-size:12px}
+ #app.theater .filmReel{padding-inline:5px}
+}
+@media(max-height:540px) and (orientation:landscape){
+ #app.gallery header .modes{gap:.6em}
+ #app.gallery header .modes button{padding-inline:.25em;font-size:12px;letter-spacing:0}
+ #app.theater .arrows .installSkill,#app.theater .arrows .autoFx{padding:.35em .55em;gap:.3em}
+ #app.theater .reelToolbar .filters button{letter-spacing:0}
+ #app.theater .filmReel .posterFx i{font-size:9px}
+}
+@media(max-width:620px) and (orientation:landscape){
+ #app.gallery header .modes button{font-size:11px}
+}
+@media(max-width:360px){
+ #app.theater header .caseHome{font-size:12px}
+ #app.theater .arrows{gap:5px}
+}
+#modal.installFX .skillBtns button,#modal.installFX .skillBtns a{border-radius:10px;font-weight:550}
+#modal.installFX .skillBtns button:first-child{background:var(--kit-bg);color:var(--kit-ink);box-shadow:0 5px 14px var(--kit-shade);border:0}
+#modal.installFX .skillBtns button+button,#modal.installFX .skillBtns a{border-color:var(--ui-hair)}
+#modal.installFX .skillBtns{margin-top:1.42em;gap:1em}
+#modal.installFX .skillExample{border:0;border-radius:12px}
+#modal .modalHead .tool{border:0;color:var(--ui-sub);background:transparent}
+#modal .assignBody .action{letter-spacing:.045em;font-weight:570;border-radius:10px}
+@media(hover:hover) and (pointer:fine){
+ #app.gallery header .modes button:hover{color:var(--ui-key)}
+ #app.gallery header .modes button:not([aria-pressed=true]):hover:after{transform:scaleX(.56);opacity:.4}
+ #app.gallery header .tools :is(.tool,.layoutPick):hover,#app.theater .arrows :is(.autoFx,.installSkill,.tool):hover,#app.theater .enlargeFx:hover,#modal .modalHead .tool:hover{color:var(--ui-key);background-color:var(--ui-mist)}
+ #app.theater .arrows :is(.installSkill,.tool):hover{border-color:var(--ui-key)}
+ #app.theater .arrows>.tool:hover .ico{transform:translateX(1.5px)}
+ #app.theater .arrows>[data-act=prevFx]:hover .ico{transform:translateX(-1.5px)}
+ #app.theater .arrows .ico{transition:transform .22s var(--ui-snap)}
+ #modal.installFX .skillBtns button:hover{transform:translateY(-1px);filter:brightness(1.07)}
+}
+@media(prefers-reduced-motion:reduce){
+ #app.gallery :is(header,.introFx,.reelToolbar,.dock) :is(button,svg,.kitStar),#app.gallery header .modes button:after,#modal button{transition:none!important}
+ #app.theater .reuseKit .kitMain:hover:before{animation:none}
+ #app.theater .reuseKit .kitMain:hover .kitFoil,#app.theater .reuseKit .kitItem:hover .kitGlyph{transform:none}
+}
+
+/* 分类名称较长时，窄屏改用系统选择器。 */
+.scopePick{display:none;position:relative;align-items:center;gap:.48em;color:var(--ui-key);font-weight:600;min-height:2.8em}
+.scopePick small{font-variant-numeric:tabular-nums;color:var(--ui-sub);font-weight:400}
+.scopePick .ico{width:1em;height:1em}
+.scopePick select{opacity:0;position:absolute;inset:0;width:100%;height:100%;cursor:pointer}
+.scopePick:focus-within{outline:2px solid var(--ui-ring);outline-offset:2px}
+@media(max-width:540px),(max-width:1080px) and (orientation:landscape){
+ #app.theater .filters .scopePick{display:inline-flex}
+ #app.theater .filters .scopePick~button{display:none}
+ #app.theater .filters:has(.scopePick){justify-content:flex-start;gap:1.45em}
+ #app.theater .filters:has(.scopePick) .groupBy{padding-right:1.45em}
+}
+@media(max-width:375px) and (orientation:portrait){
+ #app.theater .filters{gap:.28em}
+ #app.theater .filters button{font-size:11px}
+}
+@media(min-width:721px) and (min-height:541px){
+ #app.gallery.reading .dock{box-shadow:none;background:none;gap:1.05em;border-color:transparent}
+ #app.gallery.reading .dock .action{height:2.55em;padding:0 1.36em;border-radius:11px;font-weight:600}
+ #app.gallery.reading .dock>button:not(.action){font-size:.94em;font-weight:500;padding-inline:.88em}
+ #app.gallery .dock button .ico{height:1.06em;width:1.06em}
+}
+@media(max-width:460px) and (orientation:portrait){
+ #app.theater .filters:has(.scopePick){font-size:12px}
+ #app.theater .introFx .reuseKit{margin-top:7px}
+ #app.theater .introFx .reuseKit .kitItem{font-size:12px}
+}
+@media(max-height:710px) and (orientation:portrait){
+ #app.theater .introFx .reuseKit{margin-top:2px}
+}
+
 /*@end*/
 </style></head><body><div id="app"><a href="../">返回案例台</a></div><dialog id="modal"></dialog><div id="toast" role="status"></div><script type="application/json" id="config">{"mode":"gallery","fx":"foil","skin":"campus","theme":"light","data":{"标题":"互动演讲设计从开场到谢幕","署名":"演讲设计工作坊","主题":["调动视线","邀请参与"],"章节":[{"名称":"校园开场","标题":"第一分钟，让观众选一个故事","说明":"从四张照片里任选一张。看完故事，再用一句话、一个细节和一条时间线讲清它。","分支":[["相册","四个故事，你想先听哪一个","请观众点一张照片。等印章落下，再揭晓这一页的故事。再点同一张照片，就能放大看细节。"],["金句","让一句话跟着纸飞机落笔","先读前半句，停一拍。等不等号写完，把重音落在画了黄线的几个字上。点击画面可以再飞一次。"],["透镜","带着观众看清一处细节","沿着车身移动放大镜。先让观众找到车轮里的弹簧，再看看车底的电池组。"],["流光","五步走完一个故事","从一次提问讲起，把观众的选择串成一条线。点亮最后一站，请大家说出自己准备试的动作。"]],"特效":{"1":"day-album","2":"day-plane","3":"day-lens","4":"day-flow"}},{"名称":"星际叙事","标题":"用一条光轨，讲清一段旅程","说明":"把一次发布会开场分成四个镜头。从地平线出发，找到第一座城市，再把视角拉到整颗星球。","分支":[["日出","把第一站藏在地平线上","将指针从地球边缘移向日出的位置。金蓝两束光交会时，说出旅程的起点。"],["航线","让听众点出下一站","讲到业务扩张时，让现场选一个方向。在地球上点一下，沿亮起的弧线讲述两座城市的联系。"],["星环","用一次旋转改变观察角度","轻拖星球，辨认星环哪一段在前、哪一段在后。讲到全球协作时，借这个动作切换到另一支团队的视角。"],["接力","把五个里程碑串起来","给每颗恒星分配一件事，从第一次尝试到正式上线。每次点亮一颗，只讲当天改变计划的那个决定。"]]},{"名称":"抽象概念","标题":"把看不见的关系，做成动作","说明":"把合流、重构、循环和对抗分别做成一个动作。让观众先描述画面，再给出概念的名字。","分支":[["合流","许多根丝线，怎样织成一束","移动指针拨动金丝，再点一下切换形态。可以用它讲不同团队的工作怎样汇成同一个产品。"],["重构","旧方案碎掉后，哪些部分还在","点击引爆碎片，等画面重新拼好。复盘一次改版时，借这个停顿说出保留下来的关键能力。"],["循环","沿着光环找一找终点","拖动光环再松手，顺着光线找回出发处。讲产品迭代时，把试用、反馈和下一轮改进放在同一条路上。"],["对抗","让两种方案在中间相遇","给两端的光束各起一个名字，比如速度和精度。等它们汇到中间，提出今天真正要做的取舍。"]]},{"名称":"章节转场","标题":"用四个镜头交代故事的起承转合","说明":"同一场发布会，可以从一个秘密开始，讲到幕后的人、制作现场和下一站。每次换章只引出一个新问题。","分支":[["悬念","盒子里装着什么","开场先给观众看一只透出光的盒子。邀请他们猜里面是什么，等第一个答案出现再揭晓产品。"],["人物","谁把想法变成了计划","让人物和身边的光点依次出现。介绍核心成员时，每人只讲一个对项目有影响的决定。"],["工坊","带大家走进幕后","从制作台上的工具说起。展示一件原型，再讲清它和最终产品之间最大的变化。"],["远景","留一个面向远方的镜头","在画面最亮的地方给出下章的问题。等观众看向远方，再翻页进入下一段故事。"]]},{"名称":"光影引导","标题":"观众第一眼会看哪里","说明":"一张图里有很多细节。让光扫过你正要讲的地方，观察听众能否比你更早找到它。","分支":[["镜头","让视线停在镜头中央","介绍影像设备时，先用光圈吸引视线。等镜片的反光掠过，再解释这一部件如何改变成像。"],["电路","一束光带出信号路径","把指针移到接口，再移向电路板。讲一段数据从连接到写入的旅程，每经过一个关键部件就停一下。"],["灯塔","等灯光扫到海面再发问","灯塔适合讲导航和预警。等光线扫过水面，请听众指出哪处最需要看清。"],["雨幕","用雨滴表现细小的变化","讲防水材料时，可以先让大家观察伞面。点按重播，请观众描述雨水接触表面之后的变化。"]]},{"名称":"工业现场","标题":"从一粒火花讲到整条产线","说明":"设备介绍容易变成一串名词。选一件工件做主角，跟着它走过加工、运输、装配和检查。","分支":[["加工","火花从哪里冒出来","从焊点讲起，指出机械臂与工件接触的位置。让观众先找到动作发生的地方，再看整台设备。"],["转运","工件离开工厂之后","把码头当作交接现场。以一只集装箱为例，讲清上一段运输到哪里结束，下一段由谁接手。"],["装配","两只机械手怎样交接","示范一次交接动作。假如下一只手还没准备好，会发生什么？用这个问题引出协作条件。"],["检查","亮灯的一刻能确认什么","车灯亮起时，先请大家报出能直接观察到的现象。再补充哪些性能仍须通过单独测试确认。"]]},{"名称":"拖动对照","标题":"让观众决定先看哪一边","说明":"把变化前后的场景放在同一个位置。先把分界线停在中间，听听现场最想比较哪处细节。","分支":[["昼夜","同一座港城，从清晨到入夜","沿着桥面慢慢拖过昼夜分界。先看天空，再看岸边亮起的灯，试着描述同一个地方在两个时刻的差别。"],["接管","同一张办公桌，谁在操作","左侧是人工处理，右侧是智能体接管。拖到一半时停住，问大家哪些操作仍应由人确认。"],["入口","任务从手机移到桌面","把分界线从一端拉向另一端。让观众说出两个场景里，用户分别从什么地方发起任务。"],["协商","谁坐到了谈判桌前","从两人面对面的场景切到代理参与的场景。请现场分别说出可以交给代理的步骤和必须本人决定的条件。"]]},{"名称":"商业推演","标题":"把一次商业决策拆成四次选择","说明":"给观众一个投标机会。看市场、算投入、争取入围，再决定用什么证据打动对方。","分支":[["对手","新对手入场后，先改哪一步","让竞争者从另一侧进入画面。现场投票决定先改价格还是先改交付方式，请一位观众解释理由。"],["投入","开发完成后，还有哪些开销","把开发和运行放在一起看。请听众举出一项交付后仍会持续发生的成本。"],["入围","把入围线调到 82 分，还剩几位","五颗宝石代表五位候选人。请观众先报出入围人数，再把分数线从 76 分拖到 82 分，看看哪两位失去了光束。"],["验证","转动腕表，看看机芯藏在哪","先让观众拖动腕表观察正反面，再点按拆开三层。请他指出哪一层负责计时，哪一层用来防护。"]]},{"名称":"拆解技术","标题":"从看得见的动作，走到背后的机制","说明":"一辆车为什么能转弯？先看整车，再看路径，最后把动作拆成观察、决策和执行。","分支":[["透视","从车身轮廓看到内部结构","点按切换两种结构状态。请观众找出负责感知环境的部件，再指出把决策变成动作的部件。"],["轨迹","先猜下一步的行驶方向","把车拖到弯道前松手，请大家比出接下来的行驶方向。再点一下继续，观察车头如何沿着路线转向。"],["执行","从给出建议到完成操作","把光核从指尖拖向机械手。假设交给智能体的是会议安排，请听众说出一个仍需人工复核的环节。"],["连接","一条指令怎样到达工具","先点日历，等空档时间返回，再点文档、邮箱和表格。请听众找出哪个动作需要获得额外授权。这里的结果均为模拟。"]]},{"名称":"协作流程","标题":"一份任务，怎样分出去又收回来","说明":"用一条内容制作流程做演练。先把工作排成一列，再把能同时做的部分分给不同成员。","分支":[["顺序","先把四个步骤排好","依次点选选品、拍摄、剪辑和上架。观察同一块腕表怎样换上背景、加上光轨，最后成为一张海报。"],["分工","哪些工作可以同时开始","点按星仪，让四个岗位直接接收任务。比较两种分工方式，哪些信息可以直达，哪些需要协调人把关。"],["汇总","三份结果交给谁","点选三颗行星，分别安排查资料、算成本和写方案。等三束光都回到中心，再请听众给出一条验收标准。"],["计划","动手之前，先过一次清单","逐项核对潮汐、航线和补给。试着取消其中一项，观察罗盘和出航状态的变化。请听众说说自己项目的出发条件。"]]},{"名称":"现场验证","特效":{"0":"foil"},"标题":"让观众亲自验证一次结论","说明":"先展示两个答案，再请观众判断哪里不同。最后用一个能现场完成的小任务检查大家是否理解。","分支":[["复核","两份报价里藏着三处差异","对照左边的原稿，逐项点击右边有差异的数字。三处都改好后，确认数量乘以单价等于合计，再看复核章。"],["多稿","从几份草稿中选出一份","左右滑动比较三张腕表海报。请大家先选一个使用场景，再点中间的海报定稿。再点一次可以重新选择。"],["读数","让最值得比较的两根柱子亮起","画面中的数值是演示数据。先请观众找出最高项，再点空白处只看首尾，讨论两种比较分别回答什么问题。"],["拨珠","只动两次，把十二拨成二十一","先请听众说出十位和个位各需要几颗珠子。把两排分别调到目标，观察成功提示。"]]},{"名称":"毕业寄语","标题":"把今天的想法，带到下一次试讲","说明":"选一道问题，计一次时，约好下一次排练。最后，把你选的设计带走。","分支":[["选题","先选听众要回答的问题","逐扇打开四道门，看看跑者为什么读不清配速。换成自己的产品，依次回答谁在用、要什么、卡在哪、下一步做什么。"],["冰柱","让数字跟讲述同步","用一组试讲数据演示删减。点柱子，看看每一轮用了多久。切换到第二组，比较四段内容各花了多少时间。"],["表盘","两次试讲之间，留了几天","先看左右两端的日期，再看表盘里的间隔。点一下表盘，换到下一次排练。"],["展翼","选一个动作，带到下一场演讲","请观众把想用的效果点开，下载组件，或在展厅套用到讲稿。点击画面，送出最后一架纸飞机。"]],"特效":{"2":"day-bars","3":"day-clock","4":"day-wings"}}]},"web":true}</script><script type="application/json" id="media">{"campus-dark-boards":"media/campus-dark-boards.webp","campus-dark-campus":"media/campus-dark-campus.webp","campus-dark-catalog":"media/campus-dark-catalog.webp","campus-dark-choice":"media/campus-dark-choice.webp","campus-dark-demo":"media/campus-dark-demo.webp","campus-dark-desk":"media/campus-dark-desk.webp","campus-dark-entry":"media/campus-dark-entry.webp","campus-dark-incubate":"media/campus-dark-incubate.webp","campus-dark-maker":"media/campus-dark-maker.webp","campus-dark-mentor":"media/campus-dark-mentor.webp","campus-dark-openbook":"media/campus-dark-openbook.webp","campus-dark-plane":"media/campus-dark-plane.svg","campus-dark-reel":"media/campus-dark-reel.webp","campus-dark-schedule":"media/campus-dark-schedule.webp","campus-dark-sunrise":"media/campus-dark-sunrise.svg","campus-light-boards":"media/campus-light-boards.webp","campus-light-campus":"media/campus-light-campus.webp","campus-light-catalog":"media/campus-light-catalog.webp","campus-light-choice":"media/campus-light-choice.webp","campus-light-demo":"media/campus-light-demo.webp","campus-light-desk":"media/campus-light-desk.webp","campus-light-entry":"media/campus-light-entry.webp","campus-light-incubate":"media/campus-light-incubate.webp","campus-light-maker":"media/campus-light-maker.webp","campus-light-mentor":"media/campus-light-mentor.webp","campus-light-openbook":"media/campus-light-openbook.webp","campus-light-plane":"media/campus-light-plane.webp","campus-light-reel":"media/campus-light-reel.webp","campus-light-schedule":"media/campus-light-schedule.webp","campus-light-sunrise":"media/campus-light-sunrise.webp","port-dark":"media/port-dark.webp","port-first":"media/port-first.webp","port-light":"media/port-light.webp","port-second":"media/port-second.webp","star-crownA":"media/star-crownA.webp","star-crownB":"media/star-crownB.webp","star-crownC":"media/star-crownC.webp","star-horizon":"media/star-horizon.webp","campus-light-horizon":"media/campus-light-horizon.webp","campus-light-manager":"media/campus-light-manager.webp","campus-light-pacific":"media/campus-light-pacific.webp","campus-light-shuffle":"media/campus-light-shuffle.webp","cinema-0":"media/cinema-0.webp","cinema-1":"media/cinema-1.webp","cinema-10":"media/cinema-10.webp","cinema-11":"media/cinema-11.webp","cinema-2":"media/cinema-2.webp","cinema-3":"media/cinema-3.webp","cinema-4":"media/cinema-4.webp","cinema-5":"media/cinema-5.webp","cinema-6":"media/cinema-6.webp","cinema-7":"media/cinema-7.webp","cinema-8":"media/cinema-8.webp","cinema-9":"media/cinema-9.webp","day-bell":"media/day-bell.webp","day-carlab":"media/day-carlab.webp","day-charging":"media/day-charging.webp","day-filmclass":"media/day-filmclass.webp","day-foundation":"media/day-foundation.webp","day-laps":"media/day-laps.webp","day-mill":"media/day-mill.webp","day-network":"media/day-network.webp","day-oceanlab":"media/day-oceanlab.webp","day-packetsky":"media/day-packetsky.webp","day-parksky":"media/day-parksky.webp","day-port":"media/day-port.webp","day-quad":"media/day-quad.webp","day-relay":"media/day-relay.webp","day-sprint":"media/day-sprint.webp","day-stream":"media/day-stream.webp","day-streamsky":"media/day-streamsky.webp","day-tailor":"media/day-tailor.webp","day-tailorsky":"media/day-tailorsky.webp","day-umbrella":"media/day-umbrella.webp","day-usb":"media/day-usb.webp","fx-carlab":"media/fx-carlab.webp","fx-change9":"media/fx-change9.webp","fx-enterprise":"media/fx-enterprise.webp","fx-filmclass":"media/fx-filmclass.webp","fx-handoff":"media/fx-handoff.webp","fx-horizon":"media/fx-horizon.webp","fx-loop":"media/fx-loop.webp","fx-make9":"media/fx-make9.webp","fx-manager":"media/fx-manager.webp","fx-mill":"media/fx-mill.webp","fx-numbers":"media/fx-numbers.webp","fx-oceanlab":"media/fx-oceanlab.webp","fx-pacific":"media/fx-pacific.webp","fx-port":"media/fx-port.webp","fx-product9":"media/fx-product9.webp","fx-quad":"media/fx-quad.webp","fx-relay":"media/fx-relay.webp","fx-sales":"media/fx-sales.webp","fx-shuffle":"media/fx-shuffle.webp","fx-umbrella":"media/fx-umbrella.webp","fx-usb":"media/fx-usb.webp","night-bell":"media/night-bell.webp","night-charging":"media/night-charging.webp","night-laps":"media/night-laps.webp","night-network":"media/night-network.webp","night-packetsky":"media/night-packetsky.webp","night-parksky":"media/night-parksky.webp","night-sprint":"media/night-sprint.webp","night-stream":"media/night-stream.webp","night-streamsky":"media/night-streamsky.webp","night-tailor":"media/night-tailor.webp","night-tailorsky":"media/night-tailorsky.webp","preview-abacus":"media/preview-abacus.webp","preview-agent":"media/preview-agent.webp","preview-build":"media/preview-build.webp","preview-carlab":"media/preview-carlab.webp","preview-chest":"media/preview-chest.webp","preview-dark-day-album":"media/preview-dark-day-album.webp","preview-dark-day-bars":"media/preview-dark-day-bars.webp","preview-dark-day-clock":"media/preview-dark-day-clock.webp","preview-dark-day-flow":"media/preview-dark-day-flow.webp","preview-dark-day-lens":"media/preview-dark-day-lens.webp","preview-dark-day-plane":"media/preview-dark-day-plane.webp","preview-dark-day-wings":"media/preview-dark-day-wings.webp","preview-dark-foil":"media/preview-dark-foil.webp","preview-day-album":"media/preview-day-album.webp","preview-day-bars":"media/preview-day-bars.webp","preview-day-clock":"media/preview-day-clock.webp","preview-day-flow":"media/preview-day-flow.webp","preview-day-lens":"media/preview-day-lens.webp","preview-day-plane":"media/preview-day-plane.webp","preview-day-wings":"media/preview-day-wings.webp","preview-deal":"media/preview-deal.webp","preview-desktop":"media/preview-desktop.webp","preview-dual":"media/preview-dual.webp","preview-filmclass":"media/preview-filmclass.webp","preview-horizon":"media/preview-horizon.webp","preview-launch":"media/preview-launch.webp","preview-light-abacus":"media/preview-light-abacus.webp","preview-light-carlab":"media/preview-light-carlab.webp","preview-light-chest":"media/preview-light-chest.webp","preview-light-dual":"media/preview-light-dual.webp","preview-light-filmclass":"media/preview-light-filmclass.webp","preview-light-foil":"media/preview-light-foil.webp","preview-light-horizon":"media/preview-light-horizon.webp","preview-light-loop":"media/preview-light-loop.webp","preview-light-maker":"media/preview-light-maker.webp","preview-light-manager":"media/preview-light-manager.webp","preview-light-meter":"media/preview-light-meter.webp","preview-light-mill":"media/preview-light-mill.webp","preview-light-oceanlab":"media/preview-light-oceanlab.webp","preview-light-orb":"media/preview-light-orb.webp","preview-light-pacific":"media/preview-light-pacific.webp","preview-light-port":"media/preview-light-port.webp","preview-light-press-03.4":"media/preview-light-press-03.4.webp","preview-light-relay":"media/preview-light-relay.webp","preview-light-shuffle":"media/preview-light-shuffle.webp","preview-light-silk":"media/preview-light-silk.webp","preview-light-suns":"media/preview-light-suns.webp","preview-light-umbrella":"media/preview-light-umbrella.webp","preview-light-usb":"media/preview-light-usb.webp","preview-loop":"media/preview-loop.webp","preview-maker":"media/preview-maker.webp","preview-manager":"media/preview-manager.webp","preview-meter":"media/preview-meter.webp","preview-mill":"media/preview-mill.webp","preview-oceanlab":"media/preview-oceanlab.webp","preview-orb":"media/preview-orb.webp","preview-pacific":"media/preview-pacific.webp","preview-port":"media/preview-port.webp","preview-press-01.3":"media/preview-press-01.3.webp","preview-press-02.2":"media/preview-press-02.2.webp","preview-press-03.4":"media/preview-press-03.4.webp","preview-press-04.4":"media/preview-press-04.4.webp","preview-press-05.2":"media/preview-press-05.2.webp","preview-press-05.3":"media/preview-press-05.3.webp","preview-press-05.4":"media/preview-press-05.4.webp","preview-press-06.1":"media/preview-press-06.1.webp","preview-press-10.4":"media/preview-press-10.4.webp","preview-press-11.2":"media/preview-press-11.2.webp","preview-press-11.4":"media/preview-press-11.4.webp","preview-press-12.2":"media/preview-press-12.2.webp","preview-press-12.4":"media/preview-press-12.4.webp","preview-relay":"media/preview-relay.webp","preview-seaway":"media/preview-seaway.webp","preview-shuffle":"media/preview-shuffle.webp","preview-silk":"media/preview-silk.webp","preview-small":"media/preview-small.webp","preview-suns":"media/preview-suns.webp","preview-umbrella":"media/preview-umbrella.webp","preview-usb":"media/preview-usb.webp"}</script><script id="engine">(()=>{
 
@@ -8345,8 +8581,15 @@ function openStudy(){
  }
  const railPositions=new Map()
  const railId=()=>theme+'/'+groupBy+'/'+scope
+ function scopeChooser(){
+  if(groupBy==='variant')return ''
+  const rows=groups().map(([key,label])=>[key,key==='day'&&theme==='dark'?'校园夜景':key==='all'?(groupBy==='source'?'全部来源':'全部用途'):label,stock(key).length])
+  const [,name,count]=rows.find(([key])=>scope===key)||rows[0]
+  return '<label data-set="'+groupBy+'" class="scopePick"><span>'+name+'</span><small>'+count+'</small>'+icon('down')+
+   '<select aria-label="筛选特效" data-collection>'+rows.map(([key,value,n])=>'<option value="'+key+'" '+(key===scope?'selected':'')+'>'+value+' · '+n+'</option>').join('')+'</select></label>'
+ }
  function filters(){
-  return `<label class="groupBy"><span>${groupBy==='use'?'按用途':groupBy==='source'?'按来源':'按明暗'}</span>${icon('down')}<select aria-label="特效分类方式" data-groups><option value="use" ${groupBy==='use'?'selected':''}>按用途</option><option value="source" ${groupBy==='source'?'selected':''}>按来源</option><option value="variant" ${groupBy==='variant'?'selected':''}>按明暗</option></select></label>`+groups().map(([k,label])=>`<button data-scope="${k}" aria-pressed="${scope===k}">${k==='day'&&theme==='dark'?'校园夜景':label}<small>${stock(k).length}</small></button>`).join('')
+  return `<label class="groupBy"><span>${groupBy==='use'?'按用途':groupBy==='source'?'按来源':'按明暗'}</span>${icon('down')}<select aria-label="特效分类方式" data-groups><option value="use" ${groupBy==='use'?'selected':''}>按用途</option><option value="source" ${groupBy==='source'?'selected':''}>按来源</option><option value="variant" ${groupBy==='variant'?'selected':''}>按明暗</option></select></label>`+scopeChooser()+groups().map(([k,label])=>`<button data-scope="${k}" aria-pressed="${scope===k}">${k==='day'&&theme==='dark'?'校园夜景':label}<small>${stock(k).length}</small></button>`).join('')
  }
  function changeGroup(key){
   if(!showroom||!['source','use','variant'].includes(key)||groupBy===key)return
@@ -8753,13 +8996,31 @@ async function downloadSource(){
  }catch(err){console.error(err);toast('源码包未生成，请检查网络后重试')}
  finally{if(button)button.disabled=false}
 }
+// 复用入口的图标独立于动效引擎，不写入导出的组件源码。
+function kitGlyph(type){
+ const paths={
+  copy:'<rect x="8" y="8" width="12.5" height="13" rx="2.5"/><path d="M15.8 5V4.8A1.8 1.8 0 0 0 14 3H5a2 2 0 0 0-2 2v9a1.8 1.8 0 0 0 1.8 1.8H5M11.5 12.5H17M11.5 16H15"/>',
+  pen:'<path d="m3 21 10.7-10.7M6.8 17.2c.1-4.3 1-7.5 4.4-10.9 2.4-2.4 5.5-3.5 10.1-3.6-.2 3.5-.9 6.1-2.7 8.3l-4.4.9 2.2 1.4c-2.4 2.7-5.7 3.8-9.6 3.9ZM11 21h10"/>',
+  source:'<path d="m7.1 6.9-5 5.1 5 5.1m9.8-10.2 5 5.1-5 5.1M14 3.8l-4 16.4"/>',
+  module:'<path d="M3.3 7.2 12 2.4l8.7 4.8v9.7L12 21.7l-8.7-4.8ZM3.5 7.3 12 12l8.5-4.7M12 12v9.5M7.6 4.8l8.7 4.8"/>'
+ }
+ return '<svg class="kitGlyph" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round">'+paths[type]+'</svg>'
+}
+function kitFlourish(){
+ return '<svg class="kitFoil" viewBox="0 0 170 54" preserveAspectRatio="none" aria-hidden="true" fill="none">'+
+  '<g stroke="currentColor" stroke-width=".65">'+
+  '<path opacity=".24" d="M5 60C75 38 76 58 116 20S192 11 200-2M8 59C73 23 107 63 150-8M30 62C66 35 132 70 180-15M45 57C115 56 108-1 175-4"/>'+
+  '<path opacity=".42" d="M-5 61C43 26 127 78 159-8M27 65C43 37 89 47 120 18S169 11 189-3M49 59C74 22 104 42 161 10S182-2 187 3"/>'+
+  '<path opacity=".86" d="M15 56C52 34 94 57 120 28S150 10 182-4"/><path opacity=".75" stroke-width=".9" d="M53 61C99 17 137 50 179 7"/></g>'+
+  '<g fill="currentColor" class="kitStar"><path d="M120 18Q120.8 27.2 129 28Q120.8 28.9 120 38Q119.3 28.8 111 28Q119.3 27.2 120 18"/><circle cx="151" cy="16" r="1.5"/><circle cx="80" cy="39" r="1"/><circle cx="103" cy="14" r=".9"/></g></svg>'
+}
 function kitActions(){
- return `<div class="fxUse reuseKit">
- <button data-act="copyDesign" title="复制到本地 Codex，获取当前特效的在线源码">${icon('copy')}复制设计指令</button>
- <button data-act="sourceKit" title="下载含 JS、CSS、素材与接入说明的 ZIP">${icon('codeBox')}下载源码包</button>
- <button data-act="useFx">${icon('magic')}套用到讲稿</button>
- <button data-act="standalone" title="下载可独立运行的 HTML">${icon('save')}下载组件</button>
- </div>`
+ return '<div class="fxUse reuseKit" role="group" aria-label="复用当前特效">'+
+ '<button class="kitMain" data-act="copyDesign" title="复制到本地 Codex，获取当前特效的在线源码">'+kitGlyph('copy')+'<span>复制设计指令</span>'+kitFlourish()+'</button>'+
+ '<button class="kitItem" data-act="useFx" title="把当前特效应用到讲稿">'+kitGlyph('pen')+'<span>套用到讲稿</span></button>'+
+ '<button class="kitItem" data-act="sourceKit" title="下载含 JS、CSS、素材与接入说明的 ZIP">'+kitGlyph('source')+'<span>下载源码包</span></button>'+
+ '<button class="kitItem" data-act="standalone" title="下载可独立运行的 HTML">'+kitGlyph('module')+'<span>下载组件</span></button>'+
+ '</div>'
 }
 icons.codeBox='M7 6 1 12l6 6m10-12 6 6-6 6M14 3l-4 18'
 
@@ -9042,6 +9303,7 @@ document.addEventListener('click',e=>{
 })
 document.addEventListener('change',e=>{
  if(e.target.matches('[data-groups]'))changeGroup(e.target.value)
+ if(e.target.matches('[data-collection]'))filterShelf(e.target.value)
 })
 document.addEventListener('keydown',e=>{
  if(e.altKey||e.ctrlKey||e.metaKey||modal.open||e.target.matches('select,input,textarea'))return
