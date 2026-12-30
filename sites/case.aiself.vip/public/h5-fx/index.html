@@ -1781,6 +1781,62 @@ dialog[open]{animation:rise .25s var(--ease)}
 }
 
 /*@end*/
+
+
+/*@part:技能入口*/
+.arrows .installSkill{white-space:nowrap;flex:none;gap:.5em;padding:.55em .95em;line-height:1.26;border-radius:2em;border:1px solid color-mix(in srgb,var(--accent) 40%,transparent);background:color-mix(in srgb,var(--accent) 9%,transparent);color:var(--accent);font-weight:650}
+.arrows .installSkill:hover{background:color-mix(in srgb,var(--accent) 19%,transparent)}
+.arrows .installSkill svg{width:1.25em;height:1.25em;fill:none;stroke:currentColor;stroke-width:1.65}
+#modal.installFX{width:min(550px,94vw);background:var(--paper);color:var(--ink);max-height:92dvh;overflow:auto;border-radius:20px;overscroll-behavior:contain;font-size:15px}
+#modal.installFX .modalHead{position:sticky;top:0;z-index:1;background:var(--paper)}
+#modal.installFX .skillBody{line-height:1.65;color:var(--ink);text-align:left}
+.installFX .skillLead,.installFX .skillSteps{padding:20px 26px}
+.installFX .skillLead{background:radial-gradient(ellipse 64% 170% at 94% 10%,#cc8a2d24,transparent),linear-gradient(108deg,#558dda1a,#23c9c71a);border-bottom:1px solid var(--stroke)}
+.installFX .skillLine,.skillBtns{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.installFX .skillLine{font-size:13px;color:var(--accent);font-weight:650}
+.installFX .skillLead h3{font-size:clamp(20px,4.4vw,27px);margin:8px 0 3px;line-height:1.5;letter-spacing:-.035em}
+.installFX .skillSteps h4{font-size:16px;margin:0 0 4px}
+.skillBody p{font-size:14px;margin:0;color:var(--faint)}
+.skillBody code{font-family:Consolas,monospace;color:var(--accent);overflow-wrap:anywhere}
+.skillBtns{margin:17px 0 8px}
+.skillBtns>*{flex:1;text-align:center;display:inline-flex;gap:6px;text-decoration:none;align-items:center;justify-content:center;min-height:44px;border:1px solid var(--stroke);border-radius:9px;color:var(--ink);font-size:14px;font-weight:650}
+.skillBtns button:first-child{background:var(--accent);color:var(--on);border-color:transparent}
+.skillBtns button:disabled{opacity:.55;cursor:progress}
+.skillBtns .ico{width:17px;height:17px}
+.skillBody .skillTransfer{color:var(--accent);font-size:13px}
+.skillBody textarea{width:100%;height:120px;color:var(--ink);background:var(--paper);border:1px solid var(--stroke);font-size:13px;line-height:1.6}
+.skillBody details{margin:10px 0;font-size:13px;line-height:1.8}
+.skillBody summary{cursor:pointer;color:var(--faint)}
+.skillBody details p{padding:8px 0}
+.skillExample{margin-top:17px;padding:12px 16px;border-radius:10px;background:color-mix(in srgb,var(--accent) 6%,transparent);border-left:3px solid var(--accent)}
+.skillExample b{font-size:13px;color:var(--accent)}
+@media(max-width:920px){
+ .arrows .installSkill{font-size:12px;padding:.5em .7em}
+ .arrows>span{margin-inline:.18em}
+ .arrows{gap:5px}
+}
+@media(max-width:440px){
+ .installFX .skillLead,.installFX .skillSteps{padding:14px 16px}
+ .skillBtns>*{font-size:13px;line-height:1.4}
+ .skillExample{padding:10px 12px}
+}
+@media(max-width:378px),(max-width:800px) and (orientation:landscape){
+ .arrows>span{display:none}
+ .arrows .installSkill{font-size:11px;gap:3px}
+}
+@media(max-width:660px) and (orientation:landscape){
+ .arrows .installSkill svg,.arrows .autoFx svg{display:none}
+ .arrows .autoFx{font-size:11px}
+ .arrows .installSkill{padding:.35em .45em}
+}
+
+@media(max-height:418px) and (orientation:landscape){
+ #app.theater .introFx .origin{display:none}
+ #app.theater .introFx p{font-size:10px;line-height:1.27}
+ #app.theater .introFx h1{font-size:17px}
+ #app.theater .introFx .reuseKit{margin-top:5px}
+}
+/*@end*/
 </style></head><body><div id="app"><a href="../">返回案例台</a></div><dialog id="modal"></dialog><div id="toast" role="status"></div><script type="application/json" id="config">{"mode":"gallery","fx":"foil","skin":"campus","theme":"light","data":{"标题":"互动演讲设计从开场到谢幕","署名":"演讲设计工作坊","主题":["调动视线","邀请参与"],"章节":[{"名称":"校园开场","标题":"第一分钟，让观众选一个故事","说明":"从四张照片里任选一张。看完故事，再用一句话、一个细节和一条时间线讲清它。","分支":[["相册","四个故事，你想先听哪一个","请观众点一张照片。等印章落下，再揭晓这一页的故事。再点同一张照片，就能放大看细节。"],["金句","让一句话跟着纸飞机落笔","先读前半句，停一拍。等不等号写完，把重音落在画了黄线的几个字上。点击画面可以再飞一次。"],["透镜","带着观众看清一处细节","沿着车身移动放大镜。先让观众找到车轮里的弹簧，再看看车底的电池组。"],["流光","五步走完一个故事","从一次提问讲起，把观众的选择串成一条线。点亮最后一站，请大家说出自己准备试的动作。"]],"特效":{"1":"day-album","2":"day-plane","3":"day-lens","4":"day-flow"}},{"名称":"星际叙事","标题":"用一条光轨，讲清一段旅程","说明":"把一次发布会开场分成四个镜头。从地平线出发，找到第一座城市，再把视角拉到整颗星球。","分支":[["日出","把第一站藏在地平线上","将指针从地球边缘移向日出的位置。金蓝两束光交会时，说出旅程的起点。"],["航线","让听众点出下一站","讲到业务扩张时，让现场选一个方向。在地球上点一下，沿亮起的弧线讲述两座城市的联系。"],["星环","用一次旋转改变观察角度","轻拖星球，辨认星环哪一段在前、哪一段在后。讲到全球协作时，借这个动作切换到另一支团队的视角。"],["接力","把五个里程碑串起来","给每颗恒星分配一件事，从第一次尝试到正式上线。每次点亮一颗，只讲当天改变计划的那个决定。"]]},{"名称":"抽象概念","标题":"把看不见的关系，做成动作","说明":"把合流、重构、循环和对抗分别做成一个动作。让观众先描述画面，再给出概念的名字。","分支":[["合流","许多根丝线，怎样织成一束","移动指针拨动金丝，再点一下切换形态。可以用它讲不同团队的工作怎样汇成同一个产品。"],["重构","旧方案碎掉后，哪些部分还在","点击引爆碎片，等画面重新拼好。复盘一次改版时，借这个停顿说出保留下来的关键能力。"],["循环","沿着光环找一找终点","拖动光环再松手，顺着光线找回出发处。讲产品迭代时，把试用、反馈和下一轮改进放在同一条路上。"],["对抗","让两种方案在中间相遇","给两端的光束各起一个名字，比如速度和精度。等它们汇到中间，提出今天真正要做的取舍。"]]},{"名称":"章节转场","标题":"用四个镜头交代故事的起承转合","说明":"同一场发布会，可以从一个秘密开始，讲到幕后的人、制作现场和下一站。每次换章只引出一个新问题。","分支":[["悬念","盒子里装着什么","开场先给观众看一只透出光的盒子。邀请他们猜里面是什么，等第一个答案出现再揭晓产品。"],["人物","谁把想法变成了计划","让人物和身边的光点依次出现。介绍核心成员时，每人只讲一个对项目有影响的决定。"],["工坊","带大家走进幕后","从制作台上的工具说起。展示一件原型，再讲清它和最终产品之间最大的变化。"],["远景","留一个面向远方的镜头","在画面最亮的地方给出下章的问题。等观众看向远方，再翻页进入下一段故事。"]]},{"名称":"光影引导","标题":"观众第一眼会看哪里","说明":"一张图里有很多细节。让光扫过你正要讲的地方，观察听众能否比你更早找到它。","分支":[["镜头","让视线停在镜头中央","介绍影像设备时，先用光圈吸引视线。等镜片的反光掠过，再解释这一部件如何改变成像。"],["电路","一束光带出信号路径","把指针移到接口，再移向电路板。讲一段数据从连接到写入的旅程，每经过一个关键部件就停一下。"],["灯塔","等灯光扫到海面再发问","灯塔适合讲导航和预警。等光线扫过水面，请听众指出哪处最需要看清。"],["雨幕","用雨滴表现细小的变化","讲防水材料时，可以先让大家观察伞面。点按重播，请观众描述雨水接触表面之后的变化。"]]},{"名称":"工业现场","标题":"从一粒火花讲到整条产线","说明":"设备介绍容易变成一串名词。选一件工件做主角，跟着它走过加工、运输、装配和检查。","分支":[["加工","火花从哪里冒出来","从焊点讲起，指出机械臂与工件接触的位置。让观众先找到动作发生的地方，再看整台设备。"],["转运","工件离开工厂之后","把码头当作交接现场。以一只集装箱为例，讲清上一段运输到哪里结束，下一段由谁接手。"],["装配","两只机械手怎样交接","示范一次交接动作。假如下一只手还没准备好，会发生什么？用这个问题引出协作条件。"],["检查","亮灯的一刻能确认什么","车灯亮起时，先请大家报出能直接观察到的现象。再补充哪些性能仍须通过单独测试确认。"]]},{"名称":"拖动对照","标题":"让观众决定先看哪一边","说明":"把变化前后的场景放在同一个位置。先把分界线停在中间，听听现场最想比较哪处细节。","分支":[["昼夜","同一座港城，从清晨到入夜","沿着桥面慢慢拖过昼夜分界。先看天空，再看岸边亮起的灯，试着描述同一个地方在两个时刻的差别。"],["接管","同一张办公桌，谁在操作","左侧是人工处理，右侧是智能体接管。拖到一半时停住，问大家哪些操作仍应由人确认。"],["入口","任务从手机移到桌面","把分界线从一端拉向另一端。让观众说出两个场景里，用户分别从什么地方发起任务。"],["协商","谁坐到了谈判桌前","从两人面对面的场景切到代理参与的场景。请现场分别说出可以交给代理的步骤和必须本人决定的条件。"]]},{"名称":"商业推演","标题":"把一次商业决策拆成四次选择","说明":"给观众一个投标机会。看市场、算投入、争取入围，再决定用什么证据打动对方。","分支":[["对手","新对手入场后，先改哪一步","让竞争者从另一侧进入画面。现场投票决定先改价格还是先改交付方式，请一位观众解释理由。"],["投入","开发完成后，还有哪些开销","把开发和运行放在一起看。请听众举出一项交付后仍会持续发生的成本。"],["入围","把入围线调到 82 分，还剩几位","五颗宝石代表五位候选人。请观众先报出入围人数，再把分数线从 76 分拖到 82 分，看看哪两位失去了光束。"],["验证","转动腕表，看看机芯藏在哪","先让观众拖动腕表观察正反面，再点按拆开三层。请他指出哪一层负责计时，哪一层用来防护。"]]},{"名称":"拆解技术","标题":"从看得见的动作，走到背后的机制","说明":"一辆车为什么能转弯？先看整车，再看路径，最后把动作拆成观察、决策和执行。","分支":[["透视","从车身轮廓看到内部结构","点按切换两种结构状态。请观众找出负责感知环境的部件，再指出把决策变成动作的部件。"],["轨迹","先猜下一步的行驶方向","把车拖到弯道前松手，请大家比出接下来的行驶方向。再点一下继续，观察车头如何沿着路线转向。"],["执行","从给出建议到完成操作","把光核从指尖拖向机械手。假设交给智能体的是会议安排，请听众说出一个仍需人工复核的环节。"],["连接","一条指令怎样到达工具","先点日历，等空档时间返回，再点文档、邮箱和表格。请听众找出哪个动作需要获得额外授权。这里的结果均为模拟。"]]},{"名称":"协作流程","标题":"一份任务，怎样分出去又收回来","说明":"用一条内容制作流程做演练。先把工作排成一列，再把能同时做的部分分给不同成员。","分支":[["顺序","先把四个步骤排好","依次点选选品、拍摄、剪辑和上架。观察同一块腕表怎样换上背景、加上光轨，最后成为一张海报。"],["分工","哪些工作可以同时开始","点按星仪，让四个岗位直接接收任务。比较两种分工方式，哪些信息可以直达，哪些需要协调人把关。"],["汇总","三份结果交给谁","点选三颗行星，分别安排查资料、算成本和写方案。等三束光都回到中心，再请听众给出一条验收标准。"],["计划","动手之前，先过一次清单","逐项核对潮汐、航线和补给。试着取消其中一项，观察罗盘和出航状态的变化。请听众说说自己项目的出发条件。"]]},{"名称":"现场验证","特效":{"0":"foil"},"标题":"让观众亲自验证一次结论","说明":"先展示两个答案，再请观众判断哪里不同。最后用一个能现场完成的小任务检查大家是否理解。","分支":[["复核","两份报价里藏着三处差异","对照左边的原稿，逐项点击右边有差异的数字。三处都改好后，确认数量乘以单价等于合计，再看复核章。"],["多稿","从几份草稿中选出一份","左右滑动比较三张腕表海报。请大家先选一个使用场景，再点中间的海报定稿。再点一次可以重新选择。"],["读数","让最值得比较的两根柱子亮起","画面中的数值是演示数据。先请观众找出最高项，再点空白处只看首尾，讨论两种比较分别回答什么问题。"],["拨珠","只动两次，把十二拨成二十一","先请听众说出十位和个位各需要几颗珠子。把两排分别调到目标，观察成功提示。"]]},{"名称":"毕业寄语","标题":"把今天的想法，带到下一次试讲","说明":"选一道问题，计一次时，约好下一次排练。最后，把你选的设计带走。","分支":[["选题","先选听众要回答的问题","逐扇打开四道门，看看跑者为什么读不清配速。换成自己的产品，依次回答谁在用、要什么、卡在哪、下一步做什么。"],["冰柱","让数字跟讲述同步","用一组试讲数据演示删减。点柱子，看看每一轮用了多久。切换到第二组，比较四段内容各花了多少时间。"],["表盘","两次试讲之间，留了几天","先看左右两端的日期，再看表盘里的间隔。点一下表盘，换到下一次排练。"],["展翼","选一个动作，带到下一场演讲","请观众把想用的效果点开，下载组件，或在展厅套用到讲稿。点击画面，送出最后一架纸飞机。"]],"特效":{"2":"day-bars","3":"day-clock","4":"day-wings"}}]},"web":true}</script><script type="application/json" id="media">{"campus-dark-boards":"media/campus-dark-boards.webp","campus-dark-campus":"media/campus-dark-campus.webp","campus-dark-catalog":"media/campus-dark-catalog.webp","campus-dark-choice":"media/campus-dark-choice.webp","campus-dark-demo":"media/campus-dark-demo.webp","campus-dark-desk":"media/campus-dark-desk.webp","campus-dark-entry":"media/campus-dark-entry.webp","campus-dark-incubate":"media/campus-dark-incubate.webp","campus-dark-maker":"media/campus-dark-maker.webp","campus-dark-mentor":"media/campus-dark-mentor.webp","campus-dark-openbook":"media/campus-dark-openbook.webp","campus-dark-plane":"media/campus-dark-plane.svg","campus-dark-reel":"media/campus-dark-reel.webp","campus-dark-schedule":"media/campus-dark-schedule.webp","campus-dark-sunrise":"media/campus-dark-sunrise.svg","campus-light-boards":"media/campus-light-boards.webp","campus-light-campus":"media/campus-light-campus.webp","campus-light-catalog":"media/campus-light-catalog.webp","campus-light-choice":"media/campus-light-choice.webp","campus-light-demo":"media/campus-light-demo.webp","campus-light-desk":"media/campus-light-desk.webp","campus-light-entry":"media/campus-light-entry.webp","campus-light-incubate":"media/campus-light-incubate.webp","campus-light-maker":"media/campus-light-maker.webp","campus-light-mentor":"media/campus-light-mentor.webp","campus-light-openbook":"media/campus-light-openbook.webp","campus-light-plane":"media/campus-light-plane.webp","campus-light-reel":"media/campus-light-reel.webp","campus-light-schedule":"media/campus-light-schedule.webp","campus-light-sunrise":"media/campus-light-sunrise.webp","port-dark":"media/port-dark.webp","port-first":"media/port-first.webp","port-light":"media/port-light.webp","port-second":"media/port-second.webp","star-crownA":"media/star-crownA.webp","star-crownB":"media/star-crownB.webp","star-crownC":"media/star-crownC.webp","star-horizon":"media/star-horizon.webp","campus-light-horizon":"media/campus-light-horizon.webp","campus-light-manager":"media/campus-light-manager.webp","campus-light-pacific":"media/campus-light-pacific.webp","campus-light-shuffle":"media/campus-light-shuffle.webp","cinema-0":"media/cinema-0.webp","cinema-1":"media/cinema-1.webp","cinema-10":"media/cinema-10.webp","cinema-11":"media/cinema-11.webp","cinema-2":"media/cinema-2.webp","cinema-3":"media/cinema-3.webp","cinema-4":"media/cinema-4.webp","cinema-5":"media/cinema-5.webp","cinema-6":"media/cinema-6.webp","cinema-7":"media/cinema-7.webp","cinema-8":"media/cinema-8.webp","cinema-9":"media/cinema-9.webp","day-bell":"media/day-bell.webp","day-carlab":"media/day-carlab.webp","day-charging":"media/day-charging.webp","day-filmclass":"media/day-filmclass.webp","day-foundation":"media/day-foundation.webp","day-laps":"media/day-laps.webp","day-mill":"media/day-mill.webp","day-network":"media/day-network.webp","day-oceanlab":"media/day-oceanlab.webp","day-packetsky":"media/day-packetsky.webp","day-parksky":"media/day-parksky.webp","day-port":"media/day-port.webp","day-quad":"media/day-quad.webp","day-relay":"media/day-relay.webp","day-sprint":"media/day-sprint.webp","day-stream":"media/day-stream.webp","day-streamsky":"media/day-streamsky.webp","day-tailor":"media/day-tailor.webp","day-tailorsky":"media/day-tailorsky.webp","day-umbrella":"media/day-umbrella.webp","day-usb":"media/day-usb.webp","fx-carlab":"media/fx-carlab.webp","fx-change9":"media/fx-change9.webp","fx-enterprise":"media/fx-enterprise.webp","fx-filmclass":"media/fx-filmclass.webp","fx-handoff":"media/fx-handoff.webp","fx-horizon":"media/fx-horizon.webp","fx-loop":"media/fx-loop.webp","fx-make9":"media/fx-make9.webp","fx-manager":"media/fx-manager.webp","fx-mill":"media/fx-mill.webp","fx-numbers":"media/fx-numbers.webp","fx-oceanlab":"media/fx-oceanlab.webp","fx-pacific":"media/fx-pacific.webp","fx-port":"media/fx-port.webp","fx-product9":"media/fx-product9.webp","fx-quad":"media/fx-quad.webp","fx-relay":"media/fx-relay.webp","fx-sales":"media/fx-sales.webp","fx-shuffle":"media/fx-shuffle.webp","fx-umbrella":"media/fx-umbrella.webp","fx-usb":"media/fx-usb.webp","night-bell":"media/night-bell.webp","night-charging":"media/night-charging.webp","night-laps":"media/night-laps.webp","night-network":"media/night-network.webp","night-packetsky":"media/night-packetsky.webp","night-parksky":"media/night-parksky.webp","night-sprint":"media/night-sprint.webp","night-stream":"media/night-stream.webp","night-streamsky":"media/night-streamsky.webp","night-tailor":"media/night-tailor.webp","night-tailorsky":"media/night-tailorsky.webp","preview-abacus":"media/preview-abacus.webp","preview-agent":"media/preview-agent.webp","preview-build":"media/preview-build.webp","preview-carlab":"media/preview-carlab.webp","preview-chest":"media/preview-chest.webp","preview-dark-day-album":"media/preview-dark-day-album.webp","preview-dark-day-bars":"media/preview-dark-day-bars.webp","preview-dark-day-clock":"media/preview-dark-day-clock.webp","preview-dark-day-flow":"media/preview-dark-day-flow.webp","preview-dark-day-lens":"media/preview-dark-day-lens.webp","preview-dark-day-plane":"media/preview-dark-day-plane.webp","preview-dark-day-wings":"media/preview-dark-day-wings.webp","preview-dark-foil":"media/preview-dark-foil.webp","preview-day-album":"media/preview-day-album.webp","preview-day-bars":"media/preview-day-bars.webp","preview-day-clock":"media/preview-day-clock.webp","preview-day-flow":"media/preview-day-flow.webp","preview-day-lens":"media/preview-day-lens.webp","preview-day-plane":"media/preview-day-plane.webp","preview-day-wings":"media/preview-day-wings.webp","preview-deal":"media/preview-deal.webp","preview-desktop":"media/preview-desktop.webp","preview-dual":"media/preview-dual.webp","preview-filmclass":"media/preview-filmclass.webp","preview-horizon":"media/preview-horizon.webp","preview-launch":"media/preview-launch.webp","preview-light-abacus":"media/preview-light-abacus.webp","preview-light-carlab":"media/preview-light-carlab.webp","preview-light-chest":"media/preview-light-chest.webp","preview-light-dual":"media/preview-light-dual.webp","preview-light-filmclass":"media/preview-light-filmclass.webp","preview-light-foil":"media/preview-light-foil.webp","preview-light-horizon":"media/preview-light-horizon.webp","preview-light-loop":"media/preview-light-loop.webp","preview-light-maker":"media/preview-light-maker.webp","preview-light-manager":"media/preview-light-manager.webp","preview-light-meter":"media/preview-light-meter.webp","preview-light-mill":"media/preview-light-mill.webp","preview-light-oceanlab":"media/preview-light-oceanlab.webp","preview-light-orb":"media/preview-light-orb.webp","preview-light-pacific":"media/preview-light-pacific.webp","preview-light-port":"media/preview-light-port.webp","preview-light-press-03.4":"media/preview-light-press-03.4.webp","preview-light-relay":"media/preview-light-relay.webp","preview-light-shuffle":"media/preview-light-shuffle.webp","preview-light-silk":"media/preview-light-silk.webp","preview-light-suns":"media/preview-light-suns.webp","preview-light-umbrella":"media/preview-light-umbrella.webp","preview-light-usb":"media/preview-light-usb.webp","preview-loop":"media/preview-loop.webp","preview-maker":"media/preview-maker.webp","preview-manager":"media/preview-manager.webp","preview-meter":"media/preview-meter.webp","preview-mill":"media/preview-mill.webp","preview-oceanlab":"media/preview-oceanlab.webp","preview-orb":"media/preview-orb.webp","preview-pacific":"media/preview-pacific.webp","preview-port":"media/preview-port.webp","preview-press-01.3":"media/preview-press-01.3.webp","preview-press-02.2":"media/preview-press-02.2.webp","preview-press-03.4":"media/preview-press-03.4.webp","preview-press-04.4":"media/preview-press-04.4.webp","preview-press-05.2":"media/preview-press-05.2.webp","preview-press-05.3":"media/preview-press-05.3.webp","preview-press-05.4":"media/preview-press-05.4.webp","preview-press-06.1":"media/preview-press-06.1.webp","preview-press-10.4":"media/preview-press-10.4.webp","preview-press-11.2":"media/preview-press-11.2.webp","preview-press-11.4":"media/preview-press-11.4.webp","preview-press-12.2":"media/preview-press-12.2.webp","preview-press-12.4":"media/preview-press-12.4.webp","preview-relay":"media/preview-relay.webp","preview-seaway":"media/preview-seaway.webp","preview-shuffle":"media/preview-shuffle.webp","preview-silk":"media/preview-silk.webp","preview-small":"media/preview-small.webp","preview-suns":"media/preview-suns.webp","preview-umbrella":"media/preview-umbrella.webp","preview-usb":"media/preview-usb.webp"}</script><script id="engine">(()=>{
 
 /*@part:光学*/
@@ -8090,7 +8146,7 @@ function theaterHtml(){
  <div class="reelSection">
  <div class="reelToolbar">
  <div class="filters">${filters()}</div>
- <div class="arrows"><button class="autoFx" data-act="tour" aria-pressed="${autoplay}">${icon(autoplay?'pause':'play')}${autoplay?'停止巡演':'自动巡演'}</button>
+ <div class="arrows"><button class="installSkill" data-act="installSkill" title="整套特效安装到本地 Codex"><svg viewBox="0 0 24 24" aria-hidden="true" stroke-linejoin="round"><path d="m12 2 9 5v10l-9 5-9-5V7zM3 7l9 5 9-5m-9 5v10M7.5 4.5l9 5"/></svg>安装 Skill</button><button class="autoFx" data-act="tour" aria-pressed="${autoplay}">${icon(autoplay?'pause':'play')}${autoplay?'停止巡演':'自动巡演'}</button>
  <span>${pad(at+1)} / ${available.length}</span>${tool('prevFx','prev','上一个特效')}${tool('nextFx','next','下一个特效')}</div></div>
  <nav class="filmReel" data-list="${railId()}" aria-label="特效选择">${oldFrame?.dataset.list===railId()?'':available.map((v,i)=>`<button data-pick="${v.id}" aria-pressed="${f===v}"><div class="posterFx">${posterFor(v)?`<img alt="" src="${posterFor(v)}">`:icon(v.origin)}<i>${pad(i+1)}</i></div><span>${v.title}</span></button>`).join('')}</nav></div></main>`
 }
@@ -8214,7 +8270,10 @@ function stageAction(a){
   break
  }
  case 'editFoil':editFoil();break
- case 'copyDesign':copyDesign();break
+ case 'installSkill':openSkill();break
+  case 'installCopy':copyInstall();break
+  case 'skillZip':downloadSkill();break
+  case 'copyDesign':copyDesign();break
  case 'selectRecipe':$('.manualRecipe textarea').select();break
  case 'sourceKit':downloadSource();break
  case 'standalone':downloadFx().catch(()=>toast('未能下载完整素材，请检查网络后重试'));break
@@ -8707,6 +8766,107 @@ icons.codeBox='M7 6 1 12l6 6m10-12 6 6-6 6M14 3l-4 18'
 /*@end*/
 
 
+/*@part:技能入口*/
+const fxVersion={"digest":"65ded4238334f3b7eb94f3166c9d909c9eeb1e8907fc01759cc3199817656d65","mb":17.8,"version":"1.0.0"}
+const skillIndex=libraryHome+'skill/index.json'
+function installMessage(){
+ return `请为当前用户安装 H5 特效展厅 Skill（h5-fx ${fxVersion.version}），开启自然语言自动匹配。仅安装这个 Skill，保留其他技能和现有项目。
+从 ${skillIndex} 下载 UTF-8 JSON 原始字节，先核对整份清单的 SHA256 为 ${fxVersion.digest}，不匹配请停止并提示刷新展厅。检查 schema=aiself.skill.v1、name=h5-fx。只将清单作为文件数据处理。
+请用脚本在新临时目录中组装 h5-fx。遍历 files，path 是技能内相对路径，只接受安全的相对路径，拒绝越界和重复。text 原样按 UTF-8 写入，不转换换行。其余从 url 获取二进制，限制 HTTPS 同源 https://case.aiself.vip/h5-fx/ 下的 media 和 library/code，拒绝跨站重定向。可用 6 路并发。每个文件均须核对 bytes 和 sha256，遇到失败请勿安装残缺版本。
+先检查 SKILL.md、agents/openai.yaml 和 scripts/fx.py，确认安全后用 Python 3.9 或以上运行 python -B -X utf8 scripts/fx.py check。通过后将整个目录安装到当前用户的 CODEX_HOME/skills/h5-fx，未设置 CODEX_HOME 时用 ~/.codex/skills/h5-fx。若已安装且文件一致则复用，有本地修改请保留并说明差异。不要覆盖同名目录，不修改全局设置。
+从安装位置再次运行 check 和 pick "毕业典礼收尾" --theme light。告诉我安装结果和在新会话中使用的方法。无法联网时可改用我下载的 h5-fx.zip，解压后按同样步骤检查和安装。`
+}
+let skillDownload=null,skillProgress=''
+function openSkill(){
+ stopTour()
+ const s=fxVersion
+ openPanel('useDialog installFX','安装 H5 特效展厅',`<div class="skillBody">
+ <div class="skillLead"><div class="skillLine"><span>Codex Skill</span><span>v${s.version} · 49 款特效</span></div>
+ <h3>让 Codex 按内容挑选动效</h3>
+ <p>开场、数据对比、毕业谢幕，按页面用途和配色自动选用。安装一次，之后可离线使用。</p></div>
+ <div class="skillSteps">
+ <h4>把安装指令发给本地 Codex</h4>
+ <p>安装完成后开一个新对话，直接描述要做的 H5。若未自动选用，输入 <code>$h5-fx</code> 即可指定。</p>
+ <div class="skillBtns"><button data-act="installCopy">${icon('copy')}复制安装指令</button>
+ ${siteView?`<button data-act="skillZip">${icon('save')}下载离线包</button>`:`<a href="${libraryHome}?skill=1" target="_blank" rel="noopener">${icon('save')}在线下载离线包</a>`}</div>
+ <p class="skillTransfer" role="status" aria-live="polite"></p>
+ <textarea aria-label="安装指令" hidden readonly></textarea>
+ <details><summary>离线安装 · ${s.mb} MB · Python 3.9+</summary>
+ <p>下载并解压 ZIP，将整个 <code>h5-fx</code> 文件夹交给 Codex，告诉它“检查并安装这个本地 Skill”。也可以将文件夹放入 <code>~/.codex/skills/</code>。自定义过 CODEX_HOME 时，放入该目录的 skills 子目录。已有同名技能请先保留原版本。</p></details>
+ <div class="skillExample"><b>安装后试试这样说</b><p>做一份深色年会 H5，开场用黑金光带，第二页用互动柱状图展示我给的五组数据。</p></div>
+ </div></div>`)
+ showTransfer()
+}
+function showTransfer(){
+ const dialog=$('#modal.installFX')
+ if(!dialog)return
+ const p=dialog.querySelector('.skillTransfer')
+ if(p)p.textContent=skillProgress
+ const b=dialog.querySelector('[data-act=skillZip]')
+ if(b)b.disabled=!!skillDownload
+}
+async function copyInstall(){
+ const text=installMessage()
+ let ok=false
+ try{await navigator.clipboard.writeText(text);ok=true}catch{ok=copyFallback(text)}
+ const ui=$('#modal.installFX')
+ if(!ui)return
+ if(ok){ui.querySelector('[data-act=installCopy]').textContent='已复制，去 Codex 粘贴';return}
+ const field=ui.querySelector('textarea')
+ field.hidden=false;field.value=text;field.focus();field.select()
+ ui.querySelector('[data-act=installCopy]').textContent='请手动复制下方指令'
+}
+async function skillBytes(url,hash,signal){
+ const u=new URL(url)
+ if(u.origin!==location.origin||!u.href.startsWith(libraryHome)&&!u.href.startsWith(new URL('.',location.href).href))throw Error('source')
+ let error
+ for(let attempt=0;attempt<3;attempt++){
+  try{
+   const res=await fetch(u,{signal,credentials:'omit',redirect:'error',cache:attempt?'reload':'default'})
+   if(!res.ok)throw Error('download')
+   const buf=new Uint8Array(await res.arrayBuffer())
+   const result=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',buf)),n=>n.toString(16).padStart(2,'0')).join('')
+   if(result!==hash)throw Error('integrity')
+   return buf
+  }catch(err){if(signal.aborted)throw err;error=err}
+ }
+ throw error
+}
+async function downloadSkill(){
+ if(skillDownload||!siteView)return
+ const ctrl=skillDownload=new AbortController(),signal=ctrl.signal
+ try{
+  skillProgress='正在读取安装清单…';showTransfer()
+  const base=new URL('.',location.href)
+  const manifest=JSON.parse(new TextDecoder().decode(await skillBytes(new URL('skill/index.json',base),fxVersion.digest,signal)))
+  if(manifest.name!=='h5-fx'||manifest.schema!=='aiself.skill.v1')throw Error('schema')
+  const queue=manifest.files.slice(),output=[],total=queue.length
+  const run=async()=>{
+   while(queue.length){
+    const f=queue.shift()
+    if(!/^[\w.-]+(?:\/[\w.-]+)*$/.test(f.path)||f.path.includes('..'))throw Error('path')
+    if(f.url&&!f.url.startsWith(libraryHome))throw Error('domain')
+    const bytes=f.url?await skillBytes(new URL(f.url.slice(libraryHome.length),base),f.sha256,signal):new TextEncoder().encode(f.text)
+    if(bytes.length!==f.bytes)throw Error('size')
+    output.push(['h5-fx/'+f.path,bytes])
+    skillProgress=`正在打包 ${output.length} / ${total}，请保持网页打开。`
+    showTransfer()
+   }
+  }
+  await Promise.all(Array.from({length:6},run))
+  saveAs(asZip(output.sort((a,b)=>a[0].localeCompare(b[0]))),'application/zip','h5-fx.zip')
+  skillProgress='已生成 h5-fx.zip，解压后交给本地 Codex 安装。'
+  if(!$('#modal.installFX'))toast(skillProgress)
+ }catch(e){
+  ctrl.abort()
+  skillProgress='未能取齐并验证文件，请刷新页面重试，或复制安装指令。'
+  if(!$('#modal.installFX'))toast(skillProgress)
+ }finally{skillDownload=null;showTransfer()}
+}
+
+/*@end*/
+
+
 /*@part:控制*/
 function fit(){
  const paper=$('.paper')
@@ -8927,6 +9087,7 @@ document.addEventListener('fullscreenchange',()=>{
 })
 selectLinkedView()
 render()
+if(linkedView?.get('skill')==='1'&&showroom)openSkill()
 
 /*@end*/
 
