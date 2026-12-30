@@ -1,0 +1,59 @@
+{
+  "schema": "aiself.effect.v1",
+  "id": "oceanlab",
+  "title": "灯塔扫光",
+  "source": "大学生终稿",
+  "category": "场景光效",
+  "theme": "dark",
+  "variant": "paired",
+  "variantName": "明暗双版",
+  "mode": "default",
+  "note": "移动指针查看光源细节，点按重新触发光圈与光流。",
+  "sample": "https://case.aiself.vip/h5-fx/?fx=oceanlab&theme=dark",
+  "manifest": "https://case.aiself.vip/h5-fx/library/oceanlab/dark.json",
+  "thumbnail": "https://case.aiself.vip/h5-fx/media/preview-oceanlab.webp",
+  "files": [
+    {
+      "path": "optics.js",
+      "url": "https://case.aiself.vip/h5-fx/library/code/optics-fe19a8964c348a96.js",
+      "bytes": 146797,
+      "sha256": "fe19a8964c348a968415a426bbb1fe88ed1c35e1f42a507bc2a4bb8a6a20604f"
+    },
+    {
+      "path": "effect.js",
+      "url": "https://case.aiself.vip/h5-fx/library/code/effect-84eae52e057e8f38.js",
+      "bytes": 10207,
+      "sha256": "84eae52e057e8f382b325813850f0d7d51fd34e23031d89affec0cea7c37bcc6"
+    },
+    {
+      "path": "settings.js",
+      "text": "// 在这里调整文案、数值或素材路径。保持当前组件和主题的配套关系。\nwindow.FX_SETTINGS = {\n  \"id\": \"oceanlab\",\n  \"theme\": \"dark\",\n  \"backgroundOnly\": false,\n  \"media\": {\n    \"fx-oceanlab\": \"assets/fx-oceanlab.webp\"\n  }\n};\n",
+      "sha256": "19d846aaccaeae18c3036f19c44a75714ce329212318a3db93b1774feadfd1a7",
+      "bytes": 251
+    },
+    {
+      "path": "styles.css",
+      "url": "https://case.aiself.vip/h5-fx/library/code/styles-4f4e7acf704b1309.css",
+      "bytes": 21705,
+      "sha256": "4f4e7acf704b1309b52b776547adedaa59a828bfcf54395ddd552fc9f56fcd19"
+    },
+    {
+      "path": "index.html",
+      "text": "<!doctype html>\n<html lang=\"zh-CN\" data-theme=\"dark\" data-skin=\"star\">\n<head>\n <meta charset=\"utf-8\">\n <meta name=\"viewport\" content=\"width=device-width, initial-scale=1, viewport-fit=cover\">\n <title>灯塔扫光 · 暗色</title>\n <link rel=\"stylesheet\" href=\"./styles.css\">\n</head>\n<body>\n <main id=\"effect\" class=\"fxStage bigStage\" data-fx=\"oceanlab\" aria-label=\"灯塔扫光\"></main>\n <script src=\"./settings.js\"></script>\n <script src=\"./optics.js\"></script>\n <script src=\"./effect.js\"></script>\n</body></html>\n",
+      "sha256": "ff2d8c2f8607ac013378d2207d97c3bade3b457cb2d507e649715b150d98cd63",
+      "bytes": 516
+    },
+    {
+      "path": "README.md",
+      "text": "# 灯塔扫光 · 暗色\n\n打开 index.html 即可离线运行，无需安装依赖。移动指针查看光源细节，点按重新触发光圈与光流。\n按 D 暂停或继续，按 R 重播。系统启用减少动态效果时按 R 开始。\n\n## 接入页面\n\n把整个目录复制到项目的 effects/oceanlab-dark/，保留相对路径。使用本地副本嵌入以隔离舞台样式和键盘事件。\n\n```html\n<iframe src=\"./effects/oceanlab-dark/index.html\" title=\"灯塔扫光\" style=\"display:block;width:100%;aspect-ratio:16/9;border:0\"></iframe>\n```\n\n同源父页面可用 iframe 元素的 contentWindow.AISelfFX 调用 pause()、resume()、replay()、destroy()。离开场景后销毁实例或移除 iframe。若合并进单个 HTML，请内联全部资源并隔离样式和事件。\n素材路径在 settings.js 的 media 中，若替换图片，请保持原画比例和光源位置。\n在 effect.js 调整动作和交互，在 styles.css 调整舞台样式。optics.js 提供公共光效算法。\n本包为明暗双版中的暗色演示。另一配色请在展厅切换后另行下载。\n\n[原效果](https://case.aiself.vip/h5-fx/?fx=oceanlab&theme=dark) · [组件清单](https://case.aiself.vip/h5-fx/library/oceanlab/dark.json) · [全部组件](https://case.aiself.vip/h5-fx/library/index.json)\n",
+      "sha256": "b279d0576bf3051244aed4a83b24c2474edff7d0908c74f64ee25b1da6cf4591",
+      "bytes": 1311
+    },
+    {
+      "path": "assets/fx-oceanlab.webp",
+      "url": "https://case.aiself.vip/h5-fx/media/fx-oceanlab.webp",
+      "bytes": 364564,
+      "sha256": "da6e6fe3074dc7901965ffdaa8d54038ba9245f7b62d7158a02947b779fcf988"
+    }
+  ]
+}

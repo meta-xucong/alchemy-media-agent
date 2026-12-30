@@ -1,0 +1,53 @@
+{
+  "schema": "aiself.effect.v1",
+  "id": "press-02.2",
+  "title": "轨迹预演",
+  "source": "商业图谱",
+  "category": "光影重制",
+  "theme": "dark",
+  "variant": "single",
+  "variantName": "单版原画",
+  "mode": "default",
+  "note": "沿山路拖动车辆，松手定格。点一下可暂停或继续行驶。",
+  "sample": "https://case.aiself.vip/h5-fx/?fx=press-02.2&theme=dark",
+  "manifest": "https://case.aiself.vip/h5-fx/library/press-02.2/dark.json",
+  "thumbnail": "https://case.aiself.vip/h5-fx/media/preview-press-02.2.webp",
+  "files": [
+    {
+      "path": "effect.js",
+      "url": "https://case.aiself.vip/h5-fx/library/code/effect-df66bc5bd6ab21f1.js",
+      "bytes": 40489,
+      "sha256": "df66bc5bd6ab21f114c08a6991bbc1ba5da1f5012861803916a6362d9b49e415"
+    },
+    {
+      "path": "settings.js",
+      "text": "// 在这里调整文案、数值或素材路径。保持当前组件和主题的配套关系。\nwindow.FX_SETTINGS = {\n  \"id\": \"press-02.2\",\n  \"theme\": \"dark\",\n  \"backgroundOnly\": false,\n  \"media\": {\n    \"cinema-1\": \"assets/cinema-1.webp\"\n  }\n};\n",
+      "sha256": "1aec5ea7167615e1a96cec45886a95155d540457694ac59aab729210bfd00344",
+      "bytes": 247
+    },
+    {
+      "path": "styles.css",
+      "url": "https://case.aiself.vip/h5-fx/library/code/styles-c033abb7603f4538.css",
+      "bytes": 22901,
+      "sha256": "c033abb7603f4538b9a4215fb9a1e0e4b82a0ce93495950d3dfa42732cb937a3"
+    },
+    {
+      "path": "index.html",
+      "text": "<!doctype html>\n<html lang=\"zh-CN\" data-theme=\"dark\" data-skin=\"star\">\n<head>\n <meta charset=\"utf-8\">\n <meta name=\"viewport\" content=\"width=device-width, initial-scale=1, viewport-fit=cover\">\n <title>轨迹预演 · 暗色</title>\n <link rel=\"stylesheet\" href=\"./styles.css\">\n</head>\n<body>\n <main id=\"effect\" class=\"fxStage bigStage\" data-fx=\"press-02.2\" aria-label=\"轨迹预演\"></main>\n <script src=\"./settings.js\"></script>\n <script src=\"./effect.js\"></script>\n</body></html>\n",
+      "sha256": "9b821b976d890342c94f527a405e7d1b8cc2abf977eefafa69f542a37af118bd",
+      "bytes": 481
+    },
+    {
+      "path": "README.md",
+      "text": "# 轨迹预演 · 暗色\n\n打开 index.html 即可离线运行，无需安装依赖。沿山路拖动车辆，松手定格。点一下可暂停或继续行驶。\n按 D 暂停或继续，按 R 重播。系统启用减少动态效果时按 R 开始。\n\n## 接入页面\n\n把整个目录复制到项目的 effects/press-02.2-dark/，保留相对路径。使用本地副本嵌入以隔离舞台样式和键盘事件。\n\n```html\n<iframe src=\"./effects/press-02.2-dark/index.html\" title=\"轨迹预演\" style=\"display:block;width:100%;aspect-ratio:16/9;border:0\"></iframe>\n```\n\n同源父页面可用 iframe 元素的 contentWindow.AISelfFX 调用 pause()、resume()、replay()、destroy()。离开场景后销毁实例或移除 iframe。若合并进单个 HTML，请内联全部资源并隔离样式和事件。\n素材路径在 settings.js 的 media 中，若替换图片，请保持原画比例和光源位置。\n在 effect.js 调整动作和交互，在 styles.css 调整舞台样式。\n本包为单版原画中的暗色演示。原画主体保持原貌。\n\n[原效果](https://case.aiself.vip/h5-fx/?fx=press-02.2&theme=dark) · [组件清单](https://case.aiself.vip/h5-fx/library/press-02.2/dark.json) · [全部组件](https://case.aiself.vip/h5-fx/library/index.json)\n",
+      "sha256": "53ec599d49f7765403b4ea2bd96e0ef67b1e1d6a8e66cc19d23ad5f15f734dcf",
+      "bytes": 1267
+    },
+    {
+      "path": "assets/cinema-1.webp",
+      "url": "https://case.aiself.vip/h5-fx/media/cinema-1.webp",
+      "bytes": 156020,
+      "sha256": "029671163919d700f6119798d398629da7d6284c3ca22761345a975cad68ec8e"
+    }
+  ]
+}

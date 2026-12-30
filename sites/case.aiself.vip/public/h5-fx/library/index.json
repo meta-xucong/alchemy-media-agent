@@ -1,0 +1,1200 @@
+{
+  "schema": "aiself.effects.v1",
+  "title": "演讲 H5 特效展厅",
+  "home": "https://case.aiself.vip/h5-fx/",
+  "usage": "先按名称选择效果和配色，获取版本清单。将 files 中的 text 按 UTF-8 写入 path，其余按 url 下载并校验 sha256。保留相对路径并打开 index.html。",
+  "items": [
+    {
+      "id": "loop",
+      "variants": [
+        {
+          "theme": "light",
+          "mode": "default",
+          "manifest": "https://case.aiself.vip/h5-fx/library/loop/light.json",
+          "sample": "https://case.aiself.vip/h5-fx/?fx=loop&theme=light",
+          "thumbnail": "https://case.aiself.vip/h5-fx/media/preview-light-loop.webp"
+        },
+        {
+          "theme": "dark",
+          "mode": "default",
+          "manifest": "https://case.aiself.vip/h5-fx/library/loop/dark.json",
+          "sample": "https://case.aiself.vip/h5-fx/?fx=loop&theme=dark",
+          "thumbnail": "https://case.aiself.vip/h5-fx/media/preview-loop.webp"
+        }
+      ],
+      "title": "莫比乌斯环",
+      "source": "大学生终稿",
+      "category": "开场转场",
+      "variant": "paired",
+      "variantName": "明暗双版"
+    },
+    {
+      "id": "silk",
+      "variants": [
+        {
+          "theme": "light",
+          "mode": "default",
+          "manifest": "https://case.aiself.vip/h5-fx/library/silk/light.json",
+          "sample": "https://case.aiself.vip/h5-fx/?fx=silk&theme=light",
+          "thumbnail": "https://case.aiself.vip/h5-fx/media/preview-light-silk.webp"
+        },
+        {
+          "theme": "dark",
+          "mode": "default",
+          "manifest": "https://case.aiself.vip/h5-fx/library/silk/dark.json",
+          "sample": "https://case.aiself.vip/h5-fx/?fx=silk&theme=dark",
+          "thumbnail": "https://case.aiself.vip/h5-fx/media/preview-silk.webp"
+        }
+      ],
+      "title": "流金织影",
+      "source": "大学生终稿",
+      "category": "开场转场",
+      "variant": "paired",
+      "variantName": "明暗双版"
+    },
+    {
+      "id": "pacific",
+      "variants": [
+        {
+          "theme": "light",
+          "mode": "default",
+          "manifest": "https://case.aiself.vip/h5-fx/library/pacific/light.json",
+          "sample": "https://case.aiself.vip/h5-fx/?fx=pacific&theme=light",
+          "thumbnail": "https://case.aiself.vip/h5-fx/media/preview-light-pacific.webp"
+        },
+        {
+          "theme": "dark",
+          "mode": "default",
+          "manifest": "https://case.aiself.vip/h5-fx/library/pacific/dark.json",
+          "sample": "https://case.aiself.vip/h5-fx/?fx=pacific&theme=dark",
+          "thumbnail": "https://case.aiself.vip/h5-fx/media/preview-pacific.webp"
+        }
+      ],
+      "title": "环球航线",
+      "source": "大学生终稿",
+      "category": "开场转场",
+      "variant": "paired",
+      "variantName": "明暗双版"
+    },
+    {
+      "id": "shuffle",
+      "variants": [
+        {
+          "theme": "light",
+          "mode": "default",
+          "manifest": "https://case.aiself.vip/h5-fx/library/shuffle/light.json",
+          "sample": "https://case.aiself.vip/h5-fx/?fx=shuffle&theme=light",
+          "thumbnail": "https://case.aiself.vip/h5-fx/media/preview-light-shuffle.webp"
+        },
+        {
+          "theme": "dark",
+          "mode": "default",
+          "manifest": "https://case.aiself.vip/h5-fx/library/shuffle/dark.json",
+          "sample": "https://case.aiself.vip/h5-fx/?fx=shuffle&theme=dark",
+          "thumbnail": "https://case.aiself.vip/h5-fx/media/preview-shuffle.webp"
+        }
+      ],
+      "title": "碎裂重组",
+      "source": "大学生终稿",
+      "category": "开场转场",
+      "variant": "paired",
+      "variantName": "明暗双版"
+    },
+    {
+      "id": "orb",
+      "variants": [
+        {
+          "theme": "light",
+          "mode": "default",
+          "manifest": "https://case.aiself.vip/h5-fx/library/orb/light.json",
+          "sample": "https://case.aiself.vip/h5-fx/?fx=orb&theme=light",
+          "thumbnail": "https://case.aiself.vip/h5-fx/media/preview-light-orb.webp"
+        },
+        {
+          "theme": "dark",
+          "mode": "default",
+          "manifest": "https://case.aiself.vip/h5-fx/library/orb/dark.json",
+          "sample": "https://case.aiself.vip/h5-fx/?fx=orb&theme=dark",
+          "thumbnail": "https://case.aiself.vip/h5-fx/media/preview-orb.webp"
+        }
+      ],
+      "title": "粒子星环",
+      "source": "大学生终稿",
+      "category": "开场转场",
+      "variant": "paired",
+      "variantName": "明暗双版"
+    },
+    {
+      "id": "suns",
+      "variants": [
+        {
+          "theme": "light",
+          "mode": "default",
+          "manifest": "https://case.aiself.vip/h5-fx/library/suns/light.json",
+          "sample": "https://case.aiself.vip/h5-fx/?fx=suns&theme=light",
+          "thumbnail": "https://case.aiself.vip/h5-fx/media/preview-light-suns.webp"
+        },
+        {
+          "theme": "dark",
+          "mode": "default",
+          "manifest": "https://case.aiself.vip/h5-fx/library/suns/dark.json",
+          "sample": "https://case.aiself.vip/h5-fx/?fx=suns&theme=dark",
+          "thumbnail": "https://case.aiself.vip/h5-fx/media/preview-suns.webp"
+        }
+      ],
+      "title": "恒星接力",
+      "source": "大学生终稿",
+      "category": "对照互动",
+      "variant": "paired",
+      "variantName": "明暗双版"
+    },
+    {
+      "id": "dual",
+      "variants": [
+        {
+          "theme": "light",
+          "mode": "default",
+          "manifest": "https://case.aiself.vip/h5-fx/library/dual/light.json",
+          "sample": "https://case.aiself.vip/h5-fx/?fx=dual&theme=light",
+          "thumbnail": "https://case.aiself.vip/h5-fx/media/preview-light-dual.webp"
+        },
+        {
+          "theme": "dark",
+          "mode": "default",
+          "manifest": "https://case.aiself.vip/h5-fx/library/dual/dark.json",
+          "sample": "https://case.aiself.vip/h5-fx/?fx=dual&theme=dark",
+          "thumbnail": "https://case.aiself.vip/h5-fx/media/preview-dual.webp"
+        }
+      ],
+      "title": "双星对决",
+      "source": "大学生终稿",
+      "category": "对照互动",
+      "variant": "paired",
+      "variantName": "明暗双版"
+    },
+    {
+      "id": "agent",
+      "variants": [
+        {
+          "theme": "light",
+          "mode": "default",
+          "manifest": "https://case.aiself.vip/h5-fx/library/agent/light.json",
+          "sample": "https://case.aiself.vip/h5-fx/?fx=agent&theme=light",
+          "thumbnail": "https://case.aiself.vip/h5-fx/media/preview-agent.webp"
+        },
+        {
+          "theme": "dark",
+          "mode": "default",
+          "manifest": "https://case.aiself.vip/h5-fx/library/agent/dark.json",
+          "sample": "https://case.aiself.vip/h5-fx/?fx=agent&theme=dark",
+          "thumbnail": "https://case.aiself.vip/h5-fx/media/preview-agent.webp"
+        }
+      ],
+      "title": "双境切换",
+      "source": "星曜科技",
+      "category": "对照互动",
+      "variant": "single",
+      "variantName": "单版原画"
+    },
+    {
+      "id": "seaway",
+      "variants": [
+        {
+          "theme": "light",
+          "mode": "default",
+          "manifest": "https://case.aiself.vip/h5-fx/library/seaway/light.json",
+          "sample": "https://case.aiself.vip/h5-fx/?fx=seaway&theme=light",
+          "thumbnail": "https://case.aiself.vip/h5-fx/media/preview-seaway.webp"
+        },
+        {
+          "theme": "dark",
+          "mode": "default",
+          "manifest": "https://case.aiself.vip/h5-fx/library/seaway/dark.json",
+          "sample": "https://case.aiself.vip/h5-fx/?fx=seaway&theme=dark",
+          "thumbnail": "https://case.aiself.vip/h5-fx/media/preview-seaway.webp"
+        }
+      ],
+      "title": "江港昼夜",
+      "source": "商业图谱",
+      "category": "对照互动",
+      "variant": "contrast",
+      "variantName": "昼夜对照"
+    },
+    {
+      "id": "launch",
+      "variants": [
+        {
+          "theme": "light",
+          "mode": "default",
+          "manifest": "https://case.aiself.vip/h5-fx/library/launch/light.json",
+          "sample": "https://case.aiself.vip/h5-fx/?fx=launch&theme=light",
+          "thumbnail": "https://case.aiself.vip/h5-fx/media/preview-launch.webp"
+        },
+        {
+          "theme": "dark",
+          "mode": "default",
+          "manifest": "https://case.aiself.vip/h5-fx/library/launch/dark.json",
+          "sample": "https://case.aiself.vip/h5-fx/?fx=launch&theme=dark",
+          "thumbnail": "https://case.aiself.vip/h5-fx/media/preview-launch.webp"
+        }
+      ],
+      "title": "星曜地平线",
+      "source": "星曜科技",
+      "category": "开场转场",
+      "variant": "single",
+      "variantName": "单版原画"
+    },
+    {
+      "id": "press-03.4",
+      "variants": [
+        {
+          "theme": "light",
+          "mode": "default",
+          "manifest": "https://case.aiself.vip/h5-fx/library/press-03.4/light.json",
+          "sample": "https://case.aiself.vip/h5-fx/?fx=press-03.4&theme=light",
+          "thumbnail": "https://case.aiself.vip/h5-fx/media/preview-light-press-03.4.webp"
+        },
+        {
+          "theme": "dark",
+          "mode": "default",
+          "manifest": "https://case.aiself.vip/h5-fx/library/press-03.4/dark.json",
+          "sample": "https://case.aiself.vip/h5-fx/?fx=press-03.4&theme=dark",
+          "thumbnail": "https://case.aiself.vip/h5-fx/media/preview-press-03.4.webp"
+        }
+      ],
+      "title": "机械透视",
+      "source": "商业图谱",
+      "category": "对照互动",
+      "variant": "paired",
+      "variantName": "明暗双版"
+    },
+    {
+      "id": "meter",
+      "variants": [
+        {
+          "theme": "light",
+          "mode": "default",
+          "manifest": "https://case.aiself.vip/h5-fx/library/meter/light.json",
+          "sample": "https://case.aiself.vip/h5-fx/?fx=meter&theme=light",
+          "thumbnail": "https://case.aiself.vip/h5-fx/media/preview-light-meter.webp"
+        },
+        {
+          "theme": "dark",
+          "mode": "default",
+          "manifest": "https://case.aiself.vip/h5-fx/library/meter/dark.json",
+          "sample": "https://case.aiself.vip/h5-fx/?fx=meter&theme=dark",
+          "thumbnail": "https://case.aiself.vip/h5-fx/media/preview-meter.webp"
+        }
+      ],
+      "title": "流光数据柱",
+      "source": "星曜科技",
+      "category": "对照互动",
+      "variant": "paired",
+      "variantName": "明暗双版"
+    },
+    {
+      "id": "chest",
+      "variants": [
+        {
+          "theme": "light",
+          "mode": "default",
+          "manifest": "https://case.aiself.vip/h5-fx/library/chest/light.json",
+          "sample": "https://case.aiself.vip/h5-fx/?fx=chest&theme=light",
+          "thumbnail": "https://case.aiself.vip/h5-fx/media/preview-light-chest.webp"
+        },
+        {
+          "theme": "dark",
+          "mode": "default",
+          "manifest": "https://case.aiself.vip/h5-fx/library/chest/dark.json",
+          "sample": "https://case.aiself.vip/h5-fx/?fx=chest&theme=dark",
+          "thumbnail": "https://case.aiself.vip/h5-fx/media/preview-chest.webp"
+        }
+      ],
+      "title": "光匣开场",
+      "source": "大学生终稿",
+      "category": "开场转场",
+      "variant": "paired",
+      "variantName": "明暗双版"
+    },
+    {
+      "id": "manager",
+      "variants": [
+        {
+          "theme": "light",
+          "mode": "default",
+          "manifest": "https://case.aiself.vip/h5-fx/library/manager/light.json",
+          "sample": "https://case.aiself.vip/h5-fx/?fx=manager&theme=light",
+          "thumbnail": "https://case.aiself.vip/h5-fx/media/preview-light-manager.webp"
+        },
+        {
+          "theme": "dark",
+          "mode": "default",
+          "manifest": "https://case.aiself.vip/h5-fx/library/manager/dark.json",
+          "sample": "https://case.aiself.vip/h5-fx/?fx=manager&theme=dark",
+          "thumbnail": "https://case.aiself.vip/h5-fx/media/preview-manager.webp"
+        }
+      ],
+      "title": "精密时轮",
+      "source": "大学生终稿",
+      "category": "开场转场",
+      "variant": "paired",
+      "variantName": "明暗双版"
+    },
+    {
+      "id": "maker",
+      "variants": [
+        {
+          "theme": "light",
+          "mode": "default",
+          "manifest": "https://case.aiself.vip/h5-fx/library/maker/light.json",
+          "sample": "https://case.aiself.vip/h5-fx/?fx=maker&theme=light",
+          "thumbnail": "https://case.aiself.vip/h5-fx/media/preview-light-maker.webp"
+        },
+        {
+          "theme": "dark",
+          "mode": "default",
+          "manifest": "https://case.aiself.vip/h5-fx/library/maker/dark.json",
+          "sample": "https://case.aiself.vip/h5-fx/?fx=maker&theme=dark",
+          "thumbnail": "https://case.aiself.vip/h5-fx/media/preview-maker.webp"
+        }
+      ],
+      "title": "轨道工坊",
+      "source": "大学生终稿",
+      "category": "开场转场",
+      "variant": "paired",
+      "variantName": "明暗双版"
+    },
+    {
+      "id": "horizon",
+      "variants": [
+        {
+          "theme": "light",
+          "mode": "default",
+          "manifest": "https://case.aiself.vip/h5-fx/library/horizon/light.json",
+          "sample": "https://case.aiself.vip/h5-fx/?fx=horizon&theme=light",
+          "thumbnail": "https://case.aiself.vip/h5-fx/media/preview-light-horizon.webp"
+        },
+        {
+          "theme": "dark",
+          "mode": "default",
+          "manifest": "https://case.aiself.vip/h5-fx/library/horizon/dark.json",
+          "sample": "https://case.aiself.vip/h5-fx/?fx=horizon&theme=dark",
+          "thumbnail": "https://case.aiself.vip/h5-fx/media/preview-horizon.webp"
+        }
+      ],
+      "title": "天际收束",
+      "source": "大学生终稿",
+      "category": "开场转场",
+      "variant": "paired",
+      "variantName": "明暗双版"
+    },
+    {
+      "id": "filmclass",
+      "variants": [
+        {
+          "theme": "light",
+          "mode": "default",
+          "manifest": "https://case.aiself.vip/h5-fx/library/filmclass/light.json",
+          "sample": "https://case.aiself.vip/h5-fx/?fx=filmclass&theme=light",
+          "thumbnail": "https://case.aiself.vip/h5-fx/media/preview-light-filmclass.webp"
+        },
+        {
+          "theme": "dark",
+          "mode": "default",
+          "manifest": "https://case.aiself.vip/h5-fx/library/filmclass/dark.json",
+          "sample": "https://case.aiself.vip/h5-fx/?fx=filmclass&theme=dark",
+          "thumbnail": "https://case.aiself.vip/h5-fx/media/preview-filmclass.webp"
+        }
+      ],
+      "title": "摄影机光圈",
+      "source": "大学生终稿",
+      "category": "场景光效",
+      "variant": "paired",
+      "variantName": "明暗双版"
+    },
+    {
+      "id": "usb",
+      "variants": [
+        {
+          "theme": "light",
+          "mode": "default",
+          "manifest": "https://case.aiself.vip/h5-fx/library/usb/light.json",
+          "sample": "https://case.aiself.vip/h5-fx/?fx=usb&theme=light",
+          "thumbnail": "https://case.aiself.vip/h5-fx/media/preview-light-usb.webp"
+        },
+        {
+          "theme": "dark",
+          "mode": "default",
+          "manifest": "https://case.aiself.vip/h5-fx/library/usb/dark.json",
+          "sample": "https://case.aiself.vip/h5-fx/?fx=usb&theme=dark",
+          "thumbnail": "https://case.aiself.vip/h5-fx/media/preview-usb.webp"
+        }
+      ],
+      "title": "电路追光",
+      "source": "大学生终稿",
+      "category": "场景光效",
+      "variant": "paired",
+      "variantName": "明暗双版"
+    },
+    {
+      "id": "mill",
+      "variants": [
+        {
+          "theme": "light",
+          "mode": "default",
+          "manifest": "https://case.aiself.vip/h5-fx/library/mill/light.json",
+          "sample": "https://case.aiself.vip/h5-fx/?fx=mill&theme=light",
+          "thumbnail": "https://case.aiself.vip/h5-fx/media/preview-light-mill.webp"
+        },
+        {
+          "theme": "dark",
+          "mode": "default",
+          "manifest": "https://case.aiself.vip/h5-fx/library/mill/dark.json",
+          "sample": "https://case.aiself.vip/h5-fx/?fx=mill&theme=dark",
+          "thumbnail": "https://case.aiself.vip/h5-fx/media/preview-mill.webp"
+        }
+      ],
+      "title": "焊接火花",
+      "source": "大学生终稿",
+      "category": "场景光效",
+      "variant": "paired",
+      "variantName": "明暗双版"
+    },
+    {
+      "id": "port",
+      "variants": [
+        {
+          "theme": "light",
+          "mode": "default",
+          "manifest": "https://case.aiself.vip/h5-fx/library/port/light.json",
+          "sample": "https://case.aiself.vip/h5-fx/?fx=port&theme=light",
+          "thumbnail": "https://case.aiself.vip/h5-fx/media/preview-light-port.webp"
+        },
+        {
+          "theme": "dark",
+          "mode": "default",
+          "manifest": "https://case.aiself.vip/h5-fx/library/port/dark.json",
+          "sample": "https://case.aiself.vip/h5-fx/?fx=port&theme=dark",
+          "thumbnail": "https://case.aiself.vip/h5-fx/media/preview-port.webp"
+        }
+      ],
+      "title": "无人码头",
+      "source": "大学生终稿",
+      "category": "场景光效",
+      "variant": "paired",
+      "variantName": "明暗双版"
+    },
+    {
+      "id": "oceanlab",
+      "variants": [
+        {
+          "theme": "light",
+          "mode": "default",
+          "manifest": "https://case.aiself.vip/h5-fx/library/oceanlab/light.json",
+          "sample": "https://case.aiself.vip/h5-fx/?fx=oceanlab&theme=light",
+          "thumbnail": "https://case.aiself.vip/h5-fx/media/preview-light-oceanlab.webp"
+        },
+        {
+          "theme": "dark",
+          "mode": "default",
+          "manifest": "https://case.aiself.vip/h5-fx/library/oceanlab/dark.json",
+          "sample": "https://case.aiself.vip/h5-fx/?fx=oceanlab&theme=dark",
+          "thumbnail": "https://case.aiself.vip/h5-fx/media/preview-oceanlab.webp"
+        }
+      ],
+      "title": "灯塔扫光",
+      "source": "大学生终稿",
+      "category": "场景光效",
+      "variant": "paired",
+      "variantName": "明暗双版"
+    },
+    {
+      "id": "umbrella",
+      "variants": [
+        {
+          "theme": "light",
+          "mode": "default",
+          "manifest": "https://case.aiself.vip/h5-fx/library/umbrella/light.json",
+          "sample": "https://case.aiself.vip/h5-fx/?fx=umbrella&theme=light",
+          "thumbnail": "https://case.aiself.vip/h5-fx/media/preview-light-umbrella.webp"
+        },
+        {
+          "theme": "dark",
+          "mode": "default",
+          "manifest": "https://case.aiself.vip/h5-fx/library/umbrella/dark.json",
+          "sample": "https://case.aiself.vip/h5-fx/?fx=umbrella&theme=dark",
+          "thumbnail": "https://case.aiself.vip/h5-fx/media/preview-umbrella.webp"
+        }
+      ],
+      "title": "雨幕涟漪",
+      "source": "大学生终稿",
+      "category": "场景光效",
+      "variant": "paired",
+      "variantName": "明暗双版"
+    },
+    {
+      "id": "relay",
+      "variants": [
+        {
+          "theme": "light",
+          "mode": "default",
+          "manifest": "https://case.aiself.vip/h5-fx/library/relay/light.json",
+          "sample": "https://case.aiself.vip/h5-fx/?fx=relay&theme=light",
+          "thumbnail": "https://case.aiself.vip/h5-fx/media/preview-light-relay.webp"
+        },
+        {
+          "theme": "dark",
+          "mode": "default",
+          "manifest": "https://case.aiself.vip/h5-fx/library/relay/dark.json",
+          "sample": "https://case.aiself.vip/h5-fx/?fx=relay&theme=dark",
+          "thumbnail": "https://case.aiself.vip/h5-fx/media/preview-relay.webp"
+        }
+      ],
+      "title": "机械接力",
+      "source": "大学生终稿",
+      "category": "场景光效",
+      "variant": "paired",
+      "variantName": "明暗双版"
+    },
+    {
+      "id": "carlab",
+      "variants": [
+        {
+          "theme": "light",
+          "mode": "default",
+          "manifest": "https://case.aiself.vip/h5-fx/library/carlab/light.json",
+          "sample": "https://case.aiself.vip/h5-fx/?fx=carlab&theme=light",
+          "thumbnail": "https://case.aiself.vip/h5-fx/media/preview-light-carlab.webp"
+        },
+        {
+          "theme": "dark",
+          "mode": "default",
+          "manifest": "https://case.aiself.vip/h5-fx/library/carlab/dark.json",
+          "sample": "https://case.aiself.vip/h5-fx/?fx=carlab&theme=dark",
+          "thumbnail": "https://case.aiself.vip/h5-fx/media/preview-carlab.webp"
+        }
+      ],
+      "title": "车灯光束",
+      "source": "大学生终稿",
+      "category": "场景光效",
+      "variant": "paired",
+      "variantName": "明暗双版"
+    },
+    {
+      "id": "abacus",
+      "variants": [
+        {
+          "theme": "light",
+          "mode": "default",
+          "manifest": "https://case.aiself.vip/h5-fx/library/abacus/light.json",
+          "sample": "https://case.aiself.vip/h5-fx/?fx=abacus&theme=light",
+          "thumbnail": "https://case.aiself.vip/h5-fx/media/preview-light-abacus.webp"
+        },
+        {
+          "theme": "dark",
+          "mode": "default",
+          "manifest": "https://case.aiself.vip/h5-fx/library/abacus/dark.json",
+          "sample": "https://case.aiself.vip/h5-fx/?fx=abacus&theme=dark",
+          "thumbnail": "https://case.aiself.vip/h5-fx/media/preview-abacus.webp"
+        }
+      ],
+      "title": "互动拨珠",
+      "source": "大学生终稿",
+      "category": "对照互动",
+      "variant": "paired",
+      "variantName": "明暗双版"
+    },
+    {
+      "id": "desktop",
+      "variants": [
+        {
+          "theme": "light",
+          "mode": "default",
+          "manifest": "https://case.aiself.vip/h5-fx/library/desktop/light.json",
+          "sample": "https://case.aiself.vip/h5-fx/?fx=desktop&theme=light",
+          "thumbnail": "https://case.aiself.vip/h5-fx/media/preview-desktop.webp"
+        },
+        {
+          "theme": "dark",
+          "mode": "default",
+          "manifest": "https://case.aiself.vip/h5-fx/library/desktop/dark.json",
+          "sample": "https://case.aiself.vip/h5-fx/?fx=desktop&theme=dark",
+          "thumbnail": "https://case.aiself.vip/h5-fx/media/preview-desktop.webp"
+        }
+      ],
+      "title": "入口迁移",
+      "source": "星曜科技",
+      "category": "对照互动",
+      "variant": "single",
+      "variantName": "单版原画"
+    },
+    {
+      "id": "deal",
+      "variants": [
+        {
+          "theme": "light",
+          "mode": "default",
+          "manifest": "https://case.aiself.vip/h5-fx/library/deal/light.json",
+          "sample": "https://case.aiself.vip/h5-fx/?fx=deal&theme=light",
+          "thumbnail": "https://case.aiself.vip/h5-fx/media/preview-deal.webp"
+        },
+        {
+          "theme": "dark",
+          "mode": "default",
+          "manifest": "https://case.aiself.vip/h5-fx/library/deal/dark.json",
+          "sample": "https://case.aiself.vip/h5-fx/?fx=deal&theme=dark",
+          "thumbnail": "https://case.aiself.vip/h5-fx/media/preview-deal.webp"
+        }
+      ],
+      "title": "谈判现场",
+      "source": "星曜科技",
+      "category": "对照互动",
+      "variant": "single",
+      "variantName": "单版原画"
+    },
+    {
+      "id": "small",
+      "variants": [
+        {
+          "theme": "light",
+          "mode": "default",
+          "manifest": "https://case.aiself.vip/h5-fx/library/small/light.json",
+          "sample": "https://case.aiself.vip/h5-fx/?fx=small&theme=light",
+          "thumbnail": "https://case.aiself.vip/h5-fx/media/preview-small.webp"
+        },
+        {
+          "theme": "dark",
+          "mode": "default",
+          "manifest": "https://case.aiself.vip/h5-fx/library/small/dark.json",
+          "sample": "https://case.aiself.vip/h5-fx/?fx=small&theme=dark",
+          "thumbnail": "https://case.aiself.vip/h5-fx/media/preview-small.webp"
+        }
+      ],
+      "title": "市场变局",
+      "source": "星曜科技",
+      "category": "对照互动",
+      "variant": "single",
+      "variantName": "单版原画"
+    },
+    {
+      "id": "build",
+      "variants": [
+        {
+          "theme": "light",
+          "mode": "default",
+          "manifest": "https://case.aiself.vip/h5-fx/library/build/light.json",
+          "sample": "https://case.aiself.vip/h5-fx/?fx=build&theme=light",
+          "thumbnail": "https://case.aiself.vip/h5-fx/media/preview-build.webp"
+        },
+        {
+          "theme": "dark",
+          "mode": "default",
+          "manifest": "https://case.aiself.vip/h5-fx/library/build/dark.json",
+          "sample": "https://case.aiself.vip/h5-fx/?fx=build&theme=dark",
+          "thumbnail": "https://case.aiself.vip/h5-fx/media/preview-build.webp"
+        }
+      ],
+      "title": "开发与运行",
+      "source": "星曜科技",
+      "category": "对照互动",
+      "variant": "single",
+      "variantName": "单版原画"
+    },
+    {
+      "id": "press-01.3",
+      "variants": [
+        {
+          "theme": "light",
+          "mode": "default",
+          "manifest": "https://case.aiself.vip/h5-fx/library/press-01.3/light.json",
+          "sample": "https://case.aiself.vip/h5-fx/?fx=press-01.3&theme=light",
+          "thumbnail": "https://case.aiself.vip/h5-fx/media/preview-press-01.3.webp"
+        },
+        {
+          "theme": "dark",
+          "mode": "default",
+          "manifest": "https://case.aiself.vip/h5-fx/library/press-01.3/dark.json",
+          "sample": "https://case.aiself.vip/h5-fx/?fx=press-01.3&theme=dark",
+          "thumbnail": "https://case.aiself.vip/h5-fx/media/preview-press-01.3.webp"
+        }
+      ],
+      "title": "操作者切换",
+      "source": "商业图谱",
+      "category": "光影重制",
+      "variant": "single",
+      "variantName": "单版原画"
+    },
+    {
+      "id": "press-02.2",
+      "variants": [
+        {
+          "theme": "light",
+          "mode": "default",
+          "manifest": "https://case.aiself.vip/h5-fx/library/press-02.2/light.json",
+          "sample": "https://case.aiself.vip/h5-fx/?fx=press-02.2&theme=light",
+          "thumbnail": "https://case.aiself.vip/h5-fx/media/preview-press-02.2.webp"
+        },
+        {
+          "theme": "dark",
+          "mode": "default",
+          "manifest": "https://case.aiself.vip/h5-fx/library/press-02.2/dark.json",
+          "sample": "https://case.aiself.vip/h5-fx/?fx=press-02.2&theme=dark",
+          "thumbnail": "https://case.aiself.vip/h5-fx/media/preview-press-02.2.webp"
+        }
+      ],
+      "title": "轨迹预演",
+      "source": "商业图谱",
+      "category": "光影重制",
+      "variant": "single",
+      "variantName": "单版原画"
+    },
+    {
+      "id": "press-04.4",
+      "variants": [
+        {
+          "theme": "light",
+          "mode": "default",
+          "manifest": "https://case.aiself.vip/h5-fx/library/press-04.4/light.json",
+          "sample": "https://case.aiself.vip/h5-fx/?fx=press-04.4&theme=light",
+          "thumbnail": "https://case.aiself.vip/h5-fx/media/preview-press-04.4.webp"
+        },
+        {
+          "theme": "dark",
+          "mode": "default",
+          "manifest": "https://case.aiself.vip/h5-fx/library/press-04.4/dark.json",
+          "sample": "https://case.aiself.vip/h5-fx/?fx=press-04.4&theme=dark",
+          "thumbnail": "https://case.aiself.vip/h5-fx/media/preview-press-04.4.webp"
+        }
+      ],
+      "title": "组织重排",
+      "source": "商业图谱",
+      "category": "光影重制",
+      "variant": "single",
+      "variantName": "单版原画"
+    },
+    {
+      "id": "press-05.2",
+      "variants": [
+        {
+          "theme": "light",
+          "mode": "default",
+          "manifest": "https://case.aiself.vip/h5-fx/library/press-05.2/light.json",
+          "sample": "https://case.aiself.vip/h5-fx/?fx=press-05.2&theme=light",
+          "thumbnail": "https://case.aiself.vip/h5-fx/media/preview-press-05.2.webp"
+        },
+        {
+          "theme": "dark",
+          "mode": "default",
+          "manifest": "https://case.aiself.vip/h5-fx/library/press-05.2/dark.json",
+          "sample": "https://case.aiself.vip/h5-fx/?fx=press-05.2&theme=dark",
+          "thumbnail": "https://case.aiself.vip/h5-fx/media/preview-press-05.2.webp"
+        }
+      ],
+      "title": "名单筛选",
+      "source": "商业图谱",
+      "category": "光影重制",
+      "variant": "single",
+      "variantName": "单版原画"
+    },
+    {
+      "id": "press-05.3",
+      "variants": [
+        {
+          "theme": "light",
+          "mode": "default",
+          "manifest": "https://case.aiself.vip/h5-fx/library/press-05.3/light.json",
+          "sample": "https://case.aiself.vip/h5-fx/?fx=press-05.3&theme=light",
+          "thumbnail": "https://case.aiself.vip/h5-fx/media/preview-press-05.3.webp"
+        },
+        {
+          "theme": "dark",
+          "mode": "default",
+          "manifest": "https://case.aiself.vip/h5-fx/library/press-05.3/dark.json",
+          "sample": "https://case.aiself.vip/h5-fx/?fx=press-05.3&theme=dark",
+          "thumbnail": "https://case.aiself.vip/h5-fx/media/preview-press-05.3.webp"
+        }
+      ],
+      "title": "双稿复核",
+      "source": "商业图谱",
+      "category": "光影重制",
+      "variant": "single",
+      "variantName": "单版原画"
+    },
+    {
+      "id": "press-05.4",
+      "variants": [
+        {
+          "theme": "light",
+          "mode": "default",
+          "manifest": "https://case.aiself.vip/h5-fx/library/press-05.4/light.json",
+          "sample": "https://case.aiself.vip/h5-fx/?fx=press-05.4&theme=light",
+          "thumbnail": "https://case.aiself.vip/h5-fx/media/preview-press-05.4.webp"
+        },
+        {
+          "theme": "dark",
+          "mode": "default",
+          "manifest": "https://case.aiself.vip/h5-fx/library/press-05.4/dark.json",
+          "sample": "https://case.aiself.vip/h5-fx/?fx=press-05.4&theme=dark",
+          "thumbnail": "https://case.aiself.vip/h5-fx/media/preview-press-05.4.webp"
+        }
+      ],
+      "title": "演示验证",
+      "source": "商业图谱",
+      "category": "光影重制",
+      "variant": "single",
+      "variantName": "单版原画"
+    },
+    {
+      "id": "press-06.1",
+      "variants": [
+        {
+          "theme": "light",
+          "mode": "default",
+          "manifest": "https://case.aiself.vip/h5-fx/library/press-06.1/light.json",
+          "sample": "https://case.aiself.vip/h5-fx/?fx=press-06.1&theme=light",
+          "thumbnail": "https://case.aiself.vip/h5-fx/media/preview-press-06.1.webp"
+        },
+        {
+          "theme": "dark",
+          "mode": "default",
+          "manifest": "https://case.aiself.vip/h5-fx/library/press-06.1/dark.json",
+          "sample": "https://case.aiself.vip/h5-fx/?fx=press-06.1&theme=dark",
+          "thumbnail": "https://case.aiself.vip/h5-fx/media/preview-press-06.1.webp"
+        }
+      ],
+      "title": "流程展开",
+      "source": "商业图谱",
+      "category": "光影重制",
+      "variant": "single",
+      "variantName": "单版原画"
+    },
+    {
+      "id": "press-10.4",
+      "variants": [
+        {
+          "theme": "light",
+          "mode": "default",
+          "manifest": "https://case.aiself.vip/h5-fx/library/press-10.4/light.json",
+          "sample": "https://case.aiself.vip/h5-fx/?fx=press-10.4&theme=light",
+          "thumbnail": "https://case.aiself.vip/h5-fx/media/preview-press-10.4.webp"
+        },
+        {
+          "theme": "dark",
+          "mode": "default",
+          "manifest": "https://case.aiself.vip/h5-fx/library/press-10.4/dark.json",
+          "sample": "https://case.aiself.vip/h5-fx/?fx=press-10.4&theme=dark",
+          "thumbnail": "https://case.aiself.vip/h5-fx/media/preview-press-10.4.webp"
+        }
+      ],
+      "title": "服务连接",
+      "source": "商业图谱",
+      "category": "光影重制",
+      "variant": "single",
+      "variantName": "单版原画"
+    },
+    {
+      "id": "press-11.2",
+      "variants": [
+        {
+          "theme": "light",
+          "mode": "default",
+          "manifest": "https://case.aiself.vip/h5-fx/library/press-11.2/light.json",
+          "sample": "https://case.aiself.vip/h5-fx/?fx=press-11.2&theme=light",
+          "thumbnail": "https://case.aiself.vip/h5-fx/media/preview-press-11.2.webp"
+        },
+        {
+          "theme": "dark",
+          "mode": "default",
+          "manifest": "https://case.aiself.vip/h5-fx/library/press-11.2/dark.json",
+          "sample": "https://case.aiself.vip/h5-fx/?fx=press-11.2&theme=dark",
+          "thumbnail": "https://case.aiself.vip/h5-fx/media/preview-press-11.2.webp"
+        }
+      ],
+      "title": "计划清单",
+      "source": "商业图谱",
+      "category": "光影重制",
+      "variant": "single",
+      "variantName": "单版原画"
+    },
+    {
+      "id": "press-11.4",
+      "variants": [
+        {
+          "theme": "light",
+          "mode": "default",
+          "manifest": "https://case.aiself.vip/h5-fx/library/press-11.4/light.json",
+          "sample": "https://case.aiself.vip/h5-fx/?fx=press-11.4&theme=light",
+          "thumbnail": "https://case.aiself.vip/h5-fx/media/preview-press-11.4.webp"
+        },
+        {
+          "theme": "dark",
+          "mode": "default",
+          "manifest": "https://case.aiself.vip/h5-fx/library/press-11.4/dark.json",
+          "sample": "https://case.aiself.vip/h5-fx/?fx=press-11.4&theme=dark",
+          "thumbnail": "https://case.aiself.vip/h5-fx/media/preview-press-11.4.webp"
+        }
+      ],
+      "title": "分派与汇总",
+      "source": "商业图谱",
+      "category": "光影重制",
+      "variant": "single",
+      "variantName": "单版原画"
+    },
+    {
+      "id": "press-12.2",
+      "variants": [
+        {
+          "theme": "light",
+          "mode": "default",
+          "manifest": "https://case.aiself.vip/h5-fx/library/press-12.2/light.json",
+          "sample": "https://case.aiself.vip/h5-fx/?fx=press-12.2&theme=light",
+          "thumbnail": "https://case.aiself.vip/h5-fx/media/preview-press-12.2.webp"
+        },
+        {
+          "theme": "dark",
+          "mode": "default",
+          "manifest": "https://case.aiself.vip/h5-fx/library/press-12.2/dark.json",
+          "sample": "https://case.aiself.vip/h5-fx/?fx=press-12.2&theme=dark",
+          "thumbnail": "https://case.aiself.vip/h5-fx/media/preview-press-12.2.webp"
+        }
+      ],
+      "title": "四步追问",
+      "source": "商业图谱",
+      "category": "光影重制",
+      "variant": "single",
+      "variantName": "单版原画"
+    },
+    {
+      "id": "press-12.4",
+      "variants": [
+        {
+          "theme": "light",
+          "mode": "default",
+          "manifest": "https://case.aiself.vip/h5-fx/library/press-12.4/light.json",
+          "sample": "https://case.aiself.vip/h5-fx/?fx=press-12.4&theme=light",
+          "thumbnail": "https://case.aiself.vip/h5-fx/media/preview-press-12.4.webp"
+        },
+        {
+          "theme": "dark",
+          "mode": "default",
+          "manifest": "https://case.aiself.vip/h5-fx/library/press-12.4/dark.json",
+          "sample": "https://case.aiself.vip/h5-fx/?fx=press-12.4&theme=dark",
+          "thumbnail": "https://case.aiself.vip/h5-fx/media/preview-press-12.4.webp"
+        }
+      ],
+      "title": "多稿推演",
+      "source": "商业图谱",
+      "category": "光影重制",
+      "variant": "single",
+      "variantName": "单版原画"
+    },
+    {
+      "id": "day-album",
+      "variants": [
+        {
+          "theme": "light",
+          "mode": "default",
+          "manifest": "https://case.aiself.vip/h5-fx/library/day-album/light.json",
+          "sample": "https://case.aiself.vip/h5-fx/?fx=day-album&theme=light",
+          "thumbnail": "https://case.aiself.vip/h5-fx/media/preview-day-album.webp"
+        },
+        {
+          "theme": "dark",
+          "mode": "default",
+          "manifest": "https://case.aiself.vip/h5-fx/library/day-album/dark.json",
+          "sample": "https://case.aiself.vip/h5-fx/?fx=day-album&theme=dark",
+          "thumbnail": "https://case.aiself.vip/h5-fx/media/preview-dark-day-album.webp"
+        }
+      ],
+      "title": "拍立得相册",
+      "source": "大学生终稿",
+      "category": "校园互动",
+      "variant": "paired",
+      "variantName": "明暗双版"
+    },
+    {
+      "id": "day-plane",
+      "variants": [
+        {
+          "theme": "light",
+          "mode": "default",
+          "manifest": "https://case.aiself.vip/h5-fx/library/day-plane/light.json",
+          "sample": "https://case.aiself.vip/h5-fx/?fx=day-plane&theme=light",
+          "thumbnail": "https://case.aiself.vip/h5-fx/media/preview-day-plane.webp"
+        },
+        {
+          "theme": "dark",
+          "mode": "default",
+          "manifest": "https://case.aiself.vip/h5-fx/library/day-plane/dark.json",
+          "sample": "https://case.aiself.vip/h5-fx/?fx=day-plane&theme=dark",
+          "thumbnail": "https://case.aiself.vip/h5-fx/media/preview-dark-day-plane.webp"
+        }
+      ],
+      "title": "纸飞机金句",
+      "source": "大学生终稿",
+      "category": "校园互动",
+      "variant": "paired",
+      "variantName": "明暗双版"
+    },
+    {
+      "id": "day-lens",
+      "variants": [
+        {
+          "theme": "light",
+          "mode": "default",
+          "manifest": "https://case.aiself.vip/h5-fx/library/day-lens/light.json",
+          "sample": "https://case.aiself.vip/h5-fx/?fx=day-lens&theme=light",
+          "thumbnail": "https://case.aiself.vip/h5-fx/media/preview-day-lens.webp"
+        },
+        {
+          "theme": "dark",
+          "mode": "default",
+          "manifest": "https://case.aiself.vip/h5-fx/library/day-lens/dark.json",
+          "sample": "https://case.aiself.vip/h5-fx/?fx=day-lens&theme=dark",
+          "thumbnail": "https://case.aiself.vip/h5-fx/media/preview-dark-day-lens.webp"
+        }
+      ],
+      "title": "随行放大镜",
+      "source": "大学生终稿",
+      "category": "校园互动",
+      "variant": "paired",
+      "variantName": "明暗双版"
+    },
+    {
+      "id": "day-flow",
+      "variants": [
+        {
+          "theme": "light",
+          "mode": "default",
+          "manifest": "https://case.aiself.vip/h5-fx/library/day-flow/light.json",
+          "sample": "https://case.aiself.vip/h5-fx/?fx=day-flow&theme=light",
+          "thumbnail": "https://case.aiself.vip/h5-fx/media/preview-day-flow.webp"
+        },
+        {
+          "theme": "dark",
+          "mode": "default",
+          "manifest": "https://case.aiself.vip/h5-fx/library/day-flow/dark.json",
+          "sample": "https://case.aiself.vip/h5-fx/?fx=day-flow&theme=dark",
+          "thumbnail": "https://case.aiself.vip/h5-fx/media/preview-dark-day-flow.webp"
+        }
+      ],
+      "title": "五段流光",
+      "source": "大学生终稿",
+      "category": "校园互动",
+      "variant": "paired",
+      "variantName": "明暗双版"
+    },
+    {
+      "id": "day-bars",
+      "variants": [
+        {
+          "theme": "light",
+          "mode": "default",
+          "manifest": "https://case.aiself.vip/h5-fx/library/day-bars/light.json",
+          "sample": "https://case.aiself.vip/h5-fx/?fx=day-bars&theme=light",
+          "thumbnail": "https://case.aiself.vip/h5-fx/media/preview-day-bars.webp"
+        },
+        {
+          "theme": "dark",
+          "mode": "default",
+          "manifest": "https://case.aiself.vip/h5-fx/library/day-bars/dark.json",
+          "sample": "https://case.aiself.vip/h5-fx/?fx=day-bars&theme=dark",
+          "thumbnail": "https://case.aiself.vip/h5-fx/media/preview-dark-day-bars.webp"
+        }
+      ],
+      "title": "冰晶数据柱",
+      "source": "大学生终稿",
+      "category": "校园互动",
+      "variant": "paired",
+      "variantName": "明暗双版"
+    },
+    {
+      "id": "day-clock",
+      "variants": [
+        {
+          "theme": "light",
+          "mode": "default",
+          "manifest": "https://case.aiself.vip/h5-fx/library/day-clock/light.json",
+          "sample": "https://case.aiself.vip/h5-fx/?fx=day-clock&theme=light",
+          "thumbnail": "https://case.aiself.vip/h5-fx/media/preview-day-clock.webp"
+        },
+        {
+          "theme": "dark",
+          "mode": "default",
+          "manifest": "https://case.aiself.vip/h5-fx/library/day-clock/dark.json",
+          "sample": "https://case.aiself.vip/h5-fx/?fx=day-clock&theme=dark",
+          "thumbnail": "https://case.aiself.vip/h5-fx/media/preview-dark-day-clock.webp"
+        }
+      ],
+      "title": "时间表盘",
+      "source": "大学生终稿",
+      "category": "校园互动",
+      "variant": "paired",
+      "variantName": "明暗双版"
+    },
+    {
+      "id": "day-wings",
+      "variants": [
+        {
+          "theme": "light",
+          "mode": "default",
+          "manifest": "https://case.aiself.vip/h5-fx/library/day-wings/light.json",
+          "sample": "https://case.aiself.vip/h5-fx/?fx=day-wings&theme=light",
+          "thumbnail": "https://case.aiself.vip/h5-fx/media/preview-day-wings.webp"
+        },
+        {
+          "theme": "dark",
+          "mode": "default",
+          "manifest": "https://case.aiself.vip/h5-fx/library/day-wings/dark.json",
+          "sample": "https://case.aiself.vip/h5-fx/?fx=day-wings&theme=dark",
+          "thumbnail": "https://case.aiself.vip/h5-fx/media/preview-dark-day-wings.webp"
+        }
+      ],
+      "title": "毕业展翼",
+      "source": "大学生终稿",
+      "category": "校园互动",
+      "variant": "paired",
+      "variantName": "明暗双版"
+    },
+    {
+      "id": "foil",
+      "variants": [
+        {
+          "theme": "light",
+          "mode": "default",
+          "manifest": "https://case.aiself.vip/h5-fx/library/foil/light.json",
+          "sample": "https://case.aiself.vip/h5-fx/?fx=foil&theme=light",
+          "thumbnail": "https://case.aiself.vip/h5-fx/media/preview-light-foil.webp"
+        },
+        {
+          "theme": "light",
+          "mode": "background",
+          "manifest": "https://case.aiself.vip/h5-fx/library/foil/light-plain.json",
+          "sample": "https://case.aiself.vip/h5-fx/?fx=foil&theme=light&plain=1",
+          "thumbnail": "https://case.aiself.vip/h5-fx/media/preview-light-foil.webp"
+        },
+        {
+          "theme": "dark",
+          "mode": "default",
+          "manifest": "https://case.aiself.vip/h5-fx/library/foil/dark.json",
+          "sample": "https://case.aiself.vip/h5-fx/?fx=foil&theme=dark",
+          "thumbnail": "https://case.aiself.vip/h5-fx/media/preview-dark-foil.webp"
+        },
+        {
+          "theme": "dark",
+          "mode": "background",
+          "manifest": "https://case.aiself.vip/h5-fx/library/foil/dark-plain.json",
+          "sample": "https://case.aiself.vip/h5-fx/?fx=foil&theme=dark&plain=1",
+          "thumbnail": "https://case.aiself.vip/h5-fx/media/preview-dark-foil.webp"
+        }
+      ],
+      "title": "流动鎏金",
+      "source": "大学生终稿",
+      "category": "开场转场",
+      "variant": "paired",
+      "variantName": "明暗双版"
+    }
+  ],
+  "count": 49,
+  "versions": 100
+}

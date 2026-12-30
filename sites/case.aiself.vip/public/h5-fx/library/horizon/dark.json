@@ -1,0 +1,59 @@
+{
+  "schema": "aiself.effect.v1",
+  "id": "horizon",
+  "title": "天际收束",
+  "source": "大学生终稿",
+  "category": "开场转场",
+  "theme": "dark",
+  "variant": "paired",
+  "variantName": "明暗双版",
+  "mode": "default",
+  "note": "点击重播从天际线升起的光束和沿地面延伸的光轨。",
+  "sample": "https://case.aiself.vip/h5-fx/?fx=horizon&theme=dark",
+  "manifest": "https://case.aiself.vip/h5-fx/library/horizon/dark.json",
+  "thumbnail": "https://case.aiself.vip/h5-fx/media/preview-horizon.webp",
+  "files": [
+    {
+      "path": "optics.js",
+      "url": "https://case.aiself.vip/h5-fx/library/code/optics-fe19a8964c348a96.js",
+      "bytes": 146797,
+      "sha256": "fe19a8964c348a968415a426bbb1fe88ed1c35e1f42a507bc2a4bb8a6a20604f"
+    },
+    {
+      "path": "effect.js",
+      "url": "https://case.aiself.vip/h5-fx/library/code/effect-aef60afb9b2f58b2.js",
+      "bytes": 8823,
+      "sha256": "aef60afb9b2f58b253d90f03d3758eb488310edc7b4e285e78b07b5009206c17"
+    },
+    {
+      "path": "settings.js",
+      "text": "// 在这里调整文案、数值或素材路径。保持当前组件和主题的配套关系。\nwindow.FX_SETTINGS = {\n  \"id\": \"horizon\",\n  \"theme\": \"dark\",\n  \"backgroundOnly\": false,\n  \"media\": {\n    \"fx-horizon\": \"assets/fx-horizon.webp\"\n  }\n};\n",
+      "sha256": "d3fe9fc736e37d77b82beed7105eee5b44b1e46efad7e9601a77386379eca73f",
+      "bytes": 248
+    },
+    {
+      "path": "styles.css",
+      "url": "https://case.aiself.vip/h5-fx/library/code/styles-4f4e7acf704b1309.css",
+      "bytes": 21705,
+      "sha256": "4f4e7acf704b1309b52b776547adedaa59a828bfcf54395ddd552fc9f56fcd19"
+    },
+    {
+      "path": "index.html",
+      "text": "<!doctype html>\n<html lang=\"zh-CN\" data-theme=\"dark\" data-skin=\"star\">\n<head>\n <meta charset=\"utf-8\">\n <meta name=\"viewport\" content=\"width=device-width, initial-scale=1, viewport-fit=cover\">\n <title>天际收束 · 暗色</title>\n <link rel=\"stylesheet\" href=\"./styles.css\">\n</head>\n<body>\n <main id=\"effect\" class=\"fxStage bigStage\" data-fx=\"horizon\" aria-label=\"天际收束\"></main>\n <script src=\"./settings.js\"></script>\n <script src=\"./optics.js\"></script>\n <script src=\"./effect.js\"></script>\n</body></html>\n",
+      "sha256": "e1f3f1f61efeda7a9c9259b6a70b8dff48a5f5ba4d7a2c1373f4d4ae96c32891",
+      "bytes": 515
+    },
+    {
+      "path": "README.md",
+      "text": "# 天际收束 · 暗色\n\n打开 index.html 即可离线运行，无需安装依赖。点击重播从天际线升起的光束和沿地面延伸的光轨。\n按 D 暂停或继续，按 R 重播。系统启用减少动态效果时按 R 开始。\n\n## 接入页面\n\n把整个目录复制到项目的 effects/horizon-dark/，保留相对路径。使用本地副本嵌入以隔离舞台样式和键盘事件。\n\n```html\n<iframe src=\"./effects/horizon-dark/index.html\" title=\"天际收束\" style=\"display:block;width:100%;aspect-ratio:16/9;border:0\"></iframe>\n```\n\n同源父页面可用 iframe 元素的 contentWindow.AISelfFX 调用 pause()、resume()、replay()、destroy()。离开场景后销毁实例或移除 iframe。若合并进单个 HTML，请内联全部资源并隔离样式和事件。\n素材路径在 settings.js 的 media 中，若替换图片，请保持原画比例和光源位置。\n在 effect.js 调整动作和交互，在 styles.css 调整舞台样式。optics.js 提供公共光效算法。\n本包为明暗双版中的暗色演示。另一配色请在展厅切换后另行下载。\n\n[原效果](https://case.aiself.vip/h5-fx/?fx=horizon&theme=dark) · [组件清单](https://case.aiself.vip/h5-fx/library/horizon/dark.json) · [全部组件](https://case.aiself.vip/h5-fx/library/index.json)\n",
+      "sha256": "1a285d19413839f1c0599dd65676204420cd6e08c73165edc664e853febade0a",
+      "bytes": 1307
+    },
+    {
+      "path": "assets/fx-horizon.webp",
+      "url": "https://case.aiself.vip/h5-fx/media/fx-horizon.webp",
+      "bytes": 123044,
+      "sha256": "b83cd8b5efd196c14321477672bee62223436416413c9c881897837fe2453a28"
+    }
+  ]
+}

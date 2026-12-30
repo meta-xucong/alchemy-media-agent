@@ -1,0 +1,101 @@
+{
+  "schema": "aiself.effect.v1",
+  "id": "day-album",
+  "title": "拍立得相册",
+  "source": "大学生终稿",
+  "category": "校园互动",
+  "theme": "dark",
+  "variant": "paired",
+  "variantName": "明暗双版",
+  "mode": "default",
+  "note": "点照片切换场景和印章，再点同一张放大查看。",
+  "sample": "https://case.aiself.vip/h5-fx/?fx=day-album&theme=dark",
+  "manifest": "https://case.aiself.vip/h5-fx/library/day-album/dark.json",
+  "thumbnail": "https://case.aiself.vip/h5-fx/media/preview-dark-day-album.webp",
+  "files": [
+    {
+      "path": "effect.js",
+      "url": "https://case.aiself.vip/h5-fx/library/code/effect-22b756fec32c9ed1.js",
+      "bytes": 36071,
+      "sha256": "22b756fec32c9ed1dad9c9be43642f9864d9425f97986502beb9a2ce26e426ba"
+    },
+    {
+      "path": "settings.js",
+      "text": "// 在这里调整文案、数值或素材路径。保持当前组件和主题的配套关系。\nwindow.FX_SETTINGS = {\n  \"id\": \"day-album\",\n  \"theme\": \"dark\",\n  \"backgroundOnly\": false,\n  \"media\": {\n    \"night-tailorsky\": \"assets/night-tailorsky.webp\",\n    \"night-streamsky\": \"assets/night-streamsky.webp\",\n    \"night-packetsky\": \"assets/night-packetsky.webp\",\n    \"night-parksky\": \"assets/night-parksky.webp\",\n    \"night-tailor\": \"assets/night-tailor.webp\",\n    \"night-stream\": \"assets/night-stream.webp\",\n    \"night-network\": \"assets/night-network.webp\",\n    \"night-charging\": \"assets/night-charging.webp\",\n    \"campus-dark-plane\": \"assets/campus-dark-plane.svg\"\n  }\n};\n",
+      "sha256": "0fabdba264f6ee4cf7f5bc89bbb3cce8f801635d6fe48415d3c83e921df36a94",
+      "bytes": 673
+    },
+    {
+      "path": "styles.css",
+      "url": "https://case.aiself.vip/h5-fx/library/code/styles-26db5ab162686ccd.css",
+      "bytes": 43360,
+      "sha256": "26db5ab162686ccdb650231c307e6867ae7a874843abfdac473ab316394b1358"
+    },
+    {
+      "path": "index.html",
+      "text": "<!doctype html>\n<html lang=\"zh-CN\" data-theme=\"dark\" data-skin=\"star\">\n<head>\n <meta charset=\"utf-8\">\n <meta name=\"viewport\" content=\"width=device-width, initial-scale=1, viewport-fit=cover\">\n <title>拍立得相册 · 暗色</title>\n <link rel=\"stylesheet\" href=\"./styles.css\">\n</head>\n<body>\n <main id=\"effect\" class=\"fxStage bigStage\" data-fx=\"day-album\" aria-label=\"拍立得相册\"></main>\n <script src=\"./settings.js\"></script>\n <script src=\"./effect.js\"></script>\n</body></html>\n",
+      "sha256": "aebe0b20f8eee706a52653210ab92dca2161f34ca8d50372053af95ee1806575",
+      "bytes": 486
+    },
+    {
+      "path": "README.md",
+      "text": "# 拍立得相册 · 暗色\n\n打开 index.html 即可离线运行，无需安装依赖。点照片切换场景和印章，再点同一张放大查看。\n按 D 暂停或继续，按 R 重播。系统启用减少动态效果时按 R 开始。\n\n## 接入页面\n\n把整个目录复制到项目的 effects/day-album-dark/，保留相对路径。使用本地副本嵌入以隔离舞台样式和键盘事件。\n\n```html\n<iframe src=\"./effects/day-album-dark/index.html\" title=\"拍立得相册\" style=\"display:block;width:100%;aspect-ratio:16/9;border:0\"></iframe>\n```\n\n同源父页面可用 iframe 元素的 contentWindow.AISelfFX 调用 pause()、resume()、replay()、destroy()。离开场景后销毁实例或移除 iframe。若合并进单个 HTML，请内联全部资源并隔离样式和事件。\n素材路径在 settings.js 的 media 中，若替换图片，请保持原画比例和光源位置。\n在 effect.js 调整动作和交互，在 styles.css 调整舞台样式。\n本包为明暗双版中的暗色演示。另一配色请在展厅切换后另行下载。\n\n[原效果](https://case.aiself.vip/h5-fx/?fx=day-album&theme=dark) · [组件清单](https://case.aiself.vip/h5-fx/library/day-album/dark.json) · [全部组件](https://case.aiself.vip/h5-fx/library/index.json)\n",
+      "sha256": "2d9a6a70b9b5362f7a6829f28421689f40c84da7c176b64a23636b5fb535e6d0",
+      "bytes": 1278
+    },
+    {
+      "path": "assets/night-tailorsky.webp",
+      "url": "https://case.aiself.vip/h5-fx/media/night-tailorsky.webp",
+      "bytes": 48008,
+      "sha256": "b500807aba9bba2647c274fceb0a72131c04fc0681fb3e9e12d860903f3fe468"
+    },
+    {
+      "path": "assets/night-streamsky.webp",
+      "url": "https://case.aiself.vip/h5-fx/media/night-streamsky.webp",
+      "bytes": 47780,
+      "sha256": "dc84c95fa1d05f40afa79814cad926ab7f651bb83f6fc76b4b9cb0d661390deb"
+    },
+    {
+      "path": "assets/night-packetsky.webp",
+      "url": "https://case.aiself.vip/h5-fx/media/night-packetsky.webp",
+      "bytes": 62050,
+      "sha256": "eaa0c4d1ce5149e32e7dd6a0f50fe7ce54df89bff495b6d87e64cb989e315b76"
+    },
+    {
+      "path": "assets/night-parksky.webp",
+      "url": "https://case.aiself.vip/h5-fx/media/night-parksky.webp",
+      "bytes": 82808,
+      "sha256": "b50b818417514f52a7e8017f8b37ead74ccc092eeafb2d8e7c5c16fd2479628a"
+    },
+    {
+      "path": "assets/night-tailor.webp",
+      "url": "https://case.aiself.vip/h5-fx/media/night-tailor.webp",
+      "bytes": 12012,
+      "sha256": "71f5603f58e3bc0e625007187f157fc4198d00db1db5b150e2a797696eff3e87"
+    },
+    {
+      "path": "assets/night-stream.webp",
+      "url": "https://case.aiself.vip/h5-fx/media/night-stream.webp",
+      "bytes": 15700,
+      "sha256": "5151d468c05eba0ca20e123303d3b450c313f2f2524449f78f30f70a2d6b66bd"
+    },
+    {
+      "path": "assets/night-network.webp",
+      "url": "https://case.aiself.vip/h5-fx/media/night-network.webp",
+      "bytes": 17588,
+      "sha256": "a34964fabc3a615e750745b0171240fa47bb669c54e1c6c6f2985f4bc1777205"
+    },
+    {
+      "path": "assets/night-charging.webp",
+      "url": "https://case.aiself.vip/h5-fx/media/night-charging.webp",
+      "bytes": 21948,
+      "sha256": "00c7895c0fc0f697930d2a4b016ab41ab6c6a133a75f753834c4dd077adc94b9"
+    },
+    {
+      "path": "assets/campus-dark-plane.svg",
+      "url": "https://case.aiself.vip/h5-fx/media/campus-dark-plane.svg",
+      "bytes": 681,
+      "sha256": "b7c30596d7c62185c39ad9797ac1c5d7fe467365ff1b21cbaa7ec622b28499ff"
+    }
+  ]
+}

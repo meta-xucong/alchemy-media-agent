@@ -1,0 +1,53 @@
+{
+  "schema": "aiself.effect.v1",
+  "id": "press-04.4",
+  "title": "组织重排",
+  "source": "商业图谱",
+  "category": "光影重制",
+  "theme": "light",
+  "variant": "single",
+  "variantName": "单版原画",
+  "mode": "default",
+  "note": "点按星仪，在逐级传递与直接协作之间切换，比较任务经过几层。",
+  "sample": "https://case.aiself.vip/h5-fx/?fx=press-04.4&theme=light",
+  "manifest": "https://case.aiself.vip/h5-fx/library/press-04.4/light.json",
+  "thumbnail": "https://case.aiself.vip/h5-fx/media/preview-press-04.4.webp",
+  "files": [
+    {
+      "path": "effect.js",
+      "url": "https://case.aiself.vip/h5-fx/library/code/effect-7b8c9231fcaa5180.js",
+      "bytes": 40501,
+      "sha256": "7b8c9231fcaa5180603655297c89a9265c5f7a4972b75c0e57297a53e986d305"
+    },
+    {
+      "path": "settings.js",
+      "text": "// 在这里调整文案、数值或素材路径。保持当前组件和主题的配套关系。\nwindow.FX_SETTINGS = {\n  \"id\": \"press-04.4\",\n  \"theme\": \"light\",\n  \"backgroundOnly\": false,\n  \"media\": {\n    \"cinema-2\": \"assets/cinema-2.webp\"\n  }\n};\n",
+      "sha256": "f1d5b3ae004883a29266d46288af2f2a64fe561677408579a70d3fee22e69770",
+      "bytes": 248
+    },
+    {
+      "path": "styles.css",
+      "url": "https://case.aiself.vip/h5-fx/library/code/styles-8be458dac22f036a.css",
+      "bytes": 22901,
+      "sha256": "8be458dac22f036a0ef80b050e39d63f35cb1015b542b0f80a68dad7cfc97bf7"
+    },
+    {
+      "path": "index.html",
+      "text": "<!doctype html>\n<html lang=\"zh-CN\" data-theme=\"light\" data-skin=\"star\">\n<head>\n <meta charset=\"utf-8\">\n <meta name=\"viewport\" content=\"width=device-width, initial-scale=1, viewport-fit=cover\">\n <title>组织重排 · 亮色</title>\n <link rel=\"stylesheet\" href=\"./styles.css\">\n</head>\n<body>\n <main id=\"effect\" class=\"fxStage bigStage\" data-fx=\"press-04.4\" aria-label=\"组织重排\"></main>\n <script src=\"./settings.js\"></script>\n <script src=\"./effect.js\"></script>\n</body></html>\n",
+      "sha256": "22b2f51f955b534d0178f4e9dca3c223afeb2e32ca0d4d37f0f053a74e3be85e",
+      "bytes": 482
+    },
+    {
+      "path": "README.md",
+      "text": "# 组织重排 · 亮色\n\n打开 index.html 即可离线运行，无需安装依赖。点按星仪，在逐级传递与直接协作之间切换，比较任务经过几层。\n按 D 暂停或继续，按 R 重播。系统启用减少动态效果时按 R 开始。\n\n## 接入页面\n\n把整个目录复制到项目的 effects/press-04.4-light/，保留相对路径。使用本地副本嵌入以隔离舞台样式和键盘事件。\n\n```html\n<iframe src=\"./effects/press-04.4-light/index.html\" title=\"组织重排\" style=\"display:block;width:100%;aspect-ratio:16/9;border:0\"></iframe>\n```\n\n同源父页面可用 iframe 元素的 contentWindow.AISelfFX 调用 pause()、resume()、replay()、destroy()。离开场景后销毁实例或移除 iframe。若合并进单个 HTML，请内联全部资源并隔离样式和事件。\n素材路径在 settings.js 的 media 中，若替换图片，请保持原画比例和光源位置。\n在 effect.js 调整动作和交互，在 styles.css 调整舞台样式。\n本包为单版原画中的亮色演示。原画主体保持原貌。\n\n[原效果](https://case.aiself.vip/h5-fx/?fx=press-04.4&theme=light) · [组件清单](https://case.aiself.vip/h5-fx/library/press-04.4/light.json) · [全部组件](https://case.aiself.vip/h5-fx/library/index.json)\n",
+      "sha256": "0598ed3eb21f17b3d6acca890527ead2ff15b3f437ccfdbe30b3e49aeff98256",
+      "bytes": 1283
+    },
+    {
+      "path": "assets/cinema-2.webp",
+      "url": "https://case.aiself.vip/h5-fx/media/cinema-2.webp",
+      "bytes": 174202,
+      "sha256": "cdb118243ba2c6451cdc7ffa59d084817b04f1e0597de88131e95a56adbdde6a"
+    }
+  ]
+}

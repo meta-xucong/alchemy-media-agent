@@ -1,0 +1,65 @@
+{
+  "schema": "aiself.effect.v1",
+  "id": "horizon",
+  "title": "天际收束",
+  "source": "大学生终稿",
+  "category": "开场转场",
+  "theme": "light",
+  "variant": "paired",
+  "variantName": "明暗双版",
+  "mode": "default",
+  "note": "点击画面，再看一次纸飞机飞过校园，烟花在上空绽开。",
+  "sample": "https://case.aiself.vip/h5-fx/?fx=horizon&theme=light",
+  "manifest": "https://case.aiself.vip/h5-fx/library/horizon/light.json",
+  "thumbnail": "https://case.aiself.vip/h5-fx/media/preview-light-horizon.webp",
+  "files": [
+    {
+      "path": "optics.js",
+      "url": "https://case.aiself.vip/h5-fx/library/code/optics-fe19a8964c348a96.js",
+      "bytes": 146797,
+      "sha256": "fe19a8964c348a968415a426bbb1fe88ed1c35e1f42a507bc2a4bb8a6a20604f"
+    },
+    {
+      "path": "effect.js",
+      "url": "https://case.aiself.vip/h5-fx/library/code/effect-44df461c3a2d4103.js",
+      "bytes": 8829,
+      "sha256": "44df461c3a2d410390cc933afdedf0cead0d57ce26a7171e8ebf1296b6d1ec66"
+    },
+    {
+      "path": "settings.js",
+      "text": "// 在这里调整文案、数值或素材路径。保持当前组件和主题的配套关系。\nwindow.FX_SETTINGS = {\n  \"id\": \"horizon\",\n  \"theme\": \"light\",\n  \"backgroundOnly\": false,\n  \"media\": {\n    \"campus-light-horizon\": \"assets/campus-light-horizon.webp\",\n    \"campus-light-plane\": \"assets/campus-light-plane.webp\"\n  }\n};\n",
+      "sha256": "5f5f7264073599d6f2128bca616ad3d78a6db29dfe267e47d82899a126c83929",
+      "bytes": 329
+    },
+    {
+      "path": "styles.css",
+      "url": "https://case.aiself.vip/h5-fx/library/code/styles-84453cceedb9d1cd.css",
+      "bytes": 21705,
+      "sha256": "84453cceedb9d1cddc4627168327fd11f20903544bccbb6e46d37f62446f3d8f"
+    },
+    {
+      "path": "index.html",
+      "text": "<!doctype html>\n<html lang=\"zh-CN\" data-theme=\"light\" data-skin=\"star\">\n<head>\n <meta charset=\"utf-8\">\n <meta name=\"viewport\" content=\"width=device-width, initial-scale=1, viewport-fit=cover\">\n <title>天际收束 · 亮色</title>\n <link rel=\"stylesheet\" href=\"./styles.css\">\n</head>\n<body>\n <main id=\"effect\" class=\"fxStage bigStage\" data-fx=\"horizon\" aria-label=\"天际收束\"></main>\n <script src=\"./settings.js\"></script>\n <script src=\"./optics.js\"></script>\n <script src=\"./effect.js\"></script>\n</body></html>\n",
+      "sha256": "d27dec9edf143e2049be872b2992128e0d0c5c9a5cbed463da3903ec729b7af1",
+      "bytes": 516
+    },
+    {
+      "path": "README.md",
+      "text": "# 天际收束 · 亮色\n\n打开 index.html 即可离线运行，无需安装依赖。点击画面，再看一次纸飞机飞过校园，烟花在上空绽开。\n按 D 暂停或继续，按 R 重播。系统启用减少动态效果时按 R 开始。\n\n## 接入页面\n\n把整个目录复制到项目的 effects/horizon-light/，保留相对路径。使用本地副本嵌入以隔离舞台样式和键盘事件。\n\n```html\n<iframe src=\"./effects/horizon-light/index.html\" title=\"天际收束\" style=\"display:block;width:100%;aspect-ratio:16/9;border:0\"></iframe>\n```\n\n同源父页面可用 iframe 元素的 contentWindow.AISelfFX 调用 pause()、resume()、replay()、destroy()。离开场景后销毁实例或移除 iframe。若合并进单个 HTML，请内联全部资源并隔离样式和事件。\n素材路径在 settings.js 的 media 中，若替换图片，请保持原画比例和光源位置。\n在 effect.js 调整动作和交互，在 styles.css 调整舞台样式。optics.js 提供公共光效算法。\n本包为明暗双版中的亮色演示。另一配色请在展厅切换后另行下载。\n\n[原效果](https://case.aiself.vip/h5-fx/?fx=horizon&theme=light) · [组件清单](https://case.aiself.vip/h5-fx/library/horizon/light.json) · [全部组件](https://case.aiself.vip/h5-fx/library/index.json)\n",
+      "sha256": "94678fa48a10e50b10eb65191ddbb6f309f2d1e571192ccfe77e20a0c8d6d8ff",
+      "bytes": 1317
+    },
+    {
+      "path": "assets/campus-light-horizon.webp",
+      "url": "https://case.aiself.vip/h5-fx/media/campus-light-horizon.webp",
+      "bytes": 285104,
+      "sha256": "b80d0207dd000fa4cc3602fe5f1ed45997b0d4c8d7ac9fb6299afdce66560e42"
+    },
+    {
+      "path": "assets/campus-light-plane.webp",
+      "url": "https://case.aiself.vip/h5-fx/media/campus-light-plane.webp",
+      "bytes": 204770,
+      "sha256": "afa950e3af35e64008e00f57489f562b9468d3cc1b49e8156c4184b0b02854e4"
+    }
+  ]
+}

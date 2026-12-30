@@ -1,0 +1,65 @@
+{
+  "schema": "aiself.effect.v1",
+  "id": "day-wings",
+  "title": "毕业展翼",
+  "source": "大学生终稿",
+  "category": "校园互动",
+  "theme": "light",
+  "variant": "paired",
+  "variantName": "明暗双版",
+  "mode": "default",
+  "note": "点击校园上空，送出一架纸飞机，再看烟花和签名依次出现。",
+  "sample": "https://case.aiself.vip/h5-fx/?fx=day-wings&theme=light",
+  "manifest": "https://case.aiself.vip/h5-fx/library/day-wings/light.json",
+  "thumbnail": "https://case.aiself.vip/h5-fx/media/preview-day-wings.webp",
+  "files": [
+    {
+      "path": "optics.js",
+      "url": "https://case.aiself.vip/h5-fx/library/code/optics-fe19a8964c348a96.js",
+      "bytes": 146797,
+      "sha256": "fe19a8964c348a968415a426bbb1fe88ed1c35e1f42a507bc2a4bb8a6a20604f"
+    },
+    {
+      "path": "effect.js",
+      "url": "https://case.aiself.vip/h5-fx/library/code/effect-92189cbd99543ce5.js",
+      "bytes": 36083,
+      "sha256": "92189cbd99543ce5e318347a32a1449bae1833f4aa557da8707cc9a4eae851d4"
+    },
+    {
+      "path": "settings.js",
+      "text": "// 在这里调整文案、数值或素材路径。保持当前组件和主题的配套关系。\nwindow.FX_SETTINGS = {\n  \"id\": \"day-wings\",\n  \"theme\": \"light\",\n  \"backgroundOnly\": false,\n  \"media\": {\n    \"campus-light-incubate\": \"assets/campus-light-incubate.webp\",\n    \"campus-light-plane\": \"assets/campus-light-plane.webp\"\n  }\n};\n",
+      "sha256": "edad763a3d764d7dbe2fe5c19ca01a3feccdcb24a0c3db5bf1186343ef9ba4cd",
+      "bytes": 333
+    },
+    {
+      "path": "styles.css",
+      "url": "https://case.aiself.vip/h5-fx/library/code/styles-79c26426f4bc396f.css",
+      "bytes": 43360,
+      "sha256": "79c26426f4bc396fba8dd73c1def40333dbe2527540a7cf045ed4ed2fddd7c05"
+    },
+    {
+      "path": "index.html",
+      "text": "<!doctype html>\n<html lang=\"zh-CN\" data-theme=\"light\" data-skin=\"star\">\n<head>\n <meta charset=\"utf-8\">\n <meta name=\"viewport\" content=\"width=device-width, initial-scale=1, viewport-fit=cover\">\n <title>毕业展翼 · 亮色</title>\n <link rel=\"stylesheet\" href=\"./styles.css\">\n</head>\n<body>\n <main id=\"effect\" class=\"fxStage bigStage\" data-fx=\"day-wings\" aria-label=\"毕业展翼\"></main>\n <script src=\"./settings.js\"></script>\n <script src=\"./optics.js\"></script>\n <script src=\"./effect.js\"></script>\n</body></html>\n",
+      "sha256": "b2508fa3170a65755aea7613aa6ef2d610008041cff04fb6f02c4e10d54b391e",
+      "bytes": 518
+    },
+    {
+      "path": "README.md",
+      "text": "# 毕业展翼 · 亮色\n\n打开 index.html 即可离线运行，无需安装依赖。点击校园上空，送出一架纸飞机，再看烟花和签名依次出现。\n按 D 暂停或继续，按 R 重播。系统启用减少动态效果时按 R 开始。\n\n## 接入页面\n\n把整个目录复制到项目的 effects/day-wings-light/，保留相对路径。使用本地副本嵌入以隔离舞台样式和键盘事件。\n\n```html\n<iframe src=\"./effects/day-wings-light/index.html\" title=\"毕业展翼\" style=\"display:block;width:100%;aspect-ratio:16/9;border:0\"></iframe>\n```\n\n同源父页面可用 iframe 元素的 contentWindow.AISelfFX 调用 pause()、resume()、replay()、destroy()。离开场景后销毁实例或移除 iframe。若合并进单个 HTML，请内联全部资源并隔离样式和事件。\n素材路径在 settings.js 的 media 中，若替换图片，请保持原画比例和光源位置。\n在 effect.js 调整动作和交互，在 styles.css 调整舞台样式。optics.js 提供公共光效算法。\n本包为明暗双版中的亮色演示。另一配色请在展厅切换后另行下载。\n\n[原效果](https://case.aiself.vip/h5-fx/?fx=day-wings&theme=light) · [组件清单](https://case.aiself.vip/h5-fx/library/day-wings/light.json) · [全部组件](https://case.aiself.vip/h5-fx/library/index.json)\n",
+      "sha256": "506091504357768a819610e2f55c6bcf5910559d29ee60352667e4e00ac62527",
+      "bytes": 1331
+    },
+    {
+      "path": "assets/campus-light-incubate.webp",
+      "url": "https://case.aiself.vip/h5-fx/media/campus-light-incubate.webp",
+      "bytes": 544636,
+      "sha256": "a072c8bacad181e0122373b7870aece88f26acd3403cc0940e9b1daf16dd28e5"
+    },
+    {
+      "path": "assets/campus-light-plane.webp",
+      "url": "https://case.aiself.vip/h5-fx/media/campus-light-plane.webp",
+      "bytes": 204770,
+      "sha256": "afa950e3af35e64008e00f57489f562b9468d3cc1b49e8156c4184b0b02854e4"
+    }
+  ]
+}

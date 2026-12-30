@@ -1,0 +1,53 @@
+{
+  "schema": "aiself.effect.v1",
+  "id": "loop",
+  "title": "莫比乌斯环",
+  "source": "大学生终稿",
+  "category": "开场转场",
+  "theme": "light",
+  "variant": "paired",
+  "variantName": "明暗双版",
+  "mode": "default",
+  "note": "按住光环向任意方向拖动，松手后看它惯性翻转。",
+  "sample": "https://case.aiself.vip/h5-fx/?fx=loop&theme=light",
+  "manifest": "https://case.aiself.vip/h5-fx/library/loop/light.json",
+  "thumbnail": "https://case.aiself.vip/h5-fx/media/preview-light-loop.webp",
+  "files": [
+    {
+      "path": "optics.js",
+      "url": "https://case.aiself.vip/h5-fx/library/code/optics-fe19a8964c348a96.js",
+      "bytes": 146797,
+      "sha256": "fe19a8964c348a968415a426bbb1fe88ed1c35e1f42a507bc2a4bb8a6a20604f"
+    },
+    {
+      "path": "effect.js",
+      "url": "https://case.aiself.vip/h5-fx/library/code/effect-0c0e926bfdcc9e03.js",
+      "bytes": 10873,
+      "sha256": "0c0e926bfdcc9e03b2266969456b28b62e6c7786df893da7d47089d84b16800c"
+    },
+    {
+      "path": "settings.js",
+      "text": "// 在这里调整文案、数值或素材路径。保持当前组件和主题的配套关系。\nwindow.FX_SETTINGS = {\n  \"id\": \"loop\",\n  \"theme\": \"light\",\n  \"backgroundOnly\": false,\n  \"media\": {}\n};\n",
+      "sha256": "5beb81b13df3ec8995ba75af7f3ced2a10edb7207ed69b1ceb22a75022478699",
+      "bytes": 200
+    },
+    {
+      "path": "styles.css",
+      "url": "https://case.aiself.vip/h5-fx/library/code/styles-84453cceedb9d1cd.css",
+      "bytes": 21705,
+      "sha256": "84453cceedb9d1cddc4627168327fd11f20903544bccbb6e46d37f62446f3d8f"
+    },
+    {
+      "path": "index.html",
+      "text": "<!doctype html>\n<html lang=\"zh-CN\" data-theme=\"light\" data-skin=\"star\">\n<head>\n <meta charset=\"utf-8\">\n <meta name=\"viewport\" content=\"width=device-width, initial-scale=1, viewport-fit=cover\">\n <title>莫比乌斯环 · 亮色</title>\n <link rel=\"stylesheet\" href=\"./styles.css\">\n</head>\n<body>\n <main id=\"effect\" class=\"fxStage bigStage\" data-fx=\"loop\" aria-label=\"莫比乌斯环\"></main>\n <script src=\"./settings.js\"></script>\n <script src=\"./optics.js\"></script>\n <script src=\"./effect.js\"></script>\n</body></html>\n",
+      "sha256": "91a47feac7b1b1a8b211125be885c33e809fc1afd92da532aaf256b45d155cc2",
+      "bytes": 519
+    },
+    {
+      "path": "README.md",
+      "text": "# 莫比乌斯环 · 亮色\n\n打开 index.html 即可离线运行，无需安装依赖。按住光环向任意方向拖动，松手后看它惯性翻转。\n按 D 暂停或继续，按 R 重播。系统启用减少动态效果时按 R 开始。\n\n## 接入页面\n\n把整个目录复制到项目的 effects/loop-light/，保留相对路径。使用本地副本嵌入以隔离舞台样式和键盘事件。\n\n```html\n<iframe src=\"./effects/loop-light/index.html\" title=\"莫比乌斯环\" style=\"display:block;width:100%;aspect-ratio:16/9;border:0\"></iframe>\n```\n\n同源父页面可用 iframe 元素的 contentWindow.AISelfFX 调用 pause()、resume()、replay()、destroy()。离开场景后销毁实例或移除 iframe。若合并进单个 HTML，请内联全部资源并隔离样式和事件。\n素材路径在 settings.js 的 media 中，若替换图片，请保持原画比例和光源位置。\n在 effect.js 调整动作和交互，在 styles.css 调整舞台样式。optics.js 提供公共光效算法。\n本包为明暗双版中的亮色演示。另一配色请在展厅切换后另行下载。\n\n[原效果](https://case.aiself.vip/h5-fx/?fx=loop&theme=light) · [组件清单](https://case.aiself.vip/h5-fx/library/loop/light.json) · [全部组件](https://case.aiself.vip/h5-fx/library/index.json)\n",
+      "sha256": "760fa5ea6818c22f918b4931a6563506ab1e945b3d8356b2eb11dd7bdd576d14",
+      "bytes": 1302
+    }
+  ]
+}

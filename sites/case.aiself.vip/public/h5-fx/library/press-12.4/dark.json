@@ -1,0 +1,59 @@
+{
+  "schema": "aiself.effect.v1",
+  "id": "press-12.4",
+  "title": "多稿推演",
+  "source": "商业图谱",
+  "category": "光影重制",
+  "theme": "dark",
+  "variant": "single",
+  "variantName": "单版原画",
+  "mode": "default",
+  "note": "左右切换三张腕表海报，点选居中的一稿定版，再点一次返回。",
+  "sample": "https://case.aiself.vip/h5-fx/?fx=press-12.4&theme=dark",
+  "manifest": "https://case.aiself.vip/h5-fx/library/press-12.4/dark.json",
+  "thumbnail": "https://case.aiself.vip/h5-fx/media/preview-press-12.4.webp",
+  "files": [
+    {
+      "path": "effect.js",
+      "url": "https://case.aiself.vip/h5-fx/library/code/effect-73baedf19acad566.js",
+      "bytes": 40500,
+      "sha256": "73baedf19acad566f01f5f0ea89fd69e8c8b9792ac06f5ea0e00d82c3fc60f1c"
+    },
+    {
+      "path": "settings.js",
+      "text": "// 在这里调整文案、数值或素材路径。保持当前组件和主题的配套关系。\nwindow.FX_SETTINGS = {\n  \"id\": \"press-12.4\",\n  \"theme\": \"dark\",\n  \"backgroundOnly\": false,\n  \"media\": {\n    \"cinema-11\": \"assets/cinema-11.webp\",\n    \"cinema-10\": \"assets/cinema-10.webp\"\n  }\n};\n",
+      "sha256": "8ded64ff89427dda684eec28b755aad03e13dc2d9352216d88514c99549ae184",
+      "bytes": 291
+    },
+    {
+      "path": "styles.css",
+      "url": "https://case.aiself.vip/h5-fx/library/code/styles-c033abb7603f4538.css",
+      "bytes": 22901,
+      "sha256": "c033abb7603f4538b9a4215fb9a1e0e4b82a0ce93495950d3dfa42732cb937a3"
+    },
+    {
+      "path": "index.html",
+      "text": "<!doctype html>\n<html lang=\"zh-CN\" data-theme=\"dark\" data-skin=\"star\">\n<head>\n <meta charset=\"utf-8\">\n <meta name=\"viewport\" content=\"width=device-width, initial-scale=1, viewport-fit=cover\">\n <title>多稿推演 · 暗色</title>\n <link rel=\"stylesheet\" href=\"./styles.css\">\n</head>\n<body>\n <main id=\"effect\" class=\"fxStage bigStage\" data-fx=\"press-12.4\" aria-label=\"多稿推演\"></main>\n <script src=\"./settings.js\"></script>\n <script src=\"./effect.js\"></script>\n</body></html>\n",
+      "sha256": "eb9f913c34e3695d528d4165492bac7c51bca3cc6dbf5c155c9beb913eb8011b",
+      "bytes": 481
+    },
+    {
+      "path": "README.md",
+      "text": "# 多稿推演 · 暗色\n\n打开 index.html 即可离线运行，无需安装依赖。左右切换三张腕表海报，点选居中的一稿定版，再点一次返回。\n按 D 暂停或继续，按 R 重播。系统启用减少动态效果时按 R 开始。\n\n## 接入页面\n\n把整个目录复制到项目的 effects/press-12.4-dark/，保留相对路径。使用本地副本嵌入以隔离舞台样式和键盘事件。\n\n```html\n<iframe src=\"./effects/press-12.4-dark/index.html\" title=\"多稿推演\" style=\"display:block;width:100%;aspect-ratio:16/9;border:0\"></iframe>\n```\n\n同源父页面可用 iframe 元素的 contentWindow.AISelfFX 调用 pause()、resume()、replay()、destroy()。离开场景后销毁实例或移除 iframe。若合并进单个 HTML，请内联全部资源并隔离样式和事件。\n素材路径在 settings.js 的 media 中，若替换图片，请保持原画比例和光源位置。\n在 effect.js 调整动作和交互，在 styles.css 调整舞台样式。\n本包为单版原画中的暗色演示。原画主体保持原貌。\n\n[原效果](https://case.aiself.vip/h5-fx/?fx=press-12.4&theme=dark) · [组件清单](https://case.aiself.vip/h5-fx/library/press-12.4/dark.json) · [全部组件](https://case.aiself.vip/h5-fx/library/index.json)\n",
+      "sha256": "b3acd9f44326f7071100706c1a00911e304554a0a0e91823d90814616626d4ac",
+      "bytes": 1276
+    },
+    {
+      "path": "assets/cinema-11.webp",
+      "url": "https://case.aiself.vip/h5-fx/media/cinema-11.webp",
+      "bytes": 75124,
+      "sha256": "e733be5c6455fd97b7dfd6300e9a50c114840648e1ad6c88a4acfea2761df29c"
+    },
+    {
+      "path": "assets/cinema-10.webp",
+      "url": "https://case.aiself.vip/h5-fx/media/cinema-10.webp",
+      "bytes": 178248,
+      "sha256": "829f347666164c8ff394bca8372d97e7b6ec5f97eb79c8e6ed93538ca58f64d6"
+    }
+  ]
+}

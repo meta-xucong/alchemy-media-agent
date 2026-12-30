@@ -1,0 +1,53 @@
+{
+  "schema": "aiself.effect.v1",
+  "id": "press-01.3",
+  "title": "操作者切换",
+  "source": "商业图谱",
+  "category": "光影重制",
+  "theme": "dark",
+  "variant": "single",
+  "variantName": "单版原画",
+  "mode": "default",
+  "note": "按住光核左右拖动，把控制权交给人或智能体。点一下也能交接。",
+  "sample": "https://case.aiself.vip/h5-fx/?fx=press-01.3&theme=dark",
+  "manifest": "https://case.aiself.vip/h5-fx/library/press-01.3/dark.json",
+  "thumbnail": "https://case.aiself.vip/h5-fx/media/preview-press-01.3.webp",
+  "files": [
+    {
+      "path": "effect.js",
+      "url": "https://case.aiself.vip/h5-fx/library/code/effect-f93bba78ffbd04b6.js",
+      "bytes": 40507,
+      "sha256": "f93bba78ffbd04b68856d895323d65eae46cf96516214fdb1d426453f87da749"
+    },
+    {
+      "path": "settings.js",
+      "text": "// 在这里调整文案、数值或素材路径。保持当前组件和主题的配套关系。\nwindow.FX_SETTINGS = {\n  \"id\": \"press-01.3\",\n  \"theme\": \"dark\",\n  \"backgroundOnly\": false,\n  \"media\": {\n    \"cinema-0\": \"assets/cinema-0.webp\"\n  }\n};\n",
+      "sha256": "888c0c82d535e64f67d2b73d62997d978ff5cef0de59f427aae592b93e3f280d",
+      "bytes": 247
+    },
+    {
+      "path": "styles.css",
+      "url": "https://case.aiself.vip/h5-fx/library/code/styles-c033abb7603f4538.css",
+      "bytes": 22901,
+      "sha256": "c033abb7603f4538b9a4215fb9a1e0e4b82a0ce93495950d3dfa42732cb937a3"
+    },
+    {
+      "path": "index.html",
+      "text": "<!doctype html>\n<html lang=\"zh-CN\" data-theme=\"dark\" data-skin=\"star\">\n<head>\n <meta charset=\"utf-8\">\n <meta name=\"viewport\" content=\"width=device-width, initial-scale=1, viewport-fit=cover\">\n <title>操作者切换 · 暗色</title>\n <link rel=\"stylesheet\" href=\"./styles.css\">\n</head>\n<body>\n <main id=\"effect\" class=\"fxStage bigStage\" data-fx=\"press-01.3\" aria-label=\"操作者切换\"></main>\n <script src=\"./settings.js\"></script>\n <script src=\"./effect.js\"></script>\n</body></html>\n",
+      "sha256": "01a976011839860a8c17753590c9798572c43d0fc2a76d0d0ee947506a4ea805",
+      "bytes": 487
+    },
+    {
+      "path": "README.md",
+      "text": "# 操作者切换 · 暗色\n\n打开 index.html 即可离线运行，无需安装依赖。按住光核左右拖动，把控制权交给人或智能体。点一下也能交接。\n按 D 暂停或继续，按 R 重播。系统启用减少动态效果时按 R 开始。\n\n## 接入页面\n\n把整个目录复制到项目的 effects/press-01.3-dark/，保留相对路径。使用本地副本嵌入以隔离舞台样式和键盘事件。\n\n```html\n<iframe src=\"./effects/press-01.3-dark/index.html\" title=\"操作者切换\" style=\"display:block;width:100%;aspect-ratio:16/9;border:0\"></iframe>\n```\n\n同源父页面可用 iframe 元素的 contentWindow.AISelfFX 调用 pause()、resume()、replay()、destroy()。离开场景后销毁实例或移除 iframe。若合并进单个 HTML，请内联全部资源并隔离样式和事件。\n素材路径在 settings.js 的 media 中，若替换图片，请保持原画比例和光源位置。\n在 effect.js 调整动作和交互，在 styles.css 调整舞台样式。\n本包为单版原画中的暗色演示。原画主体保持原貌。\n\n[原效果](https://case.aiself.vip/h5-fx/?fx=press-01.3&theme=dark) · [组件清单](https://case.aiself.vip/h5-fx/library/press-01.3/dark.json) · [全部组件](https://case.aiself.vip/h5-fx/library/index.json)\n",
+      "sha256": "366d582e90d44d1d567eb1e1d44e9cbc637b9a0b0ad785c42cfcff5880a03fba",
+      "bytes": 1285
+    },
+    {
+      "path": "assets/cinema-0.webp",
+      "url": "https://case.aiself.vip/h5-fx/media/cinema-0.webp",
+      "bytes": 77632,
+      "sha256": "9edb2e81b54d828313c0a92151417f184be1ff487b0ee75f5f439613bd10ef87"
+    }
+  ]
+}

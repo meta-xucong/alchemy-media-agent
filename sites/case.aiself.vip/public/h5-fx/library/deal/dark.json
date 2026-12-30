@@ -1,0 +1,65 @@
+{
+  "schema": "aiself.effect.v1",
+  "id": "deal",
+  "title": "谈判现场",
+  "source": "星曜科技",
+  "category": "对照互动",
+  "theme": "dark",
+  "variant": "single",
+  "variantName": "单版原画",
+  "mode": "default",
+  "note": "按住画面横向拖动，比较两幅原画。点按可完整切换。",
+  "sample": "https://case.aiself.vip/h5-fx/?fx=deal&theme=dark",
+  "manifest": "https://case.aiself.vip/h5-fx/library/deal/dark.json",
+  "thumbnail": "https://case.aiself.vip/h5-fx/media/preview-deal.webp",
+  "files": [
+    {
+      "path": "optics.js",
+      "url": "https://case.aiself.vip/h5-fx/library/code/optics-fe19a8964c348a96.js",
+      "bytes": 146797,
+      "sha256": "fe19a8964c348a968415a426bbb1fe88ed1c35e1f42a507bc2a4bb8a6a20604f"
+    },
+    {
+      "path": "effect.js",
+      "url": "https://case.aiself.vip/h5-fx/library/code/effect-e695de2c1052aa47.js",
+      "bytes": 17716,
+      "sha256": "e695de2c1052aa47caa6093b45f1830a6844e4b96e8a9b74460f62fb1a190f33"
+    },
+    {
+      "path": "settings.js",
+      "text": "// 在这里调整文案、数值或素材路径。保持当前组件和主题的配套关系。\nwindow.FX_SETTINGS = {\n  \"id\": \"deal\",\n  \"theme\": \"dark\",\n  \"backgroundOnly\": false,\n  \"media\": {\n    \"fx-change9\": \"assets/fx-change9.webp\",\n    \"fx-enterprise\": \"assets/fx-enterprise.webp\"\n  }\n};\n",
+      "sha256": "3e74669412f4009b23524cb59dc2c28cc9cac15bfb790ac498613a691d8043ae",
+      "bytes": 295
+    },
+    {
+      "path": "styles.css",
+      "url": "https://case.aiself.vip/h5-fx/library/code/styles-4f4e7acf704b1309.css",
+      "bytes": 21705,
+      "sha256": "4f4e7acf704b1309b52b776547adedaa59a828bfcf54395ddd552fc9f56fcd19"
+    },
+    {
+      "path": "index.html",
+      "text": "<!doctype html>\n<html lang=\"zh-CN\" data-theme=\"dark\" data-skin=\"star\">\n<head>\n <meta charset=\"utf-8\">\n <meta name=\"viewport\" content=\"width=device-width, initial-scale=1, viewport-fit=cover\">\n <title>谈判现场 · 暗色</title>\n <link rel=\"stylesheet\" href=\"./styles.css\">\n</head>\n<body>\n <main id=\"effect\" class=\"fxStage bigStage\" data-fx=\"deal\" aria-label=\"谈判现场\"></main>\n <script src=\"./settings.js\"></script>\n <script src=\"./optics.js\"></script>\n <script src=\"./effect.js\"></script>\n</body></html>\n",
+      "sha256": "b4a6e3a5ee46759727b7c0cced3ddca300290fe10957add695fb1f57662f7639",
+      "bytes": 512
+    },
+    {
+      "path": "README.md",
+      "text": "# 谈判现场 · 暗色\n\n打开 index.html 即可离线运行，无需安装依赖。按住画面横向拖动，比较两幅原画。点按可完整切换。\n按 D 暂停或继续，按 R 重播。系统启用减少动态效果时按 R 开始。\n\n## 接入页面\n\n把整个目录复制到项目的 effects/deal-dark/，保留相对路径。使用本地副本嵌入以隔离舞台样式和键盘事件。\n\n```html\n<iframe src=\"./effects/deal-dark/index.html\" title=\"谈判现场\" style=\"display:block;width:100%;aspect-ratio:16/9;border:0\"></iframe>\n```\n\n同源父页面可用 iframe 元素的 contentWindow.AISelfFX 调用 pause()、resume()、replay()、destroy()。离开场景后销毁实例或移除 iframe。若合并进单个 HTML，请内联全部资源并隔离样式和事件。\n素材路径在 settings.js 的 media 中，若替换图片，请保持原画比例和光源位置。\n在 effect.js 调整动作和交互，在 styles.css 调整舞台样式。optics.js 提供公共光效算法。\n本包为单版原画中的暗色演示。原画主体保持原貌。\n\n[原效果](https://case.aiself.vip/h5-fx/?fx=deal&theme=dark) · [组件清单](https://case.aiself.vip/h5-fx/library/deal/dark.json) · [全部组件](https://case.aiself.vip/h5-fx/library/index.json)\n",
+      "sha256": "67cad294c15bd4c00706b5da66e68c17cd9f920bd062136595a49aa1751e2bc7",
+      "bytes": 1277
+    },
+    {
+      "path": "assets/fx-change9.webp",
+      "url": "https://case.aiself.vip/h5-fx/media/fx-change9.webp",
+      "bytes": 363720,
+      "sha256": "7086ab0ebf7b29354c4f83dcfc299c04321447d4c3fc78c3e229320413581d8f"
+    },
+    {
+      "path": "assets/fx-enterprise.webp",
+      "url": "https://case.aiself.vip/h5-fx/media/fx-enterprise.webp",
+      "bytes": 321648,
+      "sha256": "ea835e9174402b8b2c333ae2158ba2ea20a8677a63f5ce43149e019edcebf754"
+    }
+  ]
+}

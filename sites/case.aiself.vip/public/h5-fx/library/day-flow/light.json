@@ -1,0 +1,53 @@
+{
+  "schema": "aiself.effect.v1",
+  "id": "day-flow",
+  "title": "五段流光",
+  "source": "大学生终稿",
+  "category": "校园互动",
+  "theme": "light",
+  "variant": "paired",
+  "variantName": "明暗双版",
+  "mode": "default",
+  "note": "点选任意节点查看讲述方法，点空白处重演整条光流。",
+  "sample": "https://case.aiself.vip/h5-fx/?fx=day-flow&theme=light",
+  "manifest": "https://case.aiself.vip/h5-fx/library/day-flow/light.json",
+  "thumbnail": "https://case.aiself.vip/h5-fx/media/preview-day-flow.webp",
+  "files": [
+    {
+      "path": "optics.js",
+      "url": "https://case.aiself.vip/h5-fx/library/code/optics-fe19a8964c348a96.js",
+      "bytes": 146797,
+      "sha256": "fe19a8964c348a968415a426bbb1fe88ed1c35e1f42a507bc2a4bb8a6a20604f"
+    },
+    {
+      "path": "effect.js",
+      "url": "https://case.aiself.vip/h5-fx/library/code/effect-1d9a513d021f0cea.js",
+      "bytes": 36073,
+      "sha256": "1d9a513d021f0cead62a342f6808c2988a0bc8775929ae4258c9ead0c32db9b4"
+    },
+    {
+      "path": "settings.js",
+      "text": "// 在这里调整文案、数值或素材路径。保持当前组件和主题的配套关系。\nwindow.FX_SETTINGS = {\n  \"id\": \"day-flow\",\n  \"theme\": \"light\",\n  \"backgroundOnly\": false,\n  \"media\": {}\n};\n",
+      "sha256": "59a2ca74462f76f7e9fa9e875ac73da1fc74592bd624fba6b5500d9afb27c742",
+      "bytes": 204
+    },
+    {
+      "path": "styles.css",
+      "url": "https://case.aiself.vip/h5-fx/library/code/styles-79c26426f4bc396f.css",
+      "bytes": 43360,
+      "sha256": "79c26426f4bc396fba8dd73c1def40333dbe2527540a7cf045ed4ed2fddd7c05"
+    },
+    {
+      "path": "index.html",
+      "text": "<!doctype html>\n<html lang=\"zh-CN\" data-theme=\"light\" data-skin=\"star\">\n<head>\n <meta charset=\"utf-8\">\n <meta name=\"viewport\" content=\"width=device-width, initial-scale=1, viewport-fit=cover\">\n <title>五段流光 · 亮色</title>\n <link rel=\"stylesheet\" href=\"./styles.css\">\n</head>\n<body>\n <main id=\"effect\" class=\"fxStage bigStage\" data-fx=\"day-flow\" aria-label=\"五段流光\"></main>\n <script src=\"./settings.js\"></script>\n <script src=\"./optics.js\"></script>\n <script src=\"./effect.js\"></script>\n</body></html>\n",
+      "sha256": "ec6481079fa2350a6579582bca7b799967d98b66d9bd0e316336e30a3034e0d9",
+      "bytes": 517
+    },
+    {
+      "path": "README.md",
+      "text": "# 五段流光 · 亮色\n\n打开 index.html 即可离线运行，无需安装依赖。点选任意节点查看讲述方法，点空白处重演整条光流。\n按 D 暂停或继续，按 R 重播。系统启用减少动态效果时按 R 开始。\n\n## 接入页面\n\n把整个目录复制到项目的 effects/day-flow-light/，保留相对路径。使用本地副本嵌入以隔离舞台样式和键盘事件。\n\n```html\n<iframe src=\"./effects/day-flow-light/index.html\" title=\"五段流光\" style=\"display:block;width:100%;aspect-ratio:16/9;border:0\"></iframe>\n```\n\n同源父页面可用 iframe 元素的 contentWindow.AISelfFX 调用 pause()、resume()、replay()、destroy()。离开场景后销毁实例或移除 iframe。若合并进单个 HTML，请内联全部资源并隔离样式和事件。\n素材路径在 settings.js 的 media 中，若替换图片，请保持原画比例和光源位置。\n在 effect.js 调整动作和交互，在 styles.css 调整舞台样式。optics.js 提供公共光效算法。\n本包为明暗双版中的亮色演示。另一配色请在展厅切换后另行下载。\n\n[原效果](https://case.aiself.vip/h5-fx/?fx=day-flow&theme=light) · [组件清单](https://case.aiself.vip/h5-fx/library/day-flow/light.json) · [全部组件](https://case.aiself.vip/h5-fx/library/index.json)\n",
+      "sha256": "e4da9aa3def13dd2d28131b074a23245f6d2cf156e88c570e434c614ffb405f7",
+      "bytes": 1318
+    }
+  ]
+}

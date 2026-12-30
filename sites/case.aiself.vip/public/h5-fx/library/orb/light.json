@@ -1,0 +1,53 @@
+{
+  "schema": "aiself.effect.v1",
+  "id": "orb",
+  "title": "粒子星环",
+  "source": "大学生终稿",
+  "category": "开场转场",
+  "theme": "light",
+  "variant": "paired",
+  "variantName": "明暗双版",
+  "mode": "default",
+  "note": "水平拖动旋转星球，观察近处与远处的粒子。",
+  "sample": "https://case.aiself.vip/h5-fx/?fx=orb&theme=light",
+  "manifest": "https://case.aiself.vip/h5-fx/library/orb/light.json",
+  "thumbnail": "https://case.aiself.vip/h5-fx/media/preview-light-orb.webp",
+  "files": [
+    {
+      "path": "optics.js",
+      "url": "https://case.aiself.vip/h5-fx/library/code/optics-fe19a8964c348a96.js",
+      "bytes": 146797,
+      "sha256": "fe19a8964c348a968415a426bbb1fe88ed1c35e1f42a507bc2a4bb8a6a20604f"
+    },
+    {
+      "path": "effect.js",
+      "url": "https://case.aiself.vip/h5-fx/library/code/effect-8e4b57525565a3f2.js",
+      "bytes": 10859,
+      "sha256": "8e4b57525565a3f2aaf9403558edb69f28663e44ecceb2ac87cf00fed5ed344f"
+    },
+    {
+      "path": "settings.js",
+      "text": "// 在这里调整文案、数值或素材路径。保持当前组件和主题的配套关系。\nwindow.FX_SETTINGS = {\n  \"id\": \"orb\",\n  \"theme\": \"light\",\n  \"backgroundOnly\": false,\n  \"media\": {}\n};\n",
+      "sha256": "06a2ea4e85fd79f8e1cc351d2789258f40f55366c614c16a6dfa2afae745cc0a",
+      "bytes": 199
+    },
+    {
+      "path": "styles.css",
+      "url": "https://case.aiself.vip/h5-fx/library/code/styles-84453cceedb9d1cd.css",
+      "bytes": 21705,
+      "sha256": "84453cceedb9d1cddc4627168327fd11f20903544bccbb6e46d37f62446f3d8f"
+    },
+    {
+      "path": "index.html",
+      "text": "<!doctype html>\n<html lang=\"zh-CN\" data-theme=\"light\" data-skin=\"star\">\n<head>\n <meta charset=\"utf-8\">\n <meta name=\"viewport\" content=\"width=device-width, initial-scale=1, viewport-fit=cover\">\n <title>粒子星环 · 亮色</title>\n <link rel=\"stylesheet\" href=\"./styles.css\">\n</head>\n<body>\n <main id=\"effect\" class=\"fxStage bigStage\" data-fx=\"orb\" aria-label=\"粒子星环\"></main>\n <script src=\"./settings.js\"></script>\n <script src=\"./optics.js\"></script>\n <script src=\"./effect.js\"></script>\n</body></html>\n",
+      "sha256": "9ed0b8dcddc121dad36fc8b91af5eed2a3665b22ac62d1608bdac787de41d796",
+      "bytes": 512
+    },
+    {
+      "path": "README.md",
+      "text": "# 粒子星环 · 亮色\n\n打开 index.html 即可离线运行，无需安装依赖。水平拖动旋转星球，观察近处与远处的粒子。\n按 D 暂停或继续，按 R 重播。系统启用减少动态效果时按 R 开始。\n\n## 接入页面\n\n把整个目录复制到项目的 effects/orb-light/，保留相对路径。使用本地副本嵌入以隔离舞台样式和键盘事件。\n\n```html\n<iframe src=\"./effects/orb-light/index.html\" title=\"粒子星环\" style=\"display:block;width:100%;aspect-ratio:16/9;border:0\"></iframe>\n```\n\n同源父页面可用 iframe 元素的 contentWindow.AISelfFX 调用 pause()、resume()、replay()、destroy()。离开场景后销毁实例或移除 iframe。若合并进单个 HTML，请内联全部资源并隔离样式和事件。\n素材路径在 settings.js 的 media 中，若替换图片，请保持原画比例和光源位置。\n在 effect.js 调整动作和交互，在 styles.css 调整舞台样式。optics.js 提供公共光效算法。\n本包为明暗双版中的亮色演示。另一配色请在展厅切换后另行下载。\n\n[原效果](https://case.aiself.vip/h5-fx/?fx=orb&theme=light) · [组件清单](https://case.aiself.vip/h5-fx/library/orb/light.json) · [全部组件](https://case.aiself.vip/h5-fx/library/index.json)\n",
+      "sha256": "a20a5375134b6f3b0c5977037b81cb22dc12a2ae460ed009c33deb163ae62ab5",
+      "bytes": 1286
+    }
+  ]
+}

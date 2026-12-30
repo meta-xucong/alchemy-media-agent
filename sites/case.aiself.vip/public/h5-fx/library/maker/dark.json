@@ -1,0 +1,59 @@
+{
+  "schema": "aiself.effect.v1",
+  "id": "maker",
+  "title": "轨道工坊",
+  "source": "大学生终稿",
+  "category": "开场转场",
+  "theme": "dark",
+  "variant": "paired",
+  "variantName": "明暗双版",
+  "mode": "default",
+  "note": "点按重播，观察十二件工具飞入轨道，跟随刻度追光。",
+  "sample": "https://case.aiself.vip/h5-fx/?fx=maker&theme=dark",
+  "manifest": "https://case.aiself.vip/h5-fx/library/maker/dark.json",
+  "thumbnail": "https://case.aiself.vip/h5-fx/media/preview-maker.webp",
+  "files": [
+    {
+      "path": "optics.js",
+      "url": "https://case.aiself.vip/h5-fx/library/code/optics-fe19a8964c348a96.js",
+      "bytes": 146797,
+      "sha256": "fe19a8964c348a968415a426bbb1fe88ed1c35e1f42a507bc2a4bb8a6a20604f"
+    },
+    {
+      "path": "effect.js",
+      "url": "https://case.aiself.vip/h5-fx/library/code/effect-e96cc94c66a15f56.js",
+      "bytes": 16312,
+      "sha256": "e96cc94c66a15f5663ee641afbdb39d65ea4cd01a45d004a117b610e7f09095a"
+    },
+    {
+      "path": "settings.js",
+      "text": "// 在这里调整文案、数值或素材路径。保持当前组件和主题的配套关系。\nwindow.FX_SETTINGS = {\n  \"id\": \"maker\",\n  \"theme\": \"dark\",\n  \"backgroundOnly\": false,\n  \"media\": {\n    \"campus-dark-maker\": \"assets/campus-dark-maker.webp\"\n  }\n};\n",
+      "sha256": "dfc6b6c72a52df264e12b770eadbb5b469454ad97e8d2cb728085e66900cf318",
+      "bytes": 260
+    },
+    {
+      "path": "styles.css",
+      "url": "https://case.aiself.vip/h5-fx/library/code/styles-4f4e7acf704b1309.css",
+      "bytes": 21705,
+      "sha256": "4f4e7acf704b1309b52b776547adedaa59a828bfcf54395ddd552fc9f56fcd19"
+    },
+    {
+      "path": "index.html",
+      "text": "<!doctype html>\n<html lang=\"zh-CN\" data-theme=\"dark\" data-skin=\"star\">\n<head>\n <meta charset=\"utf-8\">\n <meta name=\"viewport\" content=\"width=device-width, initial-scale=1, viewport-fit=cover\">\n <title>轨道工坊 · 暗色</title>\n <link rel=\"stylesheet\" href=\"./styles.css\">\n</head>\n<body>\n <main id=\"effect\" class=\"fxStage bigStage\" data-fx=\"maker\" aria-label=\"轨道工坊\"></main>\n <script src=\"./settings.js\"></script>\n <script src=\"./optics.js\"></script>\n <script src=\"./effect.js\"></script>\n</body></html>\n",
+      "sha256": "ef4fd428e1f0f24129429441004aad5ffee1a250c08ac9d2700456bc179e302c",
+      "bytes": 513
+    },
+    {
+      "path": "README.md",
+      "text": "# 轨道工坊 · 暗色\n\n打开 index.html 即可离线运行，无需安装依赖。点按重播，观察十二件工具飞入轨道，跟随刻度追光。\n按 D 暂停或继续，按 R 重播。系统启用减少动态效果时按 R 开始。\n\n## 接入页面\n\n把整个目录复制到项目的 effects/maker-dark/，保留相对路径。使用本地副本嵌入以隔离舞台样式和键盘事件。\n\n```html\n<iframe src=\"./effects/maker-dark/index.html\" title=\"轨道工坊\" style=\"display:block;width:100%;aspect-ratio:16/9;border:0\"></iframe>\n```\n\n同源父页面可用 iframe 元素的 contentWindow.AISelfFX 调用 pause()、resume()、replay()、destroy()。离开场景后销毁实例或移除 iframe。若合并进单个 HTML，请内联全部资源并隔离样式和事件。\n素材路径在 settings.js 的 media 中，若替换图片，请保持原画比例和光源位置。\n在 effect.js 调整动作和交互，在 styles.css 调整舞台样式。optics.js 提供公共光效算法。\n本包为明暗双版中的暗色演示。另一配色请在展厅切换后另行下载。\n\n[原效果](https://case.aiself.vip/h5-fx/?fx=maker&theme=dark) · [组件清单](https://case.aiself.vip/h5-fx/library/maker/dark.json) · [全部组件](https://case.aiself.vip/h5-fx/library/index.json)\n",
+      "sha256": "c29bf18c178e2febba420c7cdb7249b4128b970591179a397540acd977a4ab5a",
+      "bytes": 1302
+    },
+    {
+      "path": "assets/campus-dark-maker.webp",
+      "url": "https://case.aiself.vip/h5-fx/media/campus-dark-maker.webp",
+      "bytes": 142602,
+      "sha256": "0d5495e58485b26bd99a817c0fb201895e68548b9690daae57fee4f412e45cef"
+    }
+  ]
+}

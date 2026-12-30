@@ -1,0 +1,53 @@
+{
+  "schema": "aiself.effect.v1",
+  "id": "press-05.2",
+  "title": "名单筛选",
+  "source": "商业图谱",
+  "category": "光影重制",
+  "theme": "light",
+  "variant": "single",
+  "variantName": "单版原画",
+  "mode": "default",
+  "note": "拖动底部的入围线，观察哪些候选凭分数留在光束下。",
+  "sample": "https://case.aiself.vip/h5-fx/?fx=press-05.2&theme=light",
+  "manifest": "https://case.aiself.vip/h5-fx/library/press-05.2/light.json",
+  "thumbnail": "https://case.aiself.vip/h5-fx/media/preview-press-05.2.webp",
+  "files": [
+    {
+      "path": "effect.js",
+      "url": "https://case.aiself.vip/h5-fx/library/code/effect-e9ecd5bd4c918c41.js",
+      "bytes": 40486,
+      "sha256": "e9ecd5bd4c918c412b51cb33435eab6aba6b001ac8af99002a8e555498df0125"
+    },
+    {
+      "path": "settings.js",
+      "text": "// 在这里调整文案、数值或素材路径。保持当前组件和主题的配套关系。\nwindow.FX_SETTINGS = {\n  \"id\": \"press-05.2\",\n  \"theme\": \"light\",\n  \"backgroundOnly\": false,\n  \"media\": {\n    \"cinema-3\": \"assets/cinema-3.webp\"\n  }\n};\n",
+      "sha256": "3be2fd81569e843cf0fbaa04fd0c9a79b0ccb96bc87e2cdd604427248e506d45",
+      "bytes": 248
+    },
+    {
+      "path": "styles.css",
+      "url": "https://case.aiself.vip/h5-fx/library/code/styles-8be458dac22f036a.css",
+      "bytes": 22901,
+      "sha256": "8be458dac22f036a0ef80b050e39d63f35cb1015b542b0f80a68dad7cfc97bf7"
+    },
+    {
+      "path": "index.html",
+      "text": "<!doctype html>\n<html lang=\"zh-CN\" data-theme=\"light\" data-skin=\"star\">\n<head>\n <meta charset=\"utf-8\">\n <meta name=\"viewport\" content=\"width=device-width, initial-scale=1, viewport-fit=cover\">\n <title>名单筛选 · 亮色</title>\n <link rel=\"stylesheet\" href=\"./styles.css\">\n</head>\n<body>\n <main id=\"effect\" class=\"fxStage bigStage\" data-fx=\"press-05.2\" aria-label=\"名单筛选\"></main>\n <script src=\"./settings.js\"></script>\n <script src=\"./effect.js\"></script>\n</body></html>\n",
+      "sha256": "bca0501c69788d6462484975b2c0749490c48bf226ecb15c11cb8a9faa2585d1",
+      "bytes": 482
+    },
+    {
+      "path": "README.md",
+      "text": "# 名单筛选 · 亮色\n\n打开 index.html 即可离线运行，无需安装依赖。拖动底部的入围线，观察哪些候选凭分数留在光束下。\n按 D 暂停或继续，按 R 重播。系统启用减少动态效果时按 R 开始。\n\n## 接入页面\n\n把整个目录复制到项目的 effects/press-05.2-light/，保留相对路径。使用本地副本嵌入以隔离舞台样式和键盘事件。\n\n```html\n<iframe src=\"./effects/press-05.2-light/index.html\" title=\"名单筛选\" style=\"display:block;width:100%;aspect-ratio:16/9;border:0\"></iframe>\n```\n\n同源父页面可用 iframe 元素的 contentWindow.AISelfFX 调用 pause()、resume()、replay()、destroy()。离开场景后销毁实例或移除 iframe。若合并进单个 HTML，请内联全部资源并隔离样式和事件。\n素材路径在 settings.js 的 media 中，若替换图片，请保持原画比例和光源位置。\n在 effect.js 调整动作和交互，在 styles.css 调整舞台样式。\n本包为单版原画中的亮色演示。原画主体保持原貌。\n\n[原效果](https://case.aiself.vip/h5-fx/?fx=press-05.2&theme=light) · [组件清单](https://case.aiself.vip/h5-fx/library/press-05.2/light.json) · [全部组件](https://case.aiself.vip/h5-fx/library/index.json)\n",
+      "sha256": "b5fbb9ab2abf1e5d7e8ce20046794ae06c582895da4c8cea040061013f2bd292",
+      "bytes": 1268
+    },
+    {
+      "path": "assets/cinema-3.webp",
+      "url": "https://case.aiself.vip/h5-fx/media/cinema-3.webp",
+      "bytes": 122392,
+      "sha256": "c3806d374349d99531809d620c180734d85d2818b2a6cd950101e28d7f492c63"
+    }
+  ]
+}

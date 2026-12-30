@@ -1,0 +1,59 @@
+{
+  "schema": "aiself.effect.v1",
+  "id": "day-plane",
+  "title": "纸飞机金句",
+  "source": "大学生终稿",
+  "category": "校园互动",
+  "theme": "dark",
+  "variant": "paired",
+  "variantName": "明暗双版",
+  "mode": "default",
+  "note": "点击重演手写笔画。移动指针，纸飞机会跟着转向。",
+  "sample": "https://case.aiself.vip/h5-fx/?fx=day-plane&theme=dark",
+  "manifest": "https://case.aiself.vip/h5-fx/library/day-plane/dark.json",
+  "thumbnail": "https://case.aiself.vip/h5-fx/media/preview-dark-day-plane.webp",
+  "files": [
+    {
+      "path": "effect.js",
+      "url": "https://case.aiself.vip/h5-fx/library/code/effect-31051091f9f7b4e8.js",
+      "bytes": 36077,
+      "sha256": "31051091f9f7b4e830bf73ac0f19e4ab73ecb389f4b71712889b5ddb131455bc"
+    },
+    {
+      "path": "settings.js",
+      "text": "// 在这里调整文案、数值或素材路径。保持当前组件和主题的配套关系。\nwindow.FX_SETTINGS = {\n  \"id\": \"day-plane\",\n  \"theme\": \"dark\",\n  \"backgroundOnly\": false,\n  \"media\": {\n    \"fx-quad\": \"assets/fx-quad.webp\",\n    \"campus-dark-plane\": \"assets/campus-dark-plane.svg\"\n  }\n};\n",
+      "sha256": "089b483d6d5aa59f0390da6ca00a0dc4d379817160015972c25dcf1321f45cb5",
+      "bytes": 301
+    },
+    {
+      "path": "styles.css",
+      "url": "https://case.aiself.vip/h5-fx/library/code/styles-26db5ab162686ccd.css",
+      "bytes": 43360,
+      "sha256": "26db5ab162686ccdb650231c307e6867ae7a874843abfdac473ab316394b1358"
+    },
+    {
+      "path": "index.html",
+      "text": "<!doctype html>\n<html lang=\"zh-CN\" data-theme=\"dark\" data-skin=\"star\">\n<head>\n <meta charset=\"utf-8\">\n <meta name=\"viewport\" content=\"width=device-width, initial-scale=1, viewport-fit=cover\">\n <title>纸飞机金句 · 暗色</title>\n <link rel=\"stylesheet\" href=\"./styles.css\">\n</head>\n<body>\n <main id=\"effect\" class=\"fxStage bigStage\" data-fx=\"day-plane\" aria-label=\"纸飞机金句\"></main>\n <script src=\"./settings.js\"></script>\n <script src=\"./effect.js\"></script>\n</body></html>\n",
+      "sha256": "452aa4362892a046de7b4f4f8837881dcf53bc9287d51521f583ebee61236bab",
+      "bytes": 486
+    },
+    {
+      "path": "README.md",
+      "text": "# 纸飞机金句 · 暗色\n\n打开 index.html 即可离线运行，无需安装依赖。点击重演手写笔画。移动指针，纸飞机会跟着转向。\n按 D 暂停或继续，按 R 重播。系统启用减少动态效果时按 R 开始。\n\n## 接入页面\n\n把整个目录复制到项目的 effects/day-plane-dark/，保留相对路径。使用本地副本嵌入以隔离舞台样式和键盘事件。\n\n```html\n<iframe src=\"./effects/day-plane-dark/index.html\" title=\"纸飞机金句\" style=\"display:block;width:100%;aspect-ratio:16/9;border:0\"></iframe>\n```\n\n同源父页面可用 iframe 元素的 contentWindow.AISelfFX 调用 pause()、resume()、replay()、destroy()。离开场景后销毁实例或移除 iframe。若合并进单个 HTML，请内联全部资源并隔离样式和事件。\n素材路径在 settings.js 的 media 中，若替换图片，请保持原画比例和光源位置。\n在 effect.js 调整动作和交互，在 styles.css 调整舞台样式。\n本包为明暗双版中的暗色演示。另一配色请在展厅切换后另行下载。\n\n[原效果](https://case.aiself.vip/h5-fx/?fx=day-plane&theme=dark) · [组件清单](https://case.aiself.vip/h5-fx/library/day-plane/dark.json) · [全部组件](https://case.aiself.vip/h5-fx/library/index.json)\n",
+      "sha256": "de696473c53ccd4856b13e9a03ef0e605104a34179e74b981f72702d2408a039",
+      "bytes": 1284
+    },
+    {
+      "path": "assets/fx-quad.webp",
+      "url": "https://case.aiself.vip/h5-fx/media/fx-quad.webp",
+      "bytes": 159540,
+      "sha256": "32f7be952e8f0f6671d6b89a7501ec41f4580cf2615f432247b6d8717ad23c37"
+    },
+    {
+      "path": "assets/campus-dark-plane.svg",
+      "url": "https://case.aiself.vip/h5-fx/media/campus-dark-plane.svg",
+      "bytes": 681,
+      "sha256": "b7c30596d7c62185c39ad9797ac1c5d7fe467365ff1b21cbaa7ec622b28499ff"
+    }
+  ]
+}

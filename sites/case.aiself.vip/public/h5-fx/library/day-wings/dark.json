@@ -1,0 +1,59 @@
+{
+  "schema": "aiself.effect.v1",
+  "id": "day-wings",
+  "title": "毕业展翼",
+  "source": "大学生终稿",
+  "category": "校园互动",
+  "theme": "dark",
+  "variant": "paired",
+  "variantName": "明暗双版",
+  "mode": "default",
+  "note": "点击天际线，送出一架金色纸飞机，再看烟花和签名依次出现。",
+  "sample": "https://case.aiself.vip/h5-fx/?fx=day-wings&theme=dark",
+  "manifest": "https://case.aiself.vip/h5-fx/library/day-wings/dark.json",
+  "thumbnail": "https://case.aiself.vip/h5-fx/media/preview-dark-day-wings.webp",
+  "files": [
+    {
+      "path": "effect.js",
+      "url": "https://case.aiself.vip/h5-fx/library/code/effect-36675f257d7afae3.js",
+      "bytes": 36086,
+      "sha256": "36675f257d7afae3b04ece89394feaaa2bd53dd4bcd5b8b3f9fb7019c49e5d3c"
+    },
+    {
+      "path": "settings.js",
+      "text": "// 在这里调整文案、数值或素材路径。保持当前组件和主题的配套关系。\nwindow.FX_SETTINGS = {\n  \"id\": \"day-wings\",\n  \"theme\": \"dark\",\n  \"backgroundOnly\": false,\n  \"media\": {\n    \"campus-dark-incubate\": \"assets/campus-dark-incubate.webp\",\n    \"campus-dark-plane\": \"assets/campus-dark-plane.svg\"\n  }\n};\n",
+      "sha256": "c54f204be04681adb74de5b55d08e672dfd88157093e3e73252afe49efe5b18f",
+      "bytes": 327
+    },
+    {
+      "path": "styles.css",
+      "url": "https://case.aiself.vip/h5-fx/library/code/styles-26db5ab162686ccd.css",
+      "bytes": 43360,
+      "sha256": "26db5ab162686ccdb650231c307e6867ae7a874843abfdac473ab316394b1358"
+    },
+    {
+      "path": "index.html",
+      "text": "<!doctype html>\n<html lang=\"zh-CN\" data-theme=\"dark\" data-skin=\"star\">\n<head>\n <meta charset=\"utf-8\">\n <meta name=\"viewport\" content=\"width=device-width, initial-scale=1, viewport-fit=cover\">\n <title>毕业展翼 · 暗色</title>\n <link rel=\"stylesheet\" href=\"./styles.css\">\n</head>\n<body>\n <main id=\"effect\" class=\"fxStage bigStage\" data-fx=\"day-wings\" aria-label=\"毕业展翼\"></main>\n <script src=\"./settings.js\"></script>\n <script src=\"./effect.js\"></script>\n</body></html>\n",
+      "sha256": "230f68ed9d1a3ef6ba8dcb4ccce5a4a39879be595ad8c5fcdd298a50bcfa7f3c",
+      "bytes": 480
+    },
+    {
+      "path": "README.md",
+      "text": "# 毕业展翼 · 暗色\n\n打开 index.html 即可离线运行，无需安装依赖。点击天际线，送出一架金色纸飞机，再看烟花和签名依次出现。\n按 D 暂停或继续，按 R 重播。系统启用减少动态效果时按 R 开始。\n\n## 接入页面\n\n把整个目录复制到项目的 effects/day-wings-dark/，保留相对路径。使用本地副本嵌入以隔离舞台样式和键盘事件。\n\n```html\n<iframe src=\"./effects/day-wings-dark/index.html\" title=\"毕业展翼\" style=\"display:block;width:100%;aspect-ratio:16/9;border:0\"></iframe>\n```\n\n同源父页面可用 iframe 元素的 contentWindow.AISelfFX 调用 pause()、resume()、replay()、destroy()。离开场景后销毁实例或移除 iframe。若合并进单个 HTML，请内联全部资源并隔离样式和事件。\n素材路径在 settings.js 的 media 中，若替换图片，请保持原画比例和光源位置。\n在 effect.js 调整动作和交互，在 styles.css 调整舞台样式。\n本包为明暗双版中的暗色演示。另一配色请在展厅切换后另行下载。\n\n[原效果](https://case.aiself.vip/h5-fx/?fx=day-wings&theme=dark) · [组件清单](https://case.aiself.vip/h5-fx/library/day-wings/dark.json) · [全部组件](https://case.aiself.vip/h5-fx/library/index.json)\n",
+      "sha256": "f2dd3d76beee148441da74fd895827d7e393d32547adc4eba8957a8bc8090dcd",
+      "bytes": 1293
+    },
+    {
+      "path": "assets/campus-dark-incubate.webp",
+      "url": "https://case.aiself.vip/h5-fx/media/campus-dark-incubate.webp",
+      "bytes": 266376,
+      "sha256": "3121bf231f8d0501cc5ef7e4e2bb1ba76b62393e2ebf66e0d88afe22d5aa764f"
+    },
+    {
+      "path": "assets/campus-dark-plane.svg",
+      "url": "https://case.aiself.vip/h5-fx/media/campus-dark-plane.svg",
+      "bytes": 681,
+      "sha256": "b7c30596d7c62185c39ad9797ac1c5d7fe467365ff1b21cbaa7ec622b28499ff"
+    }
+  ]
+}

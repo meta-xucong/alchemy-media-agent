@@ -1,0 +1,59 @@
+{
+  "schema": "aiself.effect.v1",
+  "id": "day-bars",
+  "title": "冰晶数据柱",
+  "source": "大学生终稿",
+  "category": "校园互动",
+  "theme": "light",
+  "variant": "paired",
+  "variantName": "明暗双版",
+  "mode": "default",
+  "note": "点选任一根柱子，同步强调对应的数字。用下方按钮换一组数据。",
+  "sample": "https://case.aiself.vip/h5-fx/?fx=day-bars&theme=light",
+  "manifest": "https://case.aiself.vip/h5-fx/library/day-bars/light.json",
+  "thumbnail": "https://case.aiself.vip/h5-fx/media/preview-day-bars.webp",
+  "files": [
+    {
+      "path": "effect.js",
+      "url": "https://case.aiself.vip/h5-fx/library/code/effect-32e81285e58f53e7.js",
+      "bytes": 36094,
+      "sha256": "32e81285e58f53e765895c7416d1fba75b7c32c1a512c7ee177d8b6bff2edb26"
+    },
+    {
+      "path": "settings.js",
+      "text": "// 在这里调整文案、数值或素材路径。保持当前组件和主题的配套关系。\nwindow.FX_SETTINGS = {\n  \"id\": \"day-bars\",\n  \"theme\": \"light\",\n  \"backgroundOnly\": false,\n  \"media\": {\n    \"day-bell\": \"assets/day-bell.webp\",\n    \"day-laps\": \"assets/day-laps.webp\"\n  }\n};\n",
+      "sha256": "4bf08ef1ef2469e8b0eae88cccba8bd9bc4661f09b33f72f9946e3c7e64998b2",
+      "bytes": 286
+    },
+    {
+      "path": "styles.css",
+      "url": "https://case.aiself.vip/h5-fx/library/code/styles-79c26426f4bc396f.css",
+      "bytes": 43360,
+      "sha256": "79c26426f4bc396fba8dd73c1def40333dbe2527540a7cf045ed4ed2fddd7c05"
+    },
+    {
+      "path": "index.html",
+      "text": "<!doctype html>\n<html lang=\"zh-CN\" data-theme=\"light\" data-skin=\"star\">\n<head>\n <meta charset=\"utf-8\">\n <meta name=\"viewport\" content=\"width=device-width, initial-scale=1, viewport-fit=cover\">\n <title>冰晶数据柱 · 亮色</title>\n <link rel=\"stylesheet\" href=\"./styles.css\">\n</head>\n<body>\n <main id=\"effect\" class=\"fxStage bigStage\" data-fx=\"day-bars\" aria-label=\"冰晶数据柱\"></main>\n <script src=\"./settings.js\"></script>\n <script src=\"./effect.js\"></script>\n</body></html>\n",
+      "sha256": "2d2c89c48f3a4faf3282b39e83dcaeb8360588d3d612c5fe03b6b6b2228f0efb",
+      "bytes": 486
+    },
+    {
+      "path": "README.md",
+      "text": "# 冰晶数据柱 · 亮色\n\n打开 index.html 即可离线运行，无需安装依赖。点选任一根柱子，同步强调对应的数字。用下方按钮换一组数据。\n按 D 暂停或继续，按 R 重播。系统启用减少动态效果时按 R 开始。\n\n## 接入页面\n\n把整个目录复制到项目的 effects/day-bars-light/，保留相对路径。使用本地副本嵌入以隔离舞台样式和键盘事件。\n\n```html\n<iframe src=\"./effects/day-bars-light/index.html\" title=\"冰晶数据柱\" style=\"display:block;width:100%;aspect-ratio:16/9;border:0\"></iframe>\n```\n\n同源父页面可用 iframe 元素的 contentWindow.AISelfFX 调用 pause()、resume()、replay()、destroy()。离开场景后销毁实例或移除 iframe。若合并进单个 HTML，请内联全部资源并隔离样式和事件。\n素材路径在 settings.js 的 media 中，若替换图片，请保持原画比例和光源位置。\n在 effect.js 调整动作和交互，在 styles.css 调整舞台样式。\n本包为明暗双版中的亮色演示。另一配色请在展厅切换后另行下载。\n\n[原效果](https://case.aiself.vip/h5-fx/?fx=day-bars&theme=light) · [组件清单](https://case.aiself.vip/h5-fx/library/day-bars/light.json) · [全部组件](https://case.aiself.vip/h5-fx/library/index.json)\n",
+      "sha256": "8f0849177c54cc2199a05ec52a27987f7686cc3766862f085767a3491123564f",
+      "bytes": 1302
+    },
+    {
+      "path": "assets/day-bell.webp",
+      "url": "https://case.aiself.vip/h5-fx/media/day-bell.webp",
+      "bytes": 142022,
+      "sha256": "494ca749664cd83d5420ce2b3532a8ad6bec00a06d63601dfcf3c6552b702ab5"
+    },
+    {
+      "path": "assets/day-laps.webp",
+      "url": "https://case.aiself.vip/h5-fx/media/day-laps.webp",
+      "bytes": 77466,
+      "sha256": "1413eb8d67709c4b53a225ec27663a81f9bd1329f860f37c47c300d311878948"
+    }
+  ]
+}

@@ -1,0 +1,101 @@
+{
+  "schema": "aiself.effect.v1",
+  "id": "day-album",
+  "title": "拍立得相册",
+  "source": "大学生终稿",
+  "category": "校园互动",
+  "theme": "light",
+  "variant": "paired",
+  "variantName": "明暗双版",
+  "mode": "default",
+  "note": "点照片切换场景和印章，再点同一张放大查看。",
+  "sample": "https://case.aiself.vip/h5-fx/?fx=day-album&theme=light",
+  "manifest": "https://case.aiself.vip/h5-fx/library/day-album/light.json",
+  "thumbnail": "https://case.aiself.vip/h5-fx/media/preview-day-album.webp",
+  "files": [
+    {
+      "path": "effect.js",
+      "url": "https://case.aiself.vip/h5-fx/library/code/effect-2fd61e4957f6a651.js",
+      "bytes": 36071,
+      "sha256": "2fd61e4957f6a651f72f6faf3c912be2c5b98575d74f2e789b783f6903fa17ef"
+    },
+    {
+      "path": "settings.js",
+      "text": "// 在这里调整文案、数值或素材路径。保持当前组件和主题的配套关系。\nwindow.FX_SETTINGS = {\n  \"id\": \"day-album\",\n  \"theme\": \"light\",\n  \"backgroundOnly\": false,\n  \"media\": {\n    \"day-tailorsky\": \"assets/day-tailorsky.webp\",\n    \"day-streamsky\": \"assets/day-streamsky.webp\",\n    \"day-packetsky\": \"assets/day-packetsky.webp\",\n    \"day-parksky\": \"assets/day-parksky.webp\",\n    \"day-tailor\": \"assets/day-tailor.webp\",\n    \"day-stream\": \"assets/day-stream.webp\",\n    \"day-network\": \"assets/day-network.webp\",\n    \"day-charging\": \"assets/day-charging.webp\",\n    \"campus-light-plane\": \"assets/campus-light-plane.webp\"\n  }\n};\n",
+      "sha256": "630398a7c14f44202f0cd6aec12e06c75f2ffb983318f7c6c5f8b5d397f15485",
+      "bytes": 645
+    },
+    {
+      "path": "styles.css",
+      "url": "https://case.aiself.vip/h5-fx/library/code/styles-79c26426f4bc396f.css",
+      "bytes": 43360,
+      "sha256": "79c26426f4bc396fba8dd73c1def40333dbe2527540a7cf045ed4ed2fddd7c05"
+    },
+    {
+      "path": "index.html",
+      "text": "<!doctype html>\n<html lang=\"zh-CN\" data-theme=\"light\" data-skin=\"star\">\n<head>\n <meta charset=\"utf-8\">\n <meta name=\"viewport\" content=\"width=device-width, initial-scale=1, viewport-fit=cover\">\n <title>拍立得相册 · 亮色</title>\n <link rel=\"stylesheet\" href=\"./styles.css\">\n</head>\n<body>\n <main id=\"effect\" class=\"fxStage bigStage\" data-fx=\"day-album\" aria-label=\"拍立得相册\"></main>\n <script src=\"./settings.js\"></script>\n <script src=\"./effect.js\"></script>\n</body></html>\n",
+      "sha256": "93d172b3cccfdf1bf5d5a552b06816625c320c5a99dc9f97656eb9823db15698",
+      "bytes": 487
+    },
+    {
+      "path": "README.md",
+      "text": "# 拍立得相册 · 亮色\n\n打开 index.html 即可离线运行，无需安装依赖。点照片切换场景和印章，再点同一张放大查看。\n按 D 暂停或继续，按 R 重播。系统启用减少动态效果时按 R 开始。\n\n## 接入页面\n\n把整个目录复制到项目的 effects/day-album-light/，保留相对路径。使用本地副本嵌入以隔离舞台样式和键盘事件。\n\n```html\n<iframe src=\"./effects/day-album-light/index.html\" title=\"拍立得相册\" style=\"display:block;width:100%;aspect-ratio:16/9;border:0\"></iframe>\n```\n\n同源父页面可用 iframe 元素的 contentWindow.AISelfFX 调用 pause()、resume()、replay()、destroy()。离开场景后销毁实例或移除 iframe。若合并进单个 HTML，请内联全部资源并隔离样式和事件。\n素材路径在 settings.js 的 media 中，若替换图片，请保持原画比例和光源位置。\n在 effect.js 调整动作和交互，在 styles.css 调整舞台样式。\n本包为明暗双版中的亮色演示。另一配色请在展厅切换后另行下载。\n\n[原效果](https://case.aiself.vip/h5-fx/?fx=day-album&theme=light) · [组件清单](https://case.aiself.vip/h5-fx/library/day-album/light.json) · [全部组件](https://case.aiself.vip/h5-fx/library/index.json)\n",
+      "sha256": "999e48bef645b75133d01460937664cd4c436dc6372b4f5babe1b7749b0be141",
+      "bytes": 1282
+    },
+    {
+      "path": "assets/day-tailorsky.webp",
+      "url": "https://case.aiself.vip/h5-fx/media/day-tailorsky.webp",
+      "bytes": 144270,
+      "sha256": "c469880116bda8510476bad3182a0cf9a11411fcc65026b2e2ec26acadae1a4e"
+    },
+    {
+      "path": "assets/day-streamsky.webp",
+      "url": "https://case.aiself.vip/h5-fx/media/day-streamsky.webp",
+      "bytes": 84384,
+      "sha256": "7cb9e64c695276c9e04ded31148356efde41065623e6669682a71af109435c27"
+    },
+    {
+      "path": "assets/day-packetsky.webp",
+      "url": "https://case.aiself.vip/h5-fx/media/day-packetsky.webp",
+      "bytes": 187286,
+      "sha256": "5cb3ce28c66801859eae7aaa7e38c999f6092b567e90dd6f5ff9892e2ab29a6a"
+    },
+    {
+      "path": "assets/day-parksky.webp",
+      "url": "https://case.aiself.vip/h5-fx/media/day-parksky.webp",
+      "bytes": 213528,
+      "sha256": "4f0e943efecc16f54530d1f9cc93ef30bfed1acbddb443a1f90452eefc7b65ed"
+    },
+    {
+      "path": "assets/day-tailor.webp",
+      "url": "https://case.aiself.vip/h5-fx/media/day-tailor.webp",
+      "bytes": 151820,
+      "sha256": "b7776fff3716e08a401b143650dcbac476796114287f2a2597a7b818fa78cd53"
+    },
+    {
+      "path": "assets/day-stream.webp",
+      "url": "https://case.aiself.vip/h5-fx/media/day-stream.webp",
+      "bytes": 171828,
+      "sha256": "15cac6cfac3e9a5477257843c8b254277eccb6f80bedbe59cf5b35a5b255106c"
+    },
+    {
+      "path": "assets/day-network.webp",
+      "url": "https://case.aiself.vip/h5-fx/media/day-network.webp",
+      "bytes": 177124,
+      "sha256": "05dc95822469d0a0609f1115cff57f350ddaa8aa5363d111debee1d4316a99e4"
+    },
+    {
+      "path": "assets/day-charging.webp",
+      "url": "https://case.aiself.vip/h5-fx/media/day-charging.webp",
+      "bytes": 195374,
+      "sha256": "235ce924570112187d472ce76ecb06ed2fc053466c181969f4ff3fd40b9fda7e"
+    },
+    {
+      "path": "assets/campus-light-plane.webp",
+      "url": "https://case.aiself.vip/h5-fx/media/campus-light-plane.webp",
+      "bytes": 204770,
+      "sha256": "afa950e3af35e64008e00f57489f562b9468d3cc1b49e8156c4184b0b02854e4"
+    }
+  ]
+}

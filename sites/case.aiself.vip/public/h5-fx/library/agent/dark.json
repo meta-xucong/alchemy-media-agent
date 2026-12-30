@@ -1,0 +1,59 @@
+{
+  "schema": "aiself.effect.v1",
+  "id": "agent",
+  "title": "双境切换",
+  "source": "星曜科技",
+  "category": "对照互动",
+  "theme": "dark",
+  "variant": "single",
+  "variantName": "单版原画",
+  "mode": "default",
+  "note": "横向拖动分界线对照人工操作与智能体接管，也可点按切换。",
+  "sample": "https://case.aiself.vip/h5-fx/?fx=agent&theme=dark",
+  "manifest": "https://case.aiself.vip/h5-fx/library/agent/dark.json",
+  "thumbnail": "https://case.aiself.vip/h5-fx/media/preview-agent.webp",
+  "files": [
+    {
+      "path": "optics.js",
+      "url": "https://case.aiself.vip/h5-fx/library/code/optics-fe19a8964c348a96.js",
+      "bytes": 146797,
+      "sha256": "fe19a8964c348a968415a426bbb1fe88ed1c35e1f42a507bc2a4bb8a6a20604f"
+    },
+    {
+      "path": "effect.js",
+      "url": "https://case.aiself.vip/h5-fx/library/code/effect-eeb3d01c746f87bd.js",
+      "bytes": 17729,
+      "sha256": "eeb3d01c746f87bd51a3bfe16c7a5160991ab165e231e58f6cb2f5c9e1011704"
+    },
+    {
+      "path": "settings.js",
+      "text": "// 在这里调整文案、数值或素材路径。保持当前组件和主题的配套关系。\nwindow.FX_SETTINGS = {\n  \"id\": \"agent\",\n  \"theme\": \"dark\",\n  \"backgroundOnly\": false,\n  \"media\": {\n    \"fx-handoff\": \"assets/fx-handoff.webp\"\n  }\n};\n",
+      "sha256": "c15d89166c876f487e435fbaf890c98fde8fb592ed8bf22449bc290749984667",
+      "bytes": 246
+    },
+    {
+      "path": "styles.css",
+      "url": "https://case.aiself.vip/h5-fx/library/code/styles-4f4e7acf704b1309.css",
+      "bytes": 21705,
+      "sha256": "4f4e7acf704b1309b52b776547adedaa59a828bfcf54395ddd552fc9f56fcd19"
+    },
+    {
+      "path": "index.html",
+      "text": "<!doctype html>\n<html lang=\"zh-CN\" data-theme=\"dark\" data-skin=\"star\">\n<head>\n <meta charset=\"utf-8\">\n <meta name=\"viewport\" content=\"width=device-width, initial-scale=1, viewport-fit=cover\">\n <title>双境切换 · 暗色</title>\n <link rel=\"stylesheet\" href=\"./styles.css\">\n</head>\n<body>\n <main id=\"effect\" class=\"fxStage bigStage\" data-fx=\"agent\" aria-label=\"双境切换\"></main>\n <script src=\"./settings.js\"></script>\n <script src=\"./optics.js\"></script>\n <script src=\"./effect.js\"></script>\n</body></html>\n",
+      "sha256": "72d8e8eea4fa3288f447c2a8400d05d40a2bc4e459461b976ec5235fadbe9a4a",
+      "bytes": 513
+    },
+    {
+      "path": "README.md",
+      "text": "# 双境切换 · 暗色\n\n打开 index.html 即可离线运行，无需安装依赖。横向拖动分界线对照人工操作与智能体接管，也可点按切换。\n按 D 暂停或继续，按 R 重播。系统启用减少动态效果时按 R 开始。\n\n## 接入页面\n\n把整个目录复制到项目的 effects/agent-dark/，保留相对路径。使用本地副本嵌入以隔离舞台样式和键盘事件。\n\n```html\n<iframe src=\"./effects/agent-dark/index.html\" title=\"双境切换\" style=\"display:block;width:100%;aspect-ratio:16/9;border:0\"></iframe>\n```\n\n同源父页面可用 iframe 元素的 contentWindow.AISelfFX 调用 pause()、resume()、replay()、destroy()。离开场景后销毁实例或移除 iframe。若合并进单个 HTML，请内联全部资源并隔离样式和事件。\n素材路径在 settings.js 的 media 中，若替换图片，请保持原画比例和光源位置。\n在 effect.js 调整动作和交互，在 styles.css 调整舞台样式。optics.js 提供公共光效算法。\n本包为单版原画中的暗色演示。原画主体保持原貌。\n\n[原效果](https://case.aiself.vip/h5-fx/?fx=agent&theme=dark) · [组件清单](https://case.aiself.vip/h5-fx/library/agent/dark.json) · [全部组件](https://case.aiself.vip/h5-fx/library/index.json)\n",
+      "sha256": "9b148fc13d46d253364ff39191cd3b33cad04a5f44337277373413170de60c9f",
+      "bytes": 1290
+    },
+    {
+      "path": "assets/fx-handoff.webp",
+      "url": "https://case.aiself.vip/h5-fx/media/fx-handoff.webp",
+      "bytes": 252824,
+      "sha256": "e3e208d7b67f23f27816d732850544b098a45801c690287c338a86936a0bfb8d"
+    }
+  ]
+}

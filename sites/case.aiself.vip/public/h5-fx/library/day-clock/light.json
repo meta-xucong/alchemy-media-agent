@@ -1,0 +1,53 @@
+{
+  "schema": "aiself.effect.v1",
+  "id": "day-clock",
+  "title": "时间表盘",
+  "source": "大学生终稿",
+  "category": "校园互动",
+  "theme": "light",
+  "variant": "paired",
+  "variantName": "明暗双版",
+  "mode": "default",
+  "note": "点表盘切换两次排练的起止日期，观察指针和天数。",
+  "sample": "https://case.aiself.vip/h5-fx/?fx=day-clock&theme=light",
+  "manifest": "https://case.aiself.vip/h5-fx/library/day-clock/light.json",
+  "thumbnail": "https://case.aiself.vip/h5-fx/media/preview-day-clock.webp",
+  "files": [
+    {
+      "path": "effect.js",
+      "url": "https://case.aiself.vip/h5-fx/library/code/effect-2ca88a523fb901d3.js",
+      "bytes": 36071,
+      "sha256": "2ca88a523fb901d3e77cf678d26c74ab7630e9f93a6963a4f70ba697129e6966"
+    },
+    {
+      "path": "settings.js",
+      "text": "// 在这里调整文案、数值或素材路径。保持当前组件和主题的配套关系。\nwindow.FX_SETTINGS = {\n  \"id\": \"day-clock\",\n  \"theme\": \"light\",\n  \"backgroundOnly\": false,\n  \"media\": {\n    \"day-sprint\": \"assets/day-sprint.webp\"\n  }\n};\n",
+      "sha256": "9ef01a65745dcf057918019ae983ebdd1a659cfce44432e6cfb7c0fb968bfc2e",
+      "bytes": 251
+    },
+    {
+      "path": "styles.css",
+      "url": "https://case.aiself.vip/h5-fx/library/code/styles-79c26426f4bc396f.css",
+      "bytes": 43360,
+      "sha256": "79c26426f4bc396fba8dd73c1def40333dbe2527540a7cf045ed4ed2fddd7c05"
+    },
+    {
+      "path": "index.html",
+      "text": "<!doctype html>\n<html lang=\"zh-CN\" data-theme=\"light\" data-skin=\"star\">\n<head>\n <meta charset=\"utf-8\">\n <meta name=\"viewport\" content=\"width=device-width, initial-scale=1, viewport-fit=cover\">\n <title>时间表盘 · 亮色</title>\n <link rel=\"stylesheet\" href=\"./styles.css\">\n</head>\n<body>\n <main id=\"effect\" class=\"fxStage bigStage\" data-fx=\"day-clock\" aria-label=\"时间表盘\"></main>\n <script src=\"./settings.js\"></script>\n <script src=\"./effect.js\"></script>\n</body></html>\n",
+      "sha256": "52724f15e6ecfbce0a60e2257d65e439d75f0cea5c5e479e2294c073f25fde50",
+      "bytes": 481
+    },
+    {
+      "path": "README.md",
+      "text": "# 时间表盘 · 亮色\n\n打开 index.html 即可离线运行，无需安装依赖。点表盘切换两次排练的起止日期，观察指针和天数。\n按 D 暂停或继续，按 R 重播。系统启用减少动态效果时按 R 开始。\n\n## 接入页面\n\n把整个目录复制到项目的 effects/day-clock-light/，保留相对路径。使用本地副本嵌入以隔离舞台样式和键盘事件。\n\n```html\n<iframe src=\"./effects/day-clock-light/index.html\" title=\"时间表盘\" style=\"display:block;width:100%;aspect-ratio:16/9;border:0\"></iframe>\n```\n\n同源父页面可用 iframe 元素的 contentWindow.AISelfFX 调用 pause()、resume()、replay()、destroy()。离开场景后销毁实例或移除 iframe。若合并进单个 HTML，请内联全部资源并隔离样式和事件。\n素材路径在 settings.js 的 media 中，若替换图片，请保持原画比例和光源位置。\n在 effect.js 调整动作和交互，在 styles.css 调整舞台样式。\n本包为明暗双版中的亮色演示。另一配色请在展厅切换后另行下载。\n\n[原效果](https://case.aiself.vip/h5-fx/?fx=day-clock&theme=light) · [组件清单](https://case.aiself.vip/h5-fx/library/day-clock/light.json) · [全部组件](https://case.aiself.vip/h5-fx/library/index.json)\n",
+      "sha256": "89013689a1f7e38f4e595873f17d89eeee94057c7e7bee183e4bfc7d13152884",
+      "bytes": 1282
+    },
+    {
+      "path": "assets/day-sprint.webp",
+      "url": "https://case.aiself.vip/h5-fx/media/day-sprint.webp",
+      "bytes": 80758,
+      "sha256": "4cfb08fa2f1ce29d3fe01b8b06364a134f53bf5a0c87856f4112ef8026c3113f"
+    }
+  ]
+}

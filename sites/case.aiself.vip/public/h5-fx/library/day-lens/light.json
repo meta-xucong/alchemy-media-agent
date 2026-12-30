@@ -1,0 +1,53 @@
+{
+  "schema": "aiself.effect.v1",
+  "id": "day-lens",
+  "title": "随行放大镜",
+  "source": "大学生终稿",
+  "category": "校园互动",
+  "theme": "light",
+  "variant": "paired",
+  "variantName": "明暗双版",
+  "mode": "default",
+  "note": "在整车插画上移动指针或拖动，放大观察车身内部构造。",
+  "sample": "https://case.aiself.vip/h5-fx/?fx=day-lens&theme=light",
+  "manifest": "https://case.aiself.vip/h5-fx/library/day-lens/light.json",
+  "thumbnail": "https://case.aiself.vip/h5-fx/media/preview-day-lens.webp",
+  "files": [
+    {
+      "path": "effect.js",
+      "url": "https://case.aiself.vip/h5-fx/library/code/effect-497412ffd98e29a3.js",
+      "bytes": 36082,
+      "sha256": "497412ffd98e29a3509b6105e2e01ab7b25daee095d41391e0955ad9695ba7a4"
+    },
+    {
+      "path": "settings.js",
+      "text": "// 在这里调整文案、数值或素材路径。保持当前组件和主题的配套关系。\nwindow.FX_SETTINGS = {\n  \"id\": \"day-lens\",\n  \"theme\": \"light\",\n  \"backgroundOnly\": false,\n  \"media\": {\n    \"day-carlab\": \"assets/day-carlab.webp\"\n  }\n};\n",
+      "sha256": "8b658de7a57a4cf7a2c7ccd0b3cdcc28d87cd07e6a1338c904c24c52fdfa740e",
+      "bytes": 250
+    },
+    {
+      "path": "styles.css",
+      "url": "https://case.aiself.vip/h5-fx/library/code/styles-79c26426f4bc396f.css",
+      "bytes": 43360,
+      "sha256": "79c26426f4bc396fba8dd73c1def40333dbe2527540a7cf045ed4ed2fddd7c05"
+    },
+    {
+      "path": "index.html",
+      "text": "<!doctype html>\n<html lang=\"zh-CN\" data-theme=\"light\" data-skin=\"star\">\n<head>\n <meta charset=\"utf-8\">\n <meta name=\"viewport\" content=\"width=device-width, initial-scale=1, viewport-fit=cover\">\n <title>随行放大镜 · 亮色</title>\n <link rel=\"stylesheet\" href=\"./styles.css\">\n</head>\n<body>\n <main id=\"effect\" class=\"fxStage bigStage\" data-fx=\"day-lens\" aria-label=\"随行放大镜\"></main>\n <script src=\"./settings.js\"></script>\n <script src=\"./effect.js\"></script>\n</body></html>\n",
+      "sha256": "0107cbdf06e47af098e33c8bc36c9460e14003635c3a74e28f52798ec286aaf2",
+      "bytes": 486
+    },
+    {
+      "path": "README.md",
+      "text": "# 随行放大镜 · 亮色\n\n打开 index.html 即可离线运行，无需安装依赖。在整车插画上移动指针或拖动，放大观察车身内部构造。\n按 D 暂停或继续，按 R 重播。系统启用减少动态效果时按 R 开始。\n\n## 接入页面\n\n把整个目录复制到项目的 effects/day-lens-light/，保留相对路径。使用本地副本嵌入以隔离舞台样式和键盘事件。\n\n```html\n<iframe src=\"./effects/day-lens-light/index.html\" title=\"随行放大镜\" style=\"display:block;width:100%;aspect-ratio:16/9;border:0\"></iframe>\n```\n\n同源父页面可用 iframe 元素的 contentWindow.AISelfFX 调用 pause()、resume()、replay()、destroy()。离开场景后销毁实例或移除 iframe。若合并进单个 HTML，请内联全部资源并隔离样式和事件。\n素材路径在 settings.js 的 media 中，若替换图片，请保持原画比例和光源位置。\n在 effect.js 调整动作和交互，在 styles.css 调整舞台样式。\n本包为明暗双版中的亮色演示。另一配色请在展厅切换后另行下载。\n\n[原效果](https://case.aiself.vip/h5-fx/?fx=day-lens&theme=light) · [组件清单](https://case.aiself.vip/h5-fx/library/day-lens/light.json) · [全部组件](https://case.aiself.vip/h5-fx/library/index.json)\n",
+      "sha256": "e4ac01bbb93c8616bd8724105e411158b568d018145ce2396165dc77fbefb3d9",
+      "bytes": 1290
+    },
+    {
+      "path": "assets/day-carlab.webp",
+      "url": "https://case.aiself.vip/h5-fx/media/day-carlab.webp",
+      "bytes": 659308,
+      "sha256": "90ee4e22a37d723ae74ab3350317d3f25ad3f4f80452064c370bed7f5faebc46"
+    }
+  ]
+}

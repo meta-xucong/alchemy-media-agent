@@ -1,0 +1,53 @@
+{
+  "schema": "aiself.effect.v1",
+  "id": "press-10.4",
+  "title": "服务连接",
+  "source": "商业图谱",
+  "category": "光影重制",
+  "theme": "light",
+  "variant": "single",
+  "variantName": "单版原画",
+  "mode": "default",
+  "note": "点亮四个服务接口，看模拟请求沿电路出发并带回结果。",
+  "sample": "https://case.aiself.vip/h5-fx/?fx=press-10.4&theme=light",
+  "manifest": "https://case.aiself.vip/h5-fx/library/press-10.4/light.json",
+  "thumbnail": "https://case.aiself.vip/h5-fx/media/preview-press-10.4.webp",
+  "files": [
+    {
+      "path": "effect.js",
+      "url": "https://case.aiself.vip/h5-fx/library/code/effect-85babed9c1760247.js",
+      "bytes": 40489,
+      "sha256": "85babed9c17602473bd083b799415ee705153422751329e6222dda768fa96e6c"
+    },
+    {
+      "path": "settings.js",
+      "text": "// 在这里调整文案、数值或素材路径。保持当前组件和主题的配套关系。\nwindow.FX_SETTINGS = {\n  \"id\": \"press-10.4\",\n  \"theme\": \"light\",\n  \"backgroundOnly\": false,\n  \"media\": {\n    \"cinema-7\": \"assets/cinema-7.webp\"\n  }\n};\n",
+      "sha256": "ad7326e6fa5574a6651c3821ee84efe99a9339223ad571c93780b5e97ea9e0b5",
+      "bytes": 248
+    },
+    {
+      "path": "styles.css",
+      "url": "https://case.aiself.vip/h5-fx/library/code/styles-8be458dac22f036a.css",
+      "bytes": 22901,
+      "sha256": "8be458dac22f036a0ef80b050e39d63f35cb1015b542b0f80a68dad7cfc97bf7"
+    },
+    {
+      "path": "index.html",
+      "text": "<!doctype html>\n<html lang=\"zh-CN\" data-theme=\"light\" data-skin=\"star\">\n<head>\n <meta charset=\"utf-8\">\n <meta name=\"viewport\" content=\"width=device-width, initial-scale=1, viewport-fit=cover\">\n <title>服务连接 · 亮色</title>\n <link rel=\"stylesheet\" href=\"./styles.css\">\n</head>\n<body>\n <main id=\"effect\" class=\"fxStage bigStage\" data-fx=\"press-10.4\" aria-label=\"服务连接\"></main>\n <script src=\"./settings.js\"></script>\n <script src=\"./effect.js\"></script>\n</body></html>\n",
+      "sha256": "1d6087a72e0572dc14b38f73baea0d4b0c48932a1868165c7cacca45e43e760d",
+      "bytes": 482
+    },
+    {
+      "path": "README.md",
+      "text": "# 服务连接 · 亮色\n\n打开 index.html 即可离线运行，无需安装依赖。点亮四个服务接口，看模拟请求沿电路出发并带回结果。\n按 D 暂停或继续，按 R 重播。系统启用减少动态效果时按 R 开始。\n\n## 接入页面\n\n把整个目录复制到项目的 effects/press-10.4-light/，保留相对路径。使用本地副本嵌入以隔离舞台样式和键盘事件。\n\n```html\n<iframe src=\"./effects/press-10.4-light/index.html\" title=\"服务连接\" style=\"display:block;width:100%;aspect-ratio:16/9;border:0\"></iframe>\n```\n\n同源父页面可用 iframe 元素的 contentWindow.AISelfFX 调用 pause()、resume()、replay()、destroy()。离开场景后销毁实例或移除 iframe。若合并进单个 HTML，请内联全部资源并隔离样式和事件。\n素材路径在 settings.js 的 media 中，若替换图片，请保持原画比例和光源位置。\n在 effect.js 调整动作和交互，在 styles.css 调整舞台样式。\n本包为单版原画中的亮色演示。原画主体保持原貌。\n\n[原效果](https://case.aiself.vip/h5-fx/?fx=press-10.4&theme=light) · [组件清单](https://case.aiself.vip/h5-fx/library/press-10.4/light.json) · [全部组件](https://case.aiself.vip/h5-fx/library/index.json)\n",
+      "sha256": "9083ade8ac7c84224624ad7d8a356c7cc723d5a947bacfa6411cb6a493ed3934",
+      "bytes": 1271
+    },
+    {
+      "path": "assets/cinema-7.webp",
+      "url": "https://case.aiself.vip/h5-fx/media/cinema-7.webp",
+      "bytes": 163948,
+      "sha256": "114be2655f62bddc994c484c915ec55410d5d6d33d311238e7adddbbc1d7e63b"
+    }
+  ]
+}

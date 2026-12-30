@@ -1,0 +1,59 @@
+{
+  "schema": "aiself.effect.v1",
+  "id": "manager",
+  "title": "精密时轮",
+  "source": "大学生终稿",
+  "category": "开场转场",
+  "theme": "light",
+  "variant": "paired",
+  "variantName": "明暗双版",
+  "mode": "default",
+  "note": "点按重播，观察八个头像依次化作星光，时轮继续转动。",
+  "sample": "https://case.aiself.vip/h5-fx/?fx=manager&theme=light",
+  "manifest": "https://case.aiself.vip/h5-fx/library/manager/light.json",
+  "thumbnail": "https://case.aiself.vip/h5-fx/media/preview-light-manager.webp",
+  "files": [
+    {
+      "path": "optics.js",
+      "url": "https://case.aiself.vip/h5-fx/library/code/optics-fe19a8964c348a96.js",
+      "bytes": 146797,
+      "sha256": "fe19a8964c348a968415a426bbb1fe88ed1c35e1f42a507bc2a4bb8a6a20604f"
+    },
+    {
+      "path": "effect.js",
+      "url": "https://case.aiself.vip/h5-fx/library/code/effect-2b0ed3f054cd12e4.js",
+      "bytes": 8829,
+      "sha256": "2b0ed3f054cd12e420634685344c276cede2892cc6810e78aebc852edabd9b43"
+    },
+    {
+      "path": "settings.js",
+      "text": "// 在这里调整文案、数值或素材路径。保持当前组件和主题的配套关系。\nwindow.FX_SETTINGS = {\n  \"id\": \"manager\",\n  \"theme\": \"light\",\n  \"backgroundOnly\": false,\n  \"media\": {\n    \"campus-light-manager\": \"assets/campus-light-manager.webp\"\n  }\n};\n",
+      "sha256": "e8f7485100a44e45a82480bd242fd9df8603bc8994502b73877c7e72b0ba9b74",
+      "bytes": 269
+    },
+    {
+      "path": "styles.css",
+      "url": "https://case.aiself.vip/h5-fx/library/code/styles-84453cceedb9d1cd.css",
+      "bytes": 21705,
+      "sha256": "84453cceedb9d1cddc4627168327fd11f20903544bccbb6e46d37f62446f3d8f"
+    },
+    {
+      "path": "index.html",
+      "text": "<!doctype html>\n<html lang=\"zh-CN\" data-theme=\"light\" data-skin=\"star\">\n<head>\n <meta charset=\"utf-8\">\n <meta name=\"viewport\" content=\"width=device-width, initial-scale=1, viewport-fit=cover\">\n <title>精密时轮 · 亮色</title>\n <link rel=\"stylesheet\" href=\"./styles.css\">\n</head>\n<body>\n <main id=\"effect\" class=\"fxStage bigStage\" data-fx=\"manager\" aria-label=\"精密时轮\"></main>\n <script src=\"./settings.js\"></script>\n <script src=\"./optics.js\"></script>\n <script src=\"./effect.js\"></script>\n</body></html>\n",
+      "sha256": "4fba20725de3e1331e8d04b0ae79bd6368e5a8b4b9dc40eb10f32e1843b184fc",
+      "bytes": 516
+    },
+    {
+      "path": "README.md",
+      "text": "# 精密时轮 · 亮色\n\n打开 index.html 即可离线运行，无需安装依赖。点按重播，观察八个头像依次化作星光，时轮继续转动。\n按 D 暂停或继续，按 R 重播。系统启用减少动态效果时按 R 开始。\n\n## 接入页面\n\n把整个目录复制到项目的 effects/manager-light/，保留相对路径。使用本地副本嵌入以隔离舞台样式和键盘事件。\n\n```html\n<iframe src=\"./effects/manager-light/index.html\" title=\"精密时轮\" style=\"display:block;width:100%;aspect-ratio:16/9;border:0\"></iframe>\n```\n\n同源父页面可用 iframe 元素的 contentWindow.AISelfFX 调用 pause()、resume()、replay()、destroy()。离开场景后销毁实例或移除 iframe。若合并进单个 HTML，请内联全部资源并隔离样式和事件。\n素材路径在 settings.js 的 media 中，若替换图片，请保持原画比例和光源位置。\n在 effect.js 调整动作和交互，在 styles.css 调整舞台样式。optics.js 提供公共光效算法。\n本包为明暗双版中的亮色演示。另一配色请在展厅切换后另行下载。\n\n[原效果](https://case.aiself.vip/h5-fx/?fx=manager&theme=light) · [组件清单](https://case.aiself.vip/h5-fx/library/manager/light.json) · [全部组件](https://case.aiself.vip/h5-fx/library/index.json)\n",
+      "sha256": "ebb2604b7001beb554d274a0f4732c3bfa7a18e8161ff3ccde972de57ba94287",
+      "bytes": 1317
+    },
+    {
+      "path": "assets/campus-light-manager.webp",
+      "url": "https://case.aiself.vip/h5-fx/media/campus-light-manager.webp",
+      "bytes": 235820,
+      "sha256": "f26900522c80a197cd6e0a9485691a52ed84804cb50e930cbc06fe0fbba0a565"
+    }
+  ]
+}

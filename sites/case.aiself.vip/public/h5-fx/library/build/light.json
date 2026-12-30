@@ -1,0 +1,65 @@
+{
+  "schema": "aiself.effect.v1",
+  "id": "build",
+  "title": "开发与运行",
+  "source": "星曜科技",
+  "category": "对照互动",
+  "theme": "light",
+  "variant": "single",
+  "variantName": "单版原画",
+  "mode": "default",
+  "note": "按住画面横向拖动，比较两幅原画。点按可完整切换。",
+  "sample": "https://case.aiself.vip/h5-fx/?fx=build&theme=light",
+  "manifest": "https://case.aiself.vip/h5-fx/library/build/light.json",
+  "thumbnail": "https://case.aiself.vip/h5-fx/media/preview-build.webp",
+  "files": [
+    {
+      "path": "optics.js",
+      "url": "https://case.aiself.vip/h5-fx/library/code/optics-fe19a8964c348a96.js",
+      "bytes": 146797,
+      "sha256": "fe19a8964c348a968415a426bbb1fe88ed1c35e1f42a507bc2a4bb8a6a20604f"
+    },
+    {
+      "path": "effect.js",
+      "url": "https://case.aiself.vip/h5-fx/library/code/effect-59f8b833a78306e7.js",
+      "bytes": 17722,
+      "sha256": "59f8b833a78306e741cd1e03f5f05180ffd0325625919078d5cadee63b522e8d"
+    },
+    {
+      "path": "settings.js",
+      "text": "// 在这里调整文案、数值或素材路径。保持当前组件和主题的配套关系。\nwindow.FX_SETTINGS = {\n  \"id\": \"build\",\n  \"theme\": \"light\",\n  \"backgroundOnly\": false,\n  \"media\": {\n    \"fx-change9\": \"assets/fx-change9.webp\",\n    \"fx-make9\": \"assets/fx-make9.webp\"\n  }\n};\n",
+      "sha256": "e36ecbeb285c48ed400c869e54bd69eb661f736fa483c05a8eccfa63dc2d8d04",
+      "bytes": 287
+    },
+    {
+      "path": "styles.css",
+      "url": "https://case.aiself.vip/h5-fx/library/code/styles-84453cceedb9d1cd.css",
+      "bytes": 21705,
+      "sha256": "84453cceedb9d1cddc4627168327fd11f20903544bccbb6e46d37f62446f3d8f"
+    },
+    {
+      "path": "index.html",
+      "text": "<!doctype html>\n<html lang=\"zh-CN\" data-theme=\"light\" data-skin=\"star\">\n<head>\n <meta charset=\"utf-8\">\n <meta name=\"viewport\" content=\"width=device-width, initial-scale=1, viewport-fit=cover\">\n <title>开发与运行 · 亮色</title>\n <link rel=\"stylesheet\" href=\"./styles.css\">\n</head>\n<body>\n <main id=\"effect\" class=\"fxStage bigStage\" data-fx=\"build\" aria-label=\"开发与运行\"></main>\n <script src=\"./settings.js\"></script>\n <script src=\"./optics.js\"></script>\n <script src=\"./effect.js\"></script>\n</body></html>\n",
+      "sha256": "fbbbcc7293b849caeeb2353f5473282a95b438f5715a39aee95b58700c8becfa",
+      "bytes": 520
+    },
+    {
+      "path": "README.md",
+      "text": "# 开发与运行 · 亮色\n\n打开 index.html 即可离线运行，无需安装依赖。按住画面横向拖动，比较两幅原画。点按可完整切换。\n按 D 暂停或继续，按 R 重播。系统启用减少动态效果时按 R 开始。\n\n## 接入页面\n\n把整个目录复制到项目的 effects/build-light/，保留相对路径。使用本地副本嵌入以隔离舞台样式和键盘事件。\n\n```html\n<iframe src=\"./effects/build-light/index.html\" title=\"开发与运行\" style=\"display:block;width:100%;aspect-ratio:16/9;border:0\"></iframe>\n```\n\n同源父页面可用 iframe 元素的 contentWindow.AISelfFX 调用 pause()、resume()、replay()、destroy()。离开场景后销毁实例或移除 iframe。若合并进单个 HTML，请内联全部资源并隔离样式和事件。\n素材路径在 settings.js 的 media 中，若替换图片，请保持原画比例和光源位置。\n在 effect.js 调整动作和交互，在 styles.css 调整舞台样式。optics.js 提供公共光效算法。\n本包为单版原画中的亮色演示。原画主体保持原貌。\n\n[原效果](https://case.aiself.vip/h5-fx/?fx=build&theme=light) · [组件清单](https://case.aiself.vip/h5-fx/library/build/light.json) · [全部组件](https://case.aiself.vip/h5-fx/library/index.json)\n",
+      "sha256": "6d3eec6b6a4095932ae1325e957fb3a3e92056a0b6a397c6f03d8fb4682b2caa",
+      "bytes": 1291
+    },
+    {
+      "path": "assets/fx-change9.webp",
+      "url": "https://case.aiself.vip/h5-fx/media/fx-change9.webp",
+      "bytes": 363720,
+      "sha256": "7086ab0ebf7b29354c4f83dcfc299c04321447d4c3fc78c3e229320413581d8f"
+    },
+    {
+      "path": "assets/fx-make9.webp",
+      "url": "https://case.aiself.vip/h5-fx/media/fx-make9.webp",
+      "bytes": 332388,
+      "sha256": "175112638aa2a4bde1de05a9b4b7429b70551779cf1d477e07ff57db75a0dfa2"
+    }
+  ]
+}

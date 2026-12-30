@@ -1,0 +1,53 @@
+{
+  "schema": "aiself.effect.v1",
+  "id": "day-plane",
+  "title": "纸飞机金句",
+  "source": "大学生终稿",
+  "category": "校园互动",
+  "theme": "light",
+  "variant": "paired",
+  "variantName": "明暗双版",
+  "mode": "default",
+  "note": "点击重演手写笔画。移动指针，纸飞机会跟着转向。",
+  "sample": "https://case.aiself.vip/h5-fx/?fx=day-plane&theme=light",
+  "manifest": "https://case.aiself.vip/h5-fx/library/day-plane/light.json",
+  "thumbnail": "https://case.aiself.vip/h5-fx/media/preview-day-plane.webp",
+  "files": [
+    {
+      "path": "effect.js",
+      "url": "https://case.aiself.vip/h5-fx/library/code/effect-deba3354b8f76489.js",
+      "bytes": 36077,
+      "sha256": "deba3354b8f76489a46ffc791b58fca376efd14884cda8450133680f2ef10b4a"
+    },
+    {
+      "path": "settings.js",
+      "text": "// 在这里调整文案、数值或素材路径。保持当前组件和主题的配套关系。\nwindow.FX_SETTINGS = {\n  \"id\": \"day-plane\",\n  \"theme\": \"light\",\n  \"backgroundOnly\": false,\n  \"media\": {\n    \"day-quad\": \"assets/day-quad.webp\"\n  }\n};\n",
+      "sha256": "c1453b4254a262f7ea3729e877d300db04bfccd4863649f1b7d3f0425decf07c",
+      "bytes": 247
+    },
+    {
+      "path": "styles.css",
+      "url": "https://case.aiself.vip/h5-fx/library/code/styles-79c26426f4bc396f.css",
+      "bytes": 43360,
+      "sha256": "79c26426f4bc396fba8dd73c1def40333dbe2527540a7cf045ed4ed2fddd7c05"
+    },
+    {
+      "path": "index.html",
+      "text": "<!doctype html>\n<html lang=\"zh-CN\" data-theme=\"light\" data-skin=\"star\">\n<head>\n <meta charset=\"utf-8\">\n <meta name=\"viewport\" content=\"width=device-width, initial-scale=1, viewport-fit=cover\">\n <title>纸飞机金句 · 亮色</title>\n <link rel=\"stylesheet\" href=\"./styles.css\">\n</head>\n<body>\n <main id=\"effect\" class=\"fxStage bigStage\" data-fx=\"day-plane\" aria-label=\"纸飞机金句\"></main>\n <script src=\"./settings.js\"></script>\n <script src=\"./effect.js\"></script>\n</body></html>\n",
+      "sha256": "82a8af074cfc7a018a783b1fe839c7f7f385167c7066497cf26f4b1a6e091d65",
+      "bytes": 487
+    },
+    {
+      "path": "README.md",
+      "text": "# 纸飞机金句 · 亮色\n\n打开 index.html 即可离线运行，无需安装依赖。点击重演手写笔画。移动指针，纸飞机会跟着转向。\n按 D 暂停或继续，按 R 重播。系统启用减少动态效果时按 R 开始。\n\n## 接入页面\n\n把整个目录复制到项目的 effects/day-plane-light/，保留相对路径。使用本地副本嵌入以隔离舞台样式和键盘事件。\n\n```html\n<iframe src=\"./effects/day-plane-light/index.html\" title=\"纸飞机金句\" style=\"display:block;width:100%;aspect-ratio:16/9;border:0\"></iframe>\n```\n\n同源父页面可用 iframe 元素的 contentWindow.AISelfFX 调用 pause()、resume()、replay()、destroy()。离开场景后销毁实例或移除 iframe。若合并进单个 HTML，请内联全部资源并隔离样式和事件。\n素材路径在 settings.js 的 media 中，若替换图片，请保持原画比例和光源位置。\n在 effect.js 调整动作和交互，在 styles.css 调整舞台样式。\n本包为明暗双版中的亮色演示。另一配色请在展厅切换后另行下载。\n\n[原效果](https://case.aiself.vip/h5-fx/?fx=day-plane&theme=light) · [组件清单](https://case.aiself.vip/h5-fx/library/day-plane/light.json) · [全部组件](https://case.aiself.vip/h5-fx/library/index.json)\n",
+      "sha256": "f23a40f847b14d0e8180123700fa8e68039454ca84a398a478125a786a212887",
+      "bytes": 1288
+    },
+    {
+      "path": "assets/day-quad.webp",
+      "url": "https://case.aiself.vip/h5-fx/media/day-quad.webp",
+      "bytes": 289984,
+      "sha256": "72ccdd7f53548c51319fd7df44a3fce451374136a1f0a47cdc3702c6bc30f098"
+    }
+  ]
+}

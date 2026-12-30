@@ -1,0 +1,47 @@
+{
+  "schema": "aiself.effect.v1",
+  "id": "meter",
+  "title": "流光数据柱",
+  "source": "星曜科技",
+  "category": "对照互动",
+  "theme": "light",
+  "variant": "paired",
+  "variantName": "明暗双版",
+  "mode": "default",
+  "note": "点选柱体聚焦数值，点空白对比首尾。右上角可切换横条图。",
+  "sample": "https://case.aiself.vip/h5-fx/?fx=meter&theme=light",
+  "manifest": "https://case.aiself.vip/h5-fx/library/meter/light.json",
+  "thumbnail": "https://case.aiself.vip/h5-fx/media/preview-light-meter.webp",
+  "files": [
+    {
+      "path": "effect.js",
+      "url": "https://case.aiself.vip/h5-fx/library/code/effect-13e668ef51419454.js",
+      "bytes": 18371,
+      "sha256": "13e668ef5141945452715916631290fe9b986061420082a480c1a3bd56a058c9"
+    },
+    {
+      "path": "settings.js",
+      "text": "// 在这里调整文案、数值或素材路径。保持当前组件和主题的配套关系。\nwindow.FX_SETTINGS = {\n  \"id\": \"meter\",\n  \"theme\": \"light\",\n  \"backgroundOnly\": false,\n  \"values\": [\n    38,\n    79,\n    50,\n    93,\n    65\n  ],\n  \"media\": {}\n};\n",
+      "sha256": "920568e45bb8b98b8a5cc704f1e5c8720c19768e4ee918aeb8a475771c0fe74f",
+      "bytes": 259
+    },
+    {
+      "path": "styles.css",
+      "url": "https://case.aiself.vip/h5-fx/library/code/styles-45c4def34fecf8e8.css",
+      "bytes": 24425,
+      "sha256": "45c4def34fecf8e84166944523b5d8b6566cacc987547c1e4a5c9a2985cb841c"
+    },
+    {
+      "path": "index.html",
+      "text": "<!doctype html>\n<html lang=\"zh-CN\" data-theme=\"light\" data-skin=\"star\">\n<head>\n <meta charset=\"utf-8\">\n <meta name=\"viewport\" content=\"width=device-width, initial-scale=1, viewport-fit=cover\">\n <title>流光数据柱 · 亮色</title>\n <link rel=\"stylesheet\" href=\"./styles.css\">\n</head>\n<body>\n <main id=\"effect\" class=\"fxStage bigStage\" data-fx=\"meter\" aria-label=\"流光数据柱\"></main>\n <script src=\"./settings.js\"></script>\n <script src=\"./effect.js\"></script>\n</body></html>\n",
+      "sha256": "9f4a508c3f1858bbc56a8a924d4aa539d50f59ff8b7a94051581fa6faacf47f8",
+      "bytes": 483
+    },
+    {
+      "path": "README.md",
+      "text": "# 流光数据柱 · 亮色\n\n打开 index.html 即可离线运行，无需安装依赖。点选柱体聚焦数值，点空白对比首尾。右上角可切换横条图。\n按 D 暂停或继续，按 R 重播。系统启用减少动态效果时按 R 开始。\n\n## 接入页面\n\n把整个目录复制到项目的 effects/meter-light/，保留相对路径。使用本地副本嵌入以隔离舞台样式和键盘事件。\n\n```html\n<iframe src=\"./effects/meter-light/index.html\" title=\"流光数据柱\" style=\"display:block;width:100%;aspect-ratio:16/9;border:0\"></iframe>\n```\n\n同源父页面可用 iframe 元素的 contentWindow.AISelfFX 调用 pause()、resume()、replay()、destroy()。离开场景后销毁实例或移除 iframe。若合并进单个 HTML，请内联全部资源并隔离样式和事件。\n在 settings.js 的 values 中按顺序替换五项数据，示例的上限为 100。\n在 effect.js 调整动作和交互，在 styles.css 调整舞台样式。\n本包为明暗双版中的亮色演示。另一配色请在展厅切换后另行下载。\n\n[原效果](https://case.aiself.vip/h5-fx/?fx=meter&theme=light) · [组件清单](https://case.aiself.vip/h5-fx/library/meter/light.json) · [全部组件](https://case.aiself.vip/h5-fx/library/index.json)\n",
+      "sha256": "65f4863665bab105f52715d3e739e15ffd3fa42be286fac6f9042bd14a6fab68",
+      "bytes": 1268
+    }
+  ]
+}

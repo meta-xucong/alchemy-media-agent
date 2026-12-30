@@ -1,0 +1,47 @@
+{
+  "schema": "aiself.effect.v1",
+  "id": "foil",
+  "title": "流动鎏金",
+  "source": "大学生终稿",
+  "category": "开场转场",
+  "theme": "light",
+  "variant": "paired",
+  "variantName": "明暗双版",
+  "mode": "default",
+  "note": "点画面切换纯背景，再点重播金句。鎏金光带每 24 秒循环一次。",
+  "sample": "https://case.aiself.vip/h5-fx/?fx=foil&theme=light",
+  "manifest": "https://case.aiself.vip/h5-fx/library/foil/light.json",
+  "thumbnail": "https://case.aiself.vip/h5-fx/media/preview-light-foil.webp",
+  "files": [
+    {
+      "path": "effect.js",
+      "url": "https://case.aiself.vip/h5-fx/library/code/effect-6caa86dd040fb94c.js",
+      "bytes": 23703,
+      "sha256": "6caa86dd040fb94c7a9ca4128a790ee2c5fdc748ecfc67b6dc4ea89f0ebf9657"
+    },
+    {
+      "path": "settings.js",
+      "text": "// 在这里调整文案、数值或素材路径。保持当前组件和主题的配套关系。\nwindow.FX_SETTINGS = {\n  \"id\": \"foil\",\n  \"theme\": \"light\",\n  \"backgroundOnly\": false,\n  \"quote\": [\n    \"演讲设计\",\n    \"现场验证\",\n    \"同一场演讲，两次检验\",\n    \"试讲时，看自己\",\n    \"能不能讲清楚\",\n    \"散场后，看听众\",\n    \"能不能讲给别人听\"\n  ],\n  \"media\": {}\n};\n",
+      "sha256": "5a45eb5da5c02c7b04fbf11ee11bff19c643310d9571dbe1284864b297e0fa66",
+      "bytes": 411
+    },
+    {
+      "path": "styles.css",
+      "url": "https://case.aiself.vip/h5-fx/library/code/styles-707c17012b9a318a.css",
+      "bytes": 30318,
+      "sha256": "707c17012b9a318ab5790611faa16f80252e6f94f4d0a0154d661d179b94738e"
+    },
+    {
+      "path": "index.html",
+      "text": "<!doctype html>\n<html lang=\"zh-CN\" data-theme=\"light\" data-skin=\"star\">\n<head>\n <meta charset=\"utf-8\">\n <meta name=\"viewport\" content=\"width=device-width, initial-scale=1, viewport-fit=cover\">\n <title>流动鎏金 · 亮色</title>\n <link rel=\"stylesheet\" href=\"./styles.css\">\n</head>\n<body>\n <main id=\"effect\" class=\"fxStage bigStage\" data-fx=\"foil\" aria-label=\"流动鎏金\"></main>\n <script src=\"./settings.js\"></script>\n <script src=\"./effect.js\"></script>\n</body></html>\n",
+      "sha256": "b553e7cc9c9eec0290e48cae35678e01d14ba072e4f36fea911dbd3d0dc57df3",
+      "bytes": 476
+    },
+    {
+      "path": "README.md",
+      "text": "# 流动鎏金 · 亮色\n\n打开 index.html 即可离线运行，无需安装依赖。点画面切换纯背景，再点重播金句。鎏金光带每 24 秒循环一次。\n按 D 暂停或继续，按 R 重播。系统启用减少动态效果时按 R 开始。\n\n## 接入页面\n\n把整个目录复制到项目的 effects/foil-light/，保留相对路径。使用本地副本嵌入以隔离舞台样式和键盘事件。\n\n```html\n<iframe src=\"./effects/foil-light/index.html\" title=\"流动鎏金\" style=\"display:block;width:100%;aspect-ratio:16/9;border:0\"></iframe>\n```\n\n同源父页面可用 iframe 元素的 contentWindow.AISelfFX 调用 pause()、resume()、replay()、destroy()。离开场景后销毁实例或移除 iframe。若合并进单个 HTML，请内联全部资源并隔离样式和事件。\n修改 settings.js 中的 quote 数组可调整页眉、小标题、引句、上句开头、金色重点、下句开头、青色重点。backgroundOnly 控制纯背景。\n在 effect.js 调整动作和交互，在 styles.css 调整舞台样式。\n本包为明暗双版中的亮色演示。另一配色请在展厅切换后另行下载。\n\n[原效果](https://case.aiself.vip/h5-fx/?fx=foil&theme=light) · [组件清单](https://case.aiself.vip/h5-fx/library/foil/light.json) · [全部组件](https://case.aiself.vip/h5-fx/library/index.json)\n",
+      "sha256": "97fd88ada3a9e2aadeaffc465d0ef3e67c57fa5acf985c753446613079a3487a",
+      "bytes": 1347
+    }
+  ]
+}

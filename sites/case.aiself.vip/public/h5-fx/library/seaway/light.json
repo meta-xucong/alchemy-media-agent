@@ -1,0 +1,65 @@
+{
+  "schema": "aiself.effect.v1",
+  "id": "seaway",
+  "title": "江港昼夜",
+  "source": "商业图谱",
+  "category": "对照互动",
+  "theme": "light",
+  "variant": "contrast",
+  "variantName": "昼夜对照",
+  "mode": "default",
+  "note": "拖动日夜交界，或点击画面切换港城的日与夜。",
+  "sample": "https://case.aiself.vip/h5-fx/?fx=seaway&theme=light",
+  "manifest": "https://case.aiself.vip/h5-fx/library/seaway/light.json",
+  "thumbnail": "https://case.aiself.vip/h5-fx/media/preview-seaway.webp",
+  "files": [
+    {
+      "path": "optics.js",
+      "url": "https://case.aiself.vip/h5-fx/library/code/optics-fe19a8964c348a96.js",
+      "bytes": 146797,
+      "sha256": "fe19a8964c348a968415a426bbb1fe88ed1c35e1f42a507bc2a4bb8a6a20604f"
+    },
+    {
+      "path": "effect.js",
+      "url": "https://case.aiself.vip/h5-fx/library/code/effect-68e1a633e5f12cc6.js",
+      "bytes": 9708,
+      "sha256": "68e1a633e5f12cc6c77a1114cedc14e890eaa016357c81a2c14fa95fa966bb77"
+    },
+    {
+      "path": "settings.js",
+      "text": "// 在这里调整文案、数值或素材路径。保持当前组件和主题的配套关系。\nwindow.FX_SETTINGS = {\n  \"id\": \"seaway\",\n  \"theme\": \"light\",\n  \"backgroundOnly\": false,\n  \"media\": {\n    \"port-dark\": \"assets/port-dark.webp\",\n    \"port-light\": \"assets/port-light.webp\"\n  }\n};\n",
+      "sha256": "75153eb5d9dcf95823cd1a9812e73d8be259695a0318adcc7c5d7d467e7e39d9",
+      "bytes": 290
+    },
+    {
+      "path": "styles.css",
+      "url": "https://case.aiself.vip/h5-fx/library/code/styles-84453cceedb9d1cd.css",
+      "bytes": 21705,
+      "sha256": "84453cceedb9d1cddc4627168327fd11f20903544bccbb6e46d37f62446f3d8f"
+    },
+    {
+      "path": "index.html",
+      "text": "<!doctype html>\n<html lang=\"zh-CN\" data-theme=\"light\" data-skin=\"star\">\n<head>\n <meta charset=\"utf-8\">\n <meta name=\"viewport\" content=\"width=device-width, initial-scale=1, viewport-fit=cover\">\n <title>江港昼夜 · 亮色</title>\n <link rel=\"stylesheet\" href=\"./styles.css\">\n</head>\n<body>\n <main id=\"effect\" class=\"fxStage bigStage\" data-fx=\"seaway\" aria-label=\"江港昼夜\"></main>\n <script src=\"./settings.js\"></script>\n <script src=\"./optics.js\"></script>\n <script src=\"./effect.js\"></script>\n</body></html>\n",
+      "sha256": "ef6531827b64592ca2b982d81c1fffa8811465d4a5aaf164ac6f1198306b8811",
+      "bytes": 515
+    },
+    {
+      "path": "README.md",
+      "text": "# 江港昼夜 · 亮色\n\n打开 index.html 即可离线运行，无需安装依赖。拖动日夜交界，或点击画面切换港城的日与夜。\n按 D 暂停或继续，按 R 重播。系统启用减少动态效果时按 R 开始。\n\n## 接入页面\n\n把整个目录复制到项目的 effects/seaway-light/，保留相对路径。使用本地副本嵌入以隔离舞台样式和键盘事件。\n\n```html\n<iframe src=\"./effects/seaway-light/index.html\" title=\"江港昼夜\" style=\"display:block;width:100%;aspect-ratio:16/9;border:0\"></iframe>\n```\n\n同源父页面可用 iframe 元素的 contentWindow.AISelfFX 调用 pause()、resume()、replay()、destroy()。离开场景后销毁实例或移除 iframe。若合并进单个 HTML，请内联全部资源并隔离样式和事件。\n素材路径在 settings.js 的 media 中，若替换图片，请保持原画比例和光源位置。\n在 effect.js 调整动作和交互，在 styles.css 调整舞台样式。optics.js 提供公共光效算法。\n本包为昼夜对照中的亮色演示。保留日景和夜景的交互对照。\n\n[原效果](https://case.aiself.vip/h5-fx/?fx=seaway&theme=light) · [组件清单](https://case.aiself.vip/h5-fx/library/seaway/light.json) · [全部组件](https://case.aiself.vip/h5-fx/library/index.json)\n",
+      "sha256": "8a6a61612549612e3d78b02923f87c05b333e88219fea6797bbafac2e3ce784c",
+      "bytes": 1292
+    },
+    {
+      "path": "assets/port-dark.webp",
+      "url": "https://case.aiself.vip/h5-fx/media/port-dark.webp",
+      "bytes": 713924,
+      "sha256": "8a8c07b5da081ff7e6b5a341a9883a194feb6c827489e1707a13c4d633a43dd3"
+    },
+    {
+      "path": "assets/port-light.webp",
+      "url": "https://case.aiself.vip/h5-fx/media/port-light.webp",
+      "bytes": 597002,
+      "sha256": "ed2e687f061fcdf05ee031d2d18d8a0a344b539fe906ee0a623732f417da6e91"
+    }
+  ]
+}

@@ -1,0 +1,59 @@
+{
+  "schema": "aiself.effect.v1",
+  "id": "carlab",
+  "title": "车灯光束",
+  "source": "大学生终稿",
+  "category": "场景光效",
+  "theme": "light",
+  "variant": "paired",
+  "variantName": "明暗双版",
+  "mode": "default",
+  "note": "移动指针查看光源细节，点按重新触发光圈与光流。",
+  "sample": "https://case.aiself.vip/h5-fx/?fx=carlab&theme=light",
+  "manifest": "https://case.aiself.vip/h5-fx/library/carlab/light.json",
+  "thumbnail": "https://case.aiself.vip/h5-fx/media/preview-light-carlab.webp",
+  "files": [
+    {
+      "path": "optics.js",
+      "url": "https://case.aiself.vip/h5-fx/library/code/optics-fe19a8964c348a96.js",
+      "bytes": 146797,
+      "sha256": "fe19a8964c348a968415a426bbb1fe88ed1c35e1f42a507bc2a4bb8a6a20604f"
+    },
+    {
+      "path": "effect.js",
+      "url": "https://case.aiself.vip/h5-fx/library/code/effect-c64f350326a2e0e0.js",
+      "bytes": 10205,
+      "sha256": "c64f350326a2e0e0e3b7669ee13804e964c7650b93a09b6458f46400b372585a"
+    },
+    {
+      "path": "settings.js",
+      "text": "// 在这里调整文案、数值或素材路径。保持当前组件和主题的配套关系。\nwindow.FX_SETTINGS = {\n  \"id\": \"carlab\",\n  \"theme\": \"light\",\n  \"backgroundOnly\": false,\n  \"media\": {\n    \"day-carlab\": \"assets/day-carlab.webp\"\n  }\n};\n",
+      "sha256": "b869ada1257b67fe8a43d07139b45d953c79e14542990f458fa03bfb51b6d6ff",
+      "bytes": 248
+    },
+    {
+      "path": "styles.css",
+      "url": "https://case.aiself.vip/h5-fx/library/code/styles-84453cceedb9d1cd.css",
+      "bytes": 21705,
+      "sha256": "84453cceedb9d1cddc4627168327fd11f20903544bccbb6e46d37f62446f3d8f"
+    },
+    {
+      "path": "index.html",
+      "text": "<!doctype html>\n<html lang=\"zh-CN\" data-theme=\"light\" data-skin=\"star\">\n<head>\n <meta charset=\"utf-8\">\n <meta name=\"viewport\" content=\"width=device-width, initial-scale=1, viewport-fit=cover\">\n <title>车灯光束 · 亮色</title>\n <link rel=\"stylesheet\" href=\"./styles.css\">\n</head>\n<body>\n <main id=\"effect\" class=\"fxStage bigStage\" data-fx=\"carlab\" aria-label=\"车灯光束\"></main>\n <script src=\"./settings.js\"></script>\n <script src=\"./optics.js\"></script>\n <script src=\"./effect.js\"></script>\n</body></html>\n",
+      "sha256": "c3705e3cd9039bf2f7fcf2d5e1df90cb85272eba4f40341591351875767799a1",
+      "bytes": 515
+    },
+    {
+      "path": "README.md",
+      "text": "# 车灯光束 · 亮色\n\n打开 index.html 即可离线运行，无需安装依赖。移动指针查看光源细节，点按重新触发光圈与光流。\n按 D 暂停或继续，按 R 重播。系统启用减少动态效果时按 R 开始。\n\n## 接入页面\n\n把整个目录复制到项目的 effects/carlab-light/，保留相对路径。使用本地副本嵌入以隔离舞台样式和键盘事件。\n\n```html\n<iframe src=\"./effects/carlab-light/index.html\" title=\"车灯光束\" style=\"display:block;width:100%;aspect-ratio:16/9;border:0\"></iframe>\n```\n\n同源父页面可用 iframe 元素的 contentWindow.AISelfFX 调用 pause()、resume()、replay()、destroy()。离开场景后销毁实例或移除 iframe。若合并进单个 HTML，请内联全部资源并隔离样式和事件。\n素材路径在 settings.js 的 media 中，若替换图片，请保持原画比例和光源位置。\n在 effect.js 调整动作和交互，在 styles.css 调整舞台样式。optics.js 提供公共光效算法。\n本包为明暗双版中的亮色演示。另一配色请在展厅切换后另行下载。\n\n[原效果](https://case.aiself.vip/h5-fx/?fx=carlab&theme=light) · [组件清单](https://case.aiself.vip/h5-fx/library/carlab/light.json) · [全部组件](https://case.aiself.vip/h5-fx/library/index.json)\n",
+      "sha256": "d19771c0b0c67079474216cbaff6829c38a96256219678e0e935ccd34f5fbcda",
+      "bytes": 1307
+    },
+    {
+      "path": "assets/day-carlab.webp",
+      "url": "https://case.aiself.vip/h5-fx/media/day-carlab.webp",
+      "bytes": 659308,
+      "sha256": "90ee4e22a37d723ae74ab3350317d3f25ad3f4f80452064c370bed7f5faebc46"
+    }
+  ]
+}

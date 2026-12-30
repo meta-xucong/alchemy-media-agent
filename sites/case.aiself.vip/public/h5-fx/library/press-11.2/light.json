@@ -1,0 +1,53 @@
+{
+  "schema": "aiself.effect.v1",
+  "id": "press-11.2",
+  "title": "计划清单",
+  "source": "商业图谱",
+  "category": "光影重制",
+  "theme": "light",
+  "variant": "single",
+  "variantName": "单版原画",
+  "mode": "default",
+  "note": "逐条确认航行计划，三项齐备后点亮罗盘。",
+  "sample": "https://case.aiself.vip/h5-fx/?fx=press-11.2&theme=light",
+  "manifest": "https://case.aiself.vip/h5-fx/library/press-11.2/light.json",
+  "thumbnail": "https://case.aiself.vip/h5-fx/media/preview-press-11.2.webp",
+  "files": [
+    {
+      "path": "effect.js",
+      "url": "https://case.aiself.vip/h5-fx/library/code/effect-0fbe3f5b4efa9971.js",
+      "bytes": 40471,
+      "sha256": "0fbe3f5b4efa99710511db650791893a702e34374f6c09292e9a9569496422a1"
+    },
+    {
+      "path": "settings.js",
+      "text": "// 在这里调整文案、数值或素材路径。保持当前组件和主题的配套关系。\nwindow.FX_SETTINGS = {\n  \"id\": \"press-11.2\",\n  \"theme\": \"light\",\n  \"backgroundOnly\": false,\n  \"media\": {\n    \"cinema-8\": \"assets/cinema-8.webp\"\n  }\n};\n",
+      "sha256": "7ca772bef9f31f5757c4492a7e4e8cf934ff5e705b75e642835f0f1469058375",
+      "bytes": 248
+    },
+    {
+      "path": "styles.css",
+      "url": "https://case.aiself.vip/h5-fx/library/code/styles-8be458dac22f036a.css",
+      "bytes": 22901,
+      "sha256": "8be458dac22f036a0ef80b050e39d63f35cb1015b542b0f80a68dad7cfc97bf7"
+    },
+    {
+      "path": "index.html",
+      "text": "<!doctype html>\n<html lang=\"zh-CN\" data-theme=\"light\" data-skin=\"star\">\n<head>\n <meta charset=\"utf-8\">\n <meta name=\"viewport\" content=\"width=device-width, initial-scale=1, viewport-fit=cover\">\n <title>计划清单 · 亮色</title>\n <link rel=\"stylesheet\" href=\"./styles.css\">\n</head>\n<body>\n <main id=\"effect\" class=\"fxStage bigStage\" data-fx=\"press-11.2\" aria-label=\"计划清单\"></main>\n <script src=\"./settings.js\"></script>\n <script src=\"./effect.js\"></script>\n</body></html>\n",
+      "sha256": "633e25094ff99bad8c5fc404415475a47cd18fe3aa8e29ac591b190add2061a0",
+      "bytes": 482
+    },
+    {
+      "path": "README.md",
+      "text": "# 计划清单 · 亮色\n\n打开 index.html 即可离线运行，无需安装依赖。逐条确认航行计划，三项齐备后点亮罗盘。\n按 D 暂停或继续，按 R 重播。系统启用减少动态效果时按 R 开始。\n\n## 接入页面\n\n把整个目录复制到项目的 effects/press-11.2-light/，保留相对路径。使用本地副本嵌入以隔离舞台样式和键盘事件。\n\n```html\n<iframe src=\"./effects/press-11.2-light/index.html\" title=\"计划清单\" style=\"display:block;width:100%;aspect-ratio:16/9;border:0\"></iframe>\n```\n\n同源父页面可用 iframe 元素的 contentWindow.AISelfFX 调用 pause()、resume()、replay()、destroy()。离开场景后销毁实例或移除 iframe。若合并进单个 HTML，请内联全部资源并隔离样式和事件。\n素材路径在 settings.js 的 media 中，若替换图片，请保持原画比例和光源位置。\n在 effect.js 调整动作和交互，在 styles.css 调整舞台样式。\n本包为单版原画中的亮色演示。原画主体保持原貌。\n\n[原效果](https://case.aiself.vip/h5-fx/?fx=press-11.2&theme=light) · [组件清单](https://case.aiself.vip/h5-fx/library/press-11.2/light.json) · [全部组件](https://case.aiself.vip/h5-fx/library/index.json)\n",
+      "sha256": "0c0e596921a8ca106eedbaca8a075c9f4d7b4d77af0369f4465e6b943015dded",
+      "bytes": 1253
+    },
+    {
+      "path": "assets/cinema-8.webp",
+      "url": "https://case.aiself.vip/h5-fx/media/cinema-8.webp",
+      "bytes": 158316,
+      "sha256": "4a5541ded945646eae1ad3d8d18659a66e408b8035a2932a7a0a2c11263a3f3b"
+    }
+  ]
+}

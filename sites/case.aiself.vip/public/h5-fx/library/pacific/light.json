@@ -1,0 +1,59 @@
+{
+  "schema": "aiself.effect.v1",
+  "id": "pacific",
+  "title": "环球航线",
+  "source": "大学生终稿",
+  "category": "开场转场",
+  "theme": "light",
+  "variant": "paired",
+  "variantName": "明暗双版",
+  "mode": "default",
+  "note": "点亮地球上的任意位置，让光波沿航线散开。",
+  "sample": "https://case.aiself.vip/h5-fx/?fx=pacific&theme=light",
+  "manifest": "https://case.aiself.vip/h5-fx/library/pacific/light.json",
+  "thumbnail": "https://case.aiself.vip/h5-fx/media/preview-light-pacific.webp",
+  "files": [
+    {
+      "path": "optics.js",
+      "url": "https://case.aiself.vip/h5-fx/library/code/optics-fe19a8964c348a96.js",
+      "bytes": 146797,
+      "sha256": "fe19a8964c348a968415a426bbb1fe88ed1c35e1f42a507bc2a4bb8a6a20604f"
+    },
+    {
+      "path": "effect.js",
+      "url": "https://case.aiself.vip/h5-fx/library/code/effect-e1468f625a8dd5bc.js",
+      "bytes": 8795,
+      "sha256": "e1468f625a8dd5bceddb2962cc5e2cbf6cbfdf5a3b3f98513c371e53ad273f90"
+    },
+    {
+      "path": "settings.js",
+      "text": "// 在这里调整文案、数值或素材路径。保持当前组件和主题的配套关系。\nwindow.FX_SETTINGS = {\n  \"id\": \"pacific\",\n  \"theme\": \"light\",\n  \"backgroundOnly\": false,\n  \"media\": {\n    \"campus-light-pacific\": \"assets/campus-light-pacific.webp\"\n  }\n};\n",
+      "sha256": "74d1fcebaf8b0dc9873f1b733f46d472469ba8ae6fe0796fc2f923cc6f6ceb86",
+      "bytes": 269
+    },
+    {
+      "path": "styles.css",
+      "url": "https://case.aiself.vip/h5-fx/library/code/styles-84453cceedb9d1cd.css",
+      "bytes": 21705,
+      "sha256": "84453cceedb9d1cddc4627168327fd11f20903544bccbb6e46d37f62446f3d8f"
+    },
+    {
+      "path": "index.html",
+      "text": "<!doctype html>\n<html lang=\"zh-CN\" data-theme=\"light\" data-skin=\"star\">\n<head>\n <meta charset=\"utf-8\">\n <meta name=\"viewport\" content=\"width=device-width, initial-scale=1, viewport-fit=cover\">\n <title>环球航线 · 亮色</title>\n <link rel=\"stylesheet\" href=\"./styles.css\">\n</head>\n<body>\n <main id=\"effect\" class=\"fxStage bigStage\" data-fx=\"pacific\" aria-label=\"环球航线\"></main>\n <script src=\"./settings.js\"></script>\n <script src=\"./optics.js\"></script>\n <script src=\"./effect.js\"></script>\n</body></html>\n",
+      "sha256": "708e1f8878bae32265b5efa87923f3b4f9e84fbbbe964a2ddea26864102b4447",
+      "bytes": 516
+    },
+    {
+      "path": "README.md",
+      "text": "# 环球航线 · 亮色\n\n打开 index.html 即可离线运行，无需安装依赖。点亮地球上的任意位置，让光波沿航线散开。\n按 D 暂停或继续，按 R 重播。系统启用减少动态效果时按 R 开始。\n\n## 接入页面\n\n把整个目录复制到项目的 effects/pacific-light/，保留相对路径。使用本地副本嵌入以隔离舞台样式和键盘事件。\n\n```html\n<iframe src=\"./effects/pacific-light/index.html\" title=\"环球航线\" style=\"display:block;width:100%;aspect-ratio:16/9;border:0\"></iframe>\n```\n\n同源父页面可用 iframe 元素的 contentWindow.AISelfFX 调用 pause()、resume()、replay()、destroy()。离开场景后销毁实例或移除 iframe。若合并进单个 HTML，请内联全部资源并隔离样式和事件。\n素材路径在 settings.js 的 media 中，若替换图片，请保持原画比例和光源位置。\n在 effect.js 调整动作和交互，在 styles.css 调整舞台样式。optics.js 提供公共光效算法。\n本包为明暗双版中的亮色演示。另一配色请在展厅切换后另行下载。\n\n[原效果](https://case.aiself.vip/h5-fx/?fx=pacific&theme=light) · [组件清单](https://case.aiself.vip/h5-fx/library/pacific/light.json) · [全部组件](https://case.aiself.vip/h5-fx/library/index.json)\n",
+      "sha256": "e2158e2abd119319b9bc2a5d5125a07152bd2fe4f0adf23f92dbace557d87ff2",
+      "bytes": 1302
+    },
+    {
+      "path": "assets/campus-light-pacific.webp",
+      "url": "https://case.aiself.vip/h5-fx/media/campus-light-pacific.webp",
+      "bytes": 168464,
+      "sha256": "57307cb3cd5f532c46e9f615a03fd44230ffecf977964cb3515d8d55303b2b92"
+    }
+  ]
+}

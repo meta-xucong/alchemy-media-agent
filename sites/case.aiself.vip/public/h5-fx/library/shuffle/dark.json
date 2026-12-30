@@ -1,0 +1,59 @@
+{
+  "schema": "aiself.effect.v1",
+  "id": "shuffle",
+  "title": "碎裂重组",
+  "source": "大学生终稿",
+  "category": "开场转场",
+  "theme": "dark",
+  "variant": "paired",
+  "variantName": "明暗双版",
+  "mode": "default",
+  "note": "点击画面引爆碎片，等待碎片逆向归位。",
+  "sample": "https://case.aiself.vip/h5-fx/?fx=shuffle&theme=dark",
+  "manifest": "https://case.aiself.vip/h5-fx/library/shuffle/dark.json",
+  "thumbnail": "https://case.aiself.vip/h5-fx/media/preview-shuffle.webp",
+  "files": [
+    {
+      "path": "optics.js",
+      "url": "https://case.aiself.vip/h5-fx/library/code/optics-fe19a8964c348a96.js",
+      "bytes": 146797,
+      "sha256": "fe19a8964c348a968415a426bbb1fe88ed1c35e1f42a507bc2a4bb8a6a20604f"
+    },
+    {
+      "path": "effect.js",
+      "url": "https://case.aiself.vip/h5-fx/library/code/effect-db89c526c6c5b8e9.js",
+      "bytes": 8789,
+      "sha256": "db89c526c6c5b8e92fa5d3580cb2cdebb5560d878a3fb5bc5be629c210e6140d"
+    },
+    {
+      "path": "settings.js",
+      "text": "// 在这里调整文案、数值或素材路径。保持当前组件和主题的配套关系。\nwindow.FX_SETTINGS = {\n  \"id\": \"shuffle\",\n  \"theme\": \"dark\",\n  \"backgroundOnly\": false,\n  \"media\": {\n    \"fx-shuffle\": \"assets/fx-shuffle.webp\"\n  }\n};\n",
+      "sha256": "37014620a6326e0bcf04c85684ad8fea2becffe3a1bde1eacd97171e6323f4f7",
+      "bytes": 248
+    },
+    {
+      "path": "styles.css",
+      "url": "https://case.aiself.vip/h5-fx/library/code/styles-4f4e7acf704b1309.css",
+      "bytes": 21705,
+      "sha256": "4f4e7acf704b1309b52b776547adedaa59a828bfcf54395ddd552fc9f56fcd19"
+    },
+    {
+      "path": "index.html",
+      "text": "<!doctype html>\n<html lang=\"zh-CN\" data-theme=\"dark\" data-skin=\"star\">\n<head>\n <meta charset=\"utf-8\">\n <meta name=\"viewport\" content=\"width=device-width, initial-scale=1, viewport-fit=cover\">\n <title>碎裂重组 · 暗色</title>\n <link rel=\"stylesheet\" href=\"./styles.css\">\n</head>\n<body>\n <main id=\"effect\" class=\"fxStage bigStage\" data-fx=\"shuffle\" aria-label=\"碎裂重组\"></main>\n <script src=\"./settings.js\"></script>\n <script src=\"./optics.js\"></script>\n <script src=\"./effect.js\"></script>\n</body></html>\n",
+      "sha256": "fb223d7aa166fd6db1b77536353e0af5d5f91657d72c501cf422ec717560ffa5",
+      "bytes": 515
+    },
+    {
+      "path": "README.md",
+      "text": "# 碎裂重组 · 暗色\n\n打开 index.html 即可离线运行，无需安装依赖。点击画面引爆碎片，等待碎片逆向归位。\n按 D 暂停或继续，按 R 重播。系统启用减少动态效果时按 R 开始。\n\n## 接入页面\n\n把整个目录复制到项目的 effects/shuffle-dark/，保留相对路径。使用本地副本嵌入以隔离舞台样式和键盘事件。\n\n```html\n<iframe src=\"./effects/shuffle-dark/index.html\" title=\"碎裂重组\" style=\"display:block;width:100%;aspect-ratio:16/9;border:0\"></iframe>\n```\n\n同源父页面可用 iframe 元素的 contentWindow.AISelfFX 调用 pause()、resume()、replay()、destroy()。离开场景后销毁实例或移除 iframe。若合并进单个 HTML，请内联全部资源并隔离样式和事件。\n素材路径在 settings.js 的 media 中，若替换图片，请保持原画比例和光源位置。\n在 effect.js 调整动作和交互，在 styles.css 调整舞台样式。optics.js 提供公共光效算法。\n本包为明暗双版中的暗色演示。另一配色请在展厅切换后另行下载。\n\n[原效果](https://case.aiself.vip/h5-fx/?fx=shuffle&theme=dark) · [组件清单](https://case.aiself.vip/h5-fx/library/shuffle/dark.json) · [全部组件](https://case.aiself.vip/h5-fx/library/index.json)\n",
+      "sha256": "cffe1bb38d527cfe9cba97e2ad07f3ccd882dc3398f6c2a143313da24a4568f6",
+      "bytes": 1292
+    },
+    {
+      "path": "assets/fx-shuffle.webp",
+      "url": "https://case.aiself.vip/h5-fx/media/fx-shuffle.webp",
+      "bytes": 117706,
+      "sha256": "367744451bfe8cc28ef82123285a7e6920c2a387003774fc53e80c39fa1ed357"
+    }
+  ]
+}

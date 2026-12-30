@@ -1,0 +1,47 @@
+{
+  "schema": "aiself.effect.v1",
+  "id": "foil",
+  "title": "流动鎏金 · 纯背景",
+  "source": "大学生终稿",
+  "category": "开场转场",
+  "theme": "light",
+  "variant": "paired",
+  "variantName": "明暗双版",
+  "mode": "background",
+  "note": "双角光带与金尘持续循环，画面不带文字。",
+  "sample": "https://case.aiself.vip/h5-fx/?fx=foil&theme=light&plain=1",
+  "manifest": "https://case.aiself.vip/h5-fx/library/foil/light-plain.json",
+  "thumbnail": "https://case.aiself.vip/h5-fx/media/preview-light-foil.webp",
+  "files": [
+    {
+      "path": "effect.js",
+      "url": "https://case.aiself.vip/h5-fx/library/code/effect-c9dbec2274d8b754.js",
+      "bytes": 23688,
+      "sha256": "c9dbec2274d8b7541b547a290dd3580b5fbeb4fce00581a3c8fdd8f1609c403b"
+    },
+    {
+      "path": "settings.js",
+      "text": "// 在这里调整文案、数值或素材路径。保持当前组件和主题的配套关系。\nwindow.FX_SETTINGS = {\n  \"id\": \"foil\",\n  \"theme\": \"light\",\n  \"backgroundOnly\": true,\n  \"media\": {}\n};\n",
+      "sha256": "9c44b1d52488e6ee4a85b9d65c7ef2c04eb87ed98aec714f93d0ff80327e57e3",
+      "bytes": 199
+    },
+    {
+      "path": "styles.css",
+      "url": "https://case.aiself.vip/h5-fx/library/code/styles-707c17012b9a318a.css",
+      "bytes": 30318,
+      "sha256": "707c17012b9a318ab5790611faa16f80252e6f94f4d0a0154d661d179b94738e"
+    },
+    {
+      "path": "index.html",
+      "text": "<!doctype html>\n<html lang=\"zh-CN\" data-theme=\"light\" data-skin=\"star\">\n<head>\n <meta charset=\"utf-8\">\n <meta name=\"viewport\" content=\"width=device-width, initial-scale=1, viewport-fit=cover\">\n <title>流动鎏金 · 纯背景 · 亮色</title>\n <link rel=\"stylesheet\" href=\"./styles.css\">\n</head>\n<body>\n <main id=\"effect\" class=\"fxStage bigStage\" data-fx=\"foil\" aria-label=\"流动鎏金 · 纯背景\"></main>\n <script src=\"./settings.js\"></script>\n <script src=\"./effect.js\"></script>\n</body></html>\n",
+      "sha256": "947e45f04c9a2a1b545969440c26d5bcc998715cc8d945ca8483edbcfc76ad51",
+      "bytes": 502
+    },
+    {
+      "path": "README.md",
+      "text": "# 流动鎏金 · 纯背景 · 亮色\n\n打开 index.html 即可离线运行，无需安装依赖。双角光带与金尘持续循环，画面不带文字。\n按 D 暂停或继续，按 R 重播。系统启用减少动态效果时按 R 开始。\n\n## 接入页面\n\n把整个目录复制到项目的 effects/foil-light-plain/，保留相对路径。使用本地副本嵌入以隔离舞台样式和键盘事件。\n\n```html\n<iframe src=\"./effects/foil-light-plain/index.html\" title=\"流动鎏金 · 纯背景\" style=\"display:block;width:100%;aspect-ratio:16/9;border:0\"></iframe>\n```\n\n同源父页面可用 iframe 元素的 contentWindow.AISelfFX 调用 pause()、resume()、replay()、destroy()。离开场景后销毁实例或移除 iframe。若合并进单个 HTML，请内联全部资源并隔离样式和事件。\n修改 settings.js 中的 quote 数组可调整页眉、小标题、引句、上句开头、金色重点、下句开头、青色重点。backgroundOnly 控制纯背景。\n在 effect.js 调整动作和交互，在 styles.css 调整舞台样式。\n本包为明暗双版中的亮色演示。另一配色请在展厅切换后另行下载。\n\n[原效果](https://case.aiself.vip/h5-fx/?fx=foil&theme=light&plain=1) · [组件清单](https://case.aiself.vip/h5-fx/library/foil/light-plain.json) · [全部组件](https://case.aiself.vip/h5-fx/library/index.json)\n",
+      "sha256": "1c453ca6ab12154ac6defa94a5710255c7a774b1b428172bff1bc62bb42b7da0",
+      "bytes": 1371
+    }
+  ]
+}
