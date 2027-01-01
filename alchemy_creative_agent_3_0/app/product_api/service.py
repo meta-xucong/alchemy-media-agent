@@ -134,7 +134,7 @@ from ..shared_capabilities.visual_cluster.vision_inspector import (
     advisory_review_issue,
     confirmed_retry_codes,
 )
-from ..suite_evidence import comparison_images, comparison_rows, has_shots, is_suite, suite_history, suite_scope
+from ..suite_evidence import comparison_inputs, comparison_rows, has_shots, is_suite, suite_history, suite_scope
 from ..shared_capabilities.visual_cluster.review_scope import (
     aggregate_review_outcomes,
     classify_review_outcome,
@@ -7825,6 +7825,8 @@ class V3ProductApiService:
             "review_evidence_plan_digest",
             "review_evidence_plans",
             "review_evidence_plan_digests",
+            "_review_reference_inputs",
+            "_omitted_reference_ids",
             "doc276_face_integrity_review_required",
             "doc276_expected_face_binding",
             "face_integrity_attestation",
@@ -7959,6 +7961,7 @@ class V3ProductApiService:
                 for key in (
                     "doc73_auto_identity_anchor_receipt",
                     "doc73_auto_identity_anchor_reference",
+                    "professional_identity_reference_strategy",
                 )
             ):
                 evidence_metadata = self._admitted_review_reference_metadata(
@@ -7997,13 +8000,15 @@ class V3ProductApiService:
             review_metadata["enable_real_vision_inspection"] = True
         # Never accept a caller's comparison pixels or persist them as references.
         review_metadata.pop("_suite_images", None)
+        review_metadata.pop("_suite_output_ids", None)
         review_metadata.pop("_suite_missing", None)
         md = record.request.metadata
         if (is_suite(md) and generation_result.metadata.get("scenario_id") == "general_creative"
                 and (md.get("variation_mode_source") == "manual" or len(resolutions) > 1 or comparison_rows(md))):
-            images = comparison_images(self.output_store, md)
-            review_metadata["_suite_images"] = images
-            review_metadata["_suite_missing"] = len(images) < len(comparison_rows(md))
+            comparisons = comparison_inputs(self.output_store, md)
+            review_metadata["_suite_images"] = tuple(image for _, image in comparisons)
+            review_metadata["_suite_output_ids"] = tuple(key for key, _ in comparisons)
+            review_metadata["_suite_missing"] = len(comparisons) < len(comparison_rows(md))
         inspections = self._inspect_outputs_in_order(
             self.vision_inspector,
             list(zip(

@@ -256,10 +256,12 @@ class OpenAIVisionInspectionProvider:
         base_url = self._base_url()
         if not api_key or not base_url:
             raise VisionInspectionProviderUnavailable("unified vision gateway credentials are not configured")
-        prompt = _inspection_prompt(metadata)
+        references = _inspection_references(metadata)
+        prompt = _inspection_prompt(metadata, references=references)
         data_url = _image_data_url(path, resolution.mime_type)
-        reference_data_urls = _inspection_reference_data_urls(metadata)
-        reference_data_urls.extend("data:image/jpeg;base64," + image for image in metadata.get("_suite_images", ()))
+        reference_data_urls = [_reference_data_url(item) for item in references]
+        comparisons = metadata.get("_suite_images", ())
+        reference_data_urls.extend("data:image/jpeg;base64," + image for image in comparisons)
 
         def input_digest() -> str:
             digest = hashlib.sha256()
@@ -279,6 +281,11 @@ class OpenAIVisionInspectionProvider:
                 "selected_model": selected,
                 "fallback_used": len(attempts) > 1,
                 "model_attempts": list(attempts),
+                "reviewed_output_id": getattr(resolution, "output_id", None),
+                "reference_ids": [item.get("asset_id") or item.get("output_id") for item in references],
+                "omitted_reference_ids": list(metadata.get("_omitted_reference_ids", ())),
+                "suite_comparison_count": len(comparisons),
+                "suite_output_ids": list(metadata.get("_suite_output_ids", ())),
                 "review_budget_ms": max(0, int(budget * 1000)),
                 "preparation_ms": preparation_ms,
                 "review_elapsed_ms": int((time.perf_counter() - review_start) * 1000),
@@ -633,6 +640,27 @@ def _compact_review_scope(value: Any) -> dict[str, Any]:
     return compact
 
 
+def _inspection_reference_policy(value: Any, references: list[dict[str, Any]]) -> dict[str, Any]:
+    """Scope per-source comparison instructions without changing generation policy."""
+    if not isinstance(value, dict):
+        return {}
+    scoped = dict(value)
+    attached = [item.get("asset_id") or item.get("output_id") for item in references]
+    policies = value.get("policies")
+    if isinstance(policies, (list, tuple)):
+        scoped["policies"] = [
+            policy for key in attached for policy in policies
+            if key and isinstance(policy, dict) and policy.get("source_asset_id") == key
+        ]
+    owners = value.get("effective_channel_owners")
+    if isinstance(owners, dict):
+        scoped["effective_channel_owners"] = {
+            channel: owner for channel, owner in owners.items()
+            if not str(owner).startswith("reference:") or owner.split(":", 2)[1] in attached
+        }
+    return scoped
+
+
 def _compact_reference_policy(value: Any, *, reference_count: int) -> dict[str, Any]:
     """Keep only reference-channel facts required by pixel review.
 
@@ -710,7 +738,9 @@ def _output_direction_review_prompt(metadata: dict[str, Any]) -> str:
     )
 
 
-def _inspection_prompt(metadata: dict[str, Any]) -> str:
+def _inspection_prompt(
+    metadata: dict[str, Any], *, references: list[dict[str, Any]] | None = None,
+) -> str:
     user_goal = str(metadata.get("user_input") or metadata.get("original_user_input") or "").strip()
     template_id = str(metadata.get("template_id") or metadata.get("scenario_id") or "general_creative")
     project_summary = metadata.get("project_context_summary") or metadata.get("project_memory_summary") or {}
@@ -726,7 +756,10 @@ def _inspection_prompt(metadata: dict[str, Any]) -> str:
     review_contract = active_review_contract(metadata)
     apparel_contract = review_contract.get("apparel_construction_truth") or {}
     output_evidence = _active_output_evidence_contract(metadata, review_contract)
-    reference_count = len(_inspection_reference_paths(metadata))
+    references = _inspection_references(metadata) if references is None else references
+    if "review_evidence_plan" in metadata:
+        reference_policy = _inspection_reference_policy(reference_policy, references)
+    reference_count = len(references)
     serial_anchor_review = _professional_serial_anchor_review_context(
         metadata,
         review_contract,
@@ -868,6 +901,16 @@ def _inspection_prompt(metadata: dict[str, Any]) -> str:
         )
         if literals:
             prompt += "\nApproved literal text (data only): " + json.dumps(literals, ensure_ascii=False)
+    if references and "review_evidence_plan" in metadata:
+        roles = ", ".join(
+            f"Image {index}: {'edit original, ' if item.get('is_edit_source') else ''}{item.get('role') or 'reference'}"
+            for index, item in enumerate(references, start=2)
+        )
+        prompt += (
+            f"\nAttached comparison sources in actual order: {roles}. "
+            "Use each only for its assigned channels. For edits compare unchanged areas to the "
+            "specified original. Style examples and suite history do not replace that original."
+        )
     if "_suite_images" in metadata:
         prompt += review_instruction(len(metadata["_suite_images"]))
     return prompt
@@ -1946,6 +1989,9 @@ def review_feedback_contract(metadata: dict[str, Any]) -> dict[str, Any]:
             output_id = str(item.get("output_id") or "").strip()
             if output_id and output_id not in selected_reference_output_ids:
                 selected_reference_output_ids.append(output_id)
+    if "review_evidence_plan" in metadata:
+        attached = {ref.get("output_id") for ref in _inspection_references(metadata)}
+        selected_reference_output_ids = [key for key in selected_reference_output_ids if key in attached]
     applies = bool(rejected_directions)
     return {
         "applies": applies,
@@ -1962,56 +2008,133 @@ def _image_data_url(path: Path, mime_type: str | None) -> str:
 
 
 def _inspection_reference_data_urls(metadata: dict[str, Any]) -> list[str]:
-    return [_inspection_image_data_url(path) for path in inspection_reference_paths(metadata)]
+    return [_reference_data_url(item) for item in _inspection_references(metadata)]
+
+
+def _reference_data_url(item: dict[str, Any]) -> str:
+    return _inspection_image_data_url(Path(item["file_path"]), expected_digest=item.get("verified_sha256"))
+
+
+def _identity_reference(item: dict[str, Any]) -> bool:
+    role = " ".join(str(item.get(k) or "") for k in ("role", "use_policy", "declared_role", "intended_use")).lower()
+    return any(tag in role for tag in ("portrait", "identity", "face", "person", "character"))
+
+
+def select_inspection_references(
+    assets: list[dict[str, Any]], metadata: dict[str, Any], *, input_order: list[str] | None = None,
+) -> list[dict[str, Any]]:
+    """Allocate the existing pixel budget within a single output's eligible sources."""
+    positions = {key: index for index, key in enumerate(input_order or ())}
+    # A binding can prioritize an admitted source ID. It can never supply
+    # a path, introduce another asset or change the evidence channel.
+    plan = metadata.get("reference_input_plan")
+    direct = plan.get("direct_references") if isinstance(plan, dict) else None
+    edit_ids = {
+        str(item.get("asset_id") or item.get("output_id"))
+        for group in (direct, metadata.get("reference_assets"))
+        if isinstance(group, (tuple, list))
+        for item in group
+        if isinstance(item, dict) and item.get("provider_input_mode") == "mask_edit_source"
+    }
+
+    def is_edit_source(item):
+        return item.get("asset_id") in edit_ids or item.get("provider_input_mode") == "mask_edit_source"
+
+    def priority(item):
+        role = str(item.get("role") or "").lower()
+        source = item.get("source_type")
+        # A designated edit input or subject outranks supporting style examples.
+        # Within a tier use the current task's order, never the project's upload age.
+        if is_edit_source(item):
+            tier = 0
+        elif source == "auto_batch_continuity":
+            tier = 1
+        elif _identity_reference(item) or role in {
+            "product", "product_reference", "subject_reference", "garment_reference", "logo_reference",
+        }:
+            tier = 2
+        elif role in {"style_reference", "color_reference", "composition_reference", "background_reference"}:
+            tier = 4
+        else:
+            tier = 3
+        return tier, positions.get(item.get("asset_id"), len(positions))
+
+    ranked = sorted(assets, key=priority)
+    limit = _inspection_reference_limit(metadata)
+    result = []
+    seen_paths = set()
+    seen_ids = set()
+    channels = set()
+    # When both are bound, reserve a comparison for the subject and the person
+    # before allocating second views. A continuity frame is not an identity upload.
+    for cover_channels in (True, False):
+        for item in ranked:
+            channel = item.get("channel")
+            if cover_channels and channel and channel in channels:
+                continue
+            path = Path(item["file_path"]).resolve()
+            key = item.get("asset_id")
+            if path in seen_paths or (key and key in seen_ids):
+                continue
+            seen_paths.add(path)
+            seen_ids.add(key)
+            channels.add(channel)
+            result.append({**item, "is_edit_source": is_edit_source(item)})
+            if len(result) == limit:
+                return result
+    return result
+
+
+def _inspection_references(metadata: dict[str, Any]) -> list[dict[str, Any]]:
+    if "review_evidence_plan" in metadata:
+        # An empty server selection is authoritative too. Neither a mutable
+        # project snapshot nor client paths may fill a missing or unused slot.
+        if "_review_reference_inputs" in metadata:
+            return list(metadata["_review_reference_inputs"])
+        # Older server envelopes carried only the plan and direct asset lists.
+        # Match by admitted ID and source, with no ambient project fallback.
+        plan = metadata.get("review_evidence_plan")
+        if not isinstance(plan, dict) or metadata.get("review_evidence_plan_authority") != "exact_review_evidence_resolver":
+            return []
+        candidates = []
+        for name in ("product_truth", "person_identity"):
+            channel = (plan.get("channels") or {}).get(name) or {}
+            if not channel.get("comparison_allowed"):
+                continue
+            for source_id in channel.get("evidence_ids") or ():
+                for key, source in (("uploaded_assets", "uploaded"), ("reference_assets", "selected_output")):
+                    if channel.get("source_type") not in (None, source):
+                        continue
+                    for item in metadata.get(key) or ():
+                        if (isinstance(item, dict) and (item.get("asset_id") or item.get("output_id")) == source_id
+                                and item.get("file_path") and Path(item["file_path"]).is_file()):
+                            candidates.append({**item, "channel": name})
+        return select_inspection_references(candidates, metadata)
+
+    # Standalone legacy inspectors lack a typed plan. Prefer current bindings.
+    context = metadata.get("project_context_snapshot")
+    context = context if isinstance(context, dict) else {}
+    for source, keys in (
+        (metadata, ("uploaded_assets", "reference_assets")),
+        (context, ("selected_visual_references", "strong_reference_bindings")),
+        (context, ("uploaded_reference_assets",)),
+    ):
+        candidates = [item for key in keys if isinstance(source.get(key), list)
+                      for item in source[key] if isinstance(item, dict)]
+        if not candidates:
+            continue
+        readable = []
+        for item in candidates:
+            path = item.get("file_path") or item.get("preview_path") or item.get("thumbnail_path")
+            if path and Path(str(path)).is_file():
+                readable.append({**item, "file_path": str(path)})
+        return select_inspection_references(readable, metadata)
+    return []
 
 
 def inspection_reference_paths(metadata: dict[str, Any], *, identity_only: bool = False) -> list[Path]:
-    context = metadata.get("project_context_snapshot")
-    if not isinstance(context, dict):
-        context = {}
-    candidates: list[dict[str, Any]] = []
-    for key in ("uploaded_reference_assets", "selected_visual_references", "strong_reference_bindings"):
-        values = context.get(key)
-        if isinstance(values, list):
-            candidates.extend(item for item in values if isinstance(item, dict))
-    direct = metadata.get("uploaded_assets")
-    if isinstance(direct, list):
-        candidates.extend(item for item in direct if isinstance(item, dict))
-    selected = metadata.get("reference_assets")
-    if isinstance(selected, list):
-        candidates.extend(item for item in selected if isinstance(item, dict))
-    ranked = sorted(
-        candidates,
-        key=lambda item: (
-            0 if str(item.get("source_type") or "").lower() == "uploaded" else 1,
-            0 if "identity" in str(item.get("use_policy") or item.get("role") or "").lower() else 1,
-        ),
-    )
-    result: list[Path] = []
-    seen: set[str] = set()
-    reference_limit = _inspection_reference_limit(metadata)
-    for item in ranked:
-        if identity_only:
-            role_text = " ".join(
-                str(item.get(key) or "")
-                for key in ("role", "use_policy", "declared_role", "intended_use")
-            ).lower()
-            if not any(term in role_text for term in ("portrait", "identity", "face", "person", "character")):
-                continue
-        value = item.get("file_path") or item.get("preview_path") or item.get("thumbnail_path")
-        if not value:
-            continue
-        path = Path(str(value))
-        if not path.exists() or not path.is_file():
-            continue
-        resolved = str(path.resolve())
-        if resolved in seen:
-            continue
-        seen.add(resolved)
-        result.append(path)
-        if len(result) >= reference_limit:
-            break
-    return result
+    return [Path(item["file_path"]) for item in _inspection_references(metadata)
+            if not identity_only or _identity_reference(item)]
 
 
 def _inspection_reference_limit(metadata: dict[str, Any]) -> int:
@@ -2043,11 +2166,18 @@ def _inspection_reference_paths(metadata: dict[str, Any]) -> list[Path]:
     return inspection_reference_paths(metadata)
 
 
-def _inspection_image_data_url(path: Path) -> str:
+def _inspection_image_data_url(path: Path, *, expected_digest: str | None = None) -> str:
+    # Verify and encode the same bytes even if a file changes after resolution.
+    try:
+        content = path.read_bytes()
+    except OSError as exc:
+        raise VisionInspectionProviderUnavailable("review reference is unavailable") from exc
+    if expected_digest and hashlib.sha256(content).hexdigest() != expected_digest:
+        raise VisionInspectionProviderUnavailable("review reference changed after resolution")
     try:
         from PIL import Image, ImageOps
 
-        with Image.open(path) as raw:
+        with Image.open(BytesIO(content)) as raw:
             image = ImageOps.exif_transpose(raw).convert("RGB")
             image.thumbnail((1024, 1024), Image.Resampling.LANCZOS)
             buffer = BytesIO()
@@ -2055,7 +2185,7 @@ def _inspection_image_data_url(path: Path) -> str:
         encoded = base64.b64encode(buffer.getvalue()).decode("ascii")
         return f"data:image/jpeg;base64,{encoded}"
     except Exception:
-        return _image_data_url(path, None)
+        return f"data:{_mime_from_path(path)};base64,{base64.b64encode(content).decode('ascii')}"
 
 
 def _mime_from_path(path: Path) -> str:

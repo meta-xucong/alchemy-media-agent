@@ -14,6 +14,7 @@ from ...creative_core.doc281_output_plan_binding import (
 )
 from ..activation.fallback import has_product_profile_facts
 from .contracts import ReviewEvidenceChannel, ReviewEvidencePlan
+from .vision_provider import select_inspection_references
 
 
 _REQUIRED_CHANNELS = ("product_truth", "person_identity", "prompt_semantics", "selected_output")
@@ -100,10 +101,34 @@ class ExactReviewEvidenceResolver:
                 output_id=output_id,
             )
         )
+        # Resolve and validate ALL claims before applying the inspection budget.
+        # A missing/foreign original must never disappear behind a usable example.
+        available = {e["source_id"]: e for e in source_entries if e["state"] == "available"}
+        if (
+            isinstance(server_auto_anchor, dict)
+            and server_auto_anchor.get("state") == "available"
+            and isinstance(server_auto_anchor.get("entry"), dict)
+        ):
+            anchor = server_auto_anchor["entry"]
+            available[anchor["source_id"]] = anchor
+        request_metadata = getattr(request, "metadata", None) or {}
+        chosen = select_inspection_references(
+            [{**self._review_asset(entry), "channel": entry["channel"],
+              "verified_sha256": entry["verified_sha256"]} for entry in available.values()],
+            server_metadata or request_metadata,
+            input_order=uploaded_ids,
+        )
+        chosen_ids = [item["asset_id"] for item in chosen]
         missing_required = bool(audit_present and not admitted_specs)
         channels: dict[str, ReviewEvidenceChannel] = {}
         for channel in _REFERENCE_CHANNELS:
             entries = [entry for entry in source_entries if entry.get("channel") == channel]
+            if all(entry["state"] == "available" for entry in entries):
+                # Continuity anchors are comparison inputs, not uploaded identity.
+                entries = [
+                    available[key] for key in chosen_ids
+                    if available[key]["channel"] == channel and available[key]["source_type"] != "auto_batch_continuity"
+                ]
             channels[channel] = self._channel(
                 channel,
                 requested=requested_channels[channel],
@@ -150,6 +175,7 @@ class ExactReviewEvidenceResolver:
             job_id,
             output_id,
             json.dumps(active_specs, ensure_ascii=True, sort_keys=True, separators=(",", ":")),
+            json.dumps(chosen_ids, separators=(",", ":")),
             ",".join(binding_reasons),
         )
         plan_id = stable_id("review_evidence_plan", job_id, output_id, source_binding_digest)
@@ -169,6 +195,8 @@ class ExactReviewEvidenceResolver:
             "review_evidence_plan": plan.model_dump(mode="json"),
             "review_evidence_plan_digest": plan.review_plan_digest,
             "review_evidence_plan_authority": "exact_review_evidence_resolver",
+            "_review_reference_inputs": tuple(chosen),
+            "_omitted_reference_ids": tuple(key for key in available if key not in chosen_ids),
             "review_reference_evidence_required": any(
                 channels[name].applicability == "required" for name in _REFERENCE_CHANNELS
             ),
@@ -177,28 +205,18 @@ class ExactReviewEvidenceResolver:
             ),
             "doc73_auto_identity_anchor_review": continuity_state,
         }
-        uploaded_assets = [
-            self._review_asset(entry)
-            for entry in source_entries
-            if entry.get("state") == "available" and entry.get("source_type") == "uploaded"
-        ]
-        selected_output_assets = [
-            self._review_asset(entry)
-            for entry in source_entries
-            if entry.get("state") == "available" and entry.get("source_type") == "selected_output"
-        ]
-        auto_anchor_assets = []
-        if (
-            isinstance(server_auto_anchor, dict)
-            and server_auto_anchor.get("state") == "available"
-            and isinstance(server_auto_anchor.get("entry"), dict)
-        ):
-            auto_anchor_assets = [self._review_asset(server_auto_anchor["entry"])]
+        # Keep the adapter contract unchanged. Integrity and routing fields
+        # belong only to the private in-memory input list.
+        assets = [self._review_asset(available[key]) for key in chosen_ids]
+        uploaded_assets = [item for item in assets if item["source_type"] == "uploaded"]
+        selected_output_assets = [item for item in assets if item["source_type"] != "uploaded"]
         if uploaded_assets:
             metadata["uploaded_assets"] = uploaded_assets
-        if selected_output_assets or auto_anchor_assets:
-            metadata["reference_assets"] = [*auto_anchor_assets, *selected_output_assets]
-            metadata["doc73_auto_identity_anchor_assets"] = list(auto_anchor_assets)
+        if selected_output_assets:
+            metadata["reference_assets"] = selected_output_assets
+            metadata["doc73_auto_identity_anchor_assets"] = [
+                item for item in selected_output_assets if item["source_type"] == "auto_batch_continuity"
+            ]
         return metadata
 
     @staticmethod
@@ -484,6 +502,7 @@ class ExactReviewEvidenceResolver:
             "role": "face_reference",
             "state": "available",
             "file_path": str(source_record.file_path),
+            "verified_sha256": source_state["verified_sha256"],
             "mime_type": source_record.mime_type or "image/png",
             "use_policy": "identity_continuity",
             "output_id": source_output_id,
@@ -1035,6 +1054,7 @@ class ExactReviewEvidenceResolver:
         return {
             "state": "unavailable" if getattr(record, "status", "ready") not in {"ready", "stored"} else "available",
             "file_path": str(path),
+            "verified_sha256": actual_digest,
             "mime_type": getattr(record, "mime_type", None),
             "use_policy": "admitted_generation_reference",
         }

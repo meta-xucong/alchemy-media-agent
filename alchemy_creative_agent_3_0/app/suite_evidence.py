@@ -34,6 +34,7 @@ class _Frame(NamedTuple):
     comparison_only: bool
     tiles: int = 1
     local_source: bool = False
+    output_id: str = ""
 
 
 class _Comparison(NamedTuple):
@@ -382,15 +383,20 @@ def _comparison_frames(store, md, *, planning=False):
         negative = row.get("comparison_only") is True
         bound = not negative and oid == anchor_id
         images.append(_Frame(_jpeg(thumbnails[oid]), bound, negative, local_source=bool(
-            planning and bound and plan.get("selection_policy") == SUITE_CAMERA_POLICY)))
+            planning and bound and plan.get("selection_policy") == SUITE_CAMERA_POLICY), output_id=oid))
     remaining = [thumbnails[r["output_id"]] for r in visible if r not in primary]
     if remaining:
         images.append(_overview(remaining))
     return _Comparison(tuple(images), _planning_batches(visible, primary, slots) if planning else ())
 
 
+def comparison_inputs(store, md):
+    """Pair each readable review thumbnail with its owner after access and file checks."""
+    return tuple((frame.output_id, frame.jpeg) for frame in _comparison_frames(store, md).frames)
+
+
 def comparison_images(store, md):
-    return tuple(frame.jpeg for frame in _comparison_frames(store, md).frames)
+    return tuple(image for _, image in comparison_inputs(store, md))
 
 
 @contextmanager
