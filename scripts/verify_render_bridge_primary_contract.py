@@ -11,6 +11,8 @@ from pathlib import Path
 
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--bridge-checkout", type=Path, required=True)
+parser.add_argument("--require-preparation", action="store_true",
+                    help="Exercise the shared-pool stall fence and recovery through both HTTP clients")
 parser.add_argument("--require-codex-adapter", action="store_true",
                     help="Also require native adapter negotiation against the pinned candidate; never invokes a CLI")
 args = parser.parse_args()
@@ -105,7 +107,95 @@ async def verify_codex_adapter():
             import gc
             gc.collect()
 
+async def verify_preparation():
+    """Replay the three-reference, claimed-but-unstarted incident without any renderer."""
+    import time
+    from render_bridge.domain import DomainError
+
+    with tempfile.TemporaryDirectory(prefix="primary-preparation-") as directory:
+        root = Path(directory)
+        now = time.time()
+        scope = SourceScope("fixture", "workspace")
+        store = BridgeStore(root / "bridge.sqlite3", root / "artifacts", clock=lambda: now,
+                            enabled_profiles=("codex-image",), shared_pool_enabled=True,
+                            dispatch_mode="node_pull", max_queued_tasks=10)
+        pool = store.create_shared_pool("fixture")["pool_id"]
+        invite = store.create_shared_invite(pool, "workspace")
+        store.accept_shared_invite(scope, invite["invite_code"])
+        invite = store.create_shared_invite(pool, "node", profiles=["codex-image"])
+        node_token = store.enroll_shared_node(invite["invite_code"], "testnode", "testexecutor",
+                                            ["codex-image"], accept_shared_data=True)["node_token"]
+        node = store.shared_node_from_token(node_token)
+        source = store.create_shared_source_credential(scope.source_id, scope.workspace_id)["source_token"]
+        app = create_app(store=store, shared_pool_enabled=True, source_tokens={},
+                         control_token="operator-test", store_concurrency=4)
+        client = BridgeClient("https://fixture.invalid", source, transport=httpx.ASGITransport(app=app))
+        settings = PrimarySettings(enabled=True, base_url="https://fixture.invalid", token="fixture-token",
+                                   profile="codex-image", workspace="workspace", state_dir=root / "ledger")
+        try:
+            for i, product in enumerate(("v1", "v2", "v3", "lab"), 1):
+                store.report_shared_heartbeat(node, "available", ["codex-image"], profile_health=[dict(
+                    profile_id="codex-image", profile_revision="1", report_revision=i,
+                    health="available", reason_code="ready", evidence_kind="local_probe",
+                    revalidation_generation=0)])
+                owner = PrimaryTransport(settings, client)
+                unit = PrimaryRequest(product, "owner", f"offline-{i}", "Offline revision",
+                                      {"codex_adapter": "codex_cli_imagegen_v1"},
+                                      references=tuple(Reference(fixture_png(32 + k, 32), "image/png", f"ref-{k}")
+                                                       for k in range(3)))
+                pending = await owner.resolve(unit)
+                assert pending.state == "queued", (product, pending.reason)
+                assignment = store.next_shared_assignment(node)["assignment"]
+                assert assignment["task_id"] == pending.task_id
+                aid = assignment["assignment_id"]
+                claim = store.claim_shared_assignment(node, aid)["claim_id"]
+                now += 83
+                assert not (await owner.resolve(unit)).stalled_digest
+                now += 38
+                stale = await owner.resolve(unit)
+                assert stale.stalled_digest
+                # Progress between GET and POST must veto withdrawal under the start lock.
+                tid = pending.task_id
+                ref = store.get_task(scope, tid)["request"]["references"][0]["input_ref"]
+                store.report_input_progress(node, aid, tid, ref, claim, 10)
+                assert (await owner.withdraw_stalled(unit, stale)).route == "bridge"
+                assert not (await owner.resolve(unit)).stalled_digest
+                now += 121
+                stale = await owner.resolve(unit)
+                original = client.withdraw_before_start
+                async def interrupted(task_id, payload):
+                    await original(task_id, payload)
+                    raise asyncio.CancelledError()
+                client.withdraw_before_start = interrupted
+                try:
+                    await owner.withdraw_stalled(unit, stale)
+                    raise AssertionError("Expected a lost withdrawal response")
+                except asyncio.CancelledError:
+                    pass
+                finally:
+                    client.withdraw_before_start = original
+                restarted = PrimaryTransport(settings, client)
+                result = await restarted.withdraw_stalled(unit, await restarted.resolve(unit))
+                assert result.route == "api" and result.execution_key == pending.execution_key
+                assert result.state == "api_ready" and restarted.claim_api(unit)
+                assert not owner.claim_api(unit)
+                try:
+                    store.start_shared_execution(node, aid, claim)
+                except DomainError:
+                    pass
+                else:
+                    raise AssertionError("A withdrawn attempt was still allowed to start")
+                assert store.get_task(scope, tid)["state"] == "canceled"
+                print(f"PASS {product}: three inputs, progress race, lost withdrawal response, "
+                      "restart, one API claim and no stale start")
+        finally:
+            await client.close()
+            store.close()
+
+
 async def main():
+ if args.require_preparation:
+  await verify_preparation()
  root=Path(tempfile.mkdtemp(prefix='primary-independent-')); scope=SourceScope('fixture','workspace')
  store=BridgeStore(root/'bridge.sqlite3',root/'artifacts',max_queued_tasks=10)
  store.provision_node(scope,'node','instance')

@@ -650,6 +650,137 @@ def test_concurrent_first_create_single_permit(tmp_path):
     asyncio.run(run())
 
 
+class StalledClient(Client):
+    proof = None
+    posts = 0
+    lose_replies = False
+    stale = True
+    async def by_origin(self, origin):
+        digest = hashlib.sha256(json.dumps(self.payload, sort_keys=True, separators=(",", ":"),
+                                          ensure_ascii=False).encode()).hexdigest()
+        return dict(remote_task_id="task_1", origin_key=origin, task_digest=digest,
+                    request=self.payload, state="canceled" if self.proof else self.state,
+                    delivery_ack="pending", attempt_id="attempt_1", receipt_id=None,
+                    preparation=dict(stalled=self.stale, received_bytes=0, idle_seconds=705))
+
+    async def withdraw_before_start(self, task_id, payload):
+        self.posts += 1
+        assert payload["require_stalled"] is True
+        if not self.stale:
+            raise BridgeError("preparation_active", status=409)
+        self.proof = {**payload, "task_id": task_id, "status": "withdrawn_before_start",
+                      "withdrawal_ref": "withdrawal_abc"}
+        if self.lose_replies:
+            raise BridgeError("bridge_timeout")
+        return self.proof
+
+    async def withdrawal(self, task_id, key):
+        if self.lose_replies:
+            raise BridgeError("bridge_timeout")
+        if not self.proof:
+            raise BridgeError("not_found", status=404)
+        assert self.proof["withdrawal_key"] == key and self.proof["task_id"] == task_id
+        return self.proof
+
+
+@pytest.mark.parametrize("product", ["v1", "lab", "v2", "v3"])
+def test_stalled_three_reference_revision_recovers_same_execution_once(tmp_path, product):
+    from concurrent.futures import ThreadPoolExecutor
+    client = StalledClient()
+    unit = replace(request(), product=product,
+                   references=tuple(Reference(_small_png(), "image/png", f"source-{n}") for n in range(3)))
+    cfg = settings(tmp_path)
+    owner = PrimaryTransport(cfg, client)
+    pending = asyncio.run(owner.resolve(unit))
+    # A read-only poll of a past job must never issue a withdrawal or a handoff.
+    assert len(client.payload["references"]) == 3
+    poll = asyncio.run(owner.resolve(unit, existing_only=True, expected_task_id=pending.task_id))
+    assert poll.route == "bridge" and not client.posts
+    client.lose_replies = True
+    waiting = asyncio.run(owner.withdraw_stalled(unit, poll))
+    assert waiting.state == "queued" and waiting.route == "bridge"
+    assert client.proof and client.posts == 1
+    client.lose_replies = False
+    restarted = PrimaryTransport(cfg, client)
+    recovered = asyncio.run(restarted.withdraw_stalled(unit, asyncio.run(restarted.resolve(unit))))
+    assert recovered.route == "api" and recovered.state == "api_ready"
+    assert client.posts == client.calls == 1
+    assert recovered.execution_key == pending.execution_key
+    with ThreadPoolExecutor(4) as pool:
+        assert sum(pool.map(lambda _: PrimaryTransport(cfg, client).claim_api(unit), range(6))) == 1
+    assert not owner.claim_api(unit)
+    assert asyncio.run(owner.resolve(unit)).state == "api_execution_unknown"
+
+def test_stalled_cancellation_during_lost_reply_wins_and_finishes_reconciliation(tmp_path):
+    client = StalledClient()
+    transport = PrimaryTransport(settings(tmp_path), client)
+    unit = request()
+    asyncio.run(transport.resolve(unit))
+    client.lose_replies = True
+    observed = asyncio.run(transport.resolve(unit))
+    asyncio.run(transport.withdraw_stalled(unit, observed))
+    assert client.proof
+    async def cancel(task_id):
+        assert task_id == "task_1"
+    client.cancel = cancel
+    asyncio.run(transport.cancel(unit))
+    client.lose_replies = False
+    assert asyncio.run(transport.reconcile_pending())["canceled"] == 1
+    assert asyncio.run(transport.reconcile_pending())["checked"] == 0
+    assert transport.cached_result(unit).state == "canceled"
+    assert asyncio.run(transport.withdraw_stalled(unit, observed)).route == "bridge"
+
+
+@pytest.mark.parametrize("field", ["origin_key", "task_id", "attempt_id", "task_digest",
+                                   "withdrawal_key", "withdrawal_ref", "status"])
+def test_stalled_bad_withdrawal_proof_never_permits_api(tmp_path, field):
+    client = StalledClient()
+    transport = PrimaryTransport(settings(tmp_path), client)
+    unit = request()
+    asyncio.run(transport.resolve(unit))
+    observed = asyncio.run(transport.resolve(unit))
+    real = client.withdraw_before_start
+    async def bad(task_id, payload):
+        value = await real(task_id, payload)
+        return {**value, field: ""}
+    client.withdraw_before_start = bad
+    with pytest.raises(PrimaryError, match="bridge_withdrawal_proof_mismatch"):
+        asyncio.run(transport.withdraw_stalled(unit, observed))
+    assert transport.cached_result(unit).route == "bridge"
+    with pytest.raises(PrimaryError, match="bridge_owns_execution"):
+        transport.claim_api(unit)
+
+
+@pytest.mark.parametrize("change", [
+    {"state": "running"}, {"state": "execution_unknown"}, {"state": "expired"},
+    {"preparation": {}}, {"preparation": {"stalled": False}}, {"preparation": {"stalled": 1}},
+    {"delivery_ack": "accepted"}, {"task_digest": "0" * 64}, {"attempt_id": None},
+])
+def test_stalled_incomplete_or_nonqueued_snapshot_never_requests_withdrawal(tmp_path, change):
+    client = StalledClient()
+    transport = PrimaryTransport(settings(tmp_path), client)
+    unit = request()
+    asyncio.run(transport.resolve(unit))
+    original = client.by_origin
+    async def status(origin):
+        return {**await original(origin), **change}
+    client.by_origin = status
+    observed = asyncio.run(transport.resolve(unit))
+    result = asyncio.run(transport.withdraw_stalled(unit, observed))
+    assert not client.posts and result.route == "bridge"
+
+
+def test_stalled_late_snapshot_cannot_replace_live_start(tmp_path):
+    client = StalledClient()
+    transport = PrimaryTransport(settings(tmp_path), client)
+    unit = request()
+    asyncio.run(transport.resolve(unit))
+    stale = asyncio.run(transport.resolve(unit))
+    client.state = "running"
+    asyncio.run(transport.resolve(unit))
+    assert asyncio.run(transport.withdraw_stalled(unit, stale)).state == "running"
+    assert client.posts == 0
+
 class ReceiptClient(Client):
     def __init__(self):
         stream=io.BytesIO(); Image.new('RGB',(7,11),(10,30,20)).save(stream,format='PNG')

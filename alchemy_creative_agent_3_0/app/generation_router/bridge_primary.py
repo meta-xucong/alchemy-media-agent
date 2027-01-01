@@ -529,7 +529,7 @@ async def generate(app_request, legacy_generate, output_store, *, poll_budget_se
                    canvas_provider_factory=None):
     from render_bridge_primary import PrimarySettings, PrimaryTransport, PrimaryError
     from render_bridge_primary.http import BridgeError
-    from render_bridge_primary.core import confirmed_pre_tool_failure
+    from render_bridge_primary.core import can_request_withdrawal, confirmed_pre_tool_failure
 
     poll_budget = POLL_BUDGET_SECONDS if poll_budget_seconds is None else max(0.0, float(poll_budget_seconds))
     deadline = time.monotonic() + poll_budget
@@ -591,6 +591,12 @@ async def generate(app_request, legacy_generate, output_store, *, poll_budget_se
         if use_legacy:
             return await legacy_generate(app_request)
         while _bridge_waiting(result):
+            if can_request_withdrawal(result):
+                async with _gate_for(settings, app_request) as gate:
+                    gate.assert_current()
+                    result = await transport.withdraw_stalled(request, result)
+                if not _bridge_waiting(result):
+                    break
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 break
@@ -609,6 +615,10 @@ async def generate(app_request, legacy_generate, output_store, *, poll_budget_se
                     result = await transport.resolve(request, existing_only=True, expected_task_id=result.task_id)
             except TimeoutError:
                 pass
+        if can_request_withdrawal(result):
+            async with _gate_for(settings, app_request) as gate:
+                gate.assert_current()
+                result = await transport.withdraw_stalled(request, result)
         if result.route == "bridge" and result.reason == "bridge_canvas_mismatch":
             child = _canvas_child(request)
             async with _gate_for(settings, app_request) as gate:

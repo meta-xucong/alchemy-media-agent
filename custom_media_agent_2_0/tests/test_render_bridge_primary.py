@@ -446,7 +446,8 @@ def test_batch_caches_first_unit_while_second_waits(isolated, monkeypatch):
     assert [unit.unit_id for unit in isolated.calls] == ["batch:0", "batch:1", "batch:1"]
 
 
-@pytest.mark.parametrize("code", ["codex_workspace_routing_failed", "codex_image_tool_arguments_rejected"])
+@pytest.mark.parametrize("code", ["codex_workspace_routing_failed", "codex_image_tool_arguments_rejected",
+                                  "bridge_preparation_stalled"])
 def test_v2_pre_tool_failure_uses_original_queue_unit_once(isolated, tmp_path, monkeypatch, code):
     from render_bridge_primary import PrimarySettings, PrimaryTransport
     calls = []
@@ -458,9 +459,19 @@ def test_v2_pre_tool_failure_uses_original_queue_unit_once(isolated, tmp_path, m
                     "limits": {"max_input_bytes": 16777216, "max_input_image_pixels": 16777216}}
         async def create_task(self, payload):
             calls.append(("bridge", payload["origin_key"]))
+            if code == "bridge_preparation_stalled":
+                import hashlib
+                raw = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+                return {"remote_task_id": "existing", "attempt_id": "frozen", "origin_key": payload["origin_key"],
+                        "request": payload, "state": "queued", "delivery_ack": "pending", "receipt_id": None,
+                        "task_digest": hashlib.sha256(raw.encode()).hexdigest(),
+                        "preparation": {"stalled": True, "received_bytes": 0, "idle_seconds": 705}}
             return {"remote_task_id": "existing", "attempt_id": "frozen", "origin_key": payload["origin_key"],
                     "request": payload, "state": "failed", "delivery_ack": "pending", "receipt_id": None,
                     "action_required_detail": {"code": code}}
+        async def withdraw_before_start(self, task_id, payload):
+            assert task_id == "existing" and payload["require_stalled"] and len(calls) == 1
+            return dict(payload, task_id=task_id, withdrawal_ref="proof_v2", status="withdrawn_before_start")
         async def close(self): pass
     class Provider:
         async def generate(self, req):

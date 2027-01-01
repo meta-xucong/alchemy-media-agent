@@ -18,10 +18,11 @@
 - [RB35](RB35_NODE_REWARD_BINDING_CORRECTION.md): correct an accidental node reward account binding through an admin-verified, revision-guarded transfer that preserves both accounts' image totals.
 - [RB36](RB36_LOCAL_NODE_ACCOUNT_STATUS.md): show the current Alchemy account binding in the authenticated loopback Node Agent status page through a narrow signed lookup.
 - [RB37](RB37_V3_USER_SLOTS_AND_API_CONCURRENCY.md): one V3 background slot per Alchemy user and a shared API in-flight cap of five, preserving Bridge admission and fallback ownership.
+- [RB42](RB42_PREPARATION_RECOVERY.md) covers progress, fenced withdrawal and one-use handoff before a shared node starts.
 
 RB00–RB12 and the integration package's older native/preview documents describe
 historical experimental milestones. Their evidence remains pinned to those
 revisions. The optional trial retains its review-only and opt-in queue-withdrawal
-behavior. Ordinary product transport instead follows RB13: once admitted or
-uncertain, a task never migrates to the API-key route. Neither API/MCP access
+behavior. Ordinary product transport follows RB13 with the evidence requirements
+in RB38 and RB42. Unknown execution stays with Bridge. Neither API/MCP access
 signing nor the old native development gateway is the new image transport.

@@ -197,6 +197,8 @@ class PrimaryResult:
     provenance: dict[str, Any] = field(default_factory=dict)
     # Per-call observation only; never replaces or persists authoritative task state.
     poll_failed: bool = False
+    # A live caller may ask Bridge to withdraw. Never an execution permit.
+    stalled_digest: str | None = field(default=None, repr=False)
 
 
 # These are terminal, attempt-bound proofs from the node. Attention by itself
@@ -215,6 +217,13 @@ def confirmed_pre_tool_failure(result: PrimaryResult) -> bool:
         and bool(result.provenance.get("attempt_id"))
         and result.receipt_id is None and result.image is None
     )
+
+
+def can_request_withdrawal(result):
+    return (isinstance(result, PrimaryResult) and result.route == "bridge"
+            and result.state == "queued" and not result.poll_failed
+            and bool(result.task_id and result.stalled_digest)
+            and result.image is None and not result.receipt_id)
 
 
 def pending_count(settings_or_path):
@@ -333,6 +342,11 @@ class PrimaryTransport:
                 previous=json.loads(old['data'])
                 # A late Bridge poll must never undo the handoff or an API claim.
                 if previous.get('route') == 'api' and data.get('route') == 'bridge':
+                    return
+                # A canceled observation after a lost withdrawal response is
+                # not a user cancellation. Only the bound proof can settle it.
+                if (previous.get('withdrawal_request') and not previous.get('cancel_requested')
+                        and data.get('route') == 'bridge'):
                     return
                 if previous.get('route') == 'api' and previous.get('state') in {'failed', 'api_completed'}:
                     return
@@ -593,6 +607,86 @@ class PrimaryTransport:
                            (_json(data), self._key(request)))
         return self._result(self._read(request))
 
+    async def withdraw_stalled(self, request, result):
+        """Live generation only. Persist intent before I/O and fence before API claim."""
+        if not can_request_withdrawal(result) or request.product not in {"v1", "v2", "v3", "lab"}:
+            return result
+        key = self._key(request)
+        if key != request.key:
+            return result  # A legacy alias is only sufficient for reconciliation.
+        with self._db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT * FROM units WHERE key=?", (key,)).fetchone()
+            if not row or row["digest"] != request.digest:
+                raise PrimaryError("bridge_task_identity_mismatch")
+            data = json.loads(row["data"])
+            self._check_scope(data)
+            if (data["route"] != "bridge" or data["state"] != "queued" or row["state"] != "queued"
+                    or row["image"] is not None or any(data.get(k) for k in (
+                        "receipt_id", "image", "registration_ref", "cancel_requested", "cache_retired"))
+                    or (request.product == "v2" and data.get("identity_version") != "v2_plain_v1")):
+                return self._result(row)
+            if (data.get("product") != request.product or data.get("unit_id") != request.unit_id
+                    or data.get("owner_hash") != _hash(request.owner_id.encode())
+                    or data.get("task_id") != result.task_id or not data.get("attempt_id")
+                    or data["attempt_id"] != result.provenance.get("attempt_id")
+                    or data["origin_key"] != result.origin_key or data["execution_key"] != result.execution_key
+                    or data["execution_key"] != request.execution_key
+                    or result.stalled_digest != _hash(_json(data["payload"]).encode())):
+                raise PrimaryError("bridge_task_identity_mismatch")
+            intent = dict(schema_version="1", withdrawal_key="withdraw_" + _hash(key.encode()),
+                          origin_key=data["origin_key"], attempt_id=data["attempt_id"],
+                          task_digest=result.stalled_digest)
+            resume = data.get("withdrawal_request") is not None
+            if resume and data["withdrawal_request"] != intent:
+                raise PrimaryError("bridge_task_identity_mismatch")
+            if not resume:
+                data["withdrawal_request"] = intent
+                db.execute("UPDATE units SET data=? WHERE key=?", (_json(data), key))
+
+        async def lookup():
+            return await self.client.withdrawal(result.task_id, intent["withdrawal_key"])
+
+        proof = None
+        if resume:
+            try:
+                proof = await lookup()
+            except BridgeError as error:
+                if error.status != 404 or error.code != "not_found":
+                    return replace(result, poll_failed=True)
+        if proof is None:
+            try:
+                proof = await self.client.withdraw_before_start(
+                    result.task_id, {**intent, "require_stalled": True})
+            except BridgeError as error:
+                if error.status != 409 or error.code not in {"preparation_active", "withdrawal_not_safe"}:
+                    try:
+                        proof = await lookup()
+                    except BridgeError:
+                        return replace(result, poll_failed=True)
+                # A rejected guard returns ownership to ordinary polling. No
+                # timeout or unknown response constitutes proof of withdrawal.
+        if proof is not None:
+            expected = dict(intent, status="withdrawn_before_start", task_id=result.task_id)
+            if (not isinstance(proof, dict) or any(proof.get(k) != v for k, v in expected.items())
+                    or not isinstance(proof.get("withdrawal_ref"), str)
+                    or not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", proof["withdrawal_ref"])):
+                raise PrimaryError("bridge_withdrawal_proof_mismatch")
+        with self._db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT * FROM units WHERE key=?", (key,)).fetchone()
+            if not row or row["digest"] != request.digest:
+                raise PrimaryError("bridge_task_identity_mismatch")
+            current = json.loads(row["data"])
+            if current == data and row["state"] == "queued" and row["image"] is None:
+                current.pop("withdrawal_request")
+                if proof is not None:
+                    current.update(route="api", state="api_ready", reason="bridge_preparation_stalled",
+                                   withdrawal_proof=proof)
+                db.execute("UPDATE units SET state=?,data=? WHERE key=?",
+                           (current["state"], _json(current), key))
+        return self._result(self._read(request))
+
     def claim_api(self, request):
         row=self._read(request)
         if row is None and not self.settings.enabled:
@@ -814,6 +908,8 @@ class PrimaryTransport:
             return self._result(row)
         if data['route']=='api' or row['image'] is not None or row['state']=='acked' or (row['state']=='canceled' and not data.get('payload')): return self._result(row)
         self._check_scope(data)
+        if data.get("withdrawal_request") and not data.get("cancel_requested"):
+            return replace(self._result(row), stalled_digest=data["withdrawal_request"]["task_digest"])
         if data['state']=='preflight':
             if not self.settings.enabled: return self._api(request,data,'bridge_disabled')
             if not self.settings.base_url or not self.settings.token:
@@ -952,7 +1048,14 @@ class PrimaryTransport:
             except BridgeError: pass
         if data.get('receipt_id'):
             await self._download(request,data)
-        return self._result(self._read(request))
+        result = self._result(self._read(request))
+        prep = task.get("preparation")
+        if (task.get("state") == "queued" and isinstance(prep, dict) and prep.get("stalled") is True
+                and task.get("delivery_ack") == "pending" and "receipt_id" in task and task["receipt_id"] is None
+                and not attention_code and task.get("attempt_id") and task.get("task_digest")
+                and task["task_digest"] == _hash(_json(data["payload"]).encode())):
+            return replace(result, stalled_digest=task["task_digest"])
+        return result
 
     async def _download(self, request, data):
         try:
@@ -1189,6 +1292,9 @@ class PrimaryTransport:
             data=json.loads(row['data'])
             if data['state']=='acked' or data.get('registration_ref'): return self._result(row)
             data['cancel_requested']=True
+            # Explicit product cancellation supersedes any in-flight handoff.
+            # Do not let a lost proof prevent ordinary cancel reconciliation.
+            data.pop("withdrawal_request", None)
             if data['state'] in {'preflight','api_ready'}: data['state']='canceled'
             db.execute('UPDATE units SET state=?,data=? WHERE key=?',(data['state'],_json(data),key))
         if data['route']=='bridge' and data.get('payload'):

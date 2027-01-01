@@ -2,6 +2,11 @@
 
 Status: user-authorized implementation contract, 2026-10-24.
 
+The original post-admission rule below is narrowed by
+[RB38](RB38_CONFIRMED_FAILURE_AND_REPLAY.md) for confirmed pre-tool failure and
+[RB42](RB42_PREPARATION_RECOVERY.md) for permanent, verified pre-start withdrawal.
+Capacity, elapsed time and an uncertain execution remain insufficient for handoff.
+
 ## Goal and scope
 
 For a new image-generation unit in V1, V2, V3, or Alchemy Lab, Render Bridge

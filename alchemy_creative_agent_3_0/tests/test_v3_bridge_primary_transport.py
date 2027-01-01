@@ -592,6 +592,30 @@ def test_ambiguous_or_unrelated_failure_cannot_release_to_api(rig, monkeypatch, 
     assert rig.client.calls == 1 and not rig.api_calls
 
 
+def test_no_progress_after_claim_withdraws_once_before_v3_api(rig, monkeypatch):
+    import json
+    rig.client.state = "queued"
+    original = rig.client.by_origin
+    keys = []
+
+    async def stalled(origin):
+        rec = await original(origin)
+        raw = json.dumps(rec["request"], sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+        return dict(rec, task_digest=hashlib.sha256(raw.encode()).hexdigest(), delivery_ack="pending",
+                    preparation=dict(stalled=True, idle_seconds=705, received_bytes=0))
+
+    async def withdraw(task_id, payload):
+        assert payload["require_stalled"] and not rig.api_calls
+        keys.append(payload["withdrawal_key"])
+        return dict(payload, task_id=task_id, withdrawal_ref="proof_v3", status="withdrawn_before_start")
+
+    monkeypatch.setattr(rig.client, "by_origin", stalled)
+    monkeypatch.setattr(rig.client, "withdraw_before_start", withdraw, raising=False)
+    result = rig.provider.generate(rig.request)
+    restored = rig.provider.generate(rig.request)
+    assert result.candidates[0].metadata["output_id"] == restored.candidates[0].metadata["output_id"]
+    assert rig.client.calls == len(keys) == len(rig.api_calls) == len(rig.store.list_outputs()) == 1
+
 def test_queue_full_then_same_unit_api_is_single_claim(rig):
     rig.client.error = BridgeError('queue_capacity', status=429)
     rig.provider.generate(rig.request)

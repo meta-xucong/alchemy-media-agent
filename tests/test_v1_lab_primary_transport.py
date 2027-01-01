@@ -354,6 +354,44 @@ def test_v1_proven_nonadmission_uses_exact_api_request_once(runtime, reason):
 
 
 @pytest.mark.parametrize('product', ['v1', 'lab'])
+def test_preparation_stall_is_withdrawn_only_by_live_owner(runtime, monkeypatch, product):
+    import hashlib
+    bridge, api = runtime
+    bridge.state = "queued"
+    if product == "lab":
+        session = make_lab_session()
+        initial = asyncio.run(lab.run_exploration_session(session.id))
+        job_id = initial.variants[0].provider_metadata["job_id"]
+    else:
+        job_id = asyncio.run(submit()).id
+    assert not api.calls
+    original = bridge.by_origin
+    proofs = []
+
+    async def stalled(origin):
+        value = await original(origin)
+        encoded = json.dumps(value["request"], ensure_ascii=False, separators=(",", ":"), sort_keys=True)
+        return {**value, "delivery_ack": "pending", "task_digest": hashlib.sha256(encoded.encode()).hexdigest(),
+                "preparation": {"idle_seconds": 705, "received_bytes": 0, "stalled": True}}
+
+    async def withdraw(task_id, payload):
+        assert not api.calls and payload["require_stalled"]
+        proofs.append(payload)
+        return dict(payload, task_id=task_id, withdrawal_ref="proof_1", status="withdrawn_before_start")
+
+    monkeypatch.setattr(bridge, "by_origin", stalled)
+    monkeypatch.setattr(bridge, "withdraw_before_start", withdraw, raising=False)
+    if product == "lab":
+        assert asyncio.run(lab.run_exploration_session(session.id)).status == "completed"
+    else:
+        assert asyncio.run(primary.resume_primary_job(job_id)).status == JobStatus.ready
+    job = asyncio.run(primary.resume_primary_job(job_id))
+    assert job.status == JobStatus.ready and len(job.outputs) == 1
+    assert len(proofs) == api.calls == bridge.creates == 1 and not bridge.acks
+    assert job.outputs[0].metadata["primary_provenance"]["reason"] == "bridge_preparation_stalled"
+
+
+@pytest.mark.parametrize('product', ['v1', 'lab'])
 @pytest.mark.parametrize('code', ['codex_workspace_routing_failed', 'codex_image_tool_arguments_rejected'])
 def test_proven_pre_tool_failure_resumes_frozen_unit_once(runtime, monkeypatch, product, code):
     bridge, api = runtime

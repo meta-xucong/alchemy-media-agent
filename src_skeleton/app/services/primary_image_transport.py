@@ -245,7 +245,7 @@ async def _run_owned(job, request, *, edit, transport, existing, existing_task_i
     from app.providers.registry import registry
     from render_bridge_primary import PrimaryError
     from render_bridge_primary.api_outcome import api_failure_outcome, close_proven_failure, stored_failure
-    from render_bridge_primary.core import confirmed_pre_tool_failure
+    from render_bridge_primary.core import can_request_withdrawal, confirmed_pre_tool_failure
 
     existing_task_indices = None
     if existing_task_ids is not None:
@@ -295,6 +295,12 @@ async def _run_owned(job, request, *, edit, transport, existing, existing_task_i
             job.status = JobStatus.canceled
             return True
         # Overdue terminal jobs are authorized for status reconciliation only.
+        if existing_task_ids is None and can_request_withdrawal(result):
+            result = await transport.withdraw_stalled(unit, result)
+            current = repository.get_job(job.id)
+            if current and current.status == JobStatus.canceled:
+                job.status = JobStatus.canceled
+                return True
         if existing_task_ids is None and confirmed_pre_tool_failure(result):
             result = transport.release_unstarted_image(unit, result)
         state["units"][str(index)] = dict(result.provenance)

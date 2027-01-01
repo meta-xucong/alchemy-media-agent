@@ -485,7 +485,7 @@ async def _generate(record: dict, select_provider, client):
     from app.providers.images import V2ImageProviderRequest
     from render_bridge_primary import PrimaryError
     from render_bridge_primary.api_outcome import api_failure_outcome, close_proven_failure, stored_failure
-    from render_bridge_primary.core import confirmed_pre_tool_failure
+    from render_bridge_primary.core import can_request_withdrawal, confirmed_pre_tool_failure
 
     if record.get('cache_retired'):
         raise BridgeWait('bridge_cache_retired', terminal=True)
@@ -515,6 +515,10 @@ async def _generate(record: dict, select_provider, client):
                 raise BridgeWait("bridge_checkpoint_binding_missing", terminal=True)
             try:
                 decision = await client.resolve(unit)
+                if can_request_withdrawal(decision):
+                    task_queue.ensure_current_claim()
+                    ensure_not_cancelled(record["job_id"])
+                    decision = await client.withdraw_stalled(unit, decision)
                 if confirmed_pre_tool_failure(decision):
                     ensure_not_cancelled(record["job_id"])
                     decision = task_queue.persist_claimed_operation(
